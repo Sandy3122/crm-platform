@@ -8720,7 +8720,8 @@ paths:
         chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published
         run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says
         when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first
-        month kept, and earlier months are pruned.
+        month kept, and earlier months are pruned. Runs are counted per Setup: an automation with several Setups has one
+        run for each Setup that started, so one event can count more than once.
       parameters:
         - name: from
           in: query
@@ -10478,7 +10479,11 @@ paths:
         404. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. The same
         Idempotency-Key with another body answers 422 `idempotency_key_reused`. A submission with no phone and no
         e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an
-        Inquiry (source `website`) asynchronously.
+        Inquiry (source `website`) asynchronously. An optional `visit` (what the tracking script's `getVisit()` gave the
+        page) is an extra: a broken or too large visit is left out, never a 400, and the body may be 16 KiB larger for it
+        (without the visit it keeps its 48 KiB). Only the URL names and click ids the business keeps are stored with the
+        lead; an answer named like a click id (for example a hidden `gclid` field) goes into the visit, and stays
+        among the answers only when the business has mapped that field.
       security:
         - bearerToken: []
       parameters:
@@ -10523,7 +10528,9 @@ paths:
         filled honeypot (`website`) or a fill time under 3 seconds is accepted and dropped: it answers exactly like an
         accepted submission. One entry per form and `submission_id`: a resubmission stores nothing and answers the same
         202. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`.
-        The entry becomes a Contact and an Inquiry (source `website`) asynchronously.
+        The entry becomes a Contact and an Inquiry (source `website`) asynchronously. An optional `visit` (the tracking
+        script's record) is an extra: a broken or too large visit is left out, never a 400, and the body may be 16 KiB
+        larger for it (without the visit it keeps its 64 KiB).
       security: []
       parameters:
         - name: Origin
@@ -10568,6 +10575,45 @@ paths:
             Access-Control-Allow-Methods: { schema: { type: string } }
             Access-Control-Allow-Headers: { schema: { type: string } }
             Access-Control-Max-Age: { schema: { type: integer } }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/public/websites/{key}/tracking:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: The website's public key (from the code for every page of the website).
+        schema: { type: string, maxLength: 100 }
+    get:
+      operationId: getWebsiteTracking
+      tags: [Integrations]
+      summary: The tracking script's settings for a website (public, no token)
+      description: >
+        Called by the tracking script in the visitor's browser; no token, no session and no cookie. The key and the page's
+        `Origin` are the only credentials, and the business comes from the key's website. An unknown key, a paused
+        website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all
+        answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that
+        origin (never `*`) and `Vary: Origin`. The answer may be kept by the browser for 10 minutes
+        (`Cache-Control: private, max-age=600`). Limits: per source address before the key is read, then per website and
+        per source and website (429 with Retry-After). The request carries nothing about the visitor, and nothing about
+        one is stored.
+      security: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          description: The page's origin; must equal one of the website's allowed origins exactly.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The names to keep and whether to wait for the visitor's consent.
+          headers:
+            Access-Control-Allow-Origin: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebsiteTracking' }
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
@@ -15102,6 +15148,7 @@ components:
           type: object
           description: Checkbox key to whether it was ticked. Consent is recorded only for a box mapped as opt-in.
           additionalProperties: { type: boolean }
+        visit: { $ref: '#/components/schemas/FormVisit' }
     PublicFormSubmission:
       type: object
       required: [submission_id, elapsed_ms, fields]
@@ -15120,6 +15167,44 @@ components:
           type: object
           description: Checkbox key to whether it was ticked (at most 20). Consent is recorded only for a box mapped as opt-in.
           additionalProperties: { type: boolean }
+        visit: { $ref: '#/components/schemas/FormVisit' }
+    FormVisitTouch:
+      type: object
+      description: One visit of the website. Addresses are kept without query, fragment, user and password.
+      properties:
+        at: { type: string, format: date-time }
+        page: { type: string, maxLength: 8192 }
+        referrer: { type: string, maxLength: 8192 }
+        values:
+          type: object
+          description: URL value name (lower case) to its value; at most 50, 500 characters each.
+          additionalProperties: { type: string, maxLength: 500 }
+    FormVisit:
+      type: object
+      description: >
+        Optional. The visit that led to the form, as the tracking script's `getVisit()` gives it. An extra: what breaks a
+        rule is left out, never refused, and a visit over 8 KiB is left out whole. Only the names the business keeps are
+        stored with the lead. Public input that anybody can invent: it may change a marketing label, never access.
+      properties:
+        visitor_id: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+        first: { $ref: '#/components/schemas/FormVisitTouch' }
+        latest: { $ref: '#/components/schemas/FormVisitTouch' }
+        click_ids:
+          type: object
+          description: Click id name to its value, exactly as it came; at most 20.
+          additionalProperties: { type: string, maxLength: 500 }
+        clicked_at: { type: string, format: date-time }
+    WebsiteTracking:
+      type: object
+      required: [consent, values, clicks]
+      additionalProperties: false
+      properties:
+        consent:
+          type: string
+          enum: [immediate, wait]
+          description: '`wait`: the script stores nothing before the page says the visitor consented.'
+        values: { type: array, items: { type: string }, description: The URL value names the business keeps. }
+        clicks: { type: array, items: { type: string }, description: The click id names the business keeps. }
     PublicFormAccepted:
       type: object
       required: [status]

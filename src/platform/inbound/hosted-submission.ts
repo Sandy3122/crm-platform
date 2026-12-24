@@ -14,8 +14,15 @@
 // the route counts drops per form and reason (identifiers only) so a broken page is seen, not silent.
 // `submission_id` and `elapsed_ms` are REQUIRED: without them the body is not our contract (400, visible), never a
 // silent drop and never a resubmission that creates a second Inquiry (CR-081).
+// M16-04: an optional `visit` (the tracking script's record, visit-envelope.ts) is read apart: nothing in it may change
+// the answer to the form. A `\u0000` or half a surrogate pair is repaired (well-formed.ts), never a 500 that loses the
+// lead: in a value it becomes U+FFFD; in a name it becomes `_` (answers whose repaired names meet are joined, up to 20
+// values), and a name that still breaks the pattern only because of such a character is left out. Any other name outside
+// the pattern stays a 400, as before.
 // The answers are personal data: nothing here logs, and an error never carries a value.
 import type { FormAnswer, FormCheckbox } from './form-mapping.ts';
+import { readVisitEnvelope, type StoredVisit, type VisitEnvelope } from './visit-envelope.ts';
+import { isWellFormed, wellFormed } from './well-formed.ts';
 
 export const HONEYPOT_FIELD = 'website';
 export const MIN_FILL_MS = 3_000;
@@ -33,6 +40,9 @@ export type HostedSubmission =
       readonly submissionId: string; // stored per form by the route: `<hosted_form_id>:<submission_id>`
       readonly answers: readonly FormAnswer[];
       readonly checkboxes: readonly FormCheckbox[];
+      /** M16-04: the visit that came with it, read apart (undefined: none, or left out and counted in `visitRead`) */
+      readonly visit: StoredVisit | undefined;
+      readonly visitRead: VisitEnvelope;
     }
   | { readonly kind: 'drop'; readonly reason: 'honeypot' | 'too_fast' }
   /** the body is not our contract: 400, nothing stored */
@@ -59,7 +69,19 @@ export function readHostedSubmission(body: unknown): HostedSubmission {
 
   const read = readFormAnswers(body.fields, body.consents);
   if (!read) return { kind: 'invalid' };
-  return { kind: 'accept', submissionId, ...read };
+  // after the answers are known to be our contract: a visit never turns a good form into a 400
+  const visitRead = readVisitEnvelope(body.visit);
+  return { kind: 'accept', submissionId, ...read, visit: visitRead.visit, visitRead };
+}
+
+/**
+ * A name as the form sent it: undefined for a name outside our contract (400), null for a name that breaks it only because of
+ * a character the database cannot hold (left out, never a 400 and never a 500).
+ */
+function readName(raw: string): string | null | undefined {
+  if (isWellFormed(raw)) return KEY.test(raw) && raw !== HONEYPOT_FIELD ? raw : undefined;
+  const repaired = wellFormed(raw, '_');
+  return KEY.test(repaired) && repaired !== HONEYPOT_FIELD ? repaired : null;
 }
 
 /**
@@ -73,26 +95,38 @@ export function readFormAnswers(
   if (!isObj(fields)) return undefined;
   const entries = Object.entries(fields);
   if (entries.length === 0 || entries.length > MAX_FIELDS) return undefined;
-  const answers: FormAnswer[] = [];
-  for (const [key, raw] of entries) {
-    if (!KEY.test(key) || key === HONEYPOT_FIELD) return undefined;
+  const byKey = new Map<string, string[]>();
+  for (const [rawKey, raw] of entries) {
+    const key = readName(rawKey);
+    if (key === undefined) return undefined;
     const list = Array.isArray(raw) ? raw : [raw];
     if (list.length > MAX_VALUES) return undefined;
     const values: string[] = [];
     for (const v of list) {
       if (typeof v !== 'string' || v.length > MAX_VALUE_CHARS) return undefined;
-      values.push(v);
+      // repaired, never refused: the database cannot hold `\u0000` or half a surrogate pair (same length)
+      values.push(wellFormed(v));
     }
-    answers.push({ key, values });
+    if (key === null) continue;
+    // two names that meet after the repair are one answer (at most 20 values, as any answer)
+    const had = byKey.get(key);
+    if (had) had.push(...values.slice(0, MAX_VALUES - had.length));
+    else byKey.set(key, values);
   }
+  const answers: FormAnswer[] = [...byKey].map(([key, values]) => ({ key, values }));
+  if (answers.length === 0) return undefined;
 
   const checkboxes: FormCheckbox[] = [];
   if (consents !== undefined) {
     if (!isObj(consents)) return undefined;
     const boxes = Object.entries(consents);
     if (boxes.length > MAX_CONSENTS) return undefined;
-    for (const [key, checked] of boxes) {
-      if (!KEY.test(key) || typeof checked !== 'boolean') return undefined;
+    const seen = new Set<string>();
+    for (const [rawKey, checked] of boxes) {
+      const key = readName(rawKey);
+      if (key === undefined || typeof checked !== 'boolean') return undefined;
+      if (key === null || seen.has(key)) continue;
+      seen.add(key);
       checkboxes.push({ key, checked });
     }
   }

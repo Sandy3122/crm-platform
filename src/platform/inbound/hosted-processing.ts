@@ -6,6 +6,9 @@
 // and the completion: the hosted form's map, the intake port (the modules), the unmapped answers, the entry marked done.
 // The same rules as a Meta lead (lead-processing.ts): no Contact without a phone or an e-mail, nothing for an erased
 // person, consent only from a mapped box, raw unmapped values only with a Contact.
+// M16-04: a visit that came with the form is stored beside the answers (`visit`, never in `fields`) and passed to the
+// intake with the channel `website`; it is deleted with the answers. From the third attempt of the work item the lead is
+// made without it, so a fault while a visit is used cannot use up the lead's retries.
 // Nothing here logs; the answers live in the inbox payload and in this run only.
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
@@ -14,9 +17,12 @@ import { HOSTED_FORM_ID, loadFormMap, recordUnmapped, withoutRestrictedValues } 
 import { applyFormMap, type FormAnswer, type FormCheckbox } from './form-mapping.ts';
 import { readFormAnswers } from './hosted-submission.ts';
 import type { LeadIntakePort } from './port.ts';
+import { moveClickAnswers, readVisitEnvelope, type StoredVisit, toLeadVisit } from './visit-envelope.ts';
 
 export const HOSTED_EVENT_TYPE = 'form.submitted';
 const SUBMISSION_ID = /^[A-Za-z0-9_-]{8,100}$/;
+/** from this attempt of the processing item on, the lead is made without its visit */
+export const VISIT_LAST_ATTEMPT = 2;
 
 export interface HostedEntry {
   readonly submissionId: string;
@@ -24,6 +30,8 @@ export interface HostedEntry {
   readonly submittedAt: Date;
   readonly answers: readonly FormAnswer[];
   readonly checkboxes: readonly FormCheckbox[];
+  /** M16-04: the visit, cleaned (visit-envelope.ts); stored beside the answers, never in them */
+  readonly visit?: StoredVisit;
 }
 
 /** The inbox key of a submission: one entry per form and submission id (a resubmission stores nothing). */
@@ -37,6 +45,7 @@ export function hostedPayload(e: HostedEntry): Record<string, unknown> {
     submitted_at: e.submittedAt.toISOString(),
     fields: Object.fromEntries(e.answers.map((a) => [a.key, [...a.values]])),
     consents: Object.fromEntries(e.checkboxes.map((c) => [c.key, c.checked])),
+    ...(e.visit !== undefined ? { visit: e.visit } : {}),
   };
 }
 
@@ -68,7 +77,9 @@ export function readHostedPayload(payload: unknown): HostedEntry | undefined {
   if (Number.isNaN(submittedAt.getTime())) return undefined;
   const read = readFormAnswers(p.fields, p.consents);
   if (!read) return undefined;
-  return { submissionId: p.submission_id, submittedAt, ...read };
+  // the visit is read again when it is used (toLeadVisit); a broken one is no visit, never an unreadable entry
+  const visit = typeof p.visit === 'object' && p.visit !== null ? (p.visit as StoredVisit) : undefined;
+  return { submissionId: p.submission_id, submittedAt, ...read, ...(visit ? { visit } : {}) };
 }
 
 /**
@@ -77,7 +88,14 @@ export function readHostedPayload(payload: unknown): HostedEntry | undefined {
  */
 export async function processHostedEntry(
   tx: TenantTx,
-  deps: { clock: Clock; registry: WorkRegistry; intake: LeadIntakePort; correlationId: string },
+  deps: {
+    clock: Clock;
+    registry: WorkRegistry;
+    intake: LeadIntakePort;
+    correlationId: string;
+    /** the processing item's attempt (1 first); from the third the visit is left out */
+    attempt?: number;
+  },
   entry: { id: string; hostedFormId: string | null; payload: unknown },
 ): Promise<Outcome | undefined> {
   if (entry.hostedFormId === null) return { status: 'dead', errorCode: 'bad_form_entry' };
@@ -90,7 +108,13 @@ export async function processHostedEntry(
   if (!read) return { status: 'dead', errorCode: 'payload_unreadable' };
   const source = { hostedFormId: entry.hostedFormId };
   const map = await loadFormMap(tx, source, HOSTED_FORM_ID, null);
-  const intake = applyFormMap(read.answers, read.checkboxes, map);
+  // an answer named like a click id: one the map names keeps working as an answer and goes into the visit too; any other
+  // is taken out of the answers (into the visit, or dropped), so no click id waits in the unmapped answers
+  const named = (key: string) => Object.hasOwn(map.fields, key) && map.fields[key]?.kind !== 'ignore';
+  const clicks = moveClickAnswers(read.answers, readVisitEnvelope(read.visit).visit, named);
+  const intake = applyFormMap(clicks.answers, read.checkboxes, map);
+  // from the third attempt without the visit (the moved click ids with it): a visit's fault never uses up the lead's retries
+  const visit = (deps.attempt ?? 1) > VISIT_LAST_ATTEMPT ? undefined : toLeadVisit(clicks.visit);
   const result = await deps.intake.createLead({
     tx,
     registry: deps.registry,
@@ -98,6 +122,7 @@ export async function processHostedEntry(
     intake,
     sourceCategory: 'website',
     channel: 'website',
+    ...(visit ? { visit } : {}),
     attribution: { formId: null, adId: null, adsetId: null, campaignId: null, organic: false },
     leadRef: read.submissionId,
     consentSource: 'website_form',

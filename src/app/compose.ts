@@ -44,6 +44,8 @@ import {
   inquiryContactChangeHook,
   inquiryErasureHook,
   inquirySearchEntity,
+  keptTrackingNames,
+  loadTracking,
   makeInquiryMergeMover,
   readableReferrerNames,
   registerInquiryKinds,
@@ -57,6 +59,7 @@ import {
   registerIntegrationRoutes,
   registerMetaPageRoutes,
   registerPublicFormRoutes,
+  registerPublicWebsiteRoutes,
   registerUniteKinds,
   registerWhatsAppSettingsRoutes,
   type UniteKindOptions,
@@ -637,7 +640,8 @@ export function composeApi(deps: {
     secrets: deps.secrets,
     metaReady: pages.metaReady,
   });
-  registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
+  // M16-04: a visit that comes with a form and is left out (broken, too large, no room) is counted, by a code only
+  registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry, metrics });
   // the public hosted form (M5-07): no token, the key and the Origin; the tenant from the key's form (router read).
   // Its own rate limiter (as the webhook receivers): rotating sources there cannot evict sign-in or pipeline buckets.
   // The platform's metrics count drops per form id and reason.
@@ -648,6 +652,15 @@ export function composeApi(deps: {
     registry,
     limiter: new RateLimiter(clock, config.http.rateLimit),
     metrics,
+  });
+  // the tracking script's settings (M16-04): no token, the website key and the Origin; the tenant from the key's website.
+  // Its own rate limiter: a flood of page views cannot evict the forms', sign-in or pipeline buckets.
+  registerPublicWebsiteRoutes(server.app, {
+    db,
+    log,
+    clock,
+    limiter: new RateLimiter(clock, config.http.rateLimit),
+    trackingNames: async (tx) => keptTrackingNames(await loadTracking(tx)),
   });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,

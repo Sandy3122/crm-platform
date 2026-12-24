@@ -5,6 +5,9 @@
 // rollup, so its "data as of" is the moment of the read. Run facts are kept for 13 months (owner decision 2026-11-29;
 // the pruner is M6-11's), so the answer says from which month the facts are kept: `retainedFrom`. The per-step history
 // is pruned at 90 days and is not part of this report.
+// Counted per Setup (M16-08a2; amendment 2 to PADR-101): each Setup of an automation has a run of its own, so one event
+// counts once for each Setup that started, and a Setup whose conditions were not true counts as `exited` /
+// `setup_not_matched`. An automation with one Setup counts exactly as before. The API description says so.
 
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';

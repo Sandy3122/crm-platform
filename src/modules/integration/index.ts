@@ -40,4 +40,11 @@ export {
   UNITE_PIN_KIND,
   type UniteSyncDeps,
 } from './unite-sync.ts';
+export {
+  PUBLIC_WEBSITE_TRACKING_PATH,
+  registerPublicWebsiteRoutes,
+  type TrackingNames,
+  type WebsiteTrackingAnswer,
+  type WebsiteTrackingDeps,
+} from './website-public-route.ts';
 export { registerWhatsAppSettingsRoutes, type WhatsAppRouteDeps } from './whatsapp-routes.ts';
