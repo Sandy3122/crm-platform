@@ -33,6 +33,7 @@ import {
 import {
   createConversation,
   getConversation,
+  IDENTIFIER_MAX,
   recordInboundMessage,
   recordReply,
 } from '../modules/conversation/index.ts';
@@ -109,6 +110,8 @@ const answer = (c: { id: string; version: number }, relink = false): ThreadAnswe
 
 const CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
 const code = (v: string | undefined): string | undefined => (v !== undefined && CODE.test(v) ? v : undefined);
+/** The thread refuses a longer identifier; ad addresses are often longer. */
+const fits = (v: string | undefined): v is string => !!v && v.length <= IDENTIFIER_MAX;
 
 /**
  * The click-to-WhatsApp referral as first touch of a new thread: codes in the first-touch record, and the click id,
@@ -122,9 +125,9 @@ function touchOf(r: Readonly<Record<string, string>> | undefined) {
     ...(code(r.source_id) ? { adId: r.source_id } : {}),
   };
   const identifiers = {
-    ...(r.ctwa_clid ? { ctwaClid: r.ctwa_clid } : {}),
-    ...(r.source_url ? { waSourceUrl: r.source_url } : {}),
-    ...(r.headline ? { waHeadline: r.headline } : {}),
+    ...(fits(r.ctwa_clid) ? { ctwaClid: r.ctwa_clid } : {}),
+    ...(fits(r.source_url) ? { waSourceUrl: r.source_url } : {}),
+    ...(fits(r.headline) ? { waHeadline: r.headline } : {}),
   };
   return {
     ...(Object.keys(firstTouch).length > 0 ? { firstTouch } : {}),

@@ -16,6 +16,7 @@ export {
   countOpenConversations,
   createConversation,
   getConversation,
+  IDENTIFIER_MAX,
   type InboundMessageInput,
   type LastMessage,
   lastMessagesOf,

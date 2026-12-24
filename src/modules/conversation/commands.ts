@@ -46,7 +46,8 @@ export const CHANNELS: readonly ConversationChannel[] = [
 export const DIRECTIONS: readonly MessageDirection[] = ['inbound', 'outbound'];
 export const BODY_MAX = 10_000;
 const PROVIDER_ID_MAX = 200;
-const IDENTIFIER_MAX = 500;
+/** The longest click id, ad address or headline a thread keeps (also checked by the table). */
+export const IDENTIFIER_MAX = 500;
 
 const SOURCE_CATEGORIES: readonly SourceCategory[] = [
   'meta_ads',
