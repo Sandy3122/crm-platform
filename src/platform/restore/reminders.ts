@@ -14,7 +14,7 @@
 //  * Its audit row is what lets the clinic open (src/platform/tenancy/reminders-gate.ts).
 // Lock order: lifecycle, runs, timers: that of the timer and of moved-source.ts. Ids, codes, counts and times only leave this file.
 import { audit } from '../audit/index.ts';
-import { ATTENTION_HOLD_KINDS, type HandOn, type Step } from '../automation/engine.ts';
+import { ATTENTION_HOLD_KINDS, type HandOn, SETUP_NOT_MATCHED, type Step } from '../automation/engine.ts';
 import {
   armReminderPrune,
   type BookingRun,
@@ -36,12 +36,14 @@ import {
   runsOfBookings,
   SENT_IN_OLD_CLINIC,
   type SentVerdict,
+  type SetupGoingOn,
   sendEvidence,
+  setupsGoingOn,
   slotTakenAmong,
   startReminderRun,
   waitsForOldTime,
 } from '../automation/reminders.ts';
-import { stepsOfOnlySetup } from '../automation/setups.ts';
+import { allStepsOf, OLD_FORM_SETUP_ID, setupsOf } from '../automation/setups.ts';
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
@@ -154,7 +156,8 @@ export interface ReminderLine {
   workflowId: string | null;
   stepId: string | null;
   group: 'set_up' | 'call' | 'nothing';
-  reason: 'set_up' | 'already_sent' | 'already_waiting' | 'rebooked' | CallReason;
+  /** `setup_not_matched` (M16-08a2): the Setup's conditions were not true for this visit, so it reminds nobody */
+  reason: 'set_up' | 'already_sent' | 'already_waiting' | 'rebooked' | typeof SETUP_NOT_MATCHED | CallReason;
 }
 
 export interface SetUpRemindersReport {
@@ -163,6 +166,8 @@ export interface SetUpRemindersReport {
   started: number;
   /** waiting reminders that were ended, because their visit is on the call list */
   ended: number;
+  /** M16-08a2: later Setups of those automations that are no reminder and go on (a task after the visit, for example) */
+  goesOn: SetupGoingOn[];
   /** ids of messages waiting in the old clinic, and of failed messages of ours, that no line of the list stands for */
   untied: string[];
   /** those of `untied` that are a failed message of ours, with the visit it was about */
@@ -349,16 +354,22 @@ const sendsBeforeVisit = (r: BookingRun): boolean => {
   return shape.other || shape.steps.length > 0;
 };
 
+/** One Setup of a workflow (M16-08a2): an automation with one Setup is one entry, as before. */
 interface ReminderWorkflow {
   id: string;
   version: number;
   active: boolean;
   systemType: string | null;
+  setupId: string;
+  /** the Setup has conditions: they are judged by the engine at an event, so a reminder is never set up without one */
+  conditional: boolean;
   steps: Step[];
   shape: ReminderShape;
+  /** the ids of every step of every Setup: a message of another Setup is not taken for one of an earlier version */
+  allStepIds: string[];
 }
 
-/** The workflows that start on a new booking and send something before the visit, whatever their status. */
+/** The Setups of the workflows that start on a new booking and send something before the visit, whatever their status. */
 async function reminderWorkflows(tx: TenantTx): Promise<ReminderWorkflow[]> {
   const r = await tx.db
     .selectFrom('platform.workflow')
@@ -368,18 +379,33 @@ async function reminderWorkflows(tx: TenantTx): Promise<ReminderWorkflow[]> {
     .orderBy('id')
     .execute();
   return r
-    .map((w) => {
-      // one Setup without conditions until M16-08a2 (setups.ts); one that needs Setups never started a run, and the
-      // restore does not know what it would send: it is listed, never re-armed
-      const steps = stepsOfOnlySetup<Step>(w.definition);
-      return {
+    .flatMap((w): ReminderWorkflow[] => {
+      const base = {
         id: w.id,
         version: w.version,
         active: w.status === 'active',
         systemType: w.system_type,
-        steps: steps ?? [],
-        shape: steps === null ? { steps: [], other: true } : reminderShape(steps),
+        allStepIds: allStepsOf<Step>(w.definition).map((s) => s.id),
       };
+      const setups = setupsOf<Step>(w.definition);
+      // a definition that cannot be read: nobody knows what it would send, so it is listed, never re-armed
+      if (setups.length === 0)
+        return [
+          {
+            ...base,
+            setupId: OLD_FORM_SETUP_ID,
+            conditional: false,
+            steps: [],
+            shape: { steps: [], other: true },
+          },
+        ];
+      return setups.map((x) => ({
+        ...base,
+        setupId: x.id,
+        conditional: x.conditions.length > 0,
+        steps: x.steps,
+        shape: reminderShape(x.steps),
+      }));
     })
     .filter((w) => w.shape.other || w.shape.steps.length > 0);
 }
@@ -577,7 +603,13 @@ async function judgeVisits(
   ports: Pick<SetUpRemindersDeps['ports'], 'templateProblem'>,
   visits: readonly Visit[],
   by: JudgedBy,
-): Promise<{ lines: ReminderLine[]; toEnd: Set<string>; tied: Set<string>; started: number }> {
+): Promise<{
+  lines: ReminderLine[];
+  toEnd: Set<string>;
+  tied: Set<string>;
+  started: number;
+  goesOn: SetupGoingOn[];
+}> {
   const { now, run, old, read, leftOut, places, contacts, attendees } = by;
   const { taken, evidence, runs, workflows, all, covers, waitingOf, onUnite } = by;
 
@@ -595,6 +627,7 @@ async function judgeVisits(
   const lines: ReminderLine[] = [];
   const toEnd = new Set<string>();
   const tied = new Set<string>();
+  const ended: string[] = [];
   let started = 0;
 
   for (const v of visits) {
@@ -665,7 +698,7 @@ async function judgeVisits(
           : wrote.length > 0
             ? 'message_waiting'
             : null;
-    const told = (workflowId: string, step: ReminderStep, known: readonly Step[]) =>
+    const told = (workflowId: string, step: ReminderStep, known: readonly string[]) =>
       judgeSent(
         evidence,
         {
@@ -675,7 +708,7 @@ async function judgeVisits(
           startsAt: v.startsAt,
           attendeeIds: people.map((a) => a.id),
         },
-        known.map((s) => s.id),
+        known,
       );
 
     const mine: ReminderLine[] = [];
@@ -703,8 +736,18 @@ async function judgeVisits(
         (old?.active.get(w.id) === false || (s && old?.active.has(w.id) && !coveredBy(old.covers, s))
           ? 'switched_off_in_old_clinic'
           : null);
-      const own = myRuns.filter((r) => r.workflowId === w.id);
+      // the runs of this workflow and Setup; a run without a Setup id is of the first one, as the engine counts it
+      const own = myRuns.filter(
+        (r) => r.workflowId === w.id && (r.setupId ?? OLD_FORM_SETUP_ID) === w.setupId,
+      );
       const waiting = own.find((r) => r.state === 'waiting' && !toEnd.has(r.id));
+      if (!waiting && own.some((r) => r.state === 'exited' && r.reason === SETUP_NOT_MATCHED)) {
+        // the engine judged this Setup at the visit's event and it did not run: it reminds nobody, as it would not have
+        const steps = w.shape.steps.filter(covered);
+        if (steps.length === 0) add('nothing', SETUP_NOT_MATCHED, w.id, null);
+        for (const s of steps) add('nothing', SETUP_NOT_MATCHED, w.id, s.stepId);
+        continue;
+      }
       const starts: NewReminderRun[] = [];
       // a waiting run goes by the version it was started with
       const judgeWith = async (r: BookingRun | undefined): Promise<ReminderLine[] | 'end_run'> => {
@@ -716,7 +759,7 @@ async function judgeVisits(
         const setUp: ReminderStep[] = [];
         for (const s of shape.steps.filter(covered)) {
           const ahead = r !== undefined && r.stepIndex <= s.waitIndex + 1;
-          const sent = told(w.id, s, w.steps);
+          const sent = told(w.id, s, w.allStepIds);
           const back = keptBack(s);
           if (sent || back) {
             // a run waiting for something that went out already, or that a person takes over: the patient is not told twice
@@ -754,7 +797,13 @@ async function judgeVisits(
           own.map((x) => (toEnd.has(x.id) ? { ...x, state: 'exited', reason: REMINDER_BY_HAND } : x)),
         );
         let reason: ReminderLine['reason'] = 'set_up';
-        if (shape.other || !canStartAt(steps, start.waitIndex) || last.length !== setUp.length)
+        // a Setup with conditions is judged by the engine at an event only: in doubt, a phone call
+        if (
+          shape.other ||
+          w.conditional ||
+          !canStartAt(steps, start.waitIndex) ||
+          last.length !== setUp.length
+        )
           reason = 'cannot_be_set_up';
         else if (own.some((x) => x.triggerId === triggerId)) reason = 'run_ended_before';
         for (const s of setUp) line(reason === 'set_up' ? 'set_up' : 'call', reason, s.stepId);
@@ -762,6 +811,7 @@ async function judgeVisits(
           starts.push({
             workflowId: w.id,
             version: w.version,
+            setupId: w.setupId,
             bookingId: v.id,
             triggerId,
             waitIndex: start.waitIndex,
@@ -779,7 +829,7 @@ async function judgeVisits(
       if (starts.length > 0) {
         // the waiting run of this workflow ends first: only one may wait
         if (waiting && toEnd.has(waiting.id))
-          await endReminderRuns(tx, now, [waiting.id], REMINDER_BY_HAND, run.handOn);
+          ended.push(...(await endReminderRuns(tx, now, [waiting.id], REMINDER_BY_HAND, run.handOn)));
         for (const s of starts) {
           // nothing else can start a run now; a key that is taken all the same must not pass in silence
           if (!(await startReminderRun(tx, run, s)))
@@ -792,7 +842,7 @@ async function judgeVisits(
     if (mine.length === 0) {
       // no active workflow reminds this visit; one that did before it was paused or archived counts
       const gone = all.filter((w) => !workflows.includes(w));
-      if (gone.some((w) => w.shape.steps.some((s) => told(w.id, s, w.steps) === 'already_sent')))
+      if (gone.some((w) => w.shape.steps.some((s) => told(w.id, s, w.allStepIds) === 'already_sent')))
         add('nothing', 'already_sent', null, null);
       else {
         add('call', kept ?? 'no_reminder_workflow', null, null);
@@ -805,9 +855,9 @@ async function judgeVisits(
       add('call', 'some_contacts_not_usable', null, null);
     lines.push(...mine);
   }
-  await endReminderRuns(tx, now, [...toEnd], REMINDER_BY_HAND, run.handOn);
+  ended.push(...(await endReminderRuns(tx, now, [...toEnd], REMINDER_BY_HAND, run.handOn)));
   if (started > 0) await armReminderPrune(tx, run);
-  return { lines, toEnd, tied, started };
+  return { lines, toEnd, tied, started, goesOn: await setupsGoingOn(tx, ended) };
 }
 
 async function decide(
@@ -841,7 +891,7 @@ async function decide(
   const optOuts = await takeOver(tx, deps, old, correlationId);
 
   // a reminder that fell due in the maintenance is not sent late
-  await passOverdueReminders(tx, now, REMINDER_TIME_PASSED);
+  await passOverdueReminders(tx, now, REMINDER_TIME_PASSED, handOn);
 
   const visits = await comingVisits(tx, now);
   const ids = visits.map((v) => v.id);
@@ -863,7 +913,7 @@ async function decide(
 
   const bound = new Set(await boundToUnite(tx));
 
-  const { lines, toEnd, tied, started } = await judgeVisits(tx, ports, visits, {
+  const { lines, toEnd, tied, started, goesOn } = await judgeVisits(tx, ports, visits, {
     now,
     run,
     old,
@@ -950,6 +1000,7 @@ async function decide(
     lines,
     started,
     ended: toEnd.size,
+    goesOn,
     untied,
     untiedFailed: notOnList.flatMap((m) => (m.failed ? [{ id: m.id, bookingId: m.failed.bookingId }] : [])),
     optOuts,
