@@ -7,7 +7,7 @@ argument-hint: "<stage number and name>"
 
 Close stage $ARGUMENTS. Do not mark it complete if a critical gap remains.
 
-1. Run `/gates`. Ask `independent-reviewer` to check every proof claimed in this stage.
+1. GitHub's run on the stage's last commit must be green. Ask `independent-reviewer` to check every proof claimed in this stage.
 2. Readiness evaluation: proofs (PASS / PARTIAL / FAIL / NOT RUN), own-words checks with scores, the learning
    areas that moved, and whether development readiness changes (READY only when every list (a) proof passes and no
    critical gap is open; go-live also needs list (b)).
