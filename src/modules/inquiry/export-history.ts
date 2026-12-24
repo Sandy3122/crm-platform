@@ -1,6 +1,7 @@
 // The history around a Lead in the tenant export and its restore (M12-05; PADR-029, 030): where it came from, its links to
 // visits, its referrer changes, and what bulk and inactivity changes did. M16-02 (format 7): the website visit that made the
-// Lead (its touches and URL values) and the click ids and result seed on its identifier row.
+// Lead (its touches and URL values) and the click ids and result seed on its identifier row. M16-03a (format 8): the other
+// platforms' click ids a business keeps.
 //
 // Bulk and inactivity changes are history only. One that was still running in the export is stored as cancelled and listed: a
 // load queues no work item, so nothing would ever go on with it, and no Lead changes its stage. A preview goes out only when a
@@ -81,6 +82,14 @@ export const inquiryHistorySources: readonly ExportSource[] = [
     table: 'inquiry.touch_value',
     columns: ['inquiry_id', 'kind', 'name', 'value'],
     key: [...BY_INQUIRY, { column: 'kind', type: 'text' }, { column: 'name', type: 'text' }],
+    where: NOT_ERASED('t'),
+  }),
+  // M16-03a (format 8): the other platforms' click ids a business keeps, with their click time (they age from it after a load)
+  tableSource({
+    entity: 'inquiry_other_click_ids',
+    table: 'inquiry.touch_click_id',
+    columns: ['inquiry_id', 'name', 'value', 'clicked_at'],
+    key: [...BY_INQUIRY, { column: 'name', type: 'text' }],
     where: NOT_ERASED('t'),
   }),
   tableSource({
@@ -309,6 +318,12 @@ export const inquiryHistorySinks: readonly RestoreSink[] = [
     erasedVia: LEAD_PERSON,
     where: sql<boolean>`${NOT_ERASED('r')} and exists (
       select 1 from inquiry.touch x where x.inquiry_id = r.inquiry_id and x.kind = r.kind)`,
+  }),
+  tableSink(src('inquiry_other_click_ids'), {
+    stage: 5,
+    requires: [LEAD],
+    erasedVia: LEAD_PERSON,
+    where: NOT_ERASED('r'),
   }),
   // a visit that is linked to another Lead here keeps that link
   tableSink(src('inquiry_attendee_links'), {

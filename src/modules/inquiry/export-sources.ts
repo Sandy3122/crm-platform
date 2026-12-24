@@ -2,11 +2,12 @@
 // sources), the referrers, the Inquiries and their stage history. M11-13: the inactivity rule's version and value of a Lead
 // closed by inactivity go out too (numbers, no personal data): the table requires them for that outcome, so without them such
 // a Lead could not be restored. M12-05: where each Lead came from, its links to visits, its referrer changes, and what bulk and
-// inactivity changes did (export-history.ts).
+// inactivity changes did (export-history.ts). M16-03a: what the business keeps of a visit (tracking-export.ts).
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
 import { inquiryHistorySinks, inquiryHistorySources } from './export-history.ts';
+import { trackingExportSources, trackingRestoreSinks } from './tracking-export.ts';
 
 export const inquiryExportSources: readonly ExportSource[] = [
   tableSource({
@@ -85,6 +86,8 @@ export const inquiryExportSources: readonly ExportSource[] = [
     ],
   }),
   ...inquiryHistorySources,
+  // M16-03a (format 8): the URL values kept, their mappings, source rules and names seen
+  ...trackingExportSources,
 ];
 
 const src = (entity: string) => sourceOf(inquiryExportSources, entity);
@@ -192,4 +195,5 @@ export const inquiryRestoreSinks: readonly RestoreSink[] = [
   inquirySink,
   stageChangeSink,
   ...inquiryHistorySinks,
+  ...trackingRestoreSinks,
 ];

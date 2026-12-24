@@ -50,6 +50,23 @@ export const formExportSources: readonly ExportSource[] = [
       'created_at',
     ],
   }),
+  // M16-03a (format 8): the websites of the tracking script, with their public key, so the script on the site goes on working
+  tableSource({
+    entity: 'websites',
+    table: 'inbound.website',
+    columns: [
+      'id',
+      'name',
+      'public_key',
+      'allowed_origins',
+      'consent_mode',
+      'status',
+      'last_seen_at',
+      'version',
+      'created_at',
+      'updated_at',
+    ],
+  }),
   tableSource({
     entity: 'form_questions',
     table: 'inbound.form_question',
@@ -196,6 +213,8 @@ async function historyEntries(tx: TenantTx, rows: readonly Record<string, unknow
 
 export const formRestoreSinks: readonly RestoreSink[] = [
   tableSink(src('hosted_forms'), { stage: 0, uniqueBy: ['form_key'] }),
+  // a key the target holds already (with another id): that website stays, the exported one is left out; the move goes on
+  tableSink(src('websites'), { stage: 0, skipAnyConflict: true }),
   // same field of the same form: the question or map that is here is the newer one
   onHistoryRoutes(tableSink(src('form_questions'), { stage: 1, requires: [ROUTE], skipAnyConflict: true })),
   onHistoryRoutes(
