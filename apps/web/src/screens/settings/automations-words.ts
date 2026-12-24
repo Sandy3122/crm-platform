@@ -203,8 +203,6 @@ const REASONS: Record<string, () => string> = {
       'automations.reason.blocked_value_expired',
       'the click id was already deleted, so nobody can say whether there was one',
     ),
-  condition_hidden: () =>
-    t('automations.reason.condition_hidden', 'a condition uses a field you may not see'),
   blocked_needs_setups: () =>
     t('automations.reason.blocked_needs_setups', 'this automation uses several Setups, which cannot run yet'),
 };
