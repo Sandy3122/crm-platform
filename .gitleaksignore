@@ -43,3 +43,10 @@ d0804d5ae8146e94a5108d004258582b44de7df1:test/proofs/a1-m4-coverage.test.ts:gene
 2d64e5ab643ed47d355696d98de2d88e745eba12:test/unite-http-client.test.ts:generic-api-key:296
 # false positive: the first version of this file quoted the flagged docs prose in a comment (line 5)
 391a165b04fdfea0c059a8e0e9f844e28354acc5:.gitleaksignore:generic-api-key:5
+
+# M12 close, added 2026-12-24. The owner was asked for exactly these two and answered "Continue now, finish it".
+# Both commits are on old task branches only, not in main; the full scan reads every branch.
+# false positive: a checksum in the list of published API shapes
+e65b2780dc4bc194effd69087be377196b623147:api/published-surface.json:generic-api-key:343
+# made-up marker in a browser test helper, checks that a webhook secret is not kept by the page
+9061d05860d1f9004bdc9ac97b08e86f338c4dc0:apps/web/tests/support/webhooks.ts:generic-api-key:21
