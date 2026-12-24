@@ -497,6 +497,7 @@ Build choices (plan checked by plan-approver, 2026-12-24): "existing customer" i
 URL names like `email` or `phone` offer only "is filled in" and "is empty"; a text field must be filterable. Two tests of `test/workflow-conditions.test.ts` that say "text takes no value" change, because typed values on ordinary text fields are the point of this task.
 Part 1 built 2026-12-24 (tests: `test/workflow-fact-conditions.test.ts`). The boxes that stay open need the URL values of part 2. E-mail addresses and phone numbers in other scripts (Arabic,
 Persian, Hindi, full-width digits) are recognised; a name typed as a value cannot be. A run whose person or record is gone is blocked; a missing record no longer reads as "empty". The worker now logs blocked runs, with codes and ids only.
+Accepted (low, review): the counts per state and the monthly run report still count hidden runs, as totals without a record.
 Contract: one more approved line in `api/oasdiff-ignore.txt` for the optional `some_hidden`, used under the owner's "never stop for any kind of approvals" (2026-12-24).
 Isolation cases: a field, stage, person, source or Location of another tenant is refused at publish.
 Reviewers: isolation-auditor, independent-reviewer.
