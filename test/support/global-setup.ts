@@ -4,13 +4,16 @@ import { readFileSync, rmSync } from 'node:fs';
 import pg from 'pg';
 import { checkCatalog } from '../../tools/checks/db-catalog.ts';
 import { bootstrapRoles, createDatabase } from '../../tools/db/bootstrap.ts';
+import { bootstrapSettings } from '../../tools/db/settings.ts';
 import { DB_PASSWORD, ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './env.ts';
 import { takeUnannounced } from './network-guard.ts';
 import { CAPTURE_DIR } from './telemetry-capture.ts';
 
 export default async function setup(): Promise<() => void> {
   rmSync(CAPTURE_DIR, { recursive: true, force: true }); // the privacy scan reads only this run's output
-  await bootstrapRoles(ROOT_DATABASE_URL, DB_PASSWORD);
+  await bootstrapRoles(
+    bootstrapSettings({ ...process.env, ROOT_DATABASE_URL, CRM_DB_PASSWORD: DB_PASSWORD }),
+  );
   await createDatabase(ROOT_DATABASE_URL, TEMPLATE_DB);
 
   // Apply committed migrations in order, then current.sql (work in progress), as the owner role.

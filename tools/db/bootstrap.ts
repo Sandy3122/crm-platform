@@ -2,10 +2,14 @@
 // Runs as a superuser. On RDS the same statements run once from infrastructure code as the master
 // user; the application never connects as a superuser, the owner or an rds_superuser member.
 //
-//   node tools/db/bootstrap.ts            create roles and the development databases
+//   NODE_ENV=development node tools/db/bootstrap.ts    the roles, crm_dev and crm_shadow (`npm run setup:dev` does more)
+//   NODE_ENV=production  node tools/db/bootstrap.ts    the roles and the database CRM_DB_NAME; every setting must be given
+// Refused before anything is changed: see settings.ts.
 //   ROOT_DATABASE_URL=postgres://postgres@/postgres?host=/tmp&port=54318
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { loadLocalEnv } from '../env.ts';
+import { BootstrapRefused, type BootstrapSettings, bootstrapSettings } from './settings.ts';
 
 const ROLES = [
   // owner/migration role: owns every table; used only by migrations and audited tooling
@@ -34,29 +38,31 @@ const ROLES = [
 ] as const;
 
 /**
- * M12-09: crm_identity_remover has a password of its own (CRM_DB_IDENTITY_REMOVER_PASSWORD), so a process that knows the
- * password of the other roles cannot become it. Refused in production when it is missing or the same; elsewhere the usual one.
+ * What the server stores for a password (SCRAM-SHA-256, RFC 5803), made here: the statement never carries the password itself, so
+ * it cannot stand in the server's log. ASCII passwords only (checked in settings.ts).
  */
-function identityRemoverPassword(password: string, env: NodeJS.ProcessEnv = process.env): string {
-  const own = env.CRM_DB_IDENTITY_REMOVER_PASSWORD || undefined;
-  if (env.NODE_ENV === 'production' && (own === undefined || own === password))
-    throw new Error(
-      'CRM_DB_IDENTITY_REMOVER_PASSWORD must be set, and differ from CRM_DB_PASSWORD, in production',
-    );
-  return own ?? password;
+function scramVerifier(password: string): string {
+  const salt = randomBytes(16);
+  const salted = pbkdf2Sync(password, salt, 4096, 32, 'sha256');
+  const hmac = (text: string) => createHmac('sha256', salted).update(text).digest();
+  const stored = createHash('sha256').update(hmac('Client Key')).digest('base64');
+  return `SCRAM-SHA-256$4096:${salt.toString('base64')}$${stored}:${hmac('Server Key').toString('base64')}`;
 }
 
-export async function bootstrapRoles(rootUrl: string, password: string): Promise<void> {
-  const removerPassword = identityRemoverPassword(password);
-  const c = new pg.Client({ connectionString: rootUrl });
+/** Only with settings from `bootstrapSettings`, which refuses unsafe ones (M12-29). */
+export async function bootstrapRoles(s: BootstrapSettings): Promise<void> {
+  const c = new pg.Client({ connectionString: s.rootUrl });
   await c.connect();
   try {
     for (const r of ROLES) {
       const exists = await c.query('select 1 from pg_roles where rolname = $1', [r.name]);
       const verb = exists.rowCount ? 'alter' : 'create';
       // password only for local/CI TCP connections; RDS uses Secrets Manager or IAM authentication
-      const own = r.name === 'crm_identity_remover' ? removerPassword : password;
-      await c.query(`${verb} role ${r.name} with ${r.attrs} password ${pg.escapeLiteral(own)}`);
+      // M12-09: crm_identity_remover has its own, so a process that knows the password of the others cannot become it
+      const password = r.name === 'crm_identity_remover' ? s.identityRemoverPassword : s.password;
+      await c.query(
+        `${verb} role ${r.name} with ${r.attrs} password ${pg.escapeLiteral(scramVerifier(password))}`,
+      );
     }
   } finally {
     await c.end();
@@ -117,14 +123,25 @@ export async function ensureDatabase(rootUrl: string, name: string): Promise<boo
   return true;
 }
 
+/** Never the error object itself: it can carry the address, with its password. A refused connection has no message, only a code. */
+function reason(e: unknown): string {
+  return (e as Error | undefined)?.message || (e as { code?: string } | undefined)?.code || 'unknown error';
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   loadLocalEnv();
-  const root = process.env.ROOT_DATABASE_URL ?? 'postgres://postgres@localhost:54318/postgres?host=/tmp';
-  const password = process.env.CRM_DB_PASSWORD ?? 'dev-only-not-secret';
-  await bootstrapRoles(root, password);
-  for (const name of ['crm_dev', 'crm_shadow']) {
-    const created = await ensureDatabase(root, name);
-    console.log(`bootstrap: ${name} ${created ? 'created' : 'kept'}`);
+  try {
+    const s = bootstrapSettings();
+    await bootstrapRoles(s);
+    for (const name of [s.database, s.shadowDatabase]) {
+      if (name === undefined) continue;
+      const created = await ensureDatabase(s.rootUrl, name);
+      console.log(`bootstrap: ${name} ${created ? 'created' : 'kept'}`);
+    }
+    console.log('bootstrap: roles ready');
+  } catch (e) {
+    const refused = e instanceof BootstrapRefused ? 'refused, nothing was changed' : 'stopped';
+    console.error(`bootstrap: ${refused}: ${reason(e)}`);
+    process.exitCode = 1;
   }
-  console.log('bootstrap: roles ready');
 }
