@@ -4,6 +4,8 @@ What has changed for partners, newest first. A change of wording is not listed.
 
 ## 2026-12-25
 
+- New: `GET /v1/contacts/{id}/ad-sharing` says whether a Contact's results may be shared with ad platforms (Meta, Google): `state` `no`, `yes` or `none` (no record: may be shared), why, and the person's records, newest first (the schema `ContactAdSharing`). `POST /v1/contacts/{id}/ad-sharing` records a `yes` or a `no` (the schema `ContactAdSharingSet`); on the same moment a `no` wins, and an opt-out from marketing messages keeps the state `no`. Reading needs `contacts.view`, recording `contacts.manage`.
+- A form field map of the kind `consent` may have the target `{purpose: ad_sharing, choice}` (`yes` or `no`): a ticked box records the person's yes or no to sharing results with ad platforms. It needs no phone or e-mail; an unticked box records nothing.
 - New guide: [Sending leads to an incoming webhook](incoming-webhook.md). Any website builder, form tool or booking tool can send a lead to the address of a business's incoming webhook, with no token: proven by a signature in the Standard Webhooks format or by the secret in a header. It covers the answers (503 with `Retry-After` is never a wrong secret), repeats, the test header `X-Webhook-Test` and a new secret.
 
 ## 2026-12-24

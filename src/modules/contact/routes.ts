@@ -31,6 +31,7 @@ import {
 } from '../../platform/policy/index.ts';
 import { treatedAmong, treatingScopeOf } from '../../platform/relationship/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
+import { type AdSharingChoice, adSharingHistory, adSharingStatus, recordAdSharing } from './ad-sharing.ts';
 import {
   absentProblem,
   addContactPoint,
@@ -53,6 +54,8 @@ import { callerReach, contactReadable, pointsSharedInSight } from './reach.ts';
 import { minorStatus } from './relationships.ts';
 
 const DEFAULT_LIMIT = 50;
+/** the newest records of a person's choice on sharing results shown with it */
+const AD_SHARING_HISTORY = 100;
 
 const pointSchema = {
   type: 'object',
@@ -656,6 +659,108 @@ export function registerContactRoutes(
           data: { time_window: req.body.preference ?? 'default' },
         });
         return { status: 200, body: await presentContactTime(p, saved) };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+  // ---- sharing results with ad platforms (M16-11a; PADR-101) -------------------------------------------------------------
+  // Read with contacts.view (the same doors as the Contact), recorded with contacts.manage in the Contact's Location. The answer
+  // is the one rule of ad-sharing.ts: `state` (`no`, `yes`, `none`), why, and the records, newest first (codes and ids only).
+  const adSharingSchema = {
+    type: 'object',
+    required: ['contact_id', 'state', 'reason', 'history'],
+    properties: {
+      contact_id: { type: 'string' },
+      state: { type: 'string' },
+      reason: { type: ['string', 'null'] },
+      history: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['id', 'choice', 'source', 'recorded_at'],
+          properties: {
+            id: { type: 'string' },
+            choice: { type: 'string' },
+            source: { type: 'string' },
+            recorded_at: { type: 'string' },
+          },
+        },
+      },
+    },
+  } as const;
+  const presentAdSharing = async (p: PipelineContext, contactId: string) => {
+    const status = await adSharingStatus(p.tx, contactId);
+    const history = await adSharingHistory(p.tx, contactId);
+    return {
+      contact_id: contactId,
+      state: status.state,
+      // a person who is not active never gets here (301 or 410)
+      reason: status.reason === 'not_active' ? null : status.reason,
+      history: history.slice(0, AD_SHARING_HISTORY).map((h) => ({
+        id: h.id,
+        choice: h.choice,
+        source: h.source,
+        recorded_at: h.recordedAt.toISOString(),
+      })),
+    };
+  };
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/contacts/:id/ad-sharing',
+    { schema: { response: { 200: adSharingSchema } } },
+    async (req, reply) => {
+      const result = await pipeline.run(req, async (p) => {
+        const rec = await visible(p, req.params.id, req.id);
+        if (rec.status === 'erased') throw await erasedProblem(p, rec);
+        if (rec.status === 'merged') {
+          // as for the Contact itself: a redirect to the survivor's choice, or 404 when the survivor is not visible
+          const mergedInto = await survivorFor(p, rec);
+          if (!mergedInto) throw new ProblemError('not_found');
+          return { mergedInto };
+        }
+        return { body: await presentAdSharing(p, rec.id) };
+      });
+      if ('mergedInto' in result)
+        return reply
+          .code(301)
+          .header('location', `/v1/contacts/${result.mergedInto}/ad-sharing`)
+          .header('cache-control', 'no-store')
+          .type(PROBLEM_CONTENT_TYPE)
+          .send({ ...problemBody('record_merged', { merged_into: result.mergedInto }), status: 301 });
+      return reply.header('cache-control', 'no-store').send(result.body);
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { choice: AdSharingChoice } }>(
+    '/v1/contacts/:id/ad-sharing',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['choice'],
+          // `additionalProperties: false` would be silently stripped (removeAdditional): a schema nothing matches refuses it
+          additionalProperties: { not: {} },
+          properties: { choice: { type: 'string', enum: ['yes', 'no'] } },
+        },
+        response: { 201: adSharingSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const cur = await visible(p, req.params.id, req.id);
+        if (cur.status === 'erased') throw await erasedProblem(p, cur); // before the permission, as in PATCH
+        await p.access.require('contacts.manage', cur.locationId ?? undefined);
+        await assertActive(p, cur);
+        const member = p.principal.kind === 'membership';
+        // the share lock on the Contact is taken by recordAdSharing: an erasure or a merge waits for this write
+        await recordAdSharing(ctxOf(req, p), {
+          contactId: cur.id,
+          choice: req.body.choice,
+          source: member ? 'staff' : 'api',
+          ...(member ? { recordedBy: p.principal.id } : {}),
+        });
+        return { status: 201, body: await presentAdSharing(p, cur.id) };
       });
       if (r.replayed) reply.header('idempotent-replayed', 'true');
       return reply.code(r.status).header('cache-control', 'no-store').send(r.body);

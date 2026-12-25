@@ -5726,6 +5726,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contacts/{id}/ad-sharing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a Contact's results may be shared with ad platforms
+         * @description Needs `contacts.view` that reaches the Contact (as for the Contact itself). `state` is the one answer every sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention hold. `history` holds the person's records, newest first. A merged Contact answers 301 to the survivor's.
+         */
+        get: operations["getContactAdSharing"];
+        put?: never;
+        /**
+         * Record a Contact's yes or no to sharing results with ad platforms
+         * @description Needs `contacts.manage` in the Contact's Location. Adds a record; nothing earlier is changed. On the same moment a `no` wins. A `yes` during an opt-out from marketing messages is kept, and `state` stays `no` with the reason. 409 `record_merged` or 410 `record_erased` for a merged or erased Contact.
+         */
+        post: operations["recordContactAdSharing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/tags": {
         parameters: {
             query?: never;
@@ -9553,6 +9577,35 @@ export interface components {
             /** @enum {string|null} */
             preference: "any" | "morning" | "afternoon" | "evening" | null;
         };
+        ContactAdSharing: {
+            /** Format: uuid */
+            contact_id: string;
+            /**
+             * @description `no`: never shared; `yes`: the person said yes; `none`: no record, may be shared.
+             * @enum {string}
+             */
+            state: "yes" | "no" | "none";
+            /**
+             * @description Why: `own_choice` (the person's newest record), `marketing_opt_out` (an opt-out from marketing messages) or `held` (a retention hold). Null for `none`.
+             * @enum {string|null}
+             */
+            reason: "own_choice" | "marketing_opt_out" | "held" | null;
+            /** @description The person's records, newest first (at most 100). */
+            history: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                choice: "yes" | "no";
+                /** @description A code such as `staff`, `api`, `merge`, `meta_lead_form`, `website_form` or `webhook`. */
+                source: string;
+                /** Format: date-time */
+                recorded_at: string;
+            }[];
+        };
+        ContactAdSharingSet: {
+            /** @enum {string} */
+            choice: "yes" | "no";
+        };
         HostedForm: {
             /** Format: uuid */
             id: string;
@@ -9587,7 +9640,7 @@ export interface components {
             field_key: string;
             /** @enum {string} */
             kind: "contact" | "inquiry_field" | "location" | "consent" | "ignore";
-            /** @description By kind. contact `{field}` (full_name, first_name, last_name, phone, email); inquiry_field `{field_key, options?}` (answer value to option key); location `{values}` (answer value to Location id); consent `{channel, purpose}` (whatsapp, sms or email; marketing); ignore `{}`. */
+            /** @description By kind. contact `{field}` (full_name, first_name, last_name, phone, email); inquiry_field `{field_key, options?}` (answer value to option key); location `{values}` (answer value to Location id); consent `{channel, purpose}` (whatsapp, sms or email; marketing), or `{purpose: ad_sharing, choice}` (yes or no): a ticked box is the person's yes or no to sharing results with ad platforms, with no phone or e-mail needed and an unticked box recording nothing; ignore `{}`. */
             target: Record<string, never>;
             /** Format: date-time */
             updated_at: string;
@@ -21854,6 +21907,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContactTimePreference"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getContactAdSharing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactAdSharing"];
+                };
+            };
+            /** @description The Contact was merged; the Location header points to the survivor's answer. */
+            301: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    recordContactAdSharing: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactAdSharingSet"];
+            };
+        };
+        responses: {
+            /** @description Recorded; the answer after it. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactAdSharing"];
                 };
             };
             400: components["responses"]["Problem"];
