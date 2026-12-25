@@ -6125,6 +6125,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tracking/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The choice fields a mapping may set, with their options
+         * @description Needs `tracking.manage` tenant-wide. The active choice fields of the Inquiry that a mapping may name (filterable, no right of their own, not unique, not owned by an outside system), each with its active options, in their stored order. Read through the one field catalogue: a field the caller may not read is not listed, and another business's field never is. Never a value of a lead. Each `id` is what `field_id` takes in a mapping, and each option `id` what `option_id` takes.
+         */
+        get: operations["listTrackingFields"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tracking/value-maps": {
         parameters: {
             query?: never;
@@ -6442,6 +6462,18 @@ export interface components {
         };
         TrackingNameSeenList: {
             data: components["schemas"]["TrackingNameSeen"][];
+        };
+        TrackingField: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            options: {
+                id: string;
+                label: string;
+            }[];
+        };
+        TrackingFieldList: {
+            data: components["schemas"]["TrackingField"][];
         };
         TrackingValueMap: {
             /** Format: uuid */
@@ -19860,7 +19892,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The fields, by label. */
+            /** @description The fields. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23137,6 +23169,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrackingNameSeenList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTrackingFields: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingFieldList"];
                 };
             };
             401: components["responses"]["Problem"];

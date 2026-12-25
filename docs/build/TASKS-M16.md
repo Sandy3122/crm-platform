@@ -490,7 +490,7 @@ Known: the whole browser suite runs at the milestone close; here only the change
 Reviewers: ui-reviewer.
 
 ## M16-07 Screens for tracking and webhooks
-Status: in progress (Claude Code; pages Websites and URL values, and the website question of the form code, done 2026-12-25 on branch `m16-07-websites`; Meaning of values, incoming webhooks, the campaign report and the lead page to do) · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; pages Websites and URL values, and the website question of the form code, done 2026-12-25 on branch `m16-07-websites`; incoming webhooks done (#333); the campaign report and the visit on the lead page done with M16-09 (#332); Meaning of values done 2026-12-25 on branch `m16-07-value-meanings`; open: part A3b, values waiting for a meaning and "Also fill older leads") · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; raise the size limit in `apps/web/package.json` to 600 kB (decision 5) unless M12-25c has done it; the lead page shows source, medium, campaign, term and content.
 - [ ] A business manager sets up a website, a value, a mapping and a webhook with no developer.
 - [ ] A secret is shown once and never again.
@@ -498,7 +498,12 @@ Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; rai
 - [ ] The JavaScript stays in its limit.
 Part 1 built 2026-12-25: side menu "Ads" with Websites (state, code line, consent line, pause) and URL values (save, stop, label, new names seen). ui-reviewer: 14 points, all repaired. JavaScript 583.6 of 600 kB; the plan had expected about 7 kB for
 three Ads pages, the first two took 14. The browser is not told which rights a person has, so the menu entry shows for everybody and the page says when it is not permitted.
+Part A3a built 2026-12-25 (branch `m16-07-value-meanings`; reviewed by isolation-auditor and, in two rounds, ui-reviewer): page "Meaning of values" under Ads with two tabs, "Meanings" and "Lead source": list, add, edit, delete, order with two buttons per row (`OrderButtons`, saved with all the ids), empty states with an example, refusals and warnings in words, a 412 that keeps what was typed. New route `GET /v1/tracking/fields` (the choice fields a meaning may set, through the one `readableChoiceFields`; contract only added, nothing breaking, oasdiff v1.46.0). The URL values page links to it.
 
+Repair round after review (2026-12-25, same branch): the sheet keeps the row and version it opened with, and Reload merges what was typed with the newest row (no silent undo of a colleague's change); a row deleted by somebody else leaves the sheet open with a note; a delete that finds nothing counts as done; order buttons hide while a search is typed; texts and sizes trimmed as the reviewers asked. The list is flat on purpose: the first meaning of a field wins, so grouping by URL value would hide the real order.
+Link to add later: the links from the campaign report and the lead page to this page come with part A3b (the campaign report is in `main` since #332). "Waiting for a meaning", "Also fill older leads" and the count are part A3b (they need 03b part 2). The order route has no `If-Match`: the list of ids is the check, so a list that changed answers 400 or 404 and the page reads it again.
+- [x] A meaning and a source rule can be added, changed, ordered and deleted by a business manager with no developer. (browser spec `apps/web/tests/ads-meaning.spec.ts`, written, runs at the milestone close; unit tests `meaning-rules.test.ts`)
+- [x] `GET /v1/tracking/fields` lists no field or option the caller may not read, and nothing of another business. (`test/tracking-fields.test.ts`)
 Link to add (M16-09 review, 2026-12-25): the page "Meaning of values" adds both links to itself when it is built: from the campaign report (the empty state "A grouping appears here once a URL value has a meaning." and the row "Not matched yet") and from the lead page. The campaign report has no link to it until then.
 Reviewers: ui-reviewer, isolation-auditor.
 

@@ -129,6 +129,11 @@ const urlValueSchema = obj({
   warnings: WARNINGS,
 });
 const nameSeenSchema = obj({ name: S, first_seen_at: S, last_seen_at: S });
+const fieldSchema = obj({
+  id: S,
+  label: S,
+  options: { type: 'array', items: obj({ id: S, label: S }) },
+});
 const mapSchema = obj({
   id: S,
   url_name: S,
@@ -509,6 +514,33 @@ export function registerTrackingRoutes(
           first_seen_at: n.firstSeenAt.toISOString(),
           last_seen_at: n.lastSeenAt.toISOString(),
         })),
+      };
+    }),
+  );
+
+  /**
+   * The choice fields a mapping may name, with their active options (M16-07, "Meaning of values"). Who may read a field is
+   * decided by `readableChoiceFields`, the one rule every picker shares (the automation builder's `/v1/workflow-choices`
+   * too); this adds only what `mappableField` (tracking.ts) also asks of a field, so the screen never offers one the save
+   * would refuse. The id is the field's own id, which a mapping takes as `field_id`. Never a value of a lead.
+   */
+  app.get(`${BASE}/fields`, { schema: { response: { 200: list(fieldSchema) } } }, async (req, reply) =>
+    read(req, reply, async (p) => {
+      await p.access.require(MANAGE);
+      const readable = await readableChoiceFields(p.tx, p.access, 'inquiry');
+      const defs = new Map((await listFieldDefinitions(p.tx, 'inquiry')).map((d) => [catalogueId(d), d]));
+      return {
+        data: readable.flatMap((f) => {
+          const d = defs.get(f.id);
+          if (!d?.filterable || d.permission !== null || d.unique || d.externalOwner !== null) return [];
+          return [
+            {
+              id: d.id,
+              label: f.label,
+              options: f.options.filter((o) => !o.retired).map((o) => ({ id: o.id, label: o.label })),
+            },
+          ];
+        }),
       };
     }),
   );

@@ -227,6 +227,7 @@ export const NAV: NavItem[] = [
         inPlace: 'website',
       },
       page('ads-url-values', 'url-values', m('nav.adsUrlValues', 'URL values'), 'tracking.manage'),
+      page('ads-meaning', 'meaning', m('nav.adsMeaning', 'Meaning of values'), 'tracking.manage'),
     ],
   },
   {

@@ -9332,7 +9332,7 @@ paths:
         visitor sent. Only one option of a choice field can be set on a lead, so each lead falls in one group.
       responses:
         '200':
-          description: The fields, by label.
+          description: The fields.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CampaignReportGroups' }
@@ -12396,6 +12396,26 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/fields:
+    get:
+      operationId: listTrackingFields
+      tags: [Tracking]
+      summary: The choice fields a mapping may set, with their options
+      description: >
+        Needs `tracking.manage` tenant-wide. The active choice fields of the Inquiry that a mapping may name (filterable, no
+        right of their own, not unique, not owned by an outside system), each with its active options, in their stored order.
+        Read through the one field catalogue: a field the caller may not read is not listed, and another business's field
+        never is. Never a value of a lead. Each `id` is what `field_id` takes in a mapping, and each option `id` what `option_id` takes.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingFieldList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/tracking/value-maps:
     get:
       operationId: listTrackingValueMaps
@@ -13014,6 +13034,28 @@ components:
       additionalProperties: false
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/TrackingNameSeen' } }
+    TrackingField:
+      type: object
+      required: [id, label, options]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        options:
+          type: array
+          items:
+            type: object
+            required: [id, label]
+            additionalProperties: false
+            properties:
+              id: { type: string }
+              label: { type: string }
+    TrackingFieldList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingField' } }
     TrackingValueMap:
       type: object
       required: [id, url_name, field_id, option_id, match, pattern, case_sensitive, position, version, warnings]

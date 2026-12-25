@@ -111,6 +111,7 @@ export function SheetForm({
   onReload,
   action,
   cancelLabel,
+  saveOff = false,
   children,
 }: {
   write: Pick<
@@ -129,6 +130,8 @@ export function SheetForm({
   action?: ReactNode;
   /** the safe button's name when "Cancel" would mislead (something was already done: "Close") */
   cancelLabel?: string;
+  /** no save button, and the safe button says "Close", while the fields stay readable and selectable (the record is gone) */
+  saveOff?: boolean;
   children: ReactNode;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -209,9 +212,9 @@ export function SheetForm({
       </div>
       <FormActions className="px-6">
         <Button variant="outline" onPress={onCancel}>
-          {write.locked ? t('form.close', 'Close') : (cancelLabel ?? t('form.cancel', 'Cancel'))}
+          {write.locked || saveOff ? t('form.close', 'Close') : (cancelLabel ?? t('form.cancel', 'Cancel'))}
         </Button>
-        {write.locked ? null : (
+        {write.locked || saveOff ? null : (
           <Button ref={submitRef} type="submit" isPending={write.pending}>
             {({ isPending }) =>
               isPending ? (

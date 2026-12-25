@@ -140,6 +140,7 @@ motion. No entrance animations, parallax or decorative motion.
     secret now (a tool that still signs with it is refused at once; the red button), remove the matching of one of its fields
     (the next deliveries leave it unplaced; the red button), and dismiss a delivery that did not become a lead (the lead in it is not added and what it holds is deleted now,
     which cannot be undone; the red button; when the content is deleted already the dialog says only that it leaves the list);
+  - delete a meaning of a URL value or a lead source rule (M16-07; the red button; leads saved before keep their values; a standard rule does not come back by itself);
   - "Also fill older leads" after saving a meaning of a URL value (M16-07): the dialog names the count first ("{n} older
     leads will be filled. Leads that already have a value are not changed.") and nothing is written before the main
     button;
