@@ -20,18 +20,54 @@ import { audit } from '../platform/audit/index.ts';
 import type { ActionRequest } from '../platform/automation/engine.ts';
 import type { ActionResult, AutomationRegistry } from '../platform/automation/registry.ts';
 import type { Clock } from '../platform/clock/index.ts';
-import { sql, type TenantTx } from '../platform/db/index.ts';
+import { sql, type TenantTx, withSavepoint } from '../platform/db/index.ts';
 import { isMembershipActive } from '../platform/identity/index.ts';
 import { isUuid } from '../platform/ids.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
+import { lockLead } from './workflow-lead.ts';
 
 const DAY = 86_400_000;
 export const ASSIGN_AUDIT_ACTION = 'workflow.assigned';
 
+/**
+ * A step names a role (`role_id`, the rotation) OR a person (`membership_id`, M16-08c). With a person, `if_assigned` says
+ * what happens when someone already has the record: `keep` (the default, the same rule as "by role") or `replace`.
+ */
 export function checkAssignParams(p: Readonly<Record<string, string>>): string | null {
+  if (p.membership_id !== undefined) {
+    if (p.role_id !== undefined) return 'role_or_person';
+    if (!isUuid(p.membership_id)) return 'person_required';
+    if (p.if_assigned !== undefined && p.if_assigned !== 'keep' && p.if_assigned !== 'replace')
+      return 'if_assigned_invalid';
+    for (const k of Object.keys(p)) if (k !== 'membership_id' && k !== 'if_assigned') return 'param_unknown';
+    return null;
+  }
   if (!p.role_id || !isUuid(p.role_id)) return 'role_required';
   for (const k of Object.keys(p)) if (k !== 'role_id') return 'param_unknown';
   return null;
+}
+
+/** The person must be an active staff Membership of this tenant at publish (another tenant's is simply not there). */
+async function checkAssignLive(tx: TenantTx, p: Readonly<Record<string, string>>): Promise<string | null> {
+  if (p.membership_id === undefined) return null;
+  return (await isAssignable(tx, p.membership_id, false)) ? null : 'unknown_person';
+}
+
+/**
+ * Who may be named (review H): exactly whom staff may assign by hand (`updateInquiry`'s own check): an active staff
+ * Membership, never an operator. No check of the person's access at the record's Location: assigning by hand has none
+ * either, and the person's own reads still check it. `lock` holds the row, so a removal cannot land before the write.
+ */
+async function isAssignable(tx: TenantTx, id: string, lock: boolean): Promise<boolean> {
+  if (!isUuid(id)) return false;
+  let q = tx.db
+    .selectFrom('iam.membership')
+    .select('id')
+    .where('id', '=', id)
+    .where('status', '=', 'active')
+    .where('kind', '=', 'staff');
+  if (lock) q = q.forShare();
+  return (await q.executeTakeFirst()) !== undefined;
 }
 
 export interface WorkflowAssignDeps {
@@ -59,6 +95,7 @@ export function registerWorkflowAssign(
     noEmitReason: 'assigning records a change-feed entry only; no business event is published (M6-10)',
     entityTypes: ['inquiry', 'task'],
     checkParams: checkAssignParams,
+    checkParamsLive: (tx, p) => checkAssignLive(tx, p),
   });
   automation.registerActionImpl('assign', assignAction(deps));
   return automation;
@@ -95,6 +132,7 @@ export async function rotationOrder(
 
 export function assignAction(deps: WorkflowAssignDeps) {
   return async (tx: TenantTx, req: ActionRequest): Promise<ActionResult> => {
+    if (req.params.membership_id !== undefined) return assignPerson(tx, deps, req);
     const roleId = req.params.role_id;
     if (!roleId || !isUuid(roleId)) throw new Error('assign_bad_role'); // publish refused this
     const c: TaskCtx & InquiryCtx = {
@@ -106,6 +144,11 @@ export function assignAction(deps: WorkflowAssignDeps) {
     };
     const isInquiry = req.run.entityType === 'inquiry';
     if (!isInquiry && req.run.entityType !== 'task') throw new Error('assign_unsupported_record');
+    if (isInquiry) {
+      // the lead and its Contact first, without waiting for an erasure or a merge (review D, `lockLead`)
+      const lead = await lockLead(c, req);
+      if (lead === 'busy' || 'stopped' in lead) return lead;
+    }
     /** The record's Location and assignee. `lock` takes the row lock, so what is read cannot change before the write. */
     const read = async (lock: boolean) => {
       if (isInquiry) {
@@ -171,4 +214,47 @@ export function assignAction(deps: WorkflowAssignDeps) {
       data: { membership_id: next, role_id: roleId, location_id: lockedLocation },
     });
   };
+}
+
+/**
+ * Assign a named person (M16-08c). The record is locked first (a lead with its Contact, as every Inquiry command locks),
+ * then the person is checked under a lock, so a removal cannot land between the check and the write. A person who left
+ * (not an active staff Membership any more, or another tenant's) BLOCKS the Setup: one notice a day, the next Setup goes on. An assignment
+ * counts as activity, whatever made it.
+ */
+async function assignPerson(
+  tx: TenantTx,
+  deps: WorkflowAssignDeps,
+  req: ActionRequest,
+): Promise<ActionResult> {
+  const person = req.params.membership_id as string;
+  const c: TaskCtx & InquiryCtx = {
+    tx,
+    clock: deps.clock,
+    registry: deps.registry,
+    actor: { actorType: 'automation', actorId: req.run.workflowId, correlationId: req.run.correlationId },
+    origin: 'automation',
+  };
+  let assignee: string | null;
+  if (req.run.entityType === 'inquiry') {
+    const lead = await lockLead(c, req);
+    if (lead === 'busy' || 'stopped' in lead) return lead;
+    assignee = lead.assigneeMembershipId;
+  } else if (req.run.entityType === 'task') {
+    const t = await tx.db
+      .selectFrom('task.task')
+      .select(['assignee_membership_id', 'state'])
+      .where('id', '=', req.run.entityId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!t) throw new Error('task_not_found');
+    if (t.state !== 'open') return { skipped: 'record_closed' };
+    assignee = t.assignee_membership_id;
+  } else throw new Error('assign_unsupported_record');
+  if (!(await isAssignable(tx, person, true))) return { blocked: 'blocked_person' };
+  if (assignee === person) return; // already so: done, nothing written
+  if (assignee !== null && req.params.if_assigned !== 'replace') return { skipped: 'already_assigned' };
+  if (req.run.entityType === 'inquiry')
+    await withSavepoint(tx, () => updateInquiry(c, req.run.entityId, { assigneeMembershipId: person }));
+  else await withSavepoint(tx, () => updateTask(c, req.run.entityId, { assigneeMembershipId: person }));
 }
