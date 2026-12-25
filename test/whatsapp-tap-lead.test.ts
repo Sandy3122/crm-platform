@@ -28,6 +28,7 @@ import {
   chatOf,
   contactOfChat,
   DAY,
+  EDITOR,
   eventsOfLead,
   HOUR,
   type JoinRig,
@@ -66,8 +67,8 @@ beforeAll(async () => {
   await setUpLeads(rig, B);
   siteA = await rig.site(A, { origins: [ORIGIN_SHOP] });
   siteB = await rig.site(B, { origins: [ORIGIN_SHOP] });
-  staffA = await rig.member(A.tenantId);
-  staffB = await rig.member(B.tenantId);
+  staffA = await rig.member(A.tenantId, EDITOR);
+  staffB = await rig.member(B.tenantId, EDITOR);
 }, 120_000);
 afterAll(async () => rig?.stop());
 

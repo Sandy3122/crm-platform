@@ -12,7 +12,7 @@
 //   inbound.whatsapp_tap (tenant_id, code_hash, website_id, visit, created_at, expires_at)
 //   conversation.conversation_visit (tenant_id, conversation_id, visit, click_ids, clicked_at, joined_at)
 //   the code is 10 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, written XXXXX-XXXXX, found anywhere in a text message
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import type { Client } from 'pg';
 import { type ComposedApi, composeApi } from '../../src/app/compose.ts';
 import { senderErasedAt } from '../../src/app/message-erasure.ts';
@@ -27,9 +27,11 @@ import { enqueueInboxProcessing } from '../../src/platform/inbound/process.ts';
 import { addWebsite, type WebsiteView } from '../../src/platform/inbound/websites.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
+import { createLocation } from '../../src/platform/tenancy/locations.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
-import { type Captured, capture, makeSession, withSession } from './api.ts';
+import { type Captured, capture, grantPermissions, makeSession, withSession } from './api.ts';
 import { createTestDb, makeTenant, type TestDb } from './db.ts';
+import { postToken, registerClient, tokenForm } from './service-client.ts';
 import { trackingCtx } from './tracking-rig.ts';
 
 export const DAY = 86_400_000;
@@ -62,6 +64,8 @@ export interface Person {
   /** when the session was made (platform clock): a session is made again when the clock has moved on, so a test may jump in time */
   at: Date;
   perms: string[];
+  /** an API client (a service client): a bearer token made again for every call, from the platform clock */
+  bearer?: () => Promise<string>;
 }
 
 export interface JoinRig {
@@ -117,7 +121,16 @@ export interface JoinRig {
   receive(...a: Parameters<JoinRig['message']>): Promise<{ inboxId: string; wamid: string }>;
   /** a worker pool of one: two of them claim two items at the same moment */
   pool(pool?: 'b' | 'd', name?: string): WorkerPool;
-  member(tenantId: string, perms?: string[]): Promise<Person>;
+  /** a staff member; `scoped` grants more rights at one Location only */
+  member(
+    tenantId: string,
+    perms?: string[],
+    scoped?: { perms: string[]; locationId: string }[],
+  ): Promise<Person>;
+  /** an API client (service client) with a registered key; the same rights as `member` */
+  client(tn: Tenant, perms?: string[], scoped?: { perms: string[]; locationId: string }[]): Promise<Person>;
+  /** one more Location of the business */
+  location(tn: Tenant, name: string): Promise<string>;
   send(
     method: string,
     who: Person,
@@ -144,6 +157,9 @@ export const STAFF = [
   'health_data.view',
 ];
 
+/** STAFF with the right to change a lead: what linking a chat to a lead needs to FILL the lead (the link itself needs only STAFF) */
+export const EDITOR = [...STAFF, 'inquiries.manage'];
+
 export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRig> {
   const clock = new TestClock(now);
   const logged: string[] = [];
@@ -162,6 +178,16 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
   const config = loadConfig({ CRM_ERASURE_FINGERPRINT_KEY: erasureKey.toString('base64') });
   // one balancer hop is believed, so a test names the source of a request with X-Forwarded-For
   config.http = { ...config.http, port: 0, trustProxyHops: 1 };
+  // API clients: a token endpoint and a bearer verifier on a key of this run
+  config.serviceTokens = {
+    issuer: 'https://id.test.invalid',
+    audience: 'crm-api',
+    endpointUrl: 'https://api.test.invalid/v1/oauth/token',
+    signingKey: generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({
+      format: 'jwk',
+    }) as never,
+    signingKid: 'join-rig-key-1',
+  };
   const root = createLogger({ clock, destination: sink });
   const app = composeApi({ db: t.db, config, log, logger: root, clock });
   // as the worker does: what the inbox processor says about a join goes to the same log (ids and codes only)
@@ -311,7 +337,7 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
         perTenantPerRound: 8,
         random: () => 0,
       }),
-    async member(tenantId, perms = STAFF) {
+    async member(tenantId, perms = STAFF, scoped = []) {
       const identityId = uuidv7();
       await t.db.withPlatform(async (tx) => {
         await tx.db
@@ -332,9 +358,58 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
         return row.id;
       });
       const cookie = await makeSession(t.db, tenantId, membershipId, clock.now(), perms);
+      for (const g of scoped)
+        await grantPermissions(
+          t.db,
+          tenantId,
+          { kind: 'membership', id: membershipId },
+          g.perms,
+          g.locationId,
+        );
       return { cookie, membershipId, tenantId, at: clock.now(), perms };
     },
+    async client(tn, perms = STAFF, scoped = []) {
+      const c = await registerClient(t.db, tn, { permissions: perms });
+      for (const g of scoped)
+        await grantPermissions(
+          t.db,
+          tn.tenantId,
+          { kind: 'service_client', id: c.id },
+          g.perms,
+          g.locationId,
+        );
+      return {
+        cookie: '',
+        membershipId: '',
+        tenantId: tn.tenantId,
+        at: clock.now(),
+        perms,
+        bearer: async () => {
+          const res = await postToken({ base }, tokenForm(c, clock.now()));
+          if (res.status !== 200) throw new Error(`no token: ${res.status} ${await res.text()}`);
+          return ((await res.json()) as { access_token: string }).access_token;
+        },
+      };
+    },
+    async location(tn, name) {
+      return (
+        await t.db.withTenant(tn.tenantId, (tx) => createLocation(tx, { name, countryCode: 'AE' }, clock))
+      ).id;
+    },
     send: async (method, who, path, body, extra = {}) => {
+      if (who.bearer) {
+        return fetch(`${base}${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${await who.bearer()}`,
+            ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+            ...(method === 'GET' ? {} : { 'idempotency-key': uuidv7() }),
+            ...extra,
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          redirect: 'manual',
+        });
+      }
       if (Math.abs(clock.now().getTime() - who.at.getTime()) > 5 * MIN) {
         who.cookie = await makeSession(t.db, who.tenantId, who.membershipId, clock.now(), who.perms);
         who.at = clock.now();
