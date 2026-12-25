@@ -43,11 +43,15 @@ export function WebsiteForm({
   const modeId = useId();
   const noteId = useId();
   const [base, setBase] = useState<WebsiteValues>(website ? valuesOf(website) : EMPTY);
+  // the version the person started from: it moves on only at Reload, never because the page read the website again (that
+  // would let a save overwrite a colleague's change of the same field without a 412)
+  const [version, setVersion] = useState(website?.version);
   const [values, setValues] = useState<WebsiteValues>(base);
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const create = useWebsiteWrite<S['TrackingWebsiteCreate']>({ send: addWebsite, inSheet: true });
   const change = useWebsiteWrite<S['TrackingWebsitePatch']>({
-    ...(website ? { id: website.id, version: website.version } : {}),
+    ...(website ? { id: website.id } : {}),
+    ...(version !== undefined ? { version } : {}),
     send: changeWebsite(website?.id ?? ''),
     inSheet: true,
   });
@@ -88,6 +92,7 @@ export function WebsiteForm({
     const fresh = valuesOf(latest);
     setValues((typed) => mergeReloaded(typed, base, fresh));
     setBase(fresh);
+    setVersion(latest.version);
   };
 
   return (

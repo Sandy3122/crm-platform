@@ -4000,3 +4000,44 @@ None needed. If the owner prefers the stricter rule for point 4, it is one condi
 
 ### Sources (read 2026-12-25)
 Section 36, point 6; migration 000091; `src/modules/contact/ad-sharing.ts`, `ad-sharing-store.ts`; `docs/build/TASKS-M16.md` (M16-11a).
+
+## 46. Amendment 9 to PADR-101: when a result may still go, and where the sending work runs (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken (plan of M16-11 and M16-12a, section 11, points 1 to 4 and 11), not a separate answer of the owner. On the owner-decision list (`docs/status/STAGE17.md`, item 148). It fills in points 5 and 6 of PADR-101 (section 36) and changes the comment of PADR-049's pool `c`.
+
+### Decision
+1. **A result that was stopped may open again, but only when the platform cannot have counted it.** Each lead has one record per platform and platform event; whether it goes the main way or by WhatsApp is noted on the record, can change until the first try and is then fixed. When the record ended because the lead was moved back, because an automation set the stage while the business does not count that, or because there was no click id, and no request ever left us, the same event later (a real "won" after a mistaken one) opens it again, unless the person was erased since. Every other record stays as it is: it is the protection against a second send. Once tried, a record that ended never changes again, with two exceptions, both with the same record and the same number: a result the platform refused may be sent again by a person ("Send again"), and a result that was only tested may be sent for real later. Never one that was accepted or whose answer is not known: it could count twice.
+2. **"Moved back" is measured by the business's own order of stages.** A lead whose stage now stands before the stage of the rule was moved back, and nothing is sent. A lead that went forward, or to "lost" after it reached the stage, still counts: it was true. No code knows a stage name.
+3. **A marketing opt-out on a phone or e-mail that left the person still counts** until the person says "yes" to sharing. Amendment 8 (section 45, point 6) keeps it as the person's own "no" when the number leaves.
+4. **A person under a retention hold is not shared**, as for marketing messages today. The log shows the same words as for an opt-out ("This person is excluded from sharing", reason `opted_out`), so it does not tell anyone that a hold exists.
+5. **The sending work runs in pool `c`**, the pool of the outbound webhooks (PADR-049), after the webhooks (priority 3 against their 2), and uses at most half of its places. A platform that hangs never takes a place from a customer's message, and partner webhooks still go out.
+
+### Problem/Context
+PADR-101 says results go out once and never for an opt-out, but not what happens when a lead goes back and forward, when a number leaves a person, or when a person is under a retention hold. PADR-049 calls pool `c` the pool of outbound webhooks; the ad platforms are a second kind of outbound call.
+
+### Alternatives
+1. One record for ever, never opened again: a business that fixes a mistaken "won" would never send the real one. Not chosen.
+2. Measure "moved back" by the time of each move: a lead that went to "lost" after "qualified" would take back a true "qualified". Not chosen.
+3. A pool of its own for the ad platforms: one more pool to size and watch, before any measurement says it is needed. Not chosen; it can be split off later.
+4. **Chosen:** as above.
+
+### Reason
+Nothing is ever sent twice, a real result is not lost because of an earlier mistake, a "no" is never lost, a hold stays private, and no new pool is needed yet.
+
+### Trade-offs
+A record that was tried once and then stopped stays stopped, also when the business later fixes the cause. Half of pool `c` can be busy with ad platforms at a time.
+
+### Risks
+A business with many leads moved back and forward makes more records to check; each is small. If ad platforms and webhooks both grow, pool `c` may need to be split (a measured trigger, PADR-049).
+
+### Operational Impact
+Migration 000092 (schema `adresult`, export format 14). No new pool, no new role. The sender and its limits come with M16-12a.
+
+### Security/Scalability Impact
+The four tables are isolated per tenant (row security, the tenant in every key). The record holds codes and ids only; an erasure stops waiting results and empties their ids. A restore or a move switches every platform off and ends waiting records as `restored`, so nothing old is sent.
+
+### Future Migration Path
+A pool of its own for the ad platforms when a measurement asks for it: a change of one declaration. A stricter "never open again" is one condition in `src/modules/adresult/results.ts`.
+
+### Sources (read 2026-12-25)
+Section 36, points 5 and 6; section 45; PADR-049 (`05d:7-42`); plan of M16-11 and M16-12a, section 11 (`.local/m16-plans/m16-11-12a-plan.md`); `src/modules/adresult/`; migration 000092; `docs/build/TASKS-M16.md` (M16-11b).

@@ -93,6 +93,13 @@ function checkHolidays(holidays: unknown, errors: FieldError[]): void {
   }
 }
 
+/** M16-11b: an ISO 4217 currency code the runtime knows (`AED`, `INR`); the one check of a currency. */
+export function isCurrencyCode(code: unknown): code is string {
+  return (
+    typeof code === 'string' && /^[A-Z]{3}$/.test(code) && Intl.supportedValuesOf('currency').includes(code)
+  );
+}
+
 /** Returns the settings in their exact stored shape, or throws LocaleValidationError listing every problem. */
 export function validateSettings(input: unknown): LocaleSettings {
   const errors: FieldError[] = [];

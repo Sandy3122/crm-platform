@@ -280,6 +280,15 @@ export const NAV: NavItem[] = [
         m('nav.integrationsLeadForms', 'Lead forms'),
         'integrations.view',
       ),
+      {
+        ...page(
+          'integrations-incoming',
+          'incoming',
+          m('nav.integrationsIncoming', 'Incoming webhooks'),
+          'integrations.view',
+        ),
+        inPlace: 'source',
+      },
       page(
         'integrations-attention',
         'attention',
