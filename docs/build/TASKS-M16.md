@@ -369,24 +369,26 @@ Isolation cases: every route with another tenant's id answers 404.
 Reviewers: isolation-auditor.
 
 ## M16-04 The tracking script and our forms
-Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-04a-tracking-server`) · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
+Status: done 2026-12-24 (Claude Code; part 1, the server, #309; part 2, the script, on branch `m16-04b-tracking-script`; the script line inside the copied form code moves to M16-07, which has the list of websites) · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
 Steps: (1) a small static script served by us, with a public website key; it asks the server only for the names to keep; (2) a random visitor id and the first and
 latest visit in the visitor's browser, on that website only; (3) it starts at once; when the business chose "wait for cookie consent", it stores nothing
 before a consent call from the page; (4) it adds the visit to our form and offers `getVisit()` for the business's own form; (5) `POST /v1/public/forms/...` and
 `POST /v1/form-submissions` take an optional `visit` (additive); (6) the copied form code includes the script.
-- [ ] UTM values from the first page arrive with a form sent from another page of the same website.
-- [ ] A link without UTM values stores no empty values and the form works.
-- [ ] A later visit with other UTM values keeps the first and replaces the latest.
-- [ ] In consent mode nothing is stored in the browser before the consent call.
-- [ ] A blocked, broken or missing script never stops the form.
+- [x] UTM values from the first page arrive with a form sent from another page of the same website.
+- [x] A link without UTM values stores no empty values and the form works.
+- [x] A later visit with other UTM values keeps the first and replaces the latest.
+- [x] In consent mode nothing is stored in the browser before the consent call.
+- [x] A blocked, broken or missing script never stops the form.
 - [x] The server drops every URL name the business does not keep, also when the browser sends it.
 - [x] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
-- [ ] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
+- [x] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
 - [x] After the move of a business two businesses hold the same website key until the old one is deleted: the look-up takes only the one that takes entries (`theOneThatTakesEntries` in `src/platform/inbound/hosted-form-public.ts`, shared with our forms), never the first row; with a test for a moved business.
 Two parts, each its own pull request: (1) the server: the public settings route of a website, `visit` on both form routes, hand-over to the lead intake; (2) the browser: the script, the copied form code, the guide.
 Part 1 built 2026-12-24 (tests: `test/tracking-public-route.test.ts`, `tracking-form-visit.test.ts`, `visit-envelope.test.ts`). A visit is an extra: broken, too large or too deep, it is left out and counted, and the form is answered as without it. From the third try the lead is made without its visit.
 A click id typed into a form field the business has mapped still fills that field, as before; an unmapped one is taken into the visit, or dropped when the business does not keep it. A NUL or half a character in an answer, which lost the lead before, is now repaired.
-Follow-up, older than this task: on the form API deeply nested `fields` or `consents` give 500 instead of 400; a form whose answers are exactly at the 64 KiB limit gives 500, because the stored row is larger than the database allows. For the owner's infrastructure list: the access logs of the host that serves `/t/` keep no address and no Referer.
+Follow-up, older than this task: on the form API deeply nested `fields` or `consents` give 500 instead of 400; a form whose answers are exactly at the 64 KiB limit gives 500, because the stored row is larger than the database allows. For the owner's infrastructure list: the access logs of the host that serves `/t/` keep no address and no Referer, and that host sends the cache and cross-origin headers of `apps/web/public/_headers` (a repair of the script reaches websites within about an hour only then).
+Part 2 built 2026-12-24 (tests: `apps/web/src/tracking-script.test.ts`, 20, on a small fake page; the review ran the script against the server's own reader). `/t/v1.js` has no dependency, sets no cookie and sends nothing but its one question for the settings. Guide for businesses and their web developers: `docs/runbooks/website-tracking.md`.
+Known: a record made before a business chose to wait for consent stays in the browser, unused, until the visitor agrees or refuses. A `+` in a click id becomes a space.
 Isolation cases: a website key of another tenant, a wrong origin and a disabled website answer the same 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
@@ -424,19 +426,21 @@ Part 05c built 2026-12-25 (no migration; tests: `test/lead-source-settings-api.t
 For the screen (M16-07): the queue of stuck leads links to the list of Meta and form leads only, so show both lists; the secret once with a copy button; "a delivery with a wrong secret came"; the number of hidden field names with a box to type a path.
 
 ## M16-06 WhatsApp: join the click to the lead
-Status: in progress (Claude Code; part 1 of 3, storage and deletions, done 2026-12-25 on branch `m16-06a-chat-click-storage`; part 2, the routes and the join, and part 3, the script and "link to a lead", to do) · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
-Steps: (1) linking a chat to a lead copies the chat's ad data and click id to the lead only into empty places, and never changes the first source; (2) the script's WhatsApp button asks us for a
-short code when it is tapped and puts it in the message; only then is the visit stored, for 7 days; (3) an incoming message with a valid code
+Status: in progress (Claude Code; part 1 of 3, storage and deletions, done 2026-12-25 on branch `m16-06a-chat-click-storage`; part 2, the route and the join, done 2026-12-25 on branch `m16-06b-chat-join`; part 3, the button in the script and "link to a lead", to do) · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
+Steps: (1) linking a chat to a lead copies the chat's ad data and click id to the lead only into empty places, and never changes the first source; (2) the script's WhatsApp button makes a
+short code when it is tapped and puts it in the message; only then is the visit stored, for 7 days (the browser makes the code: amendment 7); (3) an incoming message with a valid code
 joins that visit to the chat, once; (4) unused codes are deleted; (5) the chat's own copy of the WhatsApp click id is deleted 90 days after the click as well (found in M16-02; PADR-101 point 9).
-- [ ] A lead linked to an ad chat has its click id; a lead with its own first touch keeps it.
+- [x] A lead linked to an ad chat has its click id; a lead with its own first touch keeps it.
 - [ ] A tapped button joins UTM values to the chat; without the code the chat works as before.
-- [ ] A used, expired, invented or other business's code joins nothing and is not told to the sender.
+- [x] A used, expired, invented or other business's code joins nothing and is not told to the sender.
 - [ ] If the code cannot be made, the button still opens WhatsApp.
 Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stays unproven until a real click.
 Part 1 built 2026-12-25 (migration 000090; export format 12; tests: `test/chat-click-*.test.ts`, `test/proofs/a1-m16-chat-click.test.ts`; migration-reviewer and isolation-auditor, findings repaired). Step 5 is done: click ids of a chat, of the
 sender's first message and of a joined visit go 90 days after the message was sent; an erasure empties the ad data of the chat at once. Nothing makes or takes a code yet.
 Conditions for part 2 (from the reviews): the time of a click is copied from its source, never "now"; ids 90 days old or older are refused; a visit is written through one function that takes click ids out of its values; a later ad click fills
 `conversation_identifier`, never the sender's first referral. Follow-up for the close of M16: the 90-day deletions wait while a business is leaving (leads and chats alike).
+Part 2 built 2026-12-25 (no migration; amendment 7 to PADR-101; `POST /v1/public/websites/{key}/whatsapp-taps`; tests: `test/whatsapp-tap-*.test.ts`; isolation-auditor "after fixes": linking filled a lead for people who may only view it, and three
+small ones, all repaired). A visit joined by a code is proven on the server; the box about the button closes with part 3. Known: the limits per minute count in each API process; joins are seen in log lines, there is no counter.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-07a Side menu: work areas come out of Settings

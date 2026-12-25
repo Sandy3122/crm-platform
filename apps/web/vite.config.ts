@@ -33,8 +33,10 @@ export default defineConfig({
       manifest: false,
       workbox: {
         globPatterns: ['**/*.{js,css,html,woff2,svg}'],
+        // the tracking script (public/t) is for other websites: this app never needs it offline
+        globIgnores: ['t/**'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/v1\//, /^\/livez$/, /^\/readyz$/],
+        navigateFallbackDenylist: [/^\/v1\//, /^\/t\//, /^\/livez$/, /^\/readyz$/],
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
         sourcemap: false,

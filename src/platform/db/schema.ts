@@ -2025,13 +2025,13 @@ export interface InquiryFirstTouchIdentifierTable {
   raw_source_value: ColumnType<string | null, string | null, never>;
   // M16-02, M16-06: an empty click id or click time may be filled and a filled one emptied, never changed into another value
   // (a trigger, migration 000090); the seed never changes
-  gclid: ColumnType<string | null, string | null | undefined, null>;
-  gbraid: ColumnType<string | null, string | null | undefined, null>;
-  wbraid: ColumnType<string | null, string | null | undefined, null>;
-  fbclid: ColumnType<string | null, string | null | undefined, null>;
-  fbc: ColumnType<string | null, string | null | undefined, null>;
-  fbp: ColumnType<string | null, string | null | undefined, null>;
-  clicked_at: ColumnType<Date | null, Date | null | undefined, null>;
+  gclid: ColumnType<string | null, string | null | undefined, string | null>;
+  gbraid: ColumnType<string | null, string | null | undefined, string | null>;
+  wbraid: ColumnType<string | null, string | null | undefined, string | null>;
+  fbclid: ColumnType<string | null, string | null | undefined, string | null>;
+  fbc: ColumnType<string | null, string | null | undefined, string | null>;
+  fbp: ColumnType<string | null, string | null | undefined, string | null>;
+  clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   result_seed: ColumnType<string | null, string | null | undefined, never>;
   // M16-06: the WhatsApp click's own time (older rows count ctwa_clid from clicked_at), the ad id and the ad type (filled once)
   wa_clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
