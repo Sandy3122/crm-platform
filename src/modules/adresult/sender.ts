@@ -466,7 +466,7 @@ class Run {
         code === 'not_supported'
           ? 'no_click_id'
           : turn.facts
-            ? misfitReason(turn.facts, turn.value?.value ?? null)
+            ? misfitReason(turn.facts, turn.fieldNumber ?? null)
             : null;
       await ctx.inTenant(async (tx) => {
         if (reason)

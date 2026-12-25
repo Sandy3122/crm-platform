@@ -123,7 +123,7 @@ export async function recordAdResultAnswer(
   }
   const n =
     turn.kind === 'send'
-      ? await recordSend(tx, c, turn, answer, slowDown, random)
+      ? await recordSend(tx, c, turn, answer, slowDown, random, current)
       : await recordCheck(tx, c, turn, answer, slowDown, random);
   // only a block of the connection that sends now ends the other open rows (never those meant for its successor)
   if (blocked) await endChannelBlocked(tx, now, turn);
@@ -139,6 +139,7 @@ async function recordSend(
   answer: AdResultAnswer,
   slowDown: SlowDown,
   random: () => number,
+  current: boolean,
 ): Promise<boolean> {
   const { now } = c;
   const fence = sql`id = ${turn.resultId} and state = 'sending' and turn = ${turn.turn}`;
@@ -186,6 +187,9 @@ async function recordSend(
       // waits for the reconnect; its due time stays as it was
       return run(sql`state = 'waiting', lease_until = null, ${GIVE_BACK}`);
     case 'blocked': {
+      // an old connection (swapped or another mode during the call) was blocked: the platform did not take this request, the row
+      // goes back like expired access and the connection that sends now sends it
+      if (!current) return run(sql`state = 'waiting', lease_until = null, ${GIVE_BACK}`);
       const state = turn.attemptsBefore > 0 ? 'unknown' : 'not_sent';
       return run(sql`state = ${state}, reason = 'platform_blocked', ${ended}, ${FIRST}`);
     }

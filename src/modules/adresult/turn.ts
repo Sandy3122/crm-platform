@@ -55,6 +55,8 @@ export interface AdResultTurn {
   facts?: SendFacts;
   message?: AdResultMessage;
   value?: { value: number; currency: string } | null;
+  /** send only: the number of the rule's value field T1 read (null: none) */
+  fieldNumber?: number | null;
   /** check only: the request id, when it was taken, and when the question was due */
   requestId?: string;
   takenAt?: Date;
@@ -237,8 +239,15 @@ export async function takeAdResultTurn(
   const via = channels.get(row.channel);
 
   if (row.state === 'checking') {
-    if (!via || setting.mode === 'off' || row.request_id === null || row.last_attempt_at === null)
-      return { kind: 'none' };
+    if (!via || setting.mode === 'off') return { kind: 'none' };
+    if (row.request_id === null || row.last_attempt_at === null) {
+      // a question without its request id or time cannot be asked: it never learns the result
+      await sql`
+        update adresult.ad_result
+           set state = 'unknown', reason = 'no_answer', finished_at = ${now}, lease_until = null, next_attempt_at = null
+         where id = ${row.id} and state = 'checking'`.execute(tx.db);
+      return { kind: 'ended' };
+    }
     const turn = row.turn + 1;
     await sql`
       update adresult.ad_result set turn = ${turn}, next_attempt_at = ${new Date(now.getTime() + AD_RESULT_LEASE_MS)}
@@ -344,6 +353,7 @@ export async function takeAdResultTurn(
       facts,
       message,
       value: adResultValue(facts, number),
+      fieldNumber: number,
     },
   };
 }
