@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { offboardingOutsideSteps } from '../src/app/offboarding.ts';
 import { setUpRemindersDeps } from '../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../src/app/restore-unite.ts';
 import {
@@ -1122,12 +1123,21 @@ describe('the connections that only hold history (M12-04)', () => {
     // an export of today leaves out two things only, and the clinic is asked about nothing else
     const asked = (await notInConfirmedExport(t.db, s.tenantId)).map((c) => c.code);
     expect(asked).toEqual(['message_contents', 'emergency_access_notes']);
+    const secrets = new InMemorySecretStore();
     await deleteTenant(t.db, {
       ...actor,
       clock: new TestClock(new Date(waitUntil.getTime() + 1000).toISOString()),
       files: rig.files,
-      secrets: new InMemorySecretStore(),
-      outside: [],
+      secrets,
+      // M16 C0: the world's working ad connections name a token: the real step of the deletion forgets them first (nothing is in the
+      // store here, which counts as gone); without it the deletion is refused by name
+      outside: offboardingOutsideSteps({
+        db: t.db,
+        clock,
+        registry,
+        secrets,
+        publicBaseUrl: 'https://crm.example.test',
+      }).filter((x) => x.system === 'ad_result_connections'),
       acceptNotExported: asked,
     });
     const after = await rowsIn(s.tenantId);

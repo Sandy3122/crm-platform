@@ -583,6 +583,30 @@ export function restoreWorlds(
          values ($1, $2, 'live', $3, false, 1, $3, $3)`,
         [platform, at],
       );
+    // M16 C0: three connections that work, one for each place, so the load stops inside a second batch too. A restore brings them
+    // back waiting for a token; the reference is the world's own and is never exported
+    for (const [n, [platform, purpose, account]] of (
+      [
+        ['meta', 'results', '1234567890123'],
+        ['meta', 'test', '1234567890124'],
+        ['google', 'results', '1234567890'],
+      ] as const
+    ).entries())
+      await q(
+        `insert into adresult.connection (tenant_id, id, platform, purpose, account_id, secret_ref, status, health, version, created_at, updated_at)
+         values ($1, $2, $3, $4, $5, $6, 'active', 'ok', 1, $7, $7)`,
+        [
+          uuidv7(),
+          platform,
+          purpose,
+          account,
+          `sec_${platform === 'meta' ? 'meta_events_token' : 'google_ads_refresh'}_${String(n).padStart(2, '0')}${s.tag
+            .replace(/[^0-9a-f]/g, '')
+            .padEnd(30, '0')
+            .slice(0, 30)}`,
+          at,
+        ],
+      );
     for (const platform of ['meta', 'google'])
       await q(
         `insert into adresult.location_switch (tenant_id, platform, location_id, enabled, changed_at) values ($1, $2, $3, false, $4)`,

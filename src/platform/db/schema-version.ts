@@ -86,7 +86,9 @@
 // schema 90 does not have, so they would fail (42P01) on 90.
 // M16-11b: both move to 92. The export, the restore, the move and the erasure read the schema adresult, which schema 91 does not
 // have (42P01 on 91).
-export const SUPPORTED_SCHEMA = { min: 92, latest: 92 } as const;
+// M16 C0: both move to 93. The export, the restore, the move, the offboarding and the hourly clean-up read adresult.connection and
+// adresult.setting.send_website_leads, which schema 92 does not have (42P01, 42703 on 92).
+export const SUPPORTED_SCHEMA = { min: 93, latest: 93 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
