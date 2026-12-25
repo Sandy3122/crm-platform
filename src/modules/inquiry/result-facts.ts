@@ -3,8 +3,9 @@
 // because an event names the lead and not the move), how the lead came in (`first_touch.provenance`), the click ids it can be
 // sent by, and its links to visits. The values of the click ids are given to the caller in memory only; they are never logged,
 // audited or put into a work item or an error, and this file writes nothing.
-import type { TenantTx } from '../../platform/db/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { FeedOrigin, InquiryOutcome } from '../../platform/db/schema.ts';
+import { getFieldDefinition } from '../../platform/fields/index.ts';
 import { isUuid } from '../../platform/ids.ts';
 
 /** One move into a stage. The first stage of the lead counts as entered when the lead was made (`origin: 'created'`). */
@@ -150,4 +151,33 @@ export async function inquiriesOfAttendees(tx: TenantTx, attendeeIds: readonly s
     .orderBy('inquiry_id')
     .execute();
   return rows.map((r) => r.inquiry_id);
+}
+
+/**
+ * M16-12a: the number a lead holds in one of its own fields, for the value of an ad result read at sending. Only an active number
+ * field of leads with the classification `normal` counts (a sensitive or health field is never sent); empty, not a number or another
+ * field: null (the result goes without a value). Read only, in memory.
+ */
+export async function inquiryResultNumber(
+  tx: TenantTx,
+  inquiryId: string,
+  fieldId: string,
+): Promise<number | null> {
+  if (!isUuid(inquiryId) || !isUuid(fieldId)) return null;
+  const f = await getFieldDefinition(tx, fieldId);
+  if (
+    f?.entityType !== 'inquiry' ||
+    f.type !== 'number' ||
+    f.classification !== 'normal' ||
+    f.status !== 'active'
+  )
+    return null;
+  const r = await tx.db
+    .selectFrom('inquiry.inquiry')
+    .select(sql<unknown>`custom_values -> ${f.id}::text`.as('v')) // the values are kept by field id
+    .where('id', '=', inquiryId)
+    .executeTakeFirst();
+  const v = r?.v;
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : Number.NaN;
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }

@@ -16,7 +16,7 @@
 // Then `go` with the facts the message is built from (M16-12a builds it from a closed type). `stillGoes` reads 1, 2, 4 and 6 once
 // more, right before the request. Nothing here calls out, logs or audits; click ids stay in memory.
 import { visitsOfSeats } from '../../platform/booking/index.ts';
-import type { TenantTx } from '../../platform/db/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { type AdSharingState, adSharingState } from '../contact/index.ts';
 import {
@@ -144,6 +144,7 @@ async function switchedOn(
   tx: TenantTx,
   r: AdResultRecord,
   locationId: string,
+  lastRestoreAt: Date | null,
 ): Promise<
   | { on: false }
   | {
@@ -157,13 +158,16 @@ async function switchedOn(
 > {
   const setting = await getAdResultSetting(tx, r.platform);
   if (setting.mode === 'off') return { on: false };
+  // M16-12a: switched on before the last restore or move in counts as off, also after an older export that held no setting
+  const since = setting.mode === 'live' ? setting.liveSince : setting.testSince;
+  if (since === null || (lastRestoreAt !== null && since <= lastRestoreAt)) return { on: false };
   if (!(await adResultLocationOn(tx, r.platform, locationId)).enabled) return { on: false };
   const rule = await ruleOf(tx, r, locationId);
   if (!rule) return { on: false };
   return {
     on: true,
     mode: setting.mode,
-    since: setting.mode === 'live' ? setting.liveSince : setting.testSince,
+    since,
     rule,
     phone: setting.sendPhoneHash,
     email: setting.sendEmailHash,
@@ -228,7 +232,7 @@ export async function checkBeforeSending(
   if (tenant.lastRestoreAt !== null && r.occurredAt < tenant.lastRestoreAt)
     return { kind: 'end', reason: 'restored' };
   // 4
-  const on = await switchedOn(tx, r, facts.locationId);
+  const on = await switchedOn(tx, r, facts.locationId, tenant.lastRestoreAt);
   if (!on.on) return { kind: 'end', reason: 'switched_off' };
   // 5
   if (on.since === null || r.occurredAt < on.since) return { kind: 'end', reason: 'before_live' };
@@ -265,12 +269,13 @@ export async function checkBeforeSending(
 /** Right before the request: the business still runs, the lead still has its seed, it is still switched on and not opted out. */
 export async function stillGoes(tx: TenantTx, facts: SendFacts, deps: CheckDeps = {}): Promise<boolean> {
   const r = facts.result;
-  if (!(await tenantOpenIn(tx)).open) return false;
+  const tenant = await tenantOpenIn(tx);
+  if (!tenant.open) return false;
   const lead = await inquiryResultFacts(tx, r.inquiryId);
   if (!lead || !(await inquiryResultSeed(tx, r.inquiryId))) return false;
   const row = await getAdResult(tx, r.id);
   if (!row || row.eventId === null || (row.state !== 'waiting' && row.state !== 'sending')) return false;
-  const on = await switchedOn(tx, row, lead.locationId);
+  const on = await switchedOn(tx, row, lead.locationId, tenant.lastRestoreAt);
   if (!on.on || on.mode !== facts.mode) return false;
   const sharing = await sharingOf(tx, deps, lead.contactId);
   return sharing === 'yes' || sharing === 'none';
@@ -278,7 +283,8 @@ export async function stillGoes(tx: TenantTx, facts: SendFacts, deps: CheckDeps 
 
 /**
  * Ends an open row that is not sent (`waiting`, or `sending` before its request left) with its reason. When the sender's turn is
- * given, only that turn's row is ended. Answers whether it ended the row.
+ * given, only that turn's row is ended. A row that was tried before (`attempts` > 0) may have reached the platform once: it ends
+ * `unknown` with the same reason, never `not_sent` (M16-12a). Answers whether it ended the row.
  */
 export async function endOpenResult(
   tx: TenantTx,
@@ -287,12 +293,11 @@ export async function endOpenResult(
   reason: AdResultReason,
   o: { turn?: number } = {},
 ): Promise<boolean> {
-  let q = tx.db
-    .updateTable('adresult.ad_result')
-    .set({ state: 'not_sent', reason, finished_at: now, lease_until: null, next_attempt_at: null })
-    .where('id', '=', resultId)
-    .where('state', 'in', ['waiting', 'sending']);
-  if (o.turn !== undefined) q = q.where('turn', '=', o.turn);
-  const r = await q.executeTakeFirst();
-  return r.numUpdatedRows === 1n;
+  const r = await sql`
+    update adresult.ad_result
+       set state = case when attempts > 0 then 'unknown' else 'not_sent' end, reason = ${reason},
+           finished_at = ${now}, lease_until = null, next_attempt_at = null
+     where id = ${resultId} and state in ('waiting', 'sending')
+       and (${o.turn ?? null}::int is null or turn = ${o.turn ?? null}::int)`.execute(tx.db);
+  return r.numAffectedRows === 1n;
 }
