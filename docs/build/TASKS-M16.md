@@ -355,18 +355,21 @@ Isolation cases: another tenant's website, value or field answers 404, and its o
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-03b URL values: routes, new values and older leads
-Status: todo · Depends on: M16-03a · Migration: no · Decisions: PADR-034, 038, 052, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the settings routes and the visit of a lead, on branch `m16-03b1-tracking-routes`) · Depends on: M16-03a · Migration: no · Decisions: PADR-034, 038, 052, 101
 Steps: (1) routes with permission `tracking.manage`; (2) the list of values without a mapping is read from the leads at that moment, never copied; (3) "fill older leads": preview, then only empty fields, origin `parameter_change`, then
 the affected reports are rebuilt.
 - [ ] Erasing the only lead with a value removes the value from the list.
 - [ ] Filling older leads changes only empty fields and starts no automation, and the report agrees afterwards.
-- [ ] A name reserved for a click id cannot be added as an ordinary value.
-- [ ] No API answer shows a click id, ours or another platform's; a mapping to a field the caller may not see is left out of the list.
+- [x] A name reserved for a click id cannot be added as an ordinary value.
+- [x] No API answer shows a click id, ours or another platform's; a mapping to a field the caller may not see is left out of the list.
+Two parts, each its own pull request: (1) the settings routes under `/v1/tracking` and `GET /v1/inquiries/{id}/visit`; (2) the values without a mapping and "fill older leads".
+Part 1 built 2026-12-24 (tests: `test/tracking-routes.test.ts`, `test/inquiry-visit-route.test.ts`). A mapping is hidden only when its field carries a right the person lacks; one whose field or option is archived stays in the list with a warning and can be deleted. The visit of a lead leaves out a value
+that is mapped to a field the reader may not see, and does not say so. Opening the settings writes the starting rules only in normal operation, never in maintenance. **No role has `tracking.manage` before M16-07, so no business can open these settings yet.**
 Isolation cases: every route with another tenant's id answers 404.
 Reviewers: isolation-auditor.
 
 ## M16-04 The tracking script and our forms
-Status: todo · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-04a-tracking-server`) · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
 Steps: (1) a small static script served by us, with a public website key; it asks the server only for the names to keep; (2) a random visitor id and the first and
 latest visit in the visitor's browser, on that website only; (3) it starts at once; when the business chose "wait for cookie consent", it stores nothing
 before a consent call from the page; (4) it adds the visit to our form and offers `getVisit()` for the business's own form; (5) `POST /v1/public/forms/...` and
@@ -376,28 +379,46 @@ before a consent call from the page; (4) it adds the visit to our form and offer
 - [ ] A later visit with other UTM values keeps the first and replaces the latest.
 - [ ] In consent mode nothing is stored in the browser before the consent call.
 - [ ] A blocked, broken or missing script never stops the form.
-- [ ] The server drops every URL name the business does not keep, also when the browser sends it.
-- [ ] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
+- [x] The server drops every URL name the business does not keep, also when the browser sends it.
+- [x] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
 - [ ] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
-- [ ] After the move of a business two businesses hold the same website key until the old one is deleted: the look-up takes only the one that takes entries (`theOneThatTakesEntries` in `src/platform/inbound/hosted-form-public.ts`, shared with our forms), never the first row; with a test for a moved business.
+- [x] After the move of a business two businesses hold the same website key until the old one is deleted: the look-up takes only the one that takes entries (`theOneThatTakesEntries` in `src/platform/inbound/hosted-form-public.ts`, shared with our forms), never the first row; with a test for a moved business.
+Two parts, each its own pull request: (1) the server: the public settings route of a website, `visit` on both form routes, hand-over to the lead intake; (2) the browser: the script, the copied form code, the guide.
+Part 1 built 2026-12-24 (tests: `test/tracking-public-route.test.ts`, `tracking-form-visit.test.ts`, `visit-envelope.test.ts`). A visit is an extra: broken, too large or too deep, it is left out and counted, and the form is answered as without it. From the third try the lead is made without its visit.
+A click id typed into a form field the business has mapped still fills that field, as before; an unmapped one is taken into the visit, or dropped when the business does not keep it. A NUL or half a character in an answer, which lost the lead before, is now repaired.
+Follow-up, older than this task: on the form API deeply nested `fields` or `consents` give 500 instead of 400; a form whose answers are exactly at the 64 KiB limit gives 500, because the stored row is larger than the database allows. For the owner's infrastructure list: the access logs of the host that serves `/t/` keep no address and no Referer.
 Isolation cases: a website key of another tenant, a wrong origin and a disabled website answer the same 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-05 Incoming webhook for any website or tool
-Status: todo · Depends on: M16-03a · Migration: **yes** · Decisions: PADR-037, 041, 045, 101
+Status: in progress (Claude Code; parts 1 and 2 of 3 done: the storage 2026-12-24, receiving leads 2026-12-25 on branch `m16-05b-lead-webhook`; part 3, the settings, to do) · Depends on: M16-03a · Migration: **yes** · Decisions: PADR-037, 041, 045, 101
 Steps: (1) a lead source with a public id in the address and a secret in the secret store; (2) `POST /v1/public/lead-sources/{id}`: JSON or form data, at most 64 KiB, limits per source
 and address; (3) proof of the sender: an HMAC signature, or the secret in a header for simple tools; never the secret in the address; (4) the body goes to the
 existing inbox and is answered 202 at once; (5) fields are mapped by path, UTM values included, through the same mapper as the forms; (6) duplicates by a
 chosen id field, else by a hash of the body within 24 hours; (7) test mode: the last test's field names are shown, its values only until mapping is saved and at most
 24 hours; (8) raw bodies are deleted after processing, failed ones after 30 days with a warning at day 23.
 - [ ] A test from an unknown tool can be mapped and switched on without code.
-- [ ] The same delivery twice makes one lead, also when both arrive together.
-- [ ] A wrong secret, an unknown source and a paused source are refused and store nothing.
+- [x] The same delivery twice makes one lead, also when both arrive together.
+- [x] A wrong secret, an unknown source and a paused source are refused and store nothing.
 - [ ] A lead that cannot be read or has no phone and no e-mail is listed for staff, never lost silently.
-- [ ] A new secret works at once and the old one for 24 hours more.
-- [ ] Restore and move bring the source back paused, without its secret.
+- [x] A new secret works at once and the old one for 24 hours more.
+- [x] Restore and move bring the source back paused, without its secret.
 Isolation cases: a source of another tenant; a mapping to another tenant's Location or field.
 Reviewers: migration-reviewer, isolation-auditor.
+Three parts, each its own pull request: (05a) the storage, export, restore and deletion; (05b) the public route and the processing; (05c) the settings routes.
+Part 05a built 2026-12-24 (migrations 000086, 000087, 000088; export format 10; tests: `test/lead-source-rules.test.ts`, `lead-source-keys.test.ts`, `lead-source-life-cycle.test.ts`, `proofs/a1-m16-lead-source.test.ts`). Nothing receives a delivery yet. For a later release with much data: a foreign key on `unmapped_answer` was checked at once.
+Note for part 05b (migration review of 000086): a content type with a TAB or another control character must be cleaned before the insert into `inbound.hosted_submission`, else the delivery fails with 23514 (check `hosted_submission_content_type`).
+Conditions from the privacy review of part 05a (2026-12-24):
+- [x] 05b: nothing writes `test_values` before the work kind that deletes them after 24 hours exists; erasing a person clears the test values of every lead source of the business in the same transaction (the values name no Contact).
+- [x] 05b: a test's field names that look like an e-mail address or a phone number are not kept in `test_fields`.
+- [x] 05b: the router finds a source with the rule of `theOneThatTakesEntries` (`judgeCopies`); a copy held by a business outside the move is answered as unknown (test).
+- [ ] 05c: the route binds only a key it made itself in the same request, never a key id from the body.
+Part 05b built 2026-12-25 (no migration; amendment 5 to PADR-101; tests: `test/lead-webhook-receive.test.ts`, `lead-webhook-process.test.ts`, `lead-webhook-repairs.test.ts`; isolation-auditor: four rounds, last answer "merge").
+No screen or staff route can make a source yet, so no business can use it before part 05c. Left for 05c:
+- [ ] A staff route for webhook leads that could not be made: its count and its list agree; "Try again" and "Dismiss" for them.
+- [ ] A field name of only 7 to 15 digits is not shown in a test; staff can type its path by hand.
+- [ ] The guide for sending a lead to an incoming webhook, and its line in `docs/api/CHANGELOG.md` (the route is not in the partner documentation yet).
+- [ ] A test through the settings: the UTM values of a delivery reach the visit of the lead by a mapping staff made.
 
 ## M16-06 WhatsApp: join the click to the lead
 Status: todo · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
@@ -474,7 +495,7 @@ Note for M16-08a2: every reader of `stepsOfOnlySetup` moves to "Setup and step";
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08a2 Engine: one run per Setup
-Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-08a2-setups-run`) · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 merged as #304, part 2 on branch `m16-08a2b-reminders-reports`) · Depends on: M16-08a1, M12 has released the migration file · Migration: **yes** · Decisions: PADR-005, 034, 049, 051, 083, 101
 Migration (000084): the **id** of the Setup on the run (`setup_id`, empty means the first Setup), the Setup still to start (`next_setup_id`) and the time its conditions were judged; both uniqueness rules count per Setup; new rules are added before the old ones go, with a lock time limit; old code that still runs writes nothing there. The run-facts view gets the column at its end.
 Steps: (1) the order above; (2) erasure, merge and pause stop all Setups of a record; the circuit breaker counts all Setups of an automation together and pauses the whole automation; the caps per conversation stay; (3) run reports count
 runs per Setup and say so.
@@ -490,6 +511,11 @@ that keeps failing does not stop the later ones; pause and the circuit breaker s
 Part 1 built 2026-12-24 (tests: `test/workflow-setups-run.test.ts`, `workflow-setups-run-visits.test.ts`, `workflow-setups-ends.test.ts`); the boxes above are proven in the engine, with definitions stored below the application, because the publish gate is closed.
 Also decided in part 1: a last attempt that fails or times out still starts the next Setup, once; staff get a notice when later Setups could not start; when a visit is given to a person to call, its reminders end in every Setup and any other Setup goes on.
 Not proven by a test: the item's details failing on the very last attempt. For part 2: name a later Setup that goes on in the restore check list; reports count runs per Setup. For M16-08d: staff words for the notice titles, which still show a code.
+Part 2 built 2026-12-24 (tests: `test/workflow-setups-reminders.test.ts`, `reminders-set-up-setups.test.ts`, `reports-workflows-setups-api.test.ts`): reminders of every Setup are set up again after a restore or a move, each once; a reminder whose time passed while the
+business was closed is never sent late at the opening, also when a later Setup starts there; the operator's check list names each later Setup that goes on and each one that will not start; the run list and the reports count runs per Setup.
+Follow-up, not part of this task: resuming a **paused** automation can still send an overdue reminder, up to the start of the visit (so with one Setup too). Recommended: do not send it late, show staff the missed ones.
+Known gaps, all low, accepted for part 2 (independent review, 2026-12-24), to close with part 3: for a visit that the first quiet poll finds after the opening, a Setup that is no reminder does not start and only the audit log says so (staff should get one Task per automation); the "call now" list can name
+a later Setup whose conditions would have been false; the operator tool can say "the administrators have a Task" after a first try that was undone; the mark of a passed reminder is safe only while a run always goes on from its wait step (`engine.ts`), so no code may leave a run on a send step; the log lines of the operator tools name the tenant `platform` instead of the business.
 Isolation cases: the changed table in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
@@ -559,13 +585,15 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-09 Campaign report
-Status: todo · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
+Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-09-campaign-report`; the screen comes with M16-07) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
 Steps: (1) a stage can be marked "counts as qualified"; (2) leads, qualified, booked, visited and customers per mapped campaign, source or medium, for the leads
 created in the period; (3) people see only their Locations; (4) unmapped and absent are two separate rows; (5) read as a breakdown at the time of asking, not a new rollup kind; (6) the screen says that changing the "qualified" mark also changes past numbers.
-- [ ] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
-- [ ] The total equals the leads of the funnel report for the same filter.
-- [ ] Erasing a person keeps the count and removes the values.
-- [ ] No click id, visitor id, page or raw UTM text is in the report.
+- [x] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
+- [x] The total equals the leads of the funnel report for the same filter.
+- [x] Erasing a person keeps the count and removes the values.
+- [x] No click id, visitor id, page or raw UTM text is in the report.
+- [ ] The screen says that changing the "qualified" mark also changes past numbers.
+Part 1 built 2026-12-24 (migration 000089, amendment 4 to PADR-101; tests: `test/reports-campaigns-api.test.ts`, `campaign-stage-mark-export.test.ts`, proof A1). Measured: 100,000 leads over 36 months in 1.8 seconds.
 Isolation cases: another tenant's leads; a Location the person may not see.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 

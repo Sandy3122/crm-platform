@@ -48,7 +48,7 @@ Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are me
 ## Current milestone: M16 Ads (plan approved 2026-12-23)
 
 UTM values and click ids are saved with each lead, automations become one flexible builder, and later lead results can go back to Meta and Google. Task file: `docs/build/TASKS-M16.md`.
-The first free migration number is 000086.
+The first free migration number is 000090.
 
 | Task | What it does | Status |
 |---|---|---|
@@ -56,17 +56,17 @@ The first free migration number is 000086.
 | M16-01a | Repair: a lead from outside starts automations and counts in reports | Done 2026-12-23 (#288) |
 | M16-02 | The visit of a lead is stored (UTM values, click ids, page) | Done 2026-12-24 (#303) |
 | M16-03a | URL values, what they mean, and rules for the source | Done 2026-12-24 (#305 and part 2). Used from M16-04 and M16-05 on, which bring the visit |
-| M16-03b | The settings for URL values and source rules | To do |
-| M16-04 | The tracking script and our forms | To do |
-| M16-05 | One incoming webhook for any website or tool | To do |
+| M16-03b | The settings for URL values and source rules | Part 1 of 2 (the settings routes, the visit of a lead) done 2026-12-24; part 2 (values without a mapping, older leads) to do. No role can open them before M16-07 |
+| M16-04 | The tracking script and our forms | Part 1 of 2 (the server: forms take the visit) done 2026-12-24; part 2 (the script for the website) to do |
+| M16-05 | One incoming webhook for any website or tool | Parts 1 and 2 of 3 done (the storage 2026-12-24, receiving leads 2026-12-25); part 3 (settings) to do, only then can a business use it |
 | M16-06 | WhatsApp: the ad click is joined to the lead | To do |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
 | M16-07 | Screens for tracking and webhooks | To do |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
-| M16-08a2 | The engine runs the Setups of an automation in order, each once | Part 1 of 3 (the engine) done 2026-12-24; part 2 (reminders, reports) and part 3 (publishing) to do |
+| M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing) comes with M16-08d |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
 | M16-08c to 08e | The automation builder: actions that change the lead, the new screen, try it | To do |
-| M16-09 | Campaign report | To do |
+| M16-09 | Campaign report | Part 1 of 2 (the numbers) done 2026-12-24; part 2 (the screen) comes with M16-07 |
 | M16-10 | Exit of Part A | To do |
 | M16-11a to 12b | Opt-out from sharing, the sending engine, its screens (off by default) | To do |
 | M16-13a to 13c | Results to Meta | To do |

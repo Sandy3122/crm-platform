@@ -387,7 +387,10 @@ export function registerFormSettingsRoutes(
     async (req, reply) => {
       const body = await pipeline.run(req, async (p) => {
         await p.access.require(VIEW);
-        const page = await listLeadsNeedingAttention(p.tx, clock.now());
+        // the contract of this answer names two systems: webhook leads are listed by their own route (M16-05 part 05c)
+        const page = await listLeadsNeedingAttention(p.tx, clock.now(), {
+          systems: ['meta_leadgen', 'hosted_form'],
+        });
         return { data: page.items.map(presentAttention), total: page.total };
       });
       return reply.header('cache-control', 'no-store').send(body);

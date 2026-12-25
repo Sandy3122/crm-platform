@@ -226,6 +226,22 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
       'inquiry.touch_click_id',
     ],
   },
+  {
+    // M16-05a: a new table, and the lead source of a field map and of an unmapped answer
+    since: 10,
+    code: 'incoming_webhooks',
+    what: 'incoming webhooks (lead sources) with their address, Location and category, and which field maps and unmapped answers belong to each',
+    tables: ['inbound.lead_source'],
+    columns: ['inbound.form_field_map.lead_source_id', 'inbound.unmapped_answer.lead_source_id'],
+  },
+  {
+    // M16-09: one new column of a table format 1 holds
+    since: 11,
+    code: 'qualified_stages',
+    what: 'which stages count as qualified in the campaign report',
+    tables: [],
+    columns: ['inquiry.stage.counts_as_qualified'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -295,6 +311,16 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'inbound.meta_page_connection.secret_ref': 'a reference to a secret',
   'inbound.meta_page_connection.health': 'connection health',
   'inbound.meta_page_connection.last_success_at': 'connection health',
+  // M16-05a: a loaded lead source is paused and has no secret; what it received is not exported (message_contents)
+  'inbound.lead_source.id_salt': 'secret material for the duplicate rule; a loaded source gets a new one',
+  'inbound.lead_source.test_fields':
+    'the field names of the last test delivery, shown while the map is made; the next test brings them again',
+  'inbound.lead_source.test_values': 'the values of the last test delivery, kept at most 24 hours',
+  'inbound.lead_source.test_at': 'when the last test came',
+  'inbound.lead_source.tests_received': 'a count of test deliveries',
+  'inbound.lead_source.last_received_at': 'delivery health',
+  'inbound.lead_source.last_refused_at': 'delivery health',
+  'inbound.lead_source.last_refused_code': 'delivery health',
 };
 
 /**

@@ -1184,6 +1184,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inquiries/{id}/visit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The website visit of an Inquiry
+         * @description Needs `inquiries.view` in the Inquiry's Location; another tenant's id, an unknown id, a malformed id, an Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the same 404, and a holder's read is audited. The first and the latest touch of the visit that came with the Inquiry, each `null` when there was none: when it was, the page and the referring site (cleaned: no query, no fragment) and the URL values the business keeps, with their labels. A value is left out when a mapping of its URL name points to a field the caller may not read at the Inquiry's Location (also an archived or purged one, by its right). Never a click id, a visitor id or a lead id of another platform. Not cached (`no-store`).
+         */
+        get: operations["getInquiryVisit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/inquiries": {
         parameters: {
             query?: never;
@@ -4266,7 +4286,7 @@ export interface paths {
         };
         /**
          * Workflow runs by workflow, version, state and origin
-         * @description Needs `reports.view` and `workflows.view`, both for the whole tenant (a workflow has no Location). `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Runs counted per UTC month of their start, by workflow and version, state, reason code, who started them (`origin`: `user`, `integration`, `automation`) and chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first month kept, and earlier months are pruned.
+         * @description Needs `reports.view` and `workflows.view`, both for the whole tenant (a workflow has no Location). `from` and `to` are first-of-month dates (`YYYY-MM-01`), at most 36 months. Runs counted per UTC month of their start, by workflow and version, state, reason code, who started them (`origin`: `user`, `integration`, `automation`) and chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first month kept, and earlier months are pruned. Runs are counted per Setup: an automation with several Setups has one run for each Setup that started, so one event can count more than once.
          */
         get: operations["getWorkflowRunReport"];
         put?: never;
@@ -4413,6 +4433,66 @@ export interface paths {
          * @description Needs `reports.view`. Counts how many leads created in the months `from` to `to` (first-of-month dates, UTC, at most 36 months) hold each value of ONE choice or yes/no custom field, over the leads the caller may open (their Locations for both `reports.view` and `inquiries.view`; a held Contact's leads are left out without `retention_hold.view`). Only a field marked filterable (400 otherwise) and only a choice or yes/no field (400 for other types). A field the caller cannot read answers `omitted: true` with no counts, exactly as a field that does not exist or belongs to another tenant does, so the answer never confirms that a hidden field exists. A retired option keeps its own label and an archived field is still reportable. `not_set` is the leads in range with no value. Read live under a 10 s limit: `data_as_of` is the moment of the read. Carries an `ETag` (per tenant, the caller's access and Locations, the field and the months); `If-None-Match` answers 304 while the counts are unchanged. A read stopped at the 10 s limit answers 503 `database_unavailable` with Retry-After: try again later. When a holder's counts take in held Contacts' leads, the read writes one audit entry (`inquiry.held_breakdown_read`) with the field id and the number of held leads only.
          */
         get: operations["getInquiryFieldBreakdown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/campaigns/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The fields the campaign report can group by
+         * @description Needs `reports.view` (403 without it anywhere). The fields the campaign report accepts, and no others: the choice fields of the leads that are filterable, have at least one mapping of a URL value (campaign, source, medium or any other name the business keeps), are of normal classification and have no field permission of their own. An archived field stays in the list. `url_names` are the names of the URL values mapped to the field: settings, never what a visitor sent. Only one option of a choice field can be set on a lead, so each lead falls in one group.
+         */
+        get: operations["listCampaignReportGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/campaigns/qualified-stages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The stages that count as qualified
+         * @description Needs `inquiries.view` or `inquiry_settings.manage`, as the stage list (403 without either). The stages marked `counts_as_qualified` (set with `POST /v1/inquiry-stages` and `PATCH /v1/inquiry-stages/{id}`), retired ones included, as a retired stage keeps its mark. Empty while no stage is marked. Only the business's own stages.
+         */
+        get: operations["listCampaignQualifiedStages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/campaigns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Leads, qualified, booked, visited and customers per campaign, source or medium
+         * @description Needs `reports.view`; with it for some Locations only, the report covers those (403 without it anywhere). Counts the leads CREATED in the months `from` to `to` (first-of-month dates, months in each Location's time zone, at most 36 months), each lead once however often it changed stage, grouped by the option of ONE choice field (`field_id`, see `GET /v1/reports/campaigns/groups`). A lead belongs to the Location of its first booking, else its own, exactly as in `GET /v1/reports/funnel`, so `total.leads` equals the leads of the funnel report for the same months and Locations. Leads of a Contact on hold are counted in `total` too, as in the funnel report; only counts leave the server. `location_id` narrows it to one Location: a Location outside the caller's scope, of another tenant or unknown is 404, all alike. The five numbers: `leads`; `qualified`, the leads that are or ever were in a stage marked `counts_as_qualified` (see `GET /v1/reports/campaigns/qualified-stages`; `qualified_marked` is false while no stage is marked; changing the mark also changes past numbers); `booked` and `visited`, the leads booked or seen at any time since; `customers`, the leads won now (a reopened lead no longer counts). Each number counts on its own, so `booked` can be higher than `qualified`. Rows: one per option of the field in its order, 0 when it brought no lead (`kind` `option`; a retired option only when it has leads, under its own label), then `not_mapped` (no option, but a value for one of the URL names mapped to the field) and `no_value` (neither; an erased person's leads are here), always both. Then `held`: the leads of Contacts on hold that the caller may not see (no `retention_hold.view` at the Contact's Location), with all five numbers, never under an option, `not_mapped` or `no_value`. The `held` row is there, 0 or more, for every caller without `retention_hold.view` for the whole tenant. A caller who may see a held lead finds it under its option, and the read then writes one audit entry (`inquiry.held_breakdown_read`) with the field id and the number of such leads only. The rows add up to `total`. A field that `GET /v1/reports/campaigns/groups` does not list answers `omitted: true` with zero counts, exactly as a field that does not exist or belongs to another tenant. A field whose index is being rebuilt is 400 `index_building`, never wrong numbers. Read live under a 10 s limit, one live report per person at a time (shared with `GET /v1/reports/breakdown/inquiries`; a second one at once is 429); a read stopped at the limit is 503 `database_unavailable` with Retry-After. `data_as_of` is the moment of the read. Carries an `ETag`; `If-None-Match` answers 304 while the answer is unchanged; it differs per caller's permissions and Locations, so a caller with `retention_hold.view` and one without never share it. Never a click id, visitor id, page or URL value.
+         */
+        get: operations["getCampaignReport"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5280,7 +5360,7 @@ export interface paths {
         put?: never;
         /**
          * Send a website form entry (server-side client)
-         * @description Only a service client (bearer token) holding `forms.submit`; any other caller answers 403. The form is found by its key inside the token's tenant: another tenant's key, an unknown key and a disabled form answer the same 404. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. The same Idempotency-Key with another body answers 422 `idempotency_key_reused`. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously.
+         * @description Only a service client (bearer token) holding `forms.submit`; any other caller answers 403. The form is found by its key inside the token's tenant: another tenant's key, an unknown key and a disabled form answer the same 404. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. The same Idempotency-Key with another body answers 422 `idempotency_key_reused`. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously. An optional `visit` (what the tracking script's `getVisit()` gave the page) is an extra: a broken or too large visit is left out, never a 400, and the body may be 16 KiB larger for it (without the visit it keeps its 48 KiB). Only the URL names and click ids the business keeps are stored with the lead; an answer named like a click id (for example a hidden `gclid` field) goes into the visit, and stays among the answers only when the business has mapped that field.
          */
         post: operations["submitForm"];
         delete?: never;
@@ -5303,7 +5383,7 @@ export interface paths {
         put?: never;
         /**
          * Send a hosted form entry from a clinic's own page (public, no token)
-         * @description Called by the embed snippet in the visitor's browser; no token and no session. The key and the page's `Origin` are the only credentials, and the tenant comes from the key's form. An unknown key, a disabled form, a key that matches forms in more than one tenant, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`, on 202, 400 and 429 alike. Limits: per source address before the key is read, then the form's own per-form and per-source limits (429 with Retry-After; nothing stored). The body is capped at 64 KiB. A filled honeypot (`website`) or a fill time under 3 seconds is accepted and dropped: it answers exactly like an accepted submission. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously.
+         * @description Called by the embed snippet in the visitor's browser; no token and no session. The key and the page's `Origin` are the only credentials, and the tenant comes from the key's form. An unknown key, a disabled form, a key that matches forms in more than one tenant, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`, on 202, 400 and 429 alike. Limits: per source address before the key is read, then the form's own per-form and per-source limits (429 with Retry-After; nothing stored). The body is capped at 64 KiB. A filled honeypot (`website`) or a fill time under 3 seconds is accepted and dropped: it answers exactly like an accepted submission. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an Inquiry (source `website`) asynchronously. An optional `visit` (the tracking script's record) is an extra: a broken or too large visit is left out, never a 400, and the body may be 16 KiB larger for it (without the visit it keeps its 64 KiB).
          */
         post: operations["submitPublicForm"];
         delete?: never;
@@ -5312,6 +5392,52 @@ export interface paths {
          * @description Answers 204 with `Access-Control-Allow-Origin` equal to the origin, `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: content-type` and `Vary: Origin` only for an active form whose allowed origins include the `Origin`; anything else answers the same 404 as an unknown key, with no CORS headers.
          */
         options: operations["preflightPublicForm"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/websites/{key}/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The website's public key (from the code for every page of the website). */
+                key: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The tracking script's settings for a website (public, no token)
+         * @description Called by the tracking script in the visitor's browser; no token, no session and no cookie. The key and the page's `Origin` are the only credentials, and the business comes from the key's website. An unknown key, a paused website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`. The answer may be kept by the browser for 10 minutes (`Cache-Control: private, max-age=600`). Limits: per source address before the key is read, then per website and per source and website (429 with Retry-After). The request carries nothing about the visitor, and nothing about one is stored.
+         */
+        get: operations["getWebsiteTracking"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/public/lead-sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The lead source's public id (32 characters, from its settings). It only selects the source; the secret proves the sender. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a lead from any website or tool to an incoming webhook (public, no token)
+         * @description For a business's own website builder, form tool or booking tool, from its server: no token and no session, and no CORS headers (the secret must never be in a browser page). The sender proves itself with the source's secret in one of two ways: the secret in `X-Webhook-Secret` or `Authorization: Bearer`, or a Standard Webhooks v1 signature over the exact bytes (`webhook-id`, `webhook-timestamp` at most 5 minutes away, `webhook-signature`). When a signature header is sent it must be valid; there is no fallback to a header secret. A secret is never accepted in the address. After a new secret is made the previous one works 24 hours more, unless it is stopped. Any content type: JSON (also sent as text), form data and multipart form data are read, and the bytes are kept as they came; at most 64 KiB (more is 400). A no proof, a wrong secret, an unknown or removed source and a source without a working secret all answer the same 401. A proven delivery to a paused source answers 403 `paused` and stores nothing. A business that is being moved, or a secret store that does not answer, answers 503 with Retry-After. Limits: the source's own limit for proven deliveries, and limits per address for deliveries that fail their proof (429 with Retry-After). A delivery is stored and answered 202 at once; it becomes a Contact and a Lead asynchronously, through the source's field map. The same delivery twice (by the source's id field, the `webhook-id` or the same body within 24 hours) makes one lead. A source that is testing, or a delivery with `X-Webhook-Test: true`, keeps the field names for mapping and makes no lead.
+         */
+        post: operations["deliverToLeadSource"];
+        delete?: never;
+        options?: never;
         head?: never;
         patch?: never;
         trace?: never;
@@ -5532,10 +5658,463 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tracking/websites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The websites
+         * @description Needs `tracking.manage` or `integrations.view`, tenant-wide (the person who copies the form code needs the public key). Every website of the business, oldest first.
+         */
+        get: operations["listTrackingWebsites"];
+        put?: never;
+        /**
+         * Add a website
+         * @description Needs `tracking.manage` tenant-wide (403 before the body is read). The server makes the public key. Each allowed origin is `https://host[:port]` exactly (http only for localhost), at most 20; a refused setting answers 400 with an errors[] entry naming the field.
+         */
+        post: operations["createTrackingWebsite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/websites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One website
+         * @description Needs `tracking.manage` or `integrations.view`, tenant-wide. The version is the strong ETag. Another tenant's website, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["getTrackingWebsite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a website (JSON Merge Patch)
+         * @description Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). What is not sent stays as it is. The key never changes (a new key is a new website). Another tenant's website, an unknown id and a malformed id answer the same 404.
+         */
+        patch: operations["updateTrackingWebsite"];
+        trace?: never;
+    };
+    "/v1/tracking/url-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The URL values kept with a lead
+         * @description Needs `tracking.manage` tenant-wide. Every URL name of the business, kept and ignored, by name; a standard name the business never changed shows as kept. `click_id: true` marks a click id: its value is private and never shown anywhere. `warnings` are codes only and never stop anything.
+         */
+        get: operations["listTrackingUrlValues"];
+        put?: never;
+        /**
+         * Keep or ignore a URL name
+         * @description Needs `tracking.manage` tenant-wide. `fbc`, `fbp` and `ctwa_clid` are refused (400, code `reserved_click_id`); a name the business already has answers 400 with the code `taken`. The click ids of other platforms (such as `msclkid`) may be kept: they are stored apart and never shown. A name that usually carries a person is saved with the warning `personal_name`.
+         */
+        post: operations["createTrackingUrlValue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/url-values/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Start saving or ignore a URL name, or change its label (JSON Merge Patch)
+         * @description Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A URL name is never deleted. A name the business does not have answers 404.
+         */
+        patch: operations["updateTrackingUrlValue"];
+        trace?: never;
+    };
+    "/v1/tracking/names-seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * URL names leads brought that the business has not chosen
+         * @description Needs `tracking.manage` tenant-wide. The latest first, at most 100: the name and when it was first and last seen. Never a value.
+         */
+        get: operations["listTrackingNamesSeen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/value-maps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The mappings of a URL value to an option of a choice field
+         * @description Needs `tracking.manage` tenant-wide. By position: the first match per field wins; `position` is the rank among the mappings the caller sees. A mapping whose field carries a right the caller lacks (also an archived or purged field, by the right it had) is left out. A mapping whose field is archived or purged, or whose option is retired, is listed with the warning `field_archived` or `option_archived`, so it can be changed or deleted.
+         */
+        get: operations["listTrackingValueMaps"];
+        put?: never;
+        /**
+         * Map a URL value to an option
+         * @description Needs `tracking.manage` tenant-wide. The field is an active, filterable choice field of the Inquiry with no special right. It goes last. An ignored URL name or a pattern that looks personal is saved with a warning.
+         */
+        post: operations["createTrackingValueMap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/value-maps/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put the mappings in order
+         * @description Needs `tracking.manage` tenant-wide. `ids` are every mapping the caller sees, in the new order; a mapping the caller may not see keeps its place. An id that is not one of them answers 404.
+         */
+        put: operations["orderTrackingValueMaps"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/value-maps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a mapping
+         * @description Needs `tracking.manage` tenant-wide. Leads already stored keep their values; a mapping whose field is archived can be deleted too. Another tenant's mapping, a mapping whose field carries a right the caller lacks, an unknown id and a malformed id answer the same 404.
+         */
+        delete: operations["deleteTrackingValueMap"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a mapping (JSON Merge Patch)
+         * @description Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A new `url_name` makes a new mapping at the same place, with a new id: the answer gives it. A mapping whose field is archived can be moved to another field. Another tenant's mapping, a mapping whose field carries a right the caller lacks, an unknown id and a malformed id answer the same 404.
+         */
+        patch: operations["updateTrackingValueMap"];
+        trace?: never;
+    };
+    "/v1/tracking/source-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The source rules
+         * @description Needs `tracking.manage` tenant-wide. By position: the first matching rule gives a website lead its source category when it is created (never a Meta form lead's, never an older lead's); `position` is the rank. The starting rules are there from the first read, with the ids they keep.
+         */
+        get: operations["listTrackingSourceRules"];
+        put?: never;
+        /**
+         * Add a source rule
+         * @description Needs `tracking.manage` tenant-wide. It goes last. `pattern` is `null` exactly when `match` is `present`; a rule on a click id may only ask whether it is there (`present`). An ignored URL name or a pattern that looks personal is saved with a warning.
+         */
+        post: operations["createTrackingSourceRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/source-rules/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put the source rules in order
+         * @description Needs `tracking.manage` tenant-wide. `ids` are every rule of the business, in the new order; an id that is not one of them answers 404.
+         */
+        put: operations["orderTrackingSourceRules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/source-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a source rule
+         * @description Needs `tracking.manage` tenant-wide. A starting rule may be deleted too; it never comes back by itself. Another tenant's rule, an unknown id and a malformed id answer the same 404.
+         */
+        delete: operations["deleteTrackingSourceRule"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a source rule (JSON Merge Patch)
+         * @description Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A new `url_name` makes a new rule at the same place, with a new id: the answer gives it. Another tenant's rule, an unknown id and a malformed id answer the same 404.
+         */
+        patch: operations["updateTrackingSourceRule"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The visit that came with an Inquiry. Never a click id, a visitor id or a lead id of another platform. */
+        InquiryVisit: {
+            first: components["schemas"]["InquiryVisitTouch"] | null;
+            latest: components["schemas"]["InquiryVisitTouch"] | null;
+        };
+        InquiryVisitTouch: {
+            /** Format: date-time */
+            at: string;
+            /** @description The page, without its query and fragment. */
+            page: string | null;
+            /** @description The referring site, without its query and fragment. */
+            referrer: string | null;
+            values: {
+                name: string;
+                label: string | null;
+                value: string;
+            }[];
+        };
+        /**
+         * @description A warning never stops a save. `personal_name`: the URL name usually carries a person. `looks_personal`: the pattern looks like an e-mail address or a long number. `value_ignored`: the URL name is ignored, so the rule or mapping does nothing until it is kept again. Only in the list of mappings: `field_archived`, the field is archived or purged, and `option_archived`, the option is retired or gone; the mapping does nothing until it is changed to another field or option, or deleted.
+         * @enum {string}
+         */
+        TrackingWarning: "personal_name" | "looks_personal" | "value_ignored" | "field_archived" | "option_archived";
+        TrackingWritten: {
+            /** Format: uuid */
+            id: string;
+            version: number;
+            warnings: components["schemas"]["TrackingWarning"][];
+        };
+        TrackingWebsite: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Made by the server; public: the script on the pages names it. */
+            public_key: string;
+            allowed_origins: string[];
+            /** @enum {string} */
+            consent_mode: "immediate" | "wait";
+            /** @enum {string} */
+            status: "active" | "paused";
+            /** Format: date-time */
+            last_seen_at: string | null;
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TrackingWebsiteList: {
+            data: components["schemas"]["TrackingWebsite"][];
+        };
+        TrackingWebsiteCreate: {
+            /** @example Main website */
+            name: string;
+            allowed_origins: string[];
+            /**
+             * @default immediate
+             * @enum {string}
+             */
+            consent_mode: "immediate" | "wait";
+        };
+        TrackingWebsitePatch: {
+            /** @example Main website */
+            name?: string;
+            allowed_origins?: string[];
+            /** @enum {string} */
+            consent_mode?: "immediate" | "wait";
+            /** @enum {string} */
+            status?: "active" | "paused";
+        };
+        TrackingUrlValue: {
+            name: string;
+            label: string | null;
+            /** @enum {string} */
+            state: "kept" | "ignored";
+            standard: boolean;
+            /** @description A click id: its value is private and never shown. */
+            click_id: boolean;
+            version: number;
+            warnings: components["schemas"]["TrackingWarning"][];
+        };
+        TrackingUrlValueList: {
+            data: components["schemas"]["TrackingUrlValue"][];
+        };
+        TrackingUrlValueCreate: {
+            /** @example utm_audience */
+            name: string;
+            label?: string | null;
+            /**
+             * @default kept
+             * @enum {string}
+             */
+            state: "kept" | "ignored";
+        };
+        TrackingUrlValuePatch: {
+            label?: string | null;
+            /** @enum {string} */
+            state?: "kept" | "ignored";
+        };
+        TrackingUrlValueWritten: {
+            name: string;
+            version: number;
+            warnings: components["schemas"]["TrackingWarning"][];
+        };
+        TrackingNameSeen: {
+            name: string;
+            /** Format: date-time */
+            first_seen_at: string;
+            /** Format: date-time */
+            last_seen_at: string;
+        };
+        TrackingNameSeenList: {
+            data: components["schemas"]["TrackingNameSeen"][];
+        };
+        TrackingValueMap: {
+            /** Format: uuid */
+            id: string;
+            url_name: string;
+            /** Format: uuid */
+            field_id: string;
+            option_id: string;
+            /** @enum {string} */
+            match: "exact" | "starts_with";
+            pattern: string;
+            case_sensitive: boolean;
+            position: number;
+            version: number;
+            warnings: components["schemas"]["TrackingWarning"][];
+        };
+        TrackingValueMapList: {
+            data: components["schemas"]["TrackingValueMap"][];
+        };
+        TrackingValueMapCreate: {
+            /** @example utm_campaign */
+            url_name: string;
+            field_id: string;
+            option_id: string;
+            /** @enum {string} */
+            match: "exact" | "starts_with";
+            /** @example spring_offer */
+            pattern: string;
+            /** @default false */
+            case_sensitive: boolean;
+        };
+        TrackingValueMapPatch: {
+            /** @example utm_campaign */
+            url_name?: string;
+            field_id?: string;
+            option_id?: string;
+            /** @enum {string} */
+            match?: "exact" | "starts_with";
+            /** @example spring_offer */
+            pattern?: string;
+            case_sensitive?: boolean;
+        };
+        TrackingSourceRule: {
+            /** Format: uuid */
+            id: string;
+            url_name: string;
+            /** @enum {string} */
+            match: "present" | "exact" | "starts_with";
+            pattern: string | null;
+            case_sensitive: boolean;
+            category: components["schemas"]["TrackingSourceCategory"];
+            position: number;
+            /** @description A starting rule the business got with its account. */
+            standard: boolean;
+            version: number;
+            warnings: components["schemas"]["TrackingWarning"][];
+        };
+        /** @enum {string} */
+        TrackingSourceCategory: "meta_ads" | "whatsapp_ad" | "google_ads" | "website" | "referral" | "walk_in" | "phone" | "organic_social" | "other";
+        TrackingSourceRuleList: {
+            data: components["schemas"]["TrackingSourceRule"][];
+        };
+        TrackingSourceRuleCreate: {
+            /** @example utm_source */
+            url_name: string;
+            /** @enum {string} */
+            match: "present" | "exact" | "starts_with";
+            pattern?: string | null;
+            /** @default false */
+            case_sensitive: boolean;
+            category: components["schemas"]["TrackingSourceCategory"];
+        };
+        TrackingSourceRulePatch: {
+            /** @example utm_source */
+            url_name?: string;
+            /** @enum {string} */
+            match?: "present" | "exact" | "starts_with";
+            pattern?: string | null;
+            case_sensitive?: boolean;
+            category?: components["schemas"]["TrackingSourceCategory"];
+        };
+        TrackingOrder: {
+            ids: string[];
+        };
+        TrackingOrdered: {
+            data: {
+                /** Format: uuid */
+                id: string;
+                position: number;
+                version: number;
+            }[];
+        };
         SignInCodeRequest: {
             email: string;
         };
@@ -7911,6 +8490,58 @@ export interface components {
             not_set: number;
             data: components["schemas"]["FieldBreakdownValue"][];
         };
+        CampaignReportGroups: {
+            data: {
+                /** Format: uuid */
+                field_id: string;
+                label: string;
+                url_names: string[];
+            }[];
+        };
+        CampaignQualifiedStages: {
+            data: {
+                /** Format: uuid */
+                stage_id: string;
+            }[];
+        };
+        CampaignReportCounts: {
+            leads: number;
+            qualified: number;
+            booked: number;
+            visited: number;
+            customers: number;
+        };
+        CampaignReportRow: {
+            /**
+             * @description `option`: the leads with this option. `not_mapped`: no option, but a value for a URL name mapped to the field. `no_value`: neither. `held`: leads of Contacts on hold the caller may not see, whatever their option.
+             * @enum {string}
+             */
+            kind: "option" | "not_mapped" | "no_value" | "held";
+            /** @description The option; null on the other rows. */
+            option_id: string | null;
+            /** @description The option's label as the business wrote it; null on the three other rows. */
+            label: string | null;
+            retired: boolean;
+            leads: number;
+            qualified: number;
+            booked: number;
+            visited: number;
+            customers: number;
+        };
+        CampaignReport: {
+            /** Format: date-time */
+            data_as_of: string;
+            omitted: boolean;
+            field: {
+                /** Format: uuid */
+                id: string;
+                label: string;
+            } | null;
+            /** @description False while no stage counts as qualified; `qualified` is then 0. */
+            qualified_marked: boolean;
+            total: components["schemas"]["CampaignReportCounts"];
+            data: components["schemas"]["CampaignReportRow"][];
+        };
         UniteCredentials: {
             app_id: string;
             app_key: string;
@@ -8784,6 +9415,7 @@ export interface components {
             consents?: {
                 [key: string]: boolean;
             };
+            visit?: components["schemas"]["FormVisit"];
         };
         PublicFormSubmission: {
             /** @description The page's own id for this entry. */
@@ -8800,10 +9432,55 @@ export interface components {
             consents?: {
                 [key: string]: boolean;
             };
+            visit?: components["schemas"]["FormVisit"];
+        };
+        /** @description One visit of the website. Addresses are kept without query, fragment, user and password. */
+        FormVisitTouch: {
+            /** Format: date-time */
+            at?: string;
+            page?: string;
+            referrer?: string;
+            /** @description URL value name (lower case) to its value; at most 50, 500 characters each. */
+            values?: {
+                [key: string]: string;
+            };
+        };
+        /** @description Optional. The visit that led to the form, as the tracking script's `getVisit()` gives it. An extra: what breaks a rule is left out, never refused, and a visit over 8 KiB is left out whole. Only the names the business keeps are stored with the lead. Public input that anybody can invent: it may change a marketing label, never access. */
+        FormVisit: {
+            visitor_id?: string;
+            first?: components["schemas"]["FormVisitTouch"];
+            latest?: components["schemas"]["FormVisitTouch"];
+            /** @description Click id name to its value, exactly as it came; at most 20. */
+            click_ids?: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            clicked_at?: string;
+        };
+        WebsiteTracking: {
+            /**
+             * @description `wait`: the script stores nothing before the page says the visitor consented.
+             * @enum {string}
+             */
+            consent: "immediate" | "wait";
+            /** @description The URL value names the business keeps. */
+            values: string[];
+            /** @description The click id names the business keeps. */
+            clicks: string[];
         };
         PublicFormAccepted: {
             /** @enum {string} */
             status: "accepted";
+        };
+        /** @description The answer of the incoming webhook to a proven delivery while its source is paused. */
+        LeadSourcePaused: {
+            /** @constant */
+            type: "about:blank";
+            title: string;
+            /** @constant */
+            status: 403;
+            /** @constant */
+            code: "paused";
         };
         FormSubmissionAccepted: {
             submission_id: string;
@@ -11304,6 +11981,33 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    getInquiryVisit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The visit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InquiryVisit"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     listContactInquiries: {
         parameters: {
             query?: {
@@ -12909,6 +13613,8 @@ export interface operations {
                     position?: number;
                     is_initial?: boolean;
                     is_inactivity_target?: boolean;
+                    /** @description The stage counts as qualified in `GET /v1/reports/campaigns` (default false). Read the marked stages with `GET /v1/reports/campaigns/qualified-stages`. */
+                    counts_as_qualified?: boolean;
                 };
             };
         };
@@ -12957,6 +13663,8 @@ export interface operations {
                     position?: number;
                     is_initial?: boolean;
                     is_inactivity_target?: boolean;
+                    /** @description The stage counts as qualified in `GET /v1/reports/campaigns`. A lead that is or ever was in such a stage counts, so changing the mark also changes past numbers. A retired stage keeps its mark. Read the marked stages with `GET /v1/reports/campaigns/qualified-stages`. */
+                    counts_as_qualified?: boolean;
                     retired?: boolean;
                     /** @description Never changeable: 422 stage_category_immutable. */
                     category?: string;
@@ -18208,6 +18916,93 @@ export interface operations {
             503: components["responses"]["Problem"];
         };
     };
+    listCampaignReportGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fields, by label. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignReportGroups"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listCampaignQualifiedStages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The marked stages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignQualifiedStages"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getCampaignReport: {
+        parameters: {
+            query: {
+                field_id: string;
+                from: string;
+                to: string;
+                location_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts, or `omitted`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignReport"];
+                };
+            };
+            /** @description The caller's `If-None-Match` still matches, so nothing changed and there is no body. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     listUniteConnections: {
         parameters: {
             query?: {
@@ -19915,6 +20710,97 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    getWebsiteTracking: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The page's origin; must equal one of the website's allowed origins exactly. */
+                Origin: string;
+            };
+            path: {
+                /** @description The website's public key (from the code for every page of the website). */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The names to keep and whether to wait for the visitor's consent. */
+            200: {
+                headers: {
+                    "Access-Control-Allow-Origin"?: string;
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebsiteTracking"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    deliverToLeadSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The source's secret, for a tool that cannot sign. */
+                "X-Webhook-Secret"?: string;
+                /** @description `true`: a test, kept for mapping only (no lead). */
+                "X-Webhook-Test"?: string;
+                "webhook-id"?: string;
+                /** @description Seconds since 1970; at most 5 minutes from the server's time. */
+                "webhook-timestamp"?: string;
+                /** @description `v1,` and the base64 HMAC-SHA256 of `webhook-id.webhook-timestamp.body`; several are separated by a space. */
+                "webhook-signature"?: string;
+            };
+            path: {
+                /** @description The lead source's public id (32 characters, from its settings). It only selects the source; the secret proves the sender. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "*/*": string;
+            };
+        };
+        responses: {
+            /** @description Accepted (stored, a repeat of a delivery already stored, or a test). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicFormAccepted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            /** @description A proven delivery to a paused source; nothing is stored. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["LeadSourcePaused"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            /** @description The business is being moved, the secret store does not answer, or the route is busy for a moment; try again after Retry-After seconds. */
+            503: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getContactTimePreference: {
         parameters: {
             query?: never;
@@ -20409,6 +21295,607 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTrackingWebsites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingWebsiteList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createTrackingWebsite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingWebsiteCreate"];
+            };
+        };
+        responses: {
+            /** @description Created. Read the website for its key. */
+            201: {
+                headers: {
+                    /** @description The website's address. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getTrackingWebsite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingWebsite"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateTrackingWebsite: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingWebsitePatch"];
+            };
+        };
+        responses: {
+            /** @description The website's id and new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTrackingUrlValues: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingUrlValueList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createTrackingUrlValue: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingUrlValueCreate"];
+            };
+        };
+        responses: {
+            /** @description Saved, with its warnings. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingUrlValueWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateTrackingUrlValue: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingUrlValuePatch"];
+            };
+        };
+        responses: {
+            /** @description Saved, with its warnings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingUrlValueWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTrackingNamesSeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingNameSeenList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTrackingValueMaps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingValueMapList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createTrackingValueMap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingValueMapCreate"];
+            };
+        };
+        responses: {
+            /** @description Saved, with its warnings. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    orderTrackingValueMaps: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingOrder"];
+            };
+        };
+        responses: {
+            /** @description The new positions and versions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingOrdered"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    deleteTrackingValueMap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateTrackingValueMap: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingValueMapPatch"];
+            };
+        };
+        responses: {
+            /** @description The mapping's id (new when the URL name changed), version and warnings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTrackingSourceRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSourceRuleList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createTrackingSourceRule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingSourceRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Saved, with its warnings. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    orderTrackingSourceRules: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingOrder"];
+            };
+        };
+        responses: {
+            /** @description The new positions and versions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingOrdered"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    deleteTrackingSourceRule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    updateTrackingSourceRule: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingSourceRulePatch"];
+            };
+        };
+        responses: {
+            /** @description The rule's id (new when the URL name changed), version and warnings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

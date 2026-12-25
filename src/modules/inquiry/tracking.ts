@@ -24,7 +24,12 @@ import { type FieldDefinition, getFieldDefinition } from '../../platform/fields/
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { SOURCE_CATEGORIES } from './commands.ts';
-import { ensureTrackingRows, STANDARD_SOURCE_RULES, STANDARD_TRACKING_NAMES } from './tracking-setup.ts';
+import {
+  ensureTrackingRows,
+  STANDARD_SOURCE_RULES,
+  STANDARD_TRACKING_NAMES,
+  standardRuleId,
+} from './tracking-setup.ts';
 import {
   looksLikePersonalText,
   OTHER_CLICK_IDS,
@@ -59,7 +64,9 @@ const RESERVED_NAMES: ReadonlySet<string> = new Set(['fbc', 'fbp', 'ctwa_clid'])
 /** our click names that come in the URL (a value of them is a click id, never a URL value) */
 const OUR_CLICK_NAMES: ReadonlySet<string> = new Set(STANDARD_CLICK_NAMES);
 const OTHER_CLICK_NAMES: ReadonlySet<string> = new Set(OTHER_CLICK_IDS);
-const isClickName = (name: string): boolean => OUR_CLICK_NAMES.has(name) || OTHER_CLICK_NAMES.has(name);
+/** whether a URL name's value is a click id (ours or another platform's): never shown, never mapped */
+export const isClickName = (name: string): boolean =>
+  OUR_CLICK_NAMES.has(name) || OTHER_CLICK_NAMES.has(name);
 
 /**
  * Names that usually carry a person rather than a marketing value. A business that keeps one sees the warning
@@ -128,7 +135,13 @@ export const SOURCE_RULE_CATEGORIES: readonly SourceRuleCategory[] = SOURCE_CATE
   (c): c is SourceRuleCategory => c !== 'unknown',
 );
 
-export type TrackingWarning = 'personal_name' | 'looks_personal' | 'value_ignored';
+/** `field_archived` and `option_archived` only in the list of mappings (M16-03b): the mapping does nothing until it is changed */
+export type TrackingWarning =
+  | 'personal_name'
+  | 'looks_personal'
+  | 'value_ignored'
+  | 'field_archived'
+  | 'option_archived';
 export type UrlMatch = 'exact' | 'starts_with';
 export type RuleMatch = 'present' | UrlMatch;
 
@@ -604,7 +617,8 @@ async function valueForRule(tx: TenantTx, urlName: unknown) {
   return row ?? notFound();
 }
 
-function warningsOf(state: 'kept' | 'ignored', pattern: string | null): TrackingWarning[] {
+/** The warnings of a mapping or rule: its URL name is ignored, or its pattern looks personal (never a refusal). */
+export function warningsOf(state: 'kept' | 'ignored', pattern: string | null): TrackingWarning[] {
   const w: TrackingWarning[] = [];
   if (state === 'ignored') w.push('value_ignored');
   if (pattern !== null && looksLikePersonalText(pattern)) w.push('looks_personal');
@@ -847,6 +861,10 @@ const ruleView = (r: RuleRow): SourceRuleRecord => ({
   version: r.version,
 });
 
+/**
+ * The business's rules by position. A starting rule whose name has no row yet (the set-up has not run) shows as it will be
+ * written, with the id the write gives it, as `loadTracking` applies it at intake.
+ */
 export async function listSourceRules(tx: TenantTx): Promise<SourceRuleRecord[]> {
   const rows = await tx.db
     .selectFrom('inquiry.source_rule')
@@ -854,7 +872,28 @@ export async function listSourceRules(tx: TenantTx): Promise<SourceRuleRecord[]>
     .orderBy('position')
     .orderBy('id')
     .execute();
-  return rows.map(ruleView);
+  const out = rows.map(ruleView);
+  const names = STANDARD_SOURCE_RULES.map((r) => r.urlName);
+  const have = new Set(
+    (await tx.db.selectFrom('inquiry.url_value').select('name').where('name', 'in', names).execute()).map(
+      (r) => r.name,
+    ),
+  );
+  const missing = STANDARD_SOURCE_RULES.filter((r) => !have.has(r.urlName));
+  if (missing.length === 0) return out;
+  for (const r of missing)
+    out.push({
+      id: standardRuleId(tx.tenantId, r.urlName),
+      urlName: r.urlName,
+      match: r.match,
+      pattern: null,
+      caseSensitive: false,
+      category: r.category,
+      position: r.position,
+      standard: true,
+      version: 1,
+    });
+  return out.sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 export interface SourceRuleInput {
@@ -965,6 +1004,7 @@ export async function updateSourceRule(
   id: string,
   input: Partial<SourceRuleInput> & { expectedVersion?: number },
 ): Promise<Saved<SourceRuleRecord>> {
+  await ready(c); // a starting rule shown before the set-up ran is written first, with the id it was shown with
   const cur = await ruleRow(c.tx, id);
   checkVersion(input.expectedVersion, cur.version);
   const match = input.match ?? cur.match;

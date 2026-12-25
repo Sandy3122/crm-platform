@@ -277,3 +277,11 @@ export class LocalFileSecretStore implements SecretStore {
     });
   }
 }
+
+export {
+  SECRET_CACHE_MAX,
+  SECRET_CACHE_TTL_MS,
+  SECRET_NOT_FOUND_TTL_MS,
+  type SecretCheck,
+  SecretCheckCache,
+} from './cache.ts';
