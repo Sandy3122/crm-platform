@@ -9624,6 +9624,8 @@ export interface components {
                 source: string;
                 /** Format: date-time */
                 recorded_at: string;
+                /** @description False: a "yes" from a form, a lead or a webhook while the person's answer was `no`. It is kept for staff and never counts; staff confirm it by recording a "yes". */
+                confirmed: boolean;
             }[];
         };
         ContactAdSharingSet: {

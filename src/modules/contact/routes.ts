@@ -678,12 +678,13 @@ export function registerContactRoutes(
         type: 'array',
         items: {
           type: 'object',
-          required: ['id', 'choice', 'source', 'recorded_at'],
+          required: ['id', 'choice', 'source', 'recorded_at', 'confirmed'],
           properties: {
             id: { type: 'string' },
             choice: { type: 'string' },
             source: { type: 'string' },
             recorded_at: { type: 'string' },
+            confirmed: { type: 'boolean' },
           },
         },
       },
@@ -702,6 +703,7 @@ export function registerContactRoutes(
         choice: h.choice,
         source: h.source,
         recorded_at: h.recordedAt.toISOString(),
+        confirmed: h.confirmed,
       })),
     };
   };

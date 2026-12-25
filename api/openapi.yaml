@@ -16830,7 +16830,7 @@ components:
           description: The person's records, newest first (at most 100).
           items:
             type: object
-            required: [id, choice, source, recorded_at]
+            required: [id, choice, source, recorded_at, confirmed]
             additionalProperties: false
             properties:
               id: { type: string, format: uuid }
@@ -16839,6 +16839,11 @@ components:
                 type: string
                 description: A code such as `staff`, `api`, `merge`, `meta_lead_form`, `website_form` or `webhook`.
               recorded_at: { type: string, format: date-time }
+              confirmed:
+                type: boolean
+                description: >
+                  False: a "yes" from a form, a lead or a webhook while the person's answer was `no`. It is kept for staff and
+                  never counts; staff confirm it by recording a "yes".
     ContactAdSharingSet:
       type: object
       required: [choice]
