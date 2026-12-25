@@ -5419,6 +5419,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/websites/{key}/whatsapp-taps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The website's public key (from the code for every page of the website). */
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A tap on the website's WhatsApp button (public, no token)
+         * @description Called by the tracking script in the visitor's browser when a marked WhatsApp link is tapped; no token, no session and no cookie. The script made a short code, put it in the WhatsApp message, and sends the code with the visit here without waiting for the answer. The body is JSON sent as `text/plain` (so the browser needs no preflight), at most 16 KiB: `{"code": "XXXXX-XXXXX", "visit": {...}}`, the code being 10 of the signs `0-9` and `A-Z` without I, L, O and U (case ignored, the dash optional), the visit in the shape the forms take. Only the SHA-256 of the code is kept, with the visit cleaned and holding only the names the business keeps, for at most 7 days; the customer's message with that code joins the visit to its chat once. The business comes from the key's website, never from the body. An unknown key, a paused website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers, before the body is read. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`. A body that is not such JSON, or a code of another shape, answers 400. A stored tap, a code that is there already, a visit with nothing to keep, and a website that has reached its limits all answer the same 204: the answer never tells whether a code is known. Limits: per source address before the key is read, then 20 taps a minute per source and website (429 with Retry-After); at most 600 taps stored a minute and 20,000 waiting per website (above them nothing is stored, still 204).
+         */
+        post: operations["postWebsiteWhatsappTap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/public/lead-sources/{id}": {
         parameters: {
             query?: never;
@@ -20736,6 +20759,40 @@ export interface operations {
                     "application/json": components["schemas"]["WebsiteTracking"];
                 };
             };
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    postWebsiteWhatsappTap: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The page's origin; must equal one of the website's allowed origins exactly. */
+                Origin: string;
+            };
+            path: {
+                /** @description The website's public key (from the code for every page of the website). */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/plain": string;
+            };
+        };
+        responses: {
+            /** @description Taken (or nothing to keep; the two answer alike). */
+            204: {
+                headers: {
+                    "Access-Control-Allow-Origin"?: string;
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
