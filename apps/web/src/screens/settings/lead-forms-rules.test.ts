@@ -8,6 +8,8 @@ import {
   fixableByMapping,
   originLines,
   parsePairs,
+  pickOf,
+  sharingBody,
 } from './lead-forms-rules';
 
 describe('origins', () => {
@@ -299,5 +301,18 @@ describe('the embed snippet', () => {
         consents: { b: 'on' },
       }),
     ).toBe(false);
+  });
+});
+
+describe('sharing with ad platforms in a mapping (M16-11a)', () => {
+  it('is sent as a consent with the purpose ad_sharing, the only form the server takes', () => {
+    expect(sharingBody('no')).toEqual({ kind: 'consent', target: { purpose: 'ad_sharing', choice: 'no' } });
+    expect(sharingBody('yes').target).toEqual({ purpose: 'ad_sharing', choice: 'yes' });
+  });
+  it('is its own pick when it comes back, and a message consent stays a consent', () => {
+    expect(pickOf({ kind: 'consent', target: { purpose: 'ad_sharing', choice: 'yes' } })).toBe('ad_sharing');
+    expect(pickOf({ kind: 'consent', target: { channel: 'sms', purpose: 'marketing' } })).toBe('consent');
+    expect(pickOf({ kind: 'visit', target: { part: 'page' } })).toBe('visit');
+    expect(pickOf({ kind: 'something_new' })).toBe('contact');
   });
 });
