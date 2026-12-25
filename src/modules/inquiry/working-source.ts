@@ -9,7 +9,7 @@
 //    business's own field is there, or the job makes one.
 //  * "Done" is ONE rule (`workingSourceStanding`), used by the check and the job alike: a lead field with the key in any
 //    status (archived ones too: a business that archived it never gets it back), or the business's own lead field with
-//    that label, trimmed and without regard to capitals.
+//    that label, without regard to spaces and capitals.
 //  * A business with the most lead fields allowed gets nothing and its administrators one notice (fixed key); that run ends
 //    `dropped` with `field_limit`, and the check arms again only once it has room. After any other finished run nothing is
 //    armed again.
@@ -41,8 +41,13 @@ const DEDUPE_KEY = 'working_source_setup';
 const DAY_MS = 86_400_000;
 /** the reason a run that found no room ends with; the check arms again only once there is room */
 const FULL = 'field_limit';
-/** a label as the business sees it: no outer spaces (tabs and non-breaking ones too), no capitals */
-const sameLabel = (label: string): string => label.trim().toLowerCase();
+/** a label as the business sees it: every run of spaces, tabs and invisible signs is one space, none outside, no capitals */
+const sameLabel = (label: string): string =>
+  label
+    .normalize('NFKC')
+    .replace(/(?:\s|\u200b|\u200c|\u200d|\ufeff)+/gu, ' ')
+    .trim()
+    .toLowerCase();
 
 /** What a run found: the field made now, already there (or the business's own), no room, or no lead yet. */
 export type WorkingSourceOutcome = 'added' | 'present' | 'field_limit' | 'no_lead';

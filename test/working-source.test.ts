@@ -20,8 +20,7 @@
 //   the field's key is `working_source`; the one notice for the administrators is an Admin alert Task (`admin_alert`).
 //
 // NOT covered here (said so, not hidden): the words of the notice and of the options; the field's look in the screen; the
-// run of the hourly timer itself (a check added to the worker is listed in test/worker-hourly.test.ts); a business with no
-// the rule of 2026-12-25: the field is made only for a business that has a lead, with no fixed id; an erasure.
+// run of the hourly timer itself (a check added to the worker is listed in test/worker-hourly.test.ts); an erasure.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -463,6 +462,7 @@ describe('a business that decided is left alone', () => {
       'Working \u00a0 source',
       '\u00a0Working source\u00a0',
       'Working  source',
+      'Working\u200b source',
     ];
     for (const [i, label] of labels.entries()) {
       const a = await oldBusiness(`label ${i}`);
@@ -476,14 +476,14 @@ describe('a business that decided is left alone', () => {
         }),
       );
       const own = await fields(a.tenantId, `how_found_${i}`);
-      // the first hour may or may not make a field of its own key (the plan does not say for a look-alike label) ...
+      // a name that looks the same is the same name: the business gets no second field ...
       await arm(a.tenantId);
       await drain();
       const everAfterFirst = await itemsEver(a.tenantId);
       expect(await deadItems(a.tenantId), `${JSON.stringify(label)}: nothing dies`).toBe(0);
-      // ... but after that run nothing is armed, hour after hour, and nothing is made
+      // ... and nothing is armed, hour after hour
       const made = (await fields(a.tenantId)).length;
-      expect(made, `${JSON.stringify(label)}: at most one`).toBeLessThanOrEqual(1);
+      expect(made, `${JSON.stringify(label)}: no second field`).toBe(0);
       for (let h = 0; h < 6; h++) {
         lab.clock.advance(HOUR);
         expect(await arm(a.tenantId), `${JSON.stringify(label)}: hour ${h}`).toBe(false);
@@ -538,7 +538,7 @@ describe('a business with the most lead fields allowed', () => {
       lab.clock.advance(HOUR);
       expect(await arm(a.tenantId)).toBe(false);
     }
-    // room: the business removes one of its fields for good (below the application, as a purge does)
+    // room: no path of the application gives it today (archived and purged fields count); the owner of the table makes it here
     await pg.query(
       `delete from platform.field_definition where tenant_id = $1 and entity_type = 'inquiry' and key = 'filler_0'`,
       [a.tenantId],
@@ -880,7 +880,7 @@ describe('a restore or a move keeps the business’s own field and makes no seco
         sinks: RESTORE_SINKS,
       } as never),
       'the restore is refused, not silently carried on',
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: 'load_failed', entity: 'custom_field_definitions' });
     // nothing was changed by the refused restore: the new definition, and the leads as they were
     expect(await fields(c.tenantId)).toEqual([again]);
     expect(
