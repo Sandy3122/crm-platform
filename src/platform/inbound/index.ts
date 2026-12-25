@@ -472,6 +472,29 @@ export async function saidStop(tx: TenantTx, connectionId: string, contactWaId: 
 }
 
 /**
+ * Did this sender say STOP to ANY number of this business (M16-08f, the audit)? Every conversation of the business with
+ * this sender, on every connection (removed ones too); row level security keeps it inside the business. For an automated
+ * message that is not about a booking only (`send.ts`, `stopForAll`), and for the holding reply; marketing and booking
+ * messages keep `saidStop`, per connection.
+ *
+ * The simple form: any conversation of this sender that is opted out stops it. The rows carry when a STOP came
+ * (`opted_out_at`) but not when a START came (`clearOptOut` clears the date), so "the newest keyword over all numbers
+ * wins" cannot be read from them: a START lifts the STOP only on the number it was sent to, and a sender who said STOP to
+ * two numbers must say START to both. Read by the unique index (tenant_id, connection_id, contact_wa_id): PostgreSQL 18
+ * skips over the few connection ids of a business (skip scan; EXPLAIN shows contact_wa_id in the index condition).
+ */
+export async function saidStopAnywhere(tx: TenantTx, contactWaId: string): Promise<boolean> {
+  const row = await tx.db
+    .selectFrom('inbound.whatsapp_conversation')
+    .select('id')
+    .where('contact_wa_id', '=', contactWaId)
+    .where('opted_out', '=', true)
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
  * An opt-in keyword after an opt-out: the flag follows the newest keyword (the consent records themselves are kept). On the
  * removed connections too, or the old STOP would hold for ever.
  */

@@ -1287,9 +1287,9 @@ describe('M6-07 the per-conversation cap', () => {
       for (let i = 0; i < 10; i++) {
         await sql`
           insert into inbound.message_attempt
-            (id, connection_id, location_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
+            (id, connection_id, location_id, booking_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
              created_at, updated_at)
-          values (${uuidv7()}, ${w.connection}, ${w.locationId}, 'transactional', 'sent',
+          values (${uuidv7()}, ${w.connection}, ${w.locationId}, ${uuidv7()}, 'transactional', 'sent',
                   ${'a'.repeat(32)}, ${uuidv7()}, ${conv.id},
                   ${new Date(clock.now().getTime() - (i + 2) * HOUR)},
                   ${new Date(clock.now().getTime() - (i + 2) * HOUR)})`.execute(tx.db);
@@ -1391,9 +1391,9 @@ describe('M6-07 the per-conversation cap', () => {
       for (let i = 0; i < 11; i++) {
         await sql`
           insert into inbound.message_attempt
-            (id, connection_id, location_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
+            (id, connection_id, location_id, booking_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
              created_at, updated_at)
-          values (${uuidv7()}, ${w.connection}, ${w.locationId}, 'transactional',
+          values (${uuidv7()}, ${w.connection}, ${w.locationId}, ${uuidv7()}, 'transactional',
                   ${i < 2 ? 'failed' : 'sent'}, ${'c'.repeat(32)}, ${uuidv7()}, ${conv.id},
                   ${new Date(clock.now().getTime() - (i + 2) * HOUR)},
                   ${new Date(clock.now().getTime() - (i + 2) * HOUR)})`.execute(tx.db);
@@ -1418,9 +1418,9 @@ describe('M6-07 the per-conversation cap', () => {
       for (let i = 0; i < 12; i++) {
         await sql`
           insert into inbound.message_attempt
-            (id, connection_id, location_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
+            (id, connection_id, location_id, booking_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
              created_at, updated_at)
-          values (${uuidv7()}, ${other.connection}, ${other.locationId}, 'transactional', 'sent',
+          values (${uuidv7()}, ${other.connection}, ${other.locationId}, ${uuidv7()}, 'transactional', 'sent',
                   ${'b'.repeat(32)}, ${uuidv7()}, ${convOther.id},
                   ${clock.now()}, ${clock.now()})`.execute(tx.db);
       }
@@ -1454,9 +1454,9 @@ describe('M6-07 the per-conversation cap', () => {
       for (let i = 0; i < 12; i++) {
         await sql`
           insert into inbound.message_attempt
-            (id, connection_id, location_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
+            (id, connection_id, location_id, booking_id, category, status, recipient_hash, workflow_id, wa_conversation_id,
              created_at, updated_at)
-          values (${uuidv7()}, ${w.connection}, ${w.locationId}, 'transactional', 'sent',
+          values (${uuidv7()}, ${w.connection}, ${w.locationId}, ${uuidv7()}, 'transactional', 'sent',
                   ${'d'.repeat(32)}, ${uuidv7()}, ${conv.id}, ${clock.now()}, ${clock.now()})`.execute(tx.db);
       }
     });
