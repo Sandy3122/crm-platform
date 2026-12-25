@@ -10,6 +10,11 @@
 //
 // Designed states: loading (skeleton), empty, 403, error with a retry, a refused resolve (in the row), and a resolve
 // someone else already did (the list is read again and a note says so).
+//
+// One more tab, "Leads not added yet" (`?tab=leads`, M16-07): the leads that did not arrive, from incoming webhooks, Facebook
+// Pages and website forms (screens/integrations/incoming-stuck.tsx, loaded only when the tab opens). It is not a Unite
+// kind: the Open/Resolved control and the Location filter belong to the Unite items, so they are hidden there and set back
+// to Open and All Locations when the tab opens, so the Unite counts are never shaped by a choice nobody can see.
 import { useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, CircleAlert, ListChecks } from 'lucide-react';
 import { type Key, lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -312,6 +317,12 @@ export function Component() {
   const [note, setNote] = useState<string | null>(null);
   const lookup = useLocations();
   const list = useAttention(state, locationId === ALL_LOCATIONS ? null : locationId);
+  // the controls are hidden on the leads tab: no choice made earlier may shape the Unite counts unseen
+  useEffect(() => {
+    if (!leadsTab) return;
+    setState('open');
+    setLocationId(ALL_LOCATIONS);
+  }, [leadsTab]);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const focusNext = useRef<string | null>(null);
