@@ -56,6 +56,9 @@ export const messageExportSources: readonly ExportSource[] = [
       'opted_out',
       'opted_out_at',
       'first_touch_referral',
+      // M16-06a (format 12): when the first message was sent; an older export loads it as null (the click id then ages
+      // from created_at)
+      'first_touch_at',
       'automation_flagged_at',
       'automation_flag_code',
       'holding_reply_at',
@@ -173,7 +176,7 @@ const conversationSink: RestoreSink = {
         window_expires_at: closed(r.window_expires_at),
         ...(threads.has(String(r.conversation_id))
           ? {}
-          : { conversation_id: null, first_touch_referral: null }),
+          : { conversation_id: null, first_touch_referral: null, first_touch_at: null }),
       })),
       ctx,
     );

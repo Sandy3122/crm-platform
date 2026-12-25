@@ -124,6 +124,16 @@ const APPROVED_POLICIES: Approved[] = [
     check: null,
   },
   {
+    // M16-05 (PADR-101; the owner's M16 instruction of 2026-12-24): an incoming webhook names no tenant, so the router reads
+    // a lead source by the public id in its address: identifiers and status only (ROUTER_COLUMNS), never a key or a value
+    table: 'inbound.lead_source',
+    policy: 'router_read',
+    cmd: 'r',
+    roles: ['crm_router'],
+    qual: 'true',
+    check: null,
+  },
+  {
     table: 'inbound.parked_notification',
     policy: 'router_write',
     cmd: 'a',
@@ -210,6 +220,7 @@ const ROUTER_COLUMNS: Record<string, { select: string[]; insert: string[]; updat
     insert: [],
     update: [],
   },
+  'inbound.lead_source': { select: ['id', 'tenant_id', 'public_id', 'status'], insert: [], update: [] },
   'inbound.hosted_form': {
     select: [
       'id',

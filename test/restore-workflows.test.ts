@@ -32,6 +32,7 @@ import { createBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql, type TenantTx } from '../src/platform/db/index.ts';
 import { EXPORT_FORMAT_VERSION, type ExportManifest, requestExport } from '../src/platform/export/index.ts';
+import { createFieldDefinition } from '../src/platform/fields/index.ts';
 import { createFiles, type Files } from '../src/platform/files/index.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -729,6 +730,134 @@ describe('a move', () => {
     for (const [table, without] of Object.entries(EQUAL))
       expect(await rowsOf(table, to, without), table).toEqual(await rowsOf(table, w.tenantId, without));
     expect(report.attention.workflow_role_missing).toEqual({ count: 1, ids: [w.starter] });
+  });
+
+  it('M16-08c: a workflow whose step names a person, a Location, a field, a stage or a lost reason the new tenant does not have is listed as workflow_target_missing; one without such a step is not', async () => {
+    const w = await world('targets');
+    const hex = (uuidv7() as string).replaceAll('-', '');
+    const add = async (name: string, action: string, params: Record<string, string>) =>
+      (
+        await root.query(
+          `insert into platform.workflow (tenant_id, name, trigger_event, definition, draft_definition, created_at)
+           values ($1, $2, 'inquiry.created', '{"steps":[]}'::jsonb, $3::jsonb, now()) returning id`,
+          [
+            w.tenantId,
+            `targets-${name}-${uuidv7()}`,
+            JSON.stringify({ steps: [{ id: 's1', type: 'action', action, params }] }),
+          ],
+        )
+      ).rows[0].id as string;
+    const missing = [
+      await add('person', 'assign', { membership_id: uuidv7() }),
+      await add('location', 'change_location', { location_id: uuidv7() }),
+      await add('field', 'change_field', { field: `inquiry.cf_${hex}`, from: 'value', value: 'x' }),
+      await add('stage', 'change_stage', { stage_id: uuidv7() }),
+      await add('reason', 'change_stage', { stage_id: uuidv7(), lost_reason_id: uuidv7() }),
+    ];
+    const control = await add('control', 'notify_staff', { notice: 'changed_alert' });
+    const exportId = await takeExport(w);
+    await enter(w.tenantId);
+    const to = await target();
+    const report = await move(w, exportId, to);
+    const listed = report.attention.workflow_target_missing as { count: number; ids: string[] };
+    expect(listed.ids).toEqual(expect.arrayContaining(missing));
+    expect(listed.ids).not.toContain(control);
+    expect(listed.count).toBe(listed.ids.length);
+  });
+
+  it('M16-08c: a lead step naming a stage or a field the export does not carry is listed and points at nothing; the same step naming a stage or field that IS in the export is not listed and points at the restored one', async () => {
+    const w = await world('stage-field-negative');
+    const key = (n: string) => `m16c_${n}_${uuidv7().slice(-8)}`;
+    const stage = async (retired: boolean) => {
+      const k = key('stage');
+      const id = (
+        await root.query(
+          `insert into inquiry.stage (tenant_id, key, label, category, position, retired_at, created_at, updated_at)
+           values ($1, $2, 'Test stage', 'open', 90, $3, now(), now()) returning id`,
+          [w.tenantId, k, retired ? new Date('2026-12-01T00:00:00Z') : null],
+        )
+      ).rows[0].id as string;
+      return { id, key: k };
+    };
+    const inExport = await stage(false);
+    const retired = await stage(true);
+    const field = await t.db.withTenant(w.tenantId, (tx) =>
+      createFieldDefinition(
+        tx,
+        clock,
+        catalogue,
+        { actorType: 'system', actorId: null, correlationId: uuidv7() },
+        { entityType: 'inquiry', key: key('field'), label: 'Test field', type: 'text', permission: null },
+      ),
+    );
+    const fieldRef = (id: string) => `inquiry.cf_${id.replaceAll('-', '')}`;
+    const notInExportStage = uuidv7(); // an id no tenant has
+    const notInExportField = uuidv7();
+    const add = async (name: string, action: string, params: Record<string, string>) =>
+      (
+        await root.query(
+          `insert into platform.workflow (tenant_id, name, trigger_event, definition, draft_definition, created_at)
+           values ($1, $2, 'inquiry.created', '{"steps":[]}'::jsonb, $3::jsonb, now()) returning id`,
+          [
+            w.tenantId,
+            `neg-${name}-${uuidv7()}`,
+            JSON.stringify({ steps: [{ id: 's1', type: 'action', action, params }] }),
+          ],
+        )
+      ).rows[0].id as string;
+    const wfStageMissing = await add('stage-missing', 'change_stage', { stage_id: notInExportStage });
+    const wfStageRetired = await add('stage-retired', 'change_stage', { stage_id: retired.id });
+    const wfFieldMissing = await add('field-missing', 'change_field', {
+      field: fieldRef(notInExportField),
+      from: 'value',
+      value: 'x',
+    });
+    const wfStageControl = await add('stage-control', 'change_stage', { stage_id: inExport.id });
+    const wfFieldControl = await add('field-control', 'change_field', {
+      field: fieldRef(field.id),
+      from: 'value',
+      value: 'x',
+    });
+    const exportId = await takeExport(w);
+    await enter(w.tenantId);
+    const to = await target();
+    const report = await move(w, exportId, to);
+    const listed = (report.attention.workflow_target_missing as { count: number; ids: string[] }).ids;
+    // named the way the restore names other missing references (an attention entry with the workflow ids)
+    expect(listed).toEqual(expect.arrayContaining([wfStageMissing, wfStageRetired, wfFieldMissing]));
+    expect(listed).not.toContain(wfStageControl);
+    expect(listed).not.toContain(wfFieldControl);
+    // the missing targets point at nothing, in this tenant or any other: the step cannot act on a wrong record
+    expect((await root.query('select 1 from inquiry.stage where id = $1', [notInExportStage])).rowCount).toBe(
+      0,
+    );
+    expect(
+      (await root.query('select 1 from platform.field_definition where id = $1', [notInExportField]))
+        .rowCount,
+    ).toBe(0);
+    // the controls point at the restored stage and field of the new tenant (same key)
+    const restored = async (id: string) =>
+      (
+        await root.query(
+          `select params->>'stage_id' as stage, params->>'field' as field
+             from platform.workflow w, jsonb_array_elements(w.draft_definition->'steps') s, lateral (select s->'params' as params) p
+            where w.id = $1 and w.tenant_id = $2`,
+          [id, to],
+        )
+      ).rows[0] as { stage: string | null; field: string | null } | undefined;
+    const stageOfControl = (await restored(wfStageControl))?.stage as string;
+    const there = await root.query('select key from inquiry.stage where id = $1 and tenant_id = $2', [
+      stageOfControl,
+      to,
+    ]);
+    expect(there.rows[0]?.key).toBe(inExport.key);
+    const fieldOfControl = (await restored(wfFieldControl))?.field as string;
+    const hexOf = /\.cf_([0-9a-f]{32})$/.exec(fieldOfControl)?.[1] as string;
+    const fieldThere = await root.query(
+      'select key from platform.field_definition where replace(id::text, $3, $4) = $1 and tenant_id = $2',
+      [hexOf, to, '-', ''],
+    );
+    expect(fieldThere.rows[0]?.key).toBe(field.key);
   });
 });
 

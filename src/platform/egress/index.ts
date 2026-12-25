@@ -12,9 +12,14 @@ export {
   type WebhookPost,
 } from './send.ts';
 export {
+  type ReceivedWebhookHeaders,
   signWebhook,
+  verifyWebhook,
+  WEBHOOK_TOLERANCE_SECONDS,
   type WebhookHeaders,
   type WebhookMessage,
   WebhookSigningError,
   type WebhookSigningKey,
+  type WebhookVerifyCode,
+  webhookHeadersUsable,
 } from './signature.ts';

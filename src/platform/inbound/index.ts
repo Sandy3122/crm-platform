@@ -120,10 +120,13 @@ export async function disconnectRoute(tx: TenantTx, routeId: string, clock: Cloc
 // ---------------------------------------------------------------------------
 
 export interface InboxEntry {
-  /** Exactly one of routeId and hostedFormId. */
+  /** Exactly one of routeId, hostedFormId and leadSourceId (M16-05: an incoming webhook, system `lead_webhook`). */
   routeId?: string;
   hostedFormId?: string;
-  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
+  leadSourceId?: string;
+  /** M16-05: the keyed hash of a webhook delivery's body (the duplicate rule within 24 hours); cleared by the purge */
+  bodyHash?: Buffer;
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form' | 'lead_webhook';
   vendorEventId: string;
   eventType: string;
   payload?: unknown;
@@ -141,6 +144,8 @@ export async function storeInboxEntry(
     .values({
       route_id: entry.routeId ?? null,
       hosted_form_id: entry.hostedFormId ?? null,
+      ...(entry.leadSourceId ? { lead_source_id: entry.leadSourceId } : {}),
+      ...(entry.bodyHash ? { body_hash: entry.bodyHash } : {}),
       system: entry.system,
       vendor_event_id: entry.vendorEventId,
       event_type: entry.eventType,
@@ -383,6 +388,8 @@ export async function upsertConversation(
       created_at: now,
       updated_at: now,
       first_touch_referral: referral ? JSON.stringify(referral) : null,
+      // M16-06a: the click id of the referral ages from when the message was sent, not from when it was processed
+      first_touch_at: referral ? sent : null,
     })
     .onConflict((oc) =>
       oc.columns(['tenant_id', 'connection_id', 'contact_wa_id']).doUpdateSet({

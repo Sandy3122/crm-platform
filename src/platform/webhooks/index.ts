@@ -18,6 +18,7 @@ export {
   type WebhookEndpointHealth,
   webhookEndpointHealth,
 } from './history.ts';
+export * from './key-rows.ts';
 export {
   type NewWebhookKey,
   newWebhookKey,

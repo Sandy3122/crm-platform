@@ -30,6 +30,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerContactPermissions, registerContactRoutes } from '../../src/modules/contact/index.ts';
 import { registerInquiryPermissions, registerInquiryRoutes } from '../../src/modules/inquiry/index.ts';
+import { addUrlValue, addUrlValueMap } from '../../src/modules/inquiry/tracking.ts';
 import { registerIntegrationPermissions } from '../../src/modules/integration/index.ts';
 import { reservationExpireKind } from '../../src/platform/booking/index.ts';
 import { TestClock } from '../../src/platform/clock/index.ts';
@@ -229,6 +230,8 @@ async function putDeadItems(tenant: Tenant, howMany: number) {
 
 /** The breakdown's field in each tenant: the same key, and an option whose label is that tenant's marker. */
 const FIELD: { a?: string; b?: string } = {};
+/** M16-09: the one stage each tenant marks as qualified (GET /v1/reports/campaigns/qualified-stages) */
+const STAGE: { a?: string; b?: string } = {};
 /** Leads under each tenant's field. A leak would give A five; a broken read would give it none. */
 const A_LEADS = 2;
 const B_LEADS = 3;
@@ -254,13 +257,35 @@ async function putFieldLeads(tenant: Tenant, marker: string, howMany: number): P
     }),
   );
   const option = field.options[0]?.id as string;
+  // M16-09: the campaign report groups by a field that has a mapping of a URL value (the groups list shows only such fields)
+  await t.db.withTenant(tenant.tenantId, async (tx) => {
+    const c = { tx, clock, actor };
+    await addUrlValue(c, { name: 'a1_theme' });
+    await addUrlValueMap(c, {
+      urlName: 'a1_theme',
+      fieldId: field.id,
+      optionId: option,
+      match: 'exact',
+      pattern: 'a1-theme',
+    });
+  });
   const writer = await makeSession(t.db, tenant.tenantId, tenant.adminMembershipId as string, clock.now(), [
     'locations.view',
     'contacts.view',
     'contacts.manage',
     'inquiries.view',
     'inquiries.manage',
+    'inquiry_settings.manage',
   ]);
+  // the stage this tenant marks as qualified: its id is what the route answers, and the other tenant's answer must not hold it
+  const marked = await post(writer, '/v1/inquiry-stages', {
+    key: 'a1_marked',
+    label: 'A1 marked',
+    category: 'open',
+    counts_as_qualified: true,
+  });
+  expect(marked.status, await marked.clone().text()).toBe(201);
+  STAGE[marker === A_DIMENSION ? 'a' : 'b'] = ((await marked.json()) as Json).id as string;
   const locationId = tenant.locationIds[0] as string;
   for (let i = 0; i < howMany; i++) {
     const c = await post(writer, '/v1/contacts', {
@@ -410,6 +435,30 @@ const ROUTES: {
   { path: '/v1/reports/activity-by-origin', query: RANGE },
   { path: '/v1/reports/revenue-by-source', query: RANGE },
   { path: '/v1/reports/lifetime-value', query: RANGE },
+  {
+    // M16-09: the leads of the breakdown's field, counted by option; A's leads exactly (A + B would be five)
+    path: '/v1/reports/campaigns',
+    query: () => `field_id=${FIELD.a}&from=${BREAKDOWN_MONTH}&to=${BREAKDOWN_MONTH}`,
+    mine: (b) => {
+      expect(b.omitted).toBe(false);
+      expect(b.data.filter((r: Json) => r.kind === 'option').map((r: Json) => [r.label, r.leads])).toEqual([
+        [A_DIMENSION, A_LEADS],
+      ]);
+      expect(b.total.leads).toBe(A_LEADS);
+    },
+  },
+  {
+    // M16-09: the marked stages of the tenant, by id: A's own and none of B's
+    path: '/v1/reports/campaigns/qualified-stages',
+    mine: (b) => expect(b.data.map((s: Json) => s.stage_id)).toEqual([STAGE.a]),
+  },
+  {
+    path: '/v1/reports/campaigns/groups',
+    mine: (b) => {
+      expect(b.data.map((g: Json) => g.field_id)).toEqual([FIELD.a]);
+      expect(b.data[0].url_names).toEqual(['a1_theme']);
+    },
+  },
   {
     path: '/v1/reports/breakdown/inquiries',
     query: () => `field_id=${FIELD.a}&from=${BREAKDOWN_MONTH}&to=${BREAKDOWN_MONTH}`,
@@ -580,6 +629,55 @@ describe('A1, M7 report routes: the cross-tenant ones', () => {
     expect(own.omitted).toBe(false);
     expect(own.data.map((r: Json) => [r.label, r.count])).toEqual([[B_DIMENSION, B_LEADS]]);
     expect(JSON.stringify(own)).not.toContain(A_DIMENSION);
+  });
+
+  it("the campaign report: neither tenant can count the other's field or see its groups, each counts its own", async () => {
+    const range = `from=${BREAKDOWN_MONTH}&to=${BREAKDOWN_MONTH}`;
+    const ask = async (cookie: string, fieldId: string | undefined) => {
+      const res = await get(cookie, '/v1/reports/campaigns', `field_id=${fieldId}&${range}`);
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+    const bAsksA = await ask(bothTenants.cookieB, FIELD.a);
+    expect(JSON.parse(bAsksA)).toMatchObject({ omitted: true, field: null });
+    expect(mask(bAsksA)).toBe(mask(await ask(bothTenants.cookieB, uuidv7())));
+    expect(bAsksA).not.toContain(A_DIMENSION);
+    const aAsksB = await ask(readerA, FIELD.b);
+    expect(JSON.parse(aAsksB)).toMatchObject({ omitted: true, field: null });
+    expect(mask(aAsksB)).toBe(mask(await ask(readerA, uuidv7())));
+    expect(aAsksB).not.toContain(B_DIMENSION);
+    // the control: B counts its own field and lists its own group
+    const own = JSON.parse(await ask(bothTenants.cookieB, FIELD.b)) as Json;
+    expect(own.omitted).toBe(false);
+    expect(own.data.filter((r: Json) => r.kind === 'option').map((r: Json) => [r.label, r.leads])).toEqual([
+      [B_DIMENSION, B_LEADS],
+    ]);
+    expect(own.total.leads).toBe(B_LEADS);
+    const groupsB = (await (await get(bothTenants.cookieB, '/v1/reports/campaigns/groups')).json()) as Json;
+    expect(groupsB.data.map((g: Json) => g.field_id)).toEqual([FIELD.b]);
+    expect(JSON.stringify(groupsB)).not.toContain(FIELD.a as string);
+    // another tenant's Location answers 404, like an unknown one
+    const loc = await get(
+      readerA,
+      '/v1/reports/campaigns',
+      `field_id=${FIELD.a}&${range}&location_id=${B.locationIds[0]}`,
+    );
+    const unknown = await get(
+      readerA,
+      '/v1/reports/campaigns',
+      `field_id=${FIELD.a}&${range}&location_id=${uuidv7()}`,
+    );
+    expect([loc.status, unknown.status]).toEqual([404, 404]);
+  });
+
+  it('the marked stages: each tenant lists only its own, and a stage marked in B never appears for A', async () => {
+    const ids = async (cookie: string) =>
+      (
+        ((await (await get(cookie, '/v1/reports/campaigns/qualified-stages')).json()) as Json).data as Json[]
+      ).map((x) => x.stage_id);
+    expect(await ids(readerA)).toEqual([STAGE.a]);
+    expect(await ids(bothTenants.cookieB)).toEqual([STAGE.b]); // the control: B's reader has its own
+    expect(STAGE.a).not.toBe(STAGE.b);
   });
 
   it("closing a month of A's referral report leaves B's month open", async () => {
