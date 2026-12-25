@@ -666,7 +666,10 @@ paths:
         `lists`: the list of each choice a condition or action may name (`options_from` of
         `GET /v1/workflow-condition-fields`: `inquiry_stages`, `inquiry_lost_reasons`, `inquiry_sources`, `locations`,
         `memberships`, and the fixed codes `source_categories` and `customer_kinds`, whose `label` is null), each only
-        when this caller may read that fact. A person is active staff by id only (`label` null). `fields`: the options
+        when this caller may read that fact. A person is active staff: the `label` is the person's sign-in e-mail
+        when this caller holds `members.manage` tenant-wide (the same that GET /v1/members shows them; null when none is
+        on file), and null for every other caller. The e-mail is in this answer only, never in a log, an audit row or an
+        error. `fields`: the options
         of each active choice custom field of the record types automations are about, only when this caller may read
         the field (a sensitive or health field, or one with any right of its own, only for a caller who holds that
         right). Retired choices are listed and marked. `list` narrows the answer to one list (`field_definition`: the
@@ -16647,7 +16650,9 @@ components:
         id: { type: string, description: 'What a definition holds: an id, or a fixed code.' }
         label:
           type: [string, 'null']
-          description: The tenant's own word for it; null for a person (by id only) and for a fixed code (the screen words it).
+          description: >
+            The tenant's own word for it; for a person the sign-in e-mail, only for a caller who holds `members.manage`,
+            else null; null for a fixed code (the screen words it).
         retired: { type: boolean }
     WorkflowChoices:
       type: object

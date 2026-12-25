@@ -19,6 +19,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Pipeline, PipelineContext } from '../http/auth.ts';
 import { ProblemError } from '../http/problems.ts';
+import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
 import { isUuid } from '../ids.ts';
 import type { Actor } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
@@ -239,6 +240,11 @@ export interface WorkflowRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
   automation: AutomationRegistry;
+  /**
+   * M16-08d: reads the sign-in e-mail of staff, the label of a person in `/v1/workflow-choices` for a caller who holds
+   * `members.manage` (who reads the same on GET /v1/members). Without it every person's label is null.
+   */
+  identityKeys?: IdentityKeys;
 }
 
 const encode = (id: string) => Buffer.from(id).toString('base64url');
@@ -990,7 +996,7 @@ export function registerWorkflowRoutes(
 
   // M16-08d (G6, G8): the choices of the builder's pickers, for a person with the workflow rights who may not manage
   // members or custom fields, and the limits of Setups. Tenant data (labels the tenant wrote): never cached. A person by
-  // id only.
+  // id, and by sign-in e-mail only for a caller who holds `members.manage`.
   const choiceSchema = {
     type: 'object',
     required: ['id', 'label', 'retired'],
@@ -1064,6 +1070,23 @@ export function registerWorkflowRoutes(
         });
         if (out === 'unknown') throw new ProblemError('not_found');
         if (out === 'forbidden') throw new ProblemError('forbidden');
+        // a person is named by the sign-in e-mail only for a caller who may manage members (tenant-wide, the rule of
+        // GET /v1/members, which shows them the same); for everybody else by id only. Into this body only: never a log,
+        // an audit row or an error.
+        const people = out.lists.find((l) => l.list === 'memberships');
+        if (
+          people &&
+          people.choices.length > 0 &&
+          deps.identityKeys &&
+          (await p.access.can('members.manage'))
+        ) {
+          const emails = await staffSignInEmailsIn(
+            p.tx,
+            deps.identityKeys,
+            people.choices.map((c) => c.id),
+          );
+          people.choices = people.choices.map((c) => ({ ...c, label: emails.get(c.id) ?? null }));
+        }
         // G8: the platform's limits of an automation made of Setups, the same for every tenant, so the builder states
         // them instead of keeping a copy (the closed catalogue answer cannot take them without breaking its clients)
         return {
