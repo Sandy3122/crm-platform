@@ -1,6 +1,18 @@
 // Contact module: the public interface (PADR-014, 028, 035). The person, their contact points (shared ones
-// included) and their consent. Other modules use these commands and read functions, never the tables.
+// included), their consent and (M16-11a) their "yes" or "no" to sharing results with ad platforms. Other modules use these commands and read functions, never the tables.
 
+export {
+  type AdSharingChoice,
+  type AdSharingReason,
+  type AdSharingRecord,
+  type AdSharingState,
+  type AdSharingStatus,
+  adSharingHistory,
+  adSharingState,
+  adSharingStatus,
+  type RecordAdSharingInput,
+  recordAdSharing,
+} from './ad-sharing.ts';
 export { type BreakGlassRouteDeps, registerBreakGlassRoutes } from './break-glass-routes.ts';
 export {
   type Actor,

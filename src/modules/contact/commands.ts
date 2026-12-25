@@ -36,6 +36,7 @@ import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import { treatedContactIds } from '../../platform/relationship/index.ts';
 import { activeHold, ledgerEntry, notHeld } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
+import { appendAdSharing } from './ad-sharing-store.ts';
 import { indexContact } from './search-index.ts';
 import { carriesNotTag, carriesTag } from './tag-filter.ts';
 
@@ -561,7 +562,12 @@ async function bumpVersion(c: ContactCtx, id: string, current: number): Promise<
   return version;
 }
 
-/** Unlinks the point from this Contact. The point row and its consent history stay (other Contacts may use it). */
+/**
+ * Unlinks the point from this Contact. The point row and its consent history stay (other Contacts may use it). M16-11a: a
+ * marketing opt-out in force on the point (the number's own STOP, another person's on a shared number, the person's own) makes
+ * the person's results "not shared" today; it would go with the link, so a "no" is recorded for the person first (source
+ * `point_removed`, the point's id as evidence), in this transaction. An erasure unlinks in its own way and records nothing.
+ */
 export async function removeContactPoint(
   c: ContactCtx,
   contactId: string,
@@ -569,6 +575,7 @@ export async function removeContactPoint(
 ): Promise<void> {
   const contact = await lockActive(c.tx, contactId);
   if (!isUuid(contactPointId)) throw new ProblemError('not_found');
+  await keepOptOutAsNo(c, contactId, contactPointId);
   const gone = await c.tx.db
     .deleteFrom('contact.contact_point_link')
     .where('contact_id', '=', contactId)
@@ -579,6 +586,39 @@ export async function removeContactPoint(
   const version = await bumpVersion(c, contactId, contact.version);
   await indexContact(c.tx, c.clock, contactId);
   await logWrite(c, 'contact.contact_point_removed', 'contact', contactId, version, 'updated');
+}
+
+/** M16-11a: before a point leaves a person, an opt-out in force on it becomes the person's "no" to sharing results. */
+async function keepOptOutAsNo(c: ContactCtx, contactId: string, contactPointId: string): Promise<void> {
+  const point = await c.tx.db
+    .selectFrom('contact.contact_point_link as l')
+    .innerJoin('contact.contact_point as p', (j) =>
+      j.onRef('p.id', '=', 'l.contact_point_id').onRef('p.tenant_id', '=', 'l.tenant_id'),
+    )
+    .select('p.kind')
+    .where('l.contact_id', '=', contactId)
+    .where('l.contact_point_id', '=', contactPointId)
+    .executeTakeFirst();
+  if (!point) return;
+  const channels = (Object.keys(CHANNEL_KIND) as Channel[]).filter((ch) => CHANNEL_KIND[ch] === point.kind);
+  // Only this person's own voice and the number's own (no person, as a STOP); never another person who shares the number.
+  const r = await sql<{ kind: 'opt_in' | 'opt_out' }>`
+    select kind from (
+      select distinct on (co.channel, co.contact_id) co.kind
+        from contact.consent co
+       where co.contact_point_id = ${contactPointId} and co.channel = any(${channels}::text[]) and co.purpose = 'marketing'
+         and (co.contact_id = ${contactId} or co.contact_id is null)
+       order by co.channel, co.contact_id, co.recorded_at desc, co.kind desc, co.id desc
+    ) newest
+   where kind = 'opt_out'
+   limit 1`.execute(c.tx.db);
+  if (r.rows.length > 0)
+    await appendAdSharing(c, {
+      contactId,
+      choice: 'no',
+      source: 'point_removed',
+      evidenceRef: contactPointId,
+    });
 }
 
 /** The Contact's points. `displayCountry` decides how a phone is written (default: the Location's phone country). */

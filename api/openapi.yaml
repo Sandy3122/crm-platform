@@ -11706,6 +11706,77 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/ad-sharing:
+    get:
+      operationId: getContactAdSharing
+      tags: [Contacts]
+      summary: Whether a Contact's results may be shared with ad platforms
+      description: >
+        Needs `contacts.view` that reaches the Contact (as for the Contact itself). `state` is the one answer every
+        sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or
+        `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing
+        messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention
+        hold. `history` holds the person's records, newest first. A merged Contact answers 301 to the survivor's.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactAdSharing' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's answer.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: recordContactAdSharing
+      tags: [Contacts]
+      summary: Record a Contact's yes or no to sharing results with ad platforms
+      description: >
+        Needs `contacts.manage` in the Contact's Location. Adds a record; nothing earlier is changed. On the same moment a
+        `no` wins. A `yes` during an opt-out from marketing messages is kept, and `state` stays `no` with the reason.
+        409 `record_merged` or 410 `record_erased` for a merged or erased Contact.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactAdSharingSet' }
+      responses:
+        '201':
+          description: Recorded; the answer after it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactAdSharing' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts/{id}/tags:
     get:
       operationId: listTagsOfContact
@@ -17114,6 +17185,48 @@ components:
       additionalProperties: false
       properties:
         preference: { type: [string, 'null'], enum: [any, morning, afternoon, evening, null] }
+    ContactAdSharing:
+      type: object
+      required: [contact_id, state, reason, history]
+      additionalProperties: false
+      properties:
+        contact_id: { type: string, format: uuid }
+        state:
+          type: string
+          enum: ['yes', 'no', none]
+          description: '`no`: never shared; `yes`: the person said yes; `none`: no record, may be shared.'
+        reason:
+          type: [string, 'null']
+          enum: [own_choice, marketing_opt_out, held, null]
+          description: >
+            Why: `own_choice` (the person's newest record), `marketing_opt_out` (an opt-out from marketing messages) or
+            `held` (a retention hold). Null for `none`.
+        history:
+          type: array
+          maxItems: 100
+          description: The person's records, newest first (at most 100).
+          items:
+            type: object
+            required: [id, choice, source, recorded_at, confirmed]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              choice: { type: string, enum: ['yes', 'no'] }
+              source:
+                type: string
+                description: A code such as `staff`, `api`, `merge`, `meta_lead_form`, `website_form` or `webhook`.
+              recorded_at: { type: string, format: date-time }
+              confirmed:
+                type: boolean
+                description: >
+                  False: a "yes" from a form, a lead or a webhook while the person's answer was `no`. It is kept for staff and
+                  never counts; staff confirm it by recording a "yes".
+    ContactAdSharingSet:
+      type: object
+      required: [choice]
+      additionalProperties: false
+      properties:
+        choice: { type: string, enum: ['yes', 'no'] }
     HostedForm:
       type: object
       required: [id, form_key, allowed_origins, rate_limit_per_minute, rate_limit_per_source_per_minute, status, created_at]
@@ -17162,7 +17275,9 @@ components:
           description: >
             By kind. contact `{field}` (full_name, first_name, last_name, phone, email); inquiry_field
             `{field_key, options?}` (answer value to option key); location `{values}` (answer value to Location id);
-            consent `{channel, purpose}` (whatsapp, sms or email; marketing); ignore `{}`.
+            consent `{channel, purpose}` (whatsapp, sms or email; marketing), or `{purpose: ad_sharing, choice}` (yes or no):
+            a ticked box is the person's yes or no to sharing results with ad platforms, with no phone or e-mail needed and
+            an unticked box recording nothing; ignore `{}`.
         updated_at: { type: string, format: date-time }
     FormFieldMapList:
       type: object

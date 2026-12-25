@@ -1303,6 +1303,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       'incoming_webhooks', // M16-05a, format 10
       'qualified_stages', // M16-09, format 11
       'chat_clicks', // M16-06a, format 12
+      'ad_sharing_choices', // M16-11a, format 13 (the code is the test writer's choice; the builder may rename it here)
     ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
@@ -1369,7 +1370,26 @@ describe('what the export does not carry is named (M11-18)', () => {
     // 10: M16-05a, one table (lead sources) and the new owner column of the field map and of the unmapped answers
     // 11: M16-09, the mark "counts as qualified" of a stage
     // 12: M16-06a, one table (the visit joined to a chat) and seven columns: the click time, ad id and ad type of a chat and of a Lead's WhatsApp click, and the time of a sender's first message
-    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19, 6: 11, 7: 10, 8: 3, 9: 6, 10: 3, 11: 1, 12: 8 });
+    // 13: M16-11a, one table (a person's yes or no to sharing results with ad platforms)
+    expect(perFormat).toEqual({
+      2: 12,
+      3: 8,
+      4: 17,
+      5: 19,
+      6: 11,
+      7: 10,
+      8: 3,
+      9: 6,
+      10: 3,
+      11: 1,
+      12: 8,
+      13: 1,
+    });
+    expect(
+      EXPORTED_SINCE.filter((c) => c.since === 13)
+        .flatMap((c) => [...c.tables, ...(c.columns ?? [])])
+        .sort(),
+    ).toEqual(['contact.ad_sharing']);
     expect(
       EXPORTED_SINCE.filter((c) => c.since === 12)
         .flatMap((c) => [...c.tables, ...(c.columns ?? [])])

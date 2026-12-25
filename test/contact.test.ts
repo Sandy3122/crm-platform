@@ -649,8 +649,8 @@ describe('tenant isolation', () => {
          from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'contact' and c.relkind = 'r'`,
     );
     // contact, point, link, consent, relationship, merge_request, external_ref (M3-03),
-    // tag_definition and contact_tag (M6-10, PADR-086)
-    expect(res.rows).toHaveLength(9);
+    // tag_definition and contact_tag (M6-10, PADR-086), ad_sharing (M16-11a)
+    expect(res.rows).toHaveLength(10);
     for (const row of res.rows) {
       expect(row.relrowsecurity).toBe(true);
       expect(row.relforcerowsecurity).toBe(true);

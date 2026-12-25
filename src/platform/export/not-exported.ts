@@ -258,6 +258,13 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
       'inbound.whatsapp_conversation.first_touch_at',
     ],
   },
+  {
+    // M16-11a: a new table
+    since: 13,
+    code: 'ad_sharing_choices',
+    what: 'each person\'s "yes" or "no" to sharing their results with ad platforms (Meta, Google)',
+    tables: ['contact.ad_sharing'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */

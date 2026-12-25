@@ -636,13 +636,17 @@ Reviewers: proof-runner, independent-reviewer.
 # Part B — the sending engine
 
 ## M16-11a Opt-out from sharing results
-Status: todo · Depends on: M16-10 · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
+Status: in progress (Claude Code; part 1 of 2, the server, done 2026-12-25 on branch `m16-11a-ad-sharing`; part 2, the panel on the person's page and the choice in the form map, to do) · Depends on: nothing (it no longer waits for M16-10) · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
 Steps: (1) an append-only record in the Contact module: "no" or "yes" to sharing with ad platforms, with its source (form field, staff, webhook); (2) staff set it on the person's page; (3) a person who opted out of marketing messages on any channel counts
 as opted out here too; (4) a "yes" is kept because Google asks for it; (5) merge, erasure, history.
 - [ ] A person without any record may be sent; a person with an opt-out never is.
 - [ ] An opt-out from marketing messages stops results too; a message opt-in is never recorded as a yes to sharing.
 - [ ] An opt-out is read at once, also for a result that already waits; a merge keeps the opt-out.
 Isolation cases: the new table in the A1 catalogue test; another tenant's person.
+Part 1 built 2026-12-25 (migration 000091; export format 13; `src/modules/contact/ad-sharing.ts`; `GET` and `POST /v1/contacts/{id}/ad-sharing`; tests: `test/ad-sharing-*.test.ts`, `test/proofs/a1-m16-ad-sharing.test.ts`). `adSharingState` is the one answer M16-11b uses.
+Decided on the way (amendment 8 to PADR-101, `05f` section 45): a "yes" from a form, Meta lead or webhook never beats a "no", because anybody who knows a phone number can send one; it waits on the person, unconfirmed, until staff record a "yes".
+When a number with a STOP leaves a person, the person keeps a "no" of their own. A form's "no" counts from its arrival, its "yes" from when it was sent. After a move the newest choice of everybody comes across, also of merged people.
+The boxes close when M16-11b and M16-12a send by this answer. Release the workers before the API; going back below schema 91: `docs/runbooks/deploy-release.md`.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-11b Rules and the send record

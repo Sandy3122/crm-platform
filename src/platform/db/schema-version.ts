@@ -82,7 +82,9 @@
 // M16-06a: both move to 90. The 90-day deletions and the export read conversation.conversation_identifier.clicked_at,
 // conversation.conversation_visit and inquiry.first_touch_identifier.wa_clicked_at, and a new thread with a WhatsApp click id
 // writes its clicked_at, which schema 89 does not have, so they would fail (42703, 42P01) on 89.
-export const SUPPORTED_SCHEMA = { min: 90, latest: 90 } as const;
+// M16-11a: both move to 91. The export, a merge, the erasure work and the move of a business read contact.ad_sharing, which
+// schema 90 does not have, so they would fail (42P01) on 90.
+export const SUPPORTED_SCHEMA = { min: 91, latest: 91 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
