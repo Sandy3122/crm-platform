@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adSharingState } from '../src/modules/contact/ad-sharing.ts';
 import {
   confirmMerge,
+  placeContactHold,
   proposeMerge,
   registerContactPermissions,
   registerContactRoutes,
@@ -202,6 +203,20 @@ describe('what the person says', () => {
     expect(after.history.map((h: Json) => h.choice)).toEqual(['yes']);
   });
 
+  it('a person under a retention hold is unknown (the same 404) to a caller who may not see holds; one who may is told that the hold is why', async () => {
+    const held = await person(rig, A, 'Ad Api Held');
+    await t.db.withTenant(A.tenantId, (tx) =>
+      placeContactHold(ctxOf(rig, tx), held.id, { reason: 'dispute', reviewOn: '2040-01-01' }),
+    );
+    const hidden = await capture(url(pathOf(held.id)), withSession(cookieA));
+    expect(hidden.status).toBe(404);
+    expect(stable(hidden)).toEqual(stable(await capture(url(pathOf(uuidv7())), withSession(cookieA))));
+    expect((await post(cookieA, held.id, { choice: 'yes' })).status).toBe(404);
+    expect(await rows(A, held.id)).toEqual([]);
+    const holder = await makeOther(A, [...ALL, 'retention_hold.view']);
+    expect(await get(holder, held.id).then((r) => r.json())).toMatchObject({ state: 'no', reason: 'held' });
+  });
+
   it('the history shows an unconfirmed "yes" of a form as confirmed: false, the state stays no, and a "yes" by staff then makes it yes', async () => {
     const p = await person(rig, A, 'Ad Api Unconfirmed');
     await say(rig, A, p.id, 'no', new Date(rig.clock.now().getTime() - 60_000));
@@ -350,7 +365,7 @@ describe('permissions', () => {
     const viewer = await makeOther(A, ['locations.view', 'contacts.view']);
     const got = await get(viewer, p.id);
     expect(got.status).toBe(200);
-    expect((await got.json()).state).toBe('no');
+    expect(await got.json()).toMatchObject({ state: 'no', can_record: false });
     const denied = await post(viewer, p.id, { choice: 'yes' });
     expect(denied.status).toBe(403);
     expect(await rows(A, p.id)).toHaveLength(1);
@@ -360,7 +375,11 @@ describe('permissions', () => {
     expect(await rows(A, p.id)).toHaveLength(1);
     // the one who may manage can
     const manager = await makeOther(A, ['locations.view', 'contacts.view', 'contacts.manage']);
-    expect(ok((await post(manager, p.id, { choice: 'yes' })).status)).toBe(true);
+    expect((await get(manager, p.id).then((x) => x.json())).can_record).toBe(true);
+    const said = await post(manager, p.id, { choice: 'yes' });
+    expect(ok(said.status)).toBe(true);
+    // kept for replays: nothing in it depends on the rights of who asks
+    expect(await said.json()).not.toHaveProperty('can_record');
   });
 
   it('a user limited to one Location: a person of that Location works, a person elsewhere answers like an unknown one and nothing is written', async () => {
