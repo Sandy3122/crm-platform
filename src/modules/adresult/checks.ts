@@ -139,6 +139,19 @@ async function ruleOf(tx: TenantTx, r: AdResultRecord, locationId: string): Prom
   return rules.find((x) => x.channel === r.channel) ?? rules[0];
 }
 
+/**
+ * 3: it happened before the business's last restore or move in. THE ONE RULE: "Send again" and the log ask it too (M16-12b), so
+ * a press never opens a row this check would end.
+ */
+export function beforeRestore(occurredAt: Date, lastRestoreAt: Date | null): boolean {
+  return lastRestoreAt !== null && occurredAt.getTime() < lastRestoreAt.getTime();
+}
+
+/** 5: it happened before going live (test mode: before test was switched on); never switched on counts as before. The one rule. */
+export function beforeLive(occurredAt: Date, since: Date | null): boolean {
+  return since === null || occurredAt.getTime() < since.getTime();
+}
+
 /** 4: the mode and the Location are on and a rule is in force. */
 async function switchedOn(
   tx: TenantTx,
@@ -225,13 +238,12 @@ export async function checkBeforeSending(
   if (!facts || r.eventId === null || !(await inquiryResultSeed(tx, r.inquiryId)))
     return { kind: 'end', reason: 'erased' };
   // 3
-  if (tenant.lastRestoreAt !== null && r.occurredAt < tenant.lastRestoreAt)
-    return { kind: 'end', reason: 'restored' };
+  if (beforeRestore(r.occurredAt, tenant.lastRestoreAt)) return { kind: 'end', reason: 'restored' };
   // 4
   const on = await switchedOn(tx, r, facts.locationId);
   if (!on.on) return { kind: 'end', reason: 'switched_off' };
   // 5
-  if (on.since === null || r.occurredAt < on.since) return { kind: 'end', reason: 'before_live' };
+  if (beforeLive(r.occurredAt, on.since)) return { kind: 'end', reason: 'before_live' };
   // 6
   const sharing = await sharingOf(tx, deps, facts.contactId);
   if (sharing === 'unreadable') return { kind: 'retry' };

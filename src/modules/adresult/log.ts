@@ -10,10 +10,10 @@ import type { TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { Grants } from '../../platform/policy/index.ts';
+import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { bulkCandidates } from '../inquiry/index.ts';
-import { AD_RESULT_LIMITS } from './checks.ts';
-import { activeAdConnection } from './connections.ts';
-import { purposeFor } from './resend.ts';
+import { AD_RESULT_LIMITS, beforeLive, beforeRestore } from './checks.ts';
+import { activeAdConnection, purposeFor } from './connections.ts';
 import { getAdResultSetting } from './settings.ts';
 import {
   AD_PLATFORMS,
@@ -43,12 +43,19 @@ export interface AdResultLogRow {
   occurredAt: Date;
   createdAt: Date;
   finishedAt: Date | null;
+  /** when the sender tries next; only for a waiting row, otherwise null */
+  nextAttemptAt: Date | null;
+  /** it happened before the platform's last go-live (or the platform never went live): the sender never sends such a row */
+  beforeLive: boolean;
   /** null when the viewer may not see that lead */
   leadId: string | null;
   /** null without `revenue.view` in the lead's Location, or when nothing was sent with a value */
   valueSent: string | null;
   currencySent: string | null;
-  /** "Send again" is offered: refused, young enough, a working connection, the platform live */
+  /**
+   * "Send again" is offered: refused by the platform with its event id kept, young enough, after the last go-live and after the
+   * last restore or move in, the platform live and a working connection for its way
+   */
   canSendAgain: boolean;
 }
 
@@ -86,25 +93,30 @@ type Row = {
   occurred_at: Date | string;
   created_at: Date | string;
   finished_at: Date | string | null;
+  next_attempt_at: Date | string | null;
   value_sent: string | number | null;
   currency_sent: string | null;
 };
 
-/** Whether "Send again" is possible for a platform and way now (the platform live, a working connection of that way). */
-async function sendableWays(tx: TenantTx, platform: AdPlatform): Promise<Set<AdChannel>> {
+/** Per platform: when it last went live, and the ways that can send now (the platform live, a working connection of that way). */
+async function platformNow(
+  tx: TenantTx,
+  platform: AdPlatform,
+): Promise<{ liveSince: Date | null; ways: Set<AdChannel> }> {
   const s = await getAdResultSetting(tx, platform);
-  const out = new Set<AdChannel>();
-  if (s.mode !== 'live') return out;
-  for (const channel of ['main', 'whatsapp'] as const) {
-    const c = await activeAdConnection(tx, platform, purposeFor(platform, channel, 'live'));
-    if (c && c.connection.health === 'ok') out.add(channel);
-  }
-  return out;
+  const ways = new Set<AdChannel>();
+  if (s.mode === 'live')
+    for (const channel of ['main', 'whatsapp'] as const) {
+      const c = await activeAdConnection(tx, platform, purposeFor(platform, channel, 'live'));
+      if (c && c.connection.health === 'ok') ways.add(channel);
+    }
+  return { liveSince: s.liveSince, ways };
 }
 
 /**
- * Whether a refused result may be sent again by a person (also checked again by the command). Never one without its event id:
- * the person was erased, and nothing of them leaves again.
+ * Whether a refused result may be sent again by a person (also checked again by the command). Never one without its event id
+ * (the person was erased, and nothing of them leaves again), and never one the sender would end at once: from before the last
+ * go-live or before the last restore or move in (the sender's own rules, `beforeLive` and `beforeRestore`).
  */
 export function resendable(
   r: {
@@ -115,12 +127,15 @@ export function resendable(
     hasEventId: boolean;
   },
   now: Date,
+  since: { liveSince: Date | null; lastRestoreAt: Date | null },
 ): boolean {
   return (
     r.state === 'refused' &&
     r.reason === 'platform_refused' &&
     r.hasEventId &&
-    r.occurredAt.getTime() > now.getTime() - AD_RESULT_LIMITS[r.platform].eventMaxAgeMs
+    r.occurredAt.getTime() > now.getTime() - AD_RESULT_LIMITS[r.platform].eventMaxAgeMs &&
+    !beforeRestore(r.occurredAt, since.lastRestoreAt) &&
+    !beforeLive(r.occurredAt, since.liveSince)
   );
 }
 
@@ -175,6 +190,7 @@ const SELECTED = [
   'occurred_at',
   'created_at',
   'finished_at',
+  'next_attempt_at',
   'value_sent',
   'currency_sent',
   // only whether it is there (an erased person's row has none); never answered
@@ -209,9 +225,9 @@ async function present(
   now: Date,
 ): Promise<AdResultLogRow[]> {
   const leads = await bulkCandidates(tx, [...new Set(page.map((r) => r.inquiry_id))]);
-  const ways = new Map<AdPlatform, Set<AdChannel>>();
-  for (const p of new Set(page.filter((r) => r.state === 'refused').map((r) => r.platform)))
-    ways.set(p, await sendableWays(tx, p));
+  const platforms = new Map<AdPlatform, { liveSince: Date | null; ways: Set<AdChannel> }>();
+  for (const p of new Set(page.map((r) => r.platform))) platforms.set(p, await platformNow(tx, p));
+  const lastRestoreAt = page.length > 0 ? (await tenantOpenIn(tx)).lastRestoreAt : null;
   return page.map((r): AdResultLogRow => {
     const lead = leads.get(r.inquiry_id);
     // the same rule as visibleInquiryIds: the lead's Location, and a held person only with retention_hold.view in theirs
@@ -221,6 +237,8 @@ async function present(
       (!lead.held || grants.has('retention_hold.view', lead.contactLocationId ?? undefined));
     const money = lead !== undefined && grants.has('revenue.view', lead.locationId);
     const occurredAt = new Date(r.occurred_at);
+    const pf = platforms.get(r.platform);
+    const liveSince = pf?.liveSince ?? null;
     return {
       id: r.id,
       platform: r.platform,
@@ -235,6 +253,8 @@ async function present(
       occurredAt,
       createdAt: new Date(r.created_at),
       finishedAt: r.finished_at === null ? null : new Date(r.finished_at),
+      nextAttemptAt: r.state === 'waiting' && r.next_attempt_at !== null ? new Date(r.next_attempt_at) : null,
+      beforeLive: beforeLive(occurredAt, liveSince),
       leadId: sees ? r.inquiry_id : null,
       valueSent: money && r.value_sent !== null ? String(r.value_sent) : null,
       currencySent: money ? r.currency_sent : null,
@@ -248,8 +268,9 @@ async function present(
             hasEventId: r.event_id !== null,
           },
           now,
+          { liveSince, lastRestoreAt },
         ) &&
-        (ways.get(r.platform)?.has(r.channel) ?? false),
+        (pf?.ways.has(r.channel) ?? false),
     };
   });
 }
