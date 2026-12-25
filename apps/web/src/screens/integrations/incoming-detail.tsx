@@ -358,7 +358,7 @@ function Loaded({
       {removed ? (
         <p role="status" data-state="removed" className={`${QUIET} flex flex-wrap items-center gap-2`}>
           {t(
-            'incoming.removed',
+            'incoming.removed.byOthers',
             'Someone removed this incoming webhook. What you see is the last version read.',
           )}
           <Link
