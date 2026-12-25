@@ -2,6 +2,7 @@
 // source, the field that names a lead in the tool (so a repeat is one lead) and the most deliveries a minute. A change sends
 // only what the person changed, with the version it was made from. The secret is not here: it is made by the server and
 // shown once by the page, in a dialog.
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { fieldMessage } from '@/api/errors';
 import { FormField } from '@/components/patterns/form-pattern';
@@ -15,11 +16,18 @@ import { checkLimit } from '../settings/lead-forms-rules';
 import {
   changeSource,
   createSource,
+  ROOT,
   type Source,
   type SourceWithSecret,
   useSourceWrite,
 } from './incoming-data';
-import { MAX_PATH } from './incoming-rules';
+import {
+  MAX_PATH,
+  mergeReloadedSource,
+  patchOfSource,
+  type SourceValues,
+  valuesOfSource,
+} from './incoming-rules';
 import { categoryWords } from './incoming-words';
 
 export const CATEGORIES = [
@@ -33,7 +41,7 @@ export const CATEGORIES = [
   'organic_social',
   'other',
 ] as const;
-type Category = (typeof CATEGORIES)[number];
+const EMPTY: SourceValues = { name: '', location: '', category: 'website', idPath: '', rate: '' };
 const MAX_RATE = 6000;
 const DEFAULT_RATE = 600;
 
@@ -49,11 +57,18 @@ export function SourceForm({
   onSaved?: () => void;
 }) {
   const locations = useLocationsQuery();
-  const [name, setName] = useState(source?.name ?? '');
-  const [location, setLocation] = useState(source?.location_id ?? '');
-  const [category, setCategory] = useState<Category>(source?.source_category ?? 'website');
-  const [idPath, setIdPath] = useState(source?.id_path ?? '');
-  const [rate, setRate] = useState(String(source?.rate_limit_per_minute ?? DEFAULT_RATE));
+  const queryClient = useQueryClient();
+  // `base` is what the sheet was opened with (and, after Reload, what was read then). A save sends only what differs from
+  // it, so a field a colleague changed meanwhile is never put back to the old value by a copy of the live record.
+  const [base, setBase] = useState<SourceValues>(
+    source ? valuesOfSource(source) : { ...EMPTY, rate: String(DEFAULT_RATE) },
+  );
+  const [values, setValues] = useState<SourceValues>(base);
+  const { name, category, idPath, rate } = values;
+  const set = (change: Partial<SourceValues>) => {
+    setValues((v) => ({ ...v, ...change }));
+    setNothing(false);
+  };
   // the two rarely needed settings stay closed unless they hold something or are wrong
   const [more, setMore] = useState(
     Boolean(source?.id_path) || (source ? source.rate_limit_per_minute !== DEFAULT_RATE : false),
@@ -76,7 +91,7 @@ export function SourceForm({
     if (refused) setMore(true);
   }, [refused]);
   // the Location a new source starts with: the only one, or the first, so the person is not asked to choose among one
-  const chosen = location || (source ? '' : (locations.data?.[0]?.id ?? ''));
+  const chosen = values.location || (source ? '' : (locations.data?.[0]?.id ?? ''));
 
   const submit = async () => {
     const trimmed = name.trim();
@@ -115,14 +130,8 @@ export function SourceForm({
       }
       return;
     }
-    const patch = {
-      ...(trimmed !== source.name ? { name: trimmed } : {}),
-      ...(chosen !== source.location_id ? { location_id: chosen } : {}),
-      ...(category !== source.source_category ? { source_category: category } : {}),
-      ...(path !== (source.id_path ?? '') ? { id_path: path === '' ? null : path } : {}),
-      ...(Number(rate) !== source.rate_limit_per_minute ? { rate_limit_per_minute: Number(rate) } : {}),
-    };
-    if (Object.keys(patch).length === 0) {
+    const patch = patchOfSource({ ...values, name: trimmed, location: chosen }, base);
+    if (!patch) {
       setNothing(true);
       return;
     }
@@ -130,6 +139,18 @@ export function SourceForm({
       onClose();
       onSaved?.();
     }
+  };
+
+  // 412: read the source again; what was typed stays, a field that was not touched takes the newest value
+  const reload = async () => {
+    if (!source) return;
+    await write.refresh();
+    await write.reload();
+    const latest = queryClient.getQueryData<Source>([ROOT, source.id]);
+    if (!latest) return;
+    const fresh = valuesOfSource(latest);
+    setValues((typed) => mergeReloadedSource(typed, base, fresh));
+    setBase(fresh);
   };
 
   return (
@@ -144,7 +165,7 @@ export function SourceForm({
       pendingLabel={source ? t('form.saving', 'Saving…') : t('form.creating', 'Creating…')}
       onSubmit={() => void submit()}
       onCancel={onClose}
-      onReload={() => void write.refresh().then(() => write.reload())}
+      onReload={() => void reload()}
     >
       <FormField
         name="name"
@@ -154,10 +175,7 @@ export function SourceForm({
           'Shown in the list. Do not put personal details in it. For example: Website builder.',
         )}
         value={name}
-        onChange={(v) => {
-          setName(v);
-          setNothing(false);
-        }}
+        onChange={(v) => set({ name: v })}
         autoFocus
         isRequired
         validationBehavior="aria"
@@ -177,10 +195,7 @@ export function SourceForm({
         )}
         value={chosen}
         options={(locations.data ?? []).map((l) => ({ id: l.id, label: l.name }))}
-        onChange={(v) => {
-          setLocation(v);
-          setNothing(false);
-        }}
+        onChange={(v) => set({ location: v })}
         {...(errors.location ? { error: errors.location } : {})}
       />
       <SelectField
@@ -191,10 +206,7 @@ export function SourceForm({
         })}
         value={category}
         options={CATEGORIES.map((c) => ({ id: c, label: categoryWords(c) }))}
-        onChange={(v) => {
-          setCategory(CATEGORIES.find((c) => c === v) ?? 'other');
-          setNothing(false);
-        }}
+        onChange={(v) => set({ category: CATEGORIES.find((c) => c === v) ?? 'other' })}
       />
       <details
         open={more}
@@ -215,10 +227,7 @@ export function SourceForm({
               { lead: lower(entityLabel('inquiry', 'one')), example: 'data.id' },
             )}
             value={idPath}
-            onChange={(v) => {
-              setIdPath(v);
-              setNothing(false);
-            }}
+            onChange={(v) => set({ idPath: v })}
             validationBehavior="aria"
             {...(errors.id_path ? { error: errors.id_path } : {})}
           >
@@ -232,10 +241,7 @@ export function SourceForm({
               'The most deliveries it takes each minute. More are told to wait.',
             )}
             value={rate}
-            onChange={(v) => {
-              setRate(v);
-              setNothing(false);
-            }}
+            onChange={(v) => set({ rate: v })}
             isRequired
             validationBehavior="aria"
             {...(errors.rate ? { error: errors.rate } : {})}

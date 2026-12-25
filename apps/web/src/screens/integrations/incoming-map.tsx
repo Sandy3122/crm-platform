@@ -36,7 +36,9 @@ import {
   type FieldRow,
   fieldRows,
   type Mapping,
+  mappingKey,
   mappingsAfter,
+  pathChangedMeanwhile,
   pathOfRefusal,
   testStamp,
 } from './incoming-rules';
@@ -89,6 +91,11 @@ function MapSheet({
     : undefined;
   const target = useTarget(existing, { visit: true, focusBlocked: Boolean(pathError) });
   const sent = useRef<readonly { path: string }[]>([]);
+  // what each path held when the sheet showed it (and after Reload): a save over a matching that changed since is told about
+  const [seen] = useState<Record<string, string>>(() =>
+    path === null ? {} : { [path]: mappingKey(row?.mapping) },
+  );
+  const [told, setTold] = useState(false);
   const write = useSourceWrite({
     id: source.id,
     version,
@@ -112,12 +119,31 @@ function MapSheet({
     setPathError(problem);
     const body = target.validate();
     if (problem || !body) return;
+    // a colleague matched this field while the sheet was open (a refresh brought it in): say so, do not overwrite in silence
+    if (!told && pathChangedMeanwhile(map, typed.trim(), seen)) {
+      write.errors.applyProblem(
+        {
+          title: t(
+            'incoming.map.changedMeanwhile',
+            'Someone else matched this field while you were editing. Reload to see their matching in the list behind this sheet; your choices here stay. Save again if you still want yours.',
+          ),
+        },
+        412,
+      );
+      return;
+    }
     const mappings = mappingsAfter(map, typed.trim(), body);
     sent.current = mappings;
     if (await write.submit({ mappings: mappings as MapSet['mappings'] })) {
       toast(t('incoming.map.saved', 'Matching saved'));
       onClose();
     }
+  };
+
+  // Reload: the map is read again and the person has been told, so the next save may replace what is now there
+  const reload = async () => {
+    await write.refresh();
+    setTold(true);
   };
 
   return (
@@ -129,7 +155,7 @@ function MapSheet({
       pendingLabel={t('incoming.map.saving', 'Saving…')}
       onSubmit={() => void submit()}
       onCancel={onClose}
-      onReload={() => void write.refresh()}
+      onReload={() => void reload()}
     >
       <FormField
         name="path"

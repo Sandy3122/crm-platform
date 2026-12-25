@@ -21,7 +21,7 @@ import {
   visit,
   world,
 } from './support/incoming';
-import { id, refuse } from './support/synthetic';
+import { id, location, page1, refuse } from './support/synthetic';
 
 const detail = (n: number) => `${INCOMING}?source=${sourceId(n)}`;
 const BASE = '/v1/integrations/lead-sources';
@@ -132,7 +132,12 @@ test('a delivery with a wrong secret and the warnings are said; switching on sen
       }),
     ],
   });
-  const page = await visit(browser, w, { path: detail(1) });
+  const page = await visit(
+    browser,
+    w,
+    { path: detail(1) },
+    { '/v1/locations': page1([location(), location({ id: id('location', 2), name: 'Test Location Deira' })]) },
+  );
   const refused = page.locator('[data-step="1"] [data-state="refused-wrong_secret"]');
   await expect(refused).toContainText('A delivery with a wrong secret came');
   await expect(refused).toContainText('Anyone who knows the address can cause this');
@@ -153,6 +158,29 @@ test('a delivery with a wrong secret and the warnings are said; switching on sen
   await page.getByRole('button', { name: 'Pause' }).first().click();
   expectSent(w.sent.at(-1), { method: 'PATCH', path: `${BASE}/${sourceId(1)}`, ifMatch: '"7"', body: { status: 'paused' } });
   await expect(page.locator('[data-state-text]')).toContainText('Paused.');
+  // two people edit one source: the name is changed here while a colleague moves it to another Location. After Reload the
+  // save holds only the name, with the version just read: the colleague's Location is not put back
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const edit = page.getByRole('dialog');
+  await edit.getByLabel('Name').fill('Website builder 2');
+  const live = w.sources[0];
+  let fresh = 0;
+  if (live) {
+    live.location_id = id('location', 2);
+    live.version += 1;
+    fresh = live.version;
+  }
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await edit.getByRole('button', { name: 'Reload', exact: true }).click();
+  await expect(edit.getByLabel('Name')).toHaveValue('Website builder 2');
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(edit).toHaveCount(0);
+  expectSent(w.sent.at(-1), {
+    method: 'PATCH',
+    path: `${BASE}/${sourceId(1)}`,
+    ifMatch: `"${fresh}"`,
+    body: { name: 'Website builder 2' },
+  });
 });
 
 test('matches fields: hidden names are counted, a path can be typed, and the whole map is sent again with the map\'s own version', async ({ browser }) => {
