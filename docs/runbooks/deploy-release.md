@@ -309,5 +309,8 @@ Where it comes from: the 410 was seen [Mac]; the 400 was read in the code of M11
 
 [Mac] M11 ran on schema 82 **before** the new release had written anything. [never] Going back **after** the new release had worked for a while was not tried.
 
+**Going back below schema 91 (M16-11a):** the old code does not record a customer's yes or no to sharing results with ad platforms from a form or webhook, and nothing catches it up later. First ask: `select count(*) from inbound.form_field_map
+where kind = 'ad_sharing'`. If the answer is not 0, choices ticked while the old code runs are lost: tell the businesses, or do not go back. The same holds for people merged or erased in that time: run those erasures again on the new code.
+
 **Loading the backup of B1 is the last way.** Everything the clinics did since then is lost, and messages that already went out are not known any more. Only with the owner's yes. Afterwards, before the API is
 opened: `docs/runbooks/restore-tenant.md`, section 6 (a new id for every change feed; webhook keys). [never]

@@ -10,12 +10,38 @@
 --  * inbound.form_field_map: a ticked box may be mapped to `ad_sharing` (`{choice: yes | no}`). The check of 000086 is found
 --    by its name and its definition and replaced in ONE alter table by a wider one that keeps every kind (`visit` too).
 -- Expand only and re-runnable. Code of schema 90 keeps working: it never reads the new table, and a map row of the new kind is
--- one its parseTarget does not know, so it treats it as no mapping (the answer is listed, never mis-filed).
--- Locks: CREATE TABLE with its two foreign keys takes a SHARE ROW EXCLUSIVE lock on platform.tenant and contact.contact for a
--- moment (reads and writes of both go on; only another schema change waits). The new check on inbound.form_field_map takes an
--- ACCESS EXCLUSIVE lock and reads the table once under it: a table of the business's settings (a few rows per form), so it is
--- checked at once. Give up loudly rather than queue.
+-- one its parseTarget does not know, so it treats it as no mapping: the answer is listed, never mis-filed, but the choice is
+-- NOT recorded, and mapping the field again does not catch it up. So: workers before the API, and see deploy-release.md before
+-- a program goes back below 91.
+-- Locks, in the order lead intake takes them (the map, then the contacts), so the two cannot deadlock. The new check on
+-- inbound.form_field_map takes an ACCESS EXCLUSIVE lock and reads the table once under it: a table of the business's settings (a
+-- few rows per form), so it is checked at once. CREATE TABLE with its two foreign keys takes a SHARE ROW EXCLUSIVE lock on
+-- platform.tenant and contact.contact: reads go on, writes to both wait until the commit (moments: the new table is empty and
+-- the map is small). Give up loudly rather than queue.
 set local lock_timeout = '5s';
+
+-- inbound.form_field_map: the kind `ad_sharing` joins the kinds of 000086
+do $m16_11a_kind$
+declare
+  def text;
+begin
+  select pg_get_constraintdef(k.oid) into def
+    from pg_constraint k
+   where k.conrelid = 'inbound.form_field_map'::regclass and k.conname = 'form_field_map_kind_known' and k.contype = 'c';
+  if def is not null and def like '%''ad_sharing''%' then
+    return;
+  end if;
+  if def is distinct from
+     'CHECK ((kind = ANY (ARRAY[''contact''::text, ''inquiry_field''::text, ''location''::text, ''ignore''::text, ''consent''::text, ''visit''::text])))'
+  then
+    raise exception 'm16-11a: form_field_map_kind_known reads %; compare it with 000086', coalesce(def, 'nothing');
+  end if;
+  alter table inbound.form_field_map
+    drop constraint form_field_map_kind_known,
+    add constraint form_field_map_kind_known
+      check (kind in ('contact', 'inquiry_field', 'location', 'ignore', 'consent', 'visit', 'ad_sharing'));
+end
+$m16_11a_kind$;
 
 do $m16_11a$
 begin
@@ -46,29 +72,6 @@ revoke all on contact.ad_sharing from crm_app, crm_eraser;
 grant select, insert on contact.ad_sharing to crm_app;
 -- the erased person's records (clearErasedContact)
 grant select (id, contact_id), delete on contact.ad_sharing to crm_eraser;
-
--- inbound.form_field_map: the kind `ad_sharing` joins the kinds of 000086
-do $m16_11a_kind$
-declare
-  def text;
-begin
-  select pg_get_constraintdef(k.oid) into def
-    from pg_constraint k
-   where k.conrelid = 'inbound.form_field_map'::regclass and k.conname = 'form_field_map_kind_known' and k.contype = 'c';
-  if def is not null and def like '%''ad_sharing''%' then
-    return;
-  end if;
-  if def is distinct from
-     'CHECK ((kind = ANY (ARRAY[''contact''::text, ''inquiry_field''::text, ''location''::text, ''ignore''::text, ''consent''::text, ''visit''::text])))'
-  then
-    raise exception 'm16-11a: form_field_map_kind_known reads %; compare it with 000086', coalesce(def, 'nothing');
-  end if;
-  alter table inbound.form_field_map
-    drop constraint form_field_map_kind_known,
-    add constraint form_field_map_kind_known
-      check (kind in ('contact', 'inquiry_field', 'location', 'ignore', 'consent', 'visit', 'ad_sharing'));
-end
-$m16_11a_kind$;
 
 -- SUPPORTED_SCHEMA {min: 91, latest: 91}: the export, the merge, the erasure work and the move read contact.ad_sharing, which
 -- schema 90 does not have (42P01 on 90).
