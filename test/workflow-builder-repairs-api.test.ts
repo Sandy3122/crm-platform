@@ -37,7 +37,11 @@ afterAll(async () => {
 });
 
 const TRIGGER = 'inquiry.created';
-const unique = () => uuidv7().slice(-8);
+/** letters only: seven random digits in a row look like a phone number, and a typed value that does is refused */
+const unique = () =>
+  uuidv7()
+    .slice(-8)
+    .replace(/\d/g, (d) => 'ghijklmnop'[Number(d)] as string);
 const ref = (w: World, key: string) => `inquiry.cf_${w.field(key).id.replaceAll('-', '')}`;
 const setValue = (w: World, id: string, value: string, key = 'note_a') =>
   step(id, 'change_field', { field: ref(w, key), from: 'value', value });

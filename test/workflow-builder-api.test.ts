@@ -40,7 +40,11 @@ const TRIGGER = 'inquiry.created';
 const FIELD_TRIGGER = 'inquiry.field_changed';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const unique = () => uuidv7().slice(-8);
+/** letters only: seven random digits in a row look like a phone number, and a typed value that does is refused */
+const unique = () =>
+  uuidv7()
+    .slice(-8)
+    .replace(/\d/g, (d) => 'ghijklmnop'[Number(d)] as string);
 const newName = (what: string) => `${what} ${unique()}`;
 
 /** the three Setups of the example in the task: ids kept, titles and ids as the business typed and the screen made them */
@@ -139,6 +143,7 @@ async function example(w: World) {
 
 const make = async (cookie: string, definition: Json, trigger = TRIGGER, name = newName('builder')) => {
   const a = await call(h, cookie, 'POST', '/v1/workflows', { name, trigger_event: trigger, definition });
+  expect(a.status, `create: ${a.text}`).toBe(201);
   return { a, id: a.body.id as string, name };
 };
 const save = (
