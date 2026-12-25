@@ -178,6 +178,23 @@ const REASONS: Record<string, () => string> = {
     t('automations.reason.blocked_wrong_entity', 'the condition does not fit this kind of record'),
   blocked_unreadable: () =>
     t('automations.reason.blocked_unreadable', 'the saved automation is damaged and cannot be read'),
+  setup_not_found: () =>
+    t(
+      'automations.reason.setup_not_found',
+      'the next Setup was removed after this run started, so it did not start',
+    ),
+  hand_on_failed: () =>
+    t(
+      'automations.reason.hand_on_failed',
+      'the run could not hand over to the next Setup, so that Setup did not start',
+    ),
+  reminder_passed_at_opening: () =>
+    t(
+      'automations.reason.reminder_passed_at_opening',
+      'the reminder time had passed while the business was closed, so it was not sent',
+    ),
+  reminder_time_passed: () =>
+    t('automations.reason.reminder_time_passed', 'the reminder time had passed, so it was not sent'),
   setup_not_matched: () =>
     t('automations.reason.setup_not_matched', "this Setup's conditions were not met, so it was skipped"),
   blocked_value_expired: () =>
@@ -256,6 +273,34 @@ const OUTCOMES: Record<string, () => string> = {
   field_filled: () =>
     t('automations.outcome.field_filled', 'The field already had a value, so it was left as it was'),
   record_gone: () => t('automations.outcome.record_gone', 'The record is no longer there'),
+  setup_not_matched: () =>
+    t('automations.outcome.setup_not_matched', "This Setup's conditions were not met, so it was skipped"),
+  setup_not_found: () =>
+    t(
+      'automations.outcome.setup_not_found',
+      'The next Setup was removed after this run started, so it did not start',
+    ),
+  hand_on_failed: () =>
+    t(
+      'automations.outcome.hand_on_failed',
+      'The run could not hand over to the next Setup, so that Setup did not start',
+    ),
+  reminder_time_passed: () =>
+    t('automations.outcome.reminder_time_passed', 'The reminder time had passed, so it was not sent'),
+  reminder_passed_at_opening: () =>
+    t(
+      'automations.outcome.reminder_passed_at_opening',
+      'The reminder time passed while the business was closed, so it was not sent',
+    ),
+  conversation_cap: () =>
+    t(
+      'automations.outcome.conversation_cap',
+      'Not sent: this customer had already received the most automated messages allowed for this hour (from this automation) or this day (from all automations)',
+    ),
+  consent_missing: () =>
+    t('automations.outcome.consent_missing', 'Not sent: the customer has not agreed to this kind of message'),
+  opted_out: () => t('automations.outcome.opted_out', 'Not sent: the customer opted out of messages'),
+  no_recipient: () => t('automations.outcome.no_recipient', 'Not sent: there was nobody to send it to'),
 };
 
 export function outcomeWord(code: string): string {
