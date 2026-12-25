@@ -191,6 +191,11 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
       'test/workflow-fact-conditions.test.ts',
       "isolation: tenant A's fields never reach the list of tenant B, and each sees its own",
     ],
+    // M16-08c: the fields a "set a field" step may name; it too names fields by `inquiry.cf_<hex>`
+    '/v1/workflow-action-fields': [
+      'test/workflow-lead-repairs.test.ts',
+      "isolation: tenant A's fields never reach the list of tenant B, and each sees its own",
+    ],
     ...Object.fromEntries(
       [
         'funnel',
