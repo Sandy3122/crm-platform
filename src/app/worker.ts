@@ -1,7 +1,11 @@
 // Process entry for the worker: runs the work-queue pools, stops cleanly on SIGTERM or SIGINT. Lives in src/app
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
 import { randomUUID } from 'node:crypto';
-import { cleanUpAdConnections, ensureAdResultRuleNotices } from '../modules/adresult/index.ts';
+import {
+  cleanUpAdConnections,
+  ensureAdResultRuleNotices,
+  ensureAdResultSenders,
+} from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
 import {
   ensureContactSearchCurrent,
@@ -99,7 +103,7 @@ import {
   webhookKeySweepAlert,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
-import { registerAdResults } from './ad-results.ts';
+import { adResultOps, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
@@ -284,13 +288,16 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
   });
-  // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same)
+  // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same).
+  // M16-12a: the sender runs here; outside production against the simulator only, in production not at all until M16-13a.
   registerAdResults(runtime, {
     clock,
     catalogue: buildPermissionCatalogue(),
     mailer: d.mailer,
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
+    simulator: config.adResultsSimulator,
+    ops: adResultOps(rootLogger, new MetricsRegistry()),
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
@@ -672,6 +679,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('ad_results.rule_check_failed', { error_code: errorCode(e) });
+      }
+      // M16-12a: a sender of ad results that died or was lost is woken again; waiting results too old for the platform end
+      try {
+        await db.withTenant(t.id, (tx) => ensureAdResultSenders(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('ad_results.sender_check_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {
