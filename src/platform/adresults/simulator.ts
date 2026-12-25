@@ -132,26 +132,29 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
   const counts = new Map<string, Count>();
   const received: ReceivedMessage[] = [];
   const hangers = new Set<(a: AdResultAnswer) => void>();
-  const taken = new Map<string, { state: 'pending' | 'done'; key: string }>();
+  /** `first`: this taken request was the first arrival of its event (an earlier lost try had not counted it already) */
+  const taken = new Map<string, { state: 'pending' | 'done'; key: string; first: boolean }>();
   const checkQueue: SimCheckBehaviour[] = [];
   let requestCount = 0;
   let takenSeq = 0;
 
   const key = (mode: SendMode, target: string, eventId: string) => `${mode}\u0000${target}\u0000${eventId}`;
 
-  function arrive(m: AdResultMessage, mode: SendMode, rule: SenderLimits): void {
+  /** Counts an arrival; answers whether it was the first of its event. */
+  function arrive(m: AdResultMessage, mode: SendMode, rule: SenderLimits): boolean {
     const now = opts.clock.now().getTime();
     const k = key(mode, m.target, m.eventId);
     const c = counts.get(k);
     if (!c) {
       counts.set(k, { n: 1, lastAt: now });
-      return;
+      return true;
     }
     const r = rule.repeat;
     if (r.kind === 'never' || (r.kind === 'within' && now - c.lastAt >= r.ms)) {
       c.n += 1;
       c.lastAt = now;
     }
+    return false;
   }
 
   function hang(signal: AbortSignal): Promise<AdResultAnswer> {
@@ -201,10 +204,10 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
           arrive(m, o.mode, rule);
           return { kind: 'accepted' };
         case 'take': {
-          arrive(m, o.mode, rule);
+          const first = arrive(m, o.mode, rule);
           takenSeq += 1;
           const requestId = `sim-request-${takenSeq}`;
-          taken.set(requestId, { state: 'pending', key: key(o.mode, m.target, m.eventId) });
+          taken.set(requestId, { state: 'pending', key: key(o.mode, m.target, m.eventId), first });
           return { kind: 'taken', requestId };
         }
         case 'lose':
@@ -224,11 +227,13 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
       if (t.state === 'done') return { kind: 'accepted' };
       const b = checkQueue.shift();
       if (!b) return { kind: 'taken', requestId }; // still working: ask later
-      // the platform did not keep the event after all
+      // the platform did not keep this request after all; a copy an earlier lost try brought stays counted
       taken.delete(requestId);
       const c = counts.get(t.key);
-      if (c && c.n > 1) c.n -= 1;
-      else counts.delete(t.key);
+      if (t.first && c) {
+        if (c.n > 1) c.n -= 1;
+        else counts.delete(t.key);
+      }
       return b.kind === 'later'
         ? { kind: 'later', retryAt: new Date(b.retryAt.getTime()) }
         : { kind: 'refused', code: safeRefusalCode(b.code) };
