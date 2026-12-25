@@ -47,13 +47,13 @@ export interface PlacedStep<S = StoredStep> {
   step: S;
 }
 
-/** The limits of the new form. The old form keeps its own (`MAX_STEPS` in engine.ts, 20 steps). */
 /**
  * In SQL, on `platform.workflow`: whether the stored draft is made of Setups (M16-08d). A draft save without the editor's
  * version may not replace such a draft (lifecycle.ts); this file is the one that reads the form of a stored definition.
  */
 export const draftHasSetupsSql = () => sql<boolean>`(draft_definition -> 'setups') is not null`;
 
+/** The limits of the new form. The old form keeps its own (`MAX_STEPS` in engine.ts, 20 steps). */
 export const SETUP_LIMITS = {
   setups: 10,
   stepsPerSetup: 20,
