@@ -16,6 +16,7 @@
 //    not be mapped is listed for staff with the unmapped answers).
 //  * Consent only from a ticked box mapped as opt-in evidence, on exactly the contact point it names (form-mapping.ts),
 //    and only if that point is on this Contact: a matched Contact's other numbers are never opted in.
+//  * M16-11a: a ticked box mapped as `ad_sharing` records the person's "yes" or "no" to sharing results with ad platforms.
 //  * createInquiry locks the Contact shared and checks it is active; it runs before the caller keeps the unmapped
 //    answers, so an erasure cannot slip between (isolation review M5-05 M2).
 //  * M16-03a: the channel, not the category, says whether a lead is a Meta form lead (its lead id is kept and recognised
@@ -32,6 +33,7 @@ import {
   findContactsByPoint,
   getContact,
   listContactPoints,
+  recordAdSharing,
   recordConsent,
 } from '../modules/contact/index.ts';
 import {
@@ -327,6 +329,16 @@ export function createLeadIntake(deps: {
           );
         }
       }
+      // M16-11a: a ticked box of the person's "yes" or "no" to sharing results with ad platforms (no contact point needed). A
+      // late form's "no" counts from now, its "yes" from when it was sent (ad-sharing.ts)
+      if (intake.adSharing)
+        await recordAdSharing(c, {
+          contactId,
+          choice: intake.adSharing,
+          source: req.consentSource,
+          ...(REF.test(req.leadRef) ? { evidenceRef: req.leadRef } : {}),
+          saidAt: req.submittedAt,
+        });
       return { outcome: 'created', contactId, inquiryId: inquiry.id, newContact, unmapped: custom.unmapped };
     },
   };
