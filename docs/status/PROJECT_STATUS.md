@@ -67,7 +67,7 @@ The first free migration number is 000090.
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
 | M16-08c | Automations: actions that change the lead | Done 2026-12-25 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id into a field; the ready-made field "Working source"), except the warning row on the screen, which comes with M16-08d |
 | M16-08d, 08e | The new builder screen; trying an automation | To do; the screen's inner model is built |
-| M16-09 | Campaign report | Part 1 of 2 (the numbers) done 2026-12-24; part 2 (the screen) comes with M16-07 |
+| M16-09 | Campaign report | Done 2026-12-25 (the numbers; the report on the Reports page, the "Qualified" switch on stages and the website visit on the lead page) |
 | M16-10 | Exit of Part A | To do |
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server: staff, forms and webhooks can record it) done 2026-12-25; part 2 (the panel on the customer's page) to do |
 | M16-11b to 12b | The rules, the sending engine, its screens (off by default) | To do |

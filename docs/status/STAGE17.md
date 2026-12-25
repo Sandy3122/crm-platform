@@ -806,7 +806,8 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-08c part 1 done 2026-12-25:** an automation can set a field, the stage and the Location of a lead and assign it to a named person, and can start when a lead's stage changes. A target that is gone stops the Setup with a notice. Release the workers before the API.
 **M16-08c part 2 done 2026-12-25:** an automation can copy a value by path, such as `{{lead.utm_params.gclid}}`, into a field; an unknown path is a warning, never a block. Saving an automation no longer drops settings.
 **M16-08c part 3 done 2026-12-25, so M16-08c is done except the warning row on the screen (M16-08d):** a business gets the choice field "Working source" on its leads within an hour of its first lead; staff and automations set it like any other field. Its own field of that name stays the only one. The first source does not change.
-**M16-09 part 1 done 2026-12-24 (migration 000089):** the campaign report counts leads, qualified, booked, visited and customers per campaign, source or medium. Its screen comes with M16-07.
+**M16-09 part 1 done 2026-12-24 (migration 000089):** the campaign report counts leads, qualified, booked, visited and customers per campaign, source or medium.
+**M16-09 done 2026-12-25:** the report is on the Reports page, each stage has a "Qualified" switch (with the sentence that past numbers change too), and a lead shows its website visit.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 
 ## Environment notes
