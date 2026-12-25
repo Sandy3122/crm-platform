@@ -630,7 +630,8 @@ paths:
         Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save
         and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish
         by this caller (the rights their actions need, the fields this caller may read, what is still there, and
-        `setups` `not_yet` while several Setups cannot be published, `publish` `forbidden` without `workflows.publish`,
+        `setups.id` `reused` for a Setup id a later published version dropped that comes back with other conditions or
+        steps while runs of it are kept (named by `setup_id`), `publish` `forbidden` without `workflows.publish`,
         and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits`
         `cycle` when it would close a loop with the live chained automations, leaving out the one named by
         `workflow_id`); `warnings` never refuse anything (for example
@@ -16681,8 +16682,10 @@ components:
         steps) and `setups` (M16-08d: Setups that run from first to last, each with its conditions and its steps); else
         400 (`steps` `required`, or `definition` `invalid` for both). The keys below are kept unchanged on save, read and
         publish; any other key is refused (400), never dropped. The rules of the steps are those of
-        `WorkflowDefinition`; the limits of Setups are the `setup_limits` of `GET /v1/workflow-choices`. Publishing more than one
-        Setup, or a Setup with conditions, is refused for now (400 `setups` `not_yet`).
+        `WorkflowDefinition`; the limits of Setups are the `setup_limits` of `GET /v1/workflow-choices`. Several Setups, and
+        Setups with conditions, publish: the event starts Setup 1 and each Setup's run hands on to the next once. A publish
+        refuses a Setup id a later published version dropped that comes back with other conditions or steps while runs of it
+        are kept (400 `setups.id` `reused`: add it as a new Setup); the same id with the same content (a version back) publishes.
       properties:
         steps:
           type: array
