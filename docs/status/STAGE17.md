@@ -794,11 +794,12 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-04 part 1 done 2026-12-24:** both form routes take the visit that led to the form, and a website can ask for its tracking settings with its public key; a visit never makes a form fail. The script for the website is part 2.
 **M16-05 part 1 done 2026-12-24 (migrations 000086 to 000088):** incoming webhooks have their table, secrets, export, restore and deletion; a restored one comes back paused and without its secret. Nothing receives a lead yet.
 **M16-05 part 2 done 2026-12-25:** any website or tool can send a lead to an incoming webhook, proven by a secret or a signature; the same delivery makes one lead, and what cannot become a lead is kept and listed. A business can use it once part 3, the settings, is there.
+**M16-06 part 1 done 2026-12-25 (migration 000090):** a chat keeps the ad click it came from, with its own time; click ids go 90 days after the click and unused codes after 7 days. The join to the lead is part 2. First free migration number: 000091.
 **M16-08a1 done 2026-12-24:** the engine reads automations with several Setups through one function and checks every one of them; publishing more than one Setup stays refused until M16-08a2.
 **M16-08a2 part 1 done 2026-12-24 (migration 000084):** the engine runs the Setups of an automation in order, one run per Setup, handed on in one transaction. Publishing more than one Setup stays refused until part 3, together with the editor of M16-08d.
 **M16-08a2 part 2 done 2026-12-24:** reminders, restore, move and reports work with several Setups; no reminder is sent late when a restored business opens. Part 3 (publishing) comes with the editor of M16-08d. Open follow-up: resuming a paused automation can send an overdue reminder.
 **M16-08b part 1 done 2026-12-24:** a condition can use the ordinary fields of a lead, customer and visit, custom fields included, with six more ways to compare and with typed values; runs that would tell a hidden field are left out of the run list. URL values and click ids are part 2.
-**M16-09 part 1 done 2026-12-24 (migration 000089):** the campaign report counts leads, qualified, booked, visited and customers per campaign, source or medium. Its screen comes with M16-07. First free migration number: 000090.
+**M16-09 part 1 done 2026-12-24 (migration 000089):** the campaign report counts leads, qualified, booked, visited and customers per campaign, source or medium. Its screen comes with M16-07.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 
 ## Environment notes
