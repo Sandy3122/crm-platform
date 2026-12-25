@@ -413,6 +413,7 @@ async function processGallabox(
         registry: bus.registry,
         port,
         send,
+        stopKeyword: keyword === 'opt_out',
       });
       // the outcome as a code, with ids only (never the number, the text or the clinic phone)
       logger

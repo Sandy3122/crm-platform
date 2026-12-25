@@ -434,6 +434,9 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
         // the per-conversation caps of `05e` §12.1 point 2 apply to automated sends only, so the send path must
         // know which workflow asked (M6-07). An id; the send path stores it and counts from it.
         automationWorkflowId: req.run.workflowId,
+        // M16-08f: every message of this action is about the booking it was started by, so it keeps the booking rules
+        // (PADR-088); a later action about a lead or a customer leaves this out and is under the strict rule
+        aboutBooking: true,
         ...(dropAfter ? { dropAfter } : {}),
         correlationId: req.run.correlationId,
       });
