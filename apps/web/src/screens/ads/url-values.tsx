@@ -40,14 +40,18 @@ import {
   useValueWrite,
 } from './data';
 import { AdsProblem, NoMatch, QUIET, QueryBody, Region, SearchBox, SectionProblem } from './parts';
-import { hasWarning, matching, needsSearch, otherState, savedFirst } from './rules';
+import { hasWarning, matching, needsSearch, otherState } from './rules';
 import { ValueForm } from './url-value-form';
 import {
   clickIdBadge,
   clickIdHelp,
+  clickIdIgnoredWarning,
+  ignoredNote,
   isolate,
   leadWord,
   personalNameWarning,
+  startedToast,
+  stoppedToast,
   valueStateName,
   when,
 } from './words';
@@ -64,7 +68,17 @@ function RowMessage({ text }: { text: string | null }) {
 
 /* ---- saved values ---- */
 
-function SavedRow({ row, mayChange, onLabel }: { row: UrlValue; mayChange: boolean; onLabel: () => void }) {
+function SavedRow({
+  row,
+  mayChange,
+  waiting,
+  onLabel,
+}: {
+  row: UrlValue;
+  mayChange: boolean;
+  waiting: boolean;
+  onLabel: () => void;
+}) {
   const write = useValueWrite<{ state: 'kept' | 'ignored' }>({
     name: row.name,
     version: row.version,
@@ -81,6 +95,10 @@ function SavedRow({ row, mayChange, onLabel }: { row: UrlValue; mayChange: boole
   const action =
     next === 'ignored' ? t('ads.values.stop', 'Stop saving') : t('ads.values.start', 'Start saving');
   const personal = row.state === 'kept' && hasWarning(row, 'personal_name');
+  const change = async () => {
+    const done = await write.submit({ state: next });
+    if (done) toast(next === 'ignored' ? stoppedToast(row.name, row.click_id) : startedToast(row.name));
+  };
   return (
     <TableRow data-value-name={row.name} data-value-state={row.state}>
       <TableCell className="align-top">
@@ -111,6 +129,21 @@ function SavedRow({ row, mayChange, onLabel }: { row: UrlValue; mayChange: boole
               {personalNameWarning()}
             </p>
           ) : null}
+          {row.state === 'ignored' ? (
+            <div className="flex flex-col gap-0.5">
+              <p className={QUIET} data-ignored-note>
+                {ignoredNote()}
+              </p>
+              {row.click_id ? (
+                <p
+                  className="text-[length:var(--text-sm)] text-[var(--color-warning)]"
+                  data-warning="click_id_ignored"
+                >
+                  {clickIdIgnoredWarning()}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </TableCell>
       <TableCell className="hidden align-top sm:table-cell">
@@ -118,31 +151,37 @@ function SavedRow({ row, mayChange, onLabel }: { row: UrlValue; mayChange: boole
           {valueStateName(row.state)}
         </Badge>
       </TableCell>
-      {mayChange ? (
+      {mayChange || waiting ? (
         <TableCell className="align-top">
           <div className="flex flex-col items-stretch gap-1 sm:items-end">
             <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:justify-end">
               {row.click_id ? null : (
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  aria-label={t('ads.values.label.named', 'Edit the label of {name}', {
-                    name: isolate(row.name),
-                  })}
+                  isDisabled={waiting}
+                  aria-label={
+                    row.label
+                      ? t('ads.values.label.named', 'Edit the label of {name}', { name: isolate(row.name) })
+                      : t('ads.values.label.addNamed', 'Add a label to {name}', { name: isolate(row.name) })
+                  }
                   onPress={onLabel}
                 >
-                  {t('ads.values.label.edit', 'Edit label')}
+                  {row.label
+                    ? t('ads.values.label.edit', 'Edit label')
+                    : t('ads.values.label.add', 'Add label')}
                 </Button>
               )}
               <Button
                 variant="outline"
                 size="sm"
+                isDisabled={waiting}
                 isPending={write.pending}
                 aria-label={t('ads.values.action.named', '{action}: {name}', {
                   action,
                   name: isolate(row.name),
                 })}
-                onPress={() => void write.submit({ state: next })}
+                onPress={() => void change()}
               >
                 {action}
               </Button>
@@ -155,17 +194,26 @@ function SavedRow({ row, mayChange, onLabel }: { row: UrlValue; mayChange: boole
   );
 }
 
-function SavedValues({ mayChange, onLabel }: { mayChange: boolean; onLabel: (row: UrlValue) => void }) {
+function SavedValues({
+  mayChange,
+  waiting,
+  onLabel,
+}: {
+  mayChange: boolean;
+  waiting: boolean;
+  onLabel: (row: UrlValue) => void;
+}) {
   const query = useUrlValues();
   const [search, setSearch] = useState('');
-  const rows = useMemo(() => savedFirst(query.data ?? []), [query.data]);
+  // the API's own order (by name): a row never jumps when its state changes
+  const rows = query.data ?? [];
   const shown = useMemo(() => matching(rows, search, (r) => `${r.name} ${r.label ?? ''}`), [rows, search]);
   return (
     <RecordSection
-      title={t('ads.values.saved.title', 'Saved values')}
+      title={t('ads.values.saved.title', 'Your URL values')}
       description={t(
         'ads.values.saved.description',
-        'These names are kept with a {lead} when a visitor’s link carries them.',
+        'Saved names are kept with a {lead} when a visitor’s link carries them. Ignored names are not.',
         { lead: leadWord() },
       )}
       {...(query.status === 'success'
@@ -189,7 +237,7 @@ function SavedValues({ mayChange, onLabel }: { mayChange: boolean; onLabel: (row
         <div className="flex flex-col gap-3">
           {needsSearch(rows.length) ? (
             <SearchBox
-              label={t('ads.values.saved.search', 'Search saved values')}
+              label={t('ads.values.saved.search', 'Search your URL values')}
               value={search}
               onChange={setSearch}
             />
@@ -197,16 +245,18 @@ function SavedValues({ mayChange, onLabel }: { mayChange: boolean; onLabel: (row
           {shown.length === 0 ? (
             <NoMatch />
           ) : (
-            <Region label={t('ads.values.saved.title', 'Saved values')}>
+            <Region label={t('ads.values.saved.title', 'Your URL values')}>
               <Table>
-                <TableCaption className="sr-only">{t('ads.values.saved.title', 'Saved values')}</TableCaption>
+                <TableCaption className="sr-only">
+                  {t('ads.values.saved.title', 'Your URL values')}
+                </TableCaption>
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col">{t('ads.values.col.name', 'Name')}</TableHead>
                     <TableHead scope="col" className="hidden sm:table-cell">
                       {t('ads.values.col.state', 'State')}
                     </TableHead>
-                    {mayChange ? (
+                    {mayChange || waiting ? (
                       <TableHead scope="col">
                         <span className="sr-only">{t('ads.values.col.actions', 'Actions')}</span>
                       </TableHead>
@@ -215,7 +265,13 @@ function SavedValues({ mayChange, onLabel }: { mayChange: boolean; onLabel: (row
                 </TableHeader>
                 <TableBody>
                   {shown.map((r) => (
-                    <SavedRow key={r.name} row={r} mayChange={mayChange} onLabel={() => onLabel(r)} />
+                    <SavedRow
+                      key={r.name}
+                      row={r}
+                      mayChange={mayChange}
+                      waiting={waiting}
+                      onLabel={() => onLabel(r)}
+                    />
                   ))}
                 </TableBody>
               </Table>
@@ -390,19 +446,29 @@ function NamesSeen({
 
 /* ---- the page ---- */
 
+type Sheet = { kind: 'add' } | { kind: 'label'; name: string };
+
 export function Component() {
   const values = useUrlValues();
-  const { may } = useMayChangeTracking();
-  const [sheet, setSheet] = useState<'add' | UrlValue | null>(null);
+  const { may, waiting } = useMayChangeTracking();
+  // the sheet holds only the NAME of the row it changes: the row itself is looked up in what the page has read, so after
+  // a 412 and a reload the sheet works with the newest version, never a copy of the old one
+  const [sheet, setSheet] = useState<Sheet | null>(null);
   const seenHeading = useRef<HTMLHeadingElement>(null);
   const refused = values.error instanceof ApiError && isForbidden(values.error);
+  const target = sheet?.kind === 'label' ? values.data?.find((v) => v.name === sheet.name) : undefined;
+  const gone = sheet?.kind === 'label' && values.status === 'success' && target === undefined;
+  useEffect(() => {
+    if (gone) setSheet(null);
+  }, [gone]);
   const add =
-    may && values.status === 'success' ? (
-      <Button onPress={() => setSheet('add')}>
+    (may || waiting) && values.status !== 'error' ? (
+      <Button isDisabled={waiting} onPress={() => setSheet({ kind: 'add' })}>
         <Icon icon={Plus} name="Plus" className="size-4" />
         {t('ads.values.add', 'Add a value')}
       </Button>
     ) : null;
+  const adding = sheet?.kind === 'add';
   return (
     <SettingsPage
       title={t('ads.values.title', 'URL values')}
@@ -417,27 +483,39 @@ export function Component() {
         <AdsProblem error={values.error} onRetry={() => void values.refetch()} />
       ) : (
         <>
-          <SavedValues mayChange={may} onLabel={setSheet} />
+          <SavedValues
+            mayChange={may}
+            waiting={waiting}
+            onLabel={(row) => setSheet({ kind: 'label', name: row.name })}
+          />
           <NamesSeen mayChange={may} headingRef={seenHeading} />
         </>
       )}
       <FormSheet
-        open={sheet !== null}
+        open={adding || target !== undefined}
         onClose={() => setSheet(null)}
         title={
-          sheet === 'add' || sheet === null
-            ? t('ads.values.add', 'Add a value')
-            : t('ads.values.label.title', 'Edit label')
+          target
+            ? target.label
+              ? t('ads.values.label.title', 'Edit label')
+              : t('ads.values.label.addTitle', 'Add label')
+            : t('ads.values.add', 'Add a value')
         }
         description={
-          sheet === 'add' || sheet === null
-            ? t('ads.values.add.description', 'Choose a name from your web addresses to save with a lead.')
-            : t('ads.values.label.description', 'The label is for people. The name stays the same.')
+          target
+            ? t('ads.values.label.description', 'The label is for people. The name stays the same.')
+            : t(
+                'ads.values.add.description',
+                'Choose a name from your web addresses to save with a {lead}.',
+                {
+                  lead: leadWord(),
+                },
+              )
         }
         fields={2}
       >
         <ValueForm
-          {...(sheet && sheet !== 'add' ? { value: sheet } : {})}
+          {...(target ? { value: target } : {})}
           onClose={() => setSheet(null)}
           onSaved={(_saved, created) =>
             toast(created ? t('ads.values.added', 'Value added') : t('ads.values.labelSaved', 'Label saved'))

@@ -62,14 +62,18 @@ export function useNamesSeen() {
  * Whether this person may change tracking settings. The browser has no list of a person's rights (nav/config.ts), and the
  * API has no route that answers it, so it asks the one read that needs `tracking.manage`: a 403 there means "may only look".
  * The list of URL values is read anyway by the URL values page, so the answer is shared and costs one small request.
- * While it is not known, and when it fails for another reason, nothing is hidden: the server decides every write.
+ *   * `waiting`: the answer is not in yet. The pages draw their change buttons disabled in the meantime, so the header does
+ *     not change size when the answer arrives.
+ *   * `known` and `may`: the answer. `may` is false only for a 403.
+ *   * Any other failure (a network error, a 500): `known` stays false and `may` is true, so nothing is hidden; the server
+ *     decides every write.
  */
-export function useMayChangeTracking(): { known: boolean; may: boolean } {
+export function useMayChangeTracking(): { known: boolean; may: boolean; waiting: boolean } {
   const q = useUrlValues();
-  if (q.status === 'success') return { known: true, may: true };
+  if (q.status === 'success') return { known: true, may: true, waiting: false };
   if (q.status === 'error' && q.error instanceof ApiError && q.error.status === 403)
-    return { known: true, may: false };
-  return { known: false, may: q.status === 'error' };
+    return { known: true, may: false, waiting: false };
+  return { known: false, may: q.status === 'error', waiting: q.status === 'pending' };
 }
 
 /* ---- writes: each is one request, with the version it was made from ---- */

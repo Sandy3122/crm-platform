@@ -158,11 +158,6 @@ export interface UrlValueRow {
   warnings: readonly string[];
 }
 
-/** Saved ones first, then ignored; the API's own order (by name) inside each group. */
-export function savedFirst<T extends { state: string }>(rows: readonly T[]): T[] {
-  return [...rows.filter((r) => r.state === 'kept'), ...rows.filter((r) => r.state !== 'kept')];
-}
-
 /** The state a toggle moves a value to. */
 export const otherState = (state: 'kept' | 'ignored'): 'kept' | 'ignored' =>
   state === 'kept' ? 'ignored' : 'kept';

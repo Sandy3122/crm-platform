@@ -8,7 +8,6 @@ import {
   mergeReloaded,
   needsSearch,
   patchOf,
-  savedFirst,
   tidyOrigins,
   valuesOf,
   websiteState,
@@ -100,16 +99,6 @@ describe('lists', () => {
     expect(needsSearch(21)).toBe(true);
     expect(matching(['Main', 'Shop'], ' sh ', (x) => x)).toEqual(['Shop']);
     expect(matching(['Main', 'Shop'], '', (x) => x)).toEqual(['Main', 'Shop']);
-  });
-
-  it('saved values come first, in the order the API gave', () => {
-    const rows = [
-      { name: 'a', state: 'ignored' },
-      { name: 'b', state: 'kept' },
-      { name: 'c', state: 'ignored' },
-      { name: 'd', state: 'kept' },
-    ];
-    expect(savedFirst(rows).map((r) => r.name)).toEqual(['b', 'd', 'a', 'c']);
   });
 
   it('an address parameter is an id and nothing else', () => {

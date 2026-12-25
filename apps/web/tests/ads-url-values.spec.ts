@@ -19,7 +19,7 @@ test('lists the saved values: a click id is private, a personal-looking name get
   const click = page.locator('[data-value-name="gclid"]');
   await expect(click).toContainText('Private: never shown');
   await expect(click).toContainText('Used only to report results back to the ad platform.');
-  await expect(click.getByRole('button', { name: /Edit the label/ })).toHaveCount(0);
+  await expect(click.getByRole('button', { name: /label/i })).toHaveCount(0);
   const personal = page.locator('[data-value-name="email"]');
   await expect(personal).toContainText('This name often holds personal data. You can still save it.');
   await expect(personal).toContainText('Contact e-mail');
@@ -38,6 +38,10 @@ test('Stop saving sends the version of the value; a stale one is told and the li
   await row.getByRole('button', { name: /Stop saving/ }).click();
   expectWrite(w.sent[0], { method: 'PATCH', path: '/v1/tracking/url-values/utm_source', ifMatch: '"1"', body: { state: 'ignored' } });
   await expect(row).toContainText('Ignored');
+  await expect(row).toContainText('New visits no longer keep this value.');
+  await expect(page.getByText('is no longer saved.').first()).toBeVisible();
+  // the row stays where it was and keeps the keyboard focus
+  await expect(page.locator('[data-value-name]').first()).toHaveAttribute('data-value-name', 'utm_source');
   // somebody else changed utm_campaign meanwhile: the press is refused, the person is told, and the next press works
   const other = w.values.find((v) => v.name === 'utm_campaign');
   if (other) Object.assign(other, { version: 2 });
@@ -70,4 +74,22 @@ test('a person with no right to manage tracking is told, and the page shows no v
   });
   await expect(page.getByText('You do not have access to ad tracking')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add a value' })).toHaveCount(0);
+});
+
+test('Add label after a 412: Reload brings the newest version and the next save is sent with it', async ({ browser }) => {
+  const w = world();
+  const page = await visit(browser, w, { path: VALUES });
+  await page.locator('[data-value-name="utm_source"]').getByRole('button', { name: /Add a label to/ }).click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByLabel('Label (optional)').fill('Source');
+  // somebody else changed the value first
+  const other = w.values.find((v) => v.name === 'utm_source');
+  if (other) Object.assign(other, { version: 2 });
+  await sheet.getByRole('button', { name: 'Save label' }).click();
+  expectWrite(w.sent.at(-1), { method: 'PATCH', path: '/v1/tracking/url-values/utm_source', ifMatch: '"1"', body: { label: 'Source' } });
+  await expect(sheet.getByRole('button', { name: 'Reload' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Reload' }).click();
+  await sheet.getByRole('button', { name: 'Save label' }).click();
+  expectWrite(w.sent.at(-1), { method: 'PATCH', path: '/v1/tracking/url-values/utm_source', ifMatch: '"2"', body: { label: 'Source' } });
+  await expect(page.locator('[data-value-name="utm_source"]')).toContainText('Source');
 });
