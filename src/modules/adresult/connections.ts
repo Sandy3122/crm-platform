@@ -205,6 +205,24 @@ export async function activeAdConnection(
   return r?.secret_ref ? { connection: toConnection(r), secretRef: r.secret_ref as SecretRef } : undefined;
 }
 
+/**
+ * M16-12a: the token reference of the connection a sender turn was given, while that connection is still active (a swap, a
+ * Disconnect or a restore since: undefined, and no request goes).
+ */
+export async function turnAdConnection(
+  tx: TenantTx,
+  id: string,
+): Promise<{ id: string; secretRef: SecretRef } | undefined> {
+  if (!isUuid(id)) return undefined;
+  const r = await tx.db
+    .selectFrom('adresult.connection')
+    .select(['id', 'secret_ref'])
+    .where('id', '=', id)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  return r?.secret_ref ? { id: r.id, secretRef: r.secret_ref as SecretRef } : undefined;
+}
+
 const DIGITS = (max: number) => new RegExp(`^[0-9]{1,${max}}$`);
 const TEN = /^[0-9]{10}$/;
 

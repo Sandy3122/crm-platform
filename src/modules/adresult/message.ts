@@ -4,6 +4,7 @@
 // name or one of our own ids. The hashed phone and e-mail come with M16-12a part 2b.
 import {
   type AdResultMessage,
+  adResultMessageProblem,
   checkAdResultMessage,
   type PlatformIdKind,
 } from '../../platform/adresults/index.ts';
@@ -36,13 +37,30 @@ export function adResultValue(
 
 /** The message of one result; throws AdResultsError('invalid_message') when something does not fit the closed type. */
 export function buildAdResultMessage(facts: SendFacts, fieldNumber: number | null = null): AdResultMessage {
+  return checkAdResultMessage(messageInput(facts, fieldNumber));
+}
+
+function messageInput(facts: SendFacts, fieldNumber: number | null): Record<string, unknown> {
   const value = adResultValue(facts, fieldNumber);
-  return checkAdResultMessage({
+  return {
     eventId: facts.eventId,
     target: facts.result.target,
     eventTime: facts.result.occurredAt,
     [PLATFORM_ID_KIND_OF[facts.clickId.kind]]: facts.clickId.value,
     ...(value ? { value: value.value, currency: value.currency } : {}),
     ...(facts.sharing === 'yes' ? { consent: 'granted' as const } : {}),
-  });
+  };
+}
+
+/**
+ * The truthful reason for a message that does not fit: `no_click_id` when the id is missing or not in its form, `no_result_key`
+ * when the event id is; null when it is another part (the target, the time or the value: no reason of 000092 says that), and
+ * then the row is not ended but waits (it ends `too_old` at the latest) while operations are told.
+ */
+export function misfitReason(
+  facts: SendFacts,
+  fieldNumber: number | null,
+): 'no_click_id' | 'no_result_key' | null {
+  const p = adResultMessageProblem(messageInput(facts, fieldNumber));
+  return p === 'platform_id' ? 'no_click_id' : p === 'event_id' ? 'no_result_key' : null;
 }
