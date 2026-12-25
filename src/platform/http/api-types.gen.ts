@@ -6312,7 +6312,7 @@ export interface paths {
         put?: never;
         /**
          * Start sending results to an ad platform
-         * @description Needs `ad_results.manage` for the whole business, `If-Match` with the setting's version and `confirmed: true` (400, errors[] `confirmed` / `required`, otherwise). A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. Only events from this moment on are sent. Allowed without a connection: the answer then warns `no_connection` (and `sending_not_available` while this system cannot send yet) and the results wait and end `too_old`. Audited as `ad_result_setting.go_live`.
+         * @description Needs `ad_results.manage` for the whole business, `If-Match` with the setting's version and `confirmed: true` (400, errors[] `confirmed` / `required`, otherwise). A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. Only events from this moment on are sent. Allowed without a connection: the answer then warns `no_connection_main` or `no_connection_whatsapp` for each way a switched-on rule uses and has no connection for (a business with only WhatsApp rules needs only the WhatsApp connection), `no_rule` when no rule is on, and `sending_not_available` while this system cannot send yet; such results wait and end `too_old`. Audited as `ad_result_setting.go_live`.
          */
         post: operations["goLiveAdResults"];
         delete?: never;
@@ -6336,7 +6336,7 @@ export interface paths {
         put?: never;
         /**
          * Add a rule
-         * @description Needs `ad_results.manage` for the whole business. "This event, then this platform event": the target is typed by the business and kept as typed (trimmed). Audited as `ad_result.rule_added`.
+         * @description Needs `ad_results.manage` for the whole business. "This event, then this platform event": the target is typed by the business and kept as typed (trimmed). Audited as `ad_result.rule_created`.
          */
         post: operations["createAdResultRule"];
         delete?: never;
@@ -6400,7 +6400,7 @@ export interface paths {
         put?: never;
         /**
          * Send a refused result again
-         * @description Needs `ad_results.manage` for the whole business. Only a result the platform refused, still young enough, with the platform live and a working connection for its way (400, errors[] `state` with `not_refused`, `too_old`, `not_live` or `not_connected`, otherwise; an erased person's row is `not_refused`). The same row and event id: the platform counts it at most once. Pressed again while it waits, the row is left unchanged. The answer carries nothing a right shapes (a repeat of the same Idempotency-Key replays it); read the row again through `GET /v1/ad-results`. Audited as `ad_result.send_again`.
+         * @description Needs `ad_results.manage` for the whole business. Only a result the platform refused, still young enough, from after the business's last restore or move in and after the platform's last go-live, with the platform live and a working connection for its way (400, errors[] `state` with `not_refused`, `too_old`, `restored`, `not_live`, `before_live` or `not_connected`, otherwise; an erased person's row is `not_refused`). The same row and event id: the platform counts it at most once. Pressed again while it waits, the row is left unchanged. The answer carries nothing a right shapes (a repeat of the same Idempotency-Key replays it); read the row again through `GET /v1/ad-results`. Audited as `ad_result.send_again`.
          */
         post: operations["sendAdResultAgain"];
         delete?: never;
@@ -6419,7 +6419,7 @@ export interface paths {
         get?: never;
         /**
          * Connect or swap a Meta connection
-         * @description Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The first Connect sends no `If-Match`; a Swap sends the ETag of the working connection (428 without, 412 when another was made or changed meanwhile, or another Connect of the same purpose runs at that moment). The dataset id (and for `whatsapp` the WhatsApp account id) may be typed with spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited, and Meta is not called here. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
+         * @description Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The first Connect sends no `If-Match`; a Swap sends the ETag of the connection shown for this purpose (428 without, 412 when another was made or changed meanwhile, or another Connect of the same purpose runs at that moment). A connection with status `needs_token` (Meta refused its token) is mended the same way: enter a new token with that connection's ETag. 412 with errors[] `connection` / `connect_ended` when this Connect was ended while its token was being stored (start again). The dataset id (and for `whatsapp` the WhatsApp account id) may be typed with spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited, and Meta is not called here. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
          */
         put: operations["connectMetaAdResults"];
         post?: never;
@@ -6441,7 +6441,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a connection
-         * @description Needs `ad_results.manage` for the whole business and `If-Match` with the connection's version. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The token is deleted; the results that connection would send end (`switched_off`), and removing the `results` connection switches the platform off. Audited as `ad_result_connection.removed`.
+         * @description Needs `ad_results.manage` for the whole business and `If-Match` with the connection's version. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The token is deleted; the results that connection would send end (`switched_off`). Removing the connection the main way sends over in the platform's mode switches the platform off (`results`, or Meta's `test` connection in test mode); removing Meta's `results` connection in test mode leaves test mode on. The answer carries the mode after it. Audited as `ad_result_connection.removed`.
          */
         delete: operations["disconnectAdResults"];
         options?: never;
@@ -6464,12 +6464,20 @@ export interface components {
             /** @description The Meta dataset id, or the Google customer number (10 digits). */
             account_id: string;
             wa_account_id: string | null;
-            /** @enum {string} */
+            /**
+             * @description `needs_token`: enter the token again with a Swap (PUT with this ETag).
+             * @enum {string}
+             */
             status: "pending" | "active" | "needs_token" | "removed";
             health: string;
             health_code: string | null;
             /** Format: date-time */
             health_changed_at: string | null;
+            /**
+             * Format: date-time
+             * @description When this connection was made (a Swap makes a new one).
+             */
+            connected_at: string;
             token_set: boolean;
             version: number;
         };
@@ -6489,6 +6497,11 @@ export interface components {
             health_code: string | null;
             /** Format: date-time */
             health_changed_at: string | null;
+            /**
+             * Format: date-time
+             * @description When this connection was made (a Swap makes a new one).
+             */
+            connected_at: string;
             token_set: boolean;
             version: number;
             warnings: string[];
@@ -6523,7 +6536,7 @@ export interface components {
             connections: components["schemas"]["AdResultConnection"][];
             /** @description Whether this system can send to this platform at all yet. While false, results wait and end `too_old`. */
             sending_available: boolean;
-            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`, `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection`, `whatsapp_after_restore` (the business was restored and WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet). */
+            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`, `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is), `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet). */
             warnings: string[];
         };
         AdResultPlatformChange: {
@@ -6568,7 +6581,7 @@ export interface components {
             on_since: string | null;
             in_force: boolean;
             version: number;
-            /** @description Codes only; none blocks: `stage_retired`, `value_field_gone` (the rule counts as off until changed), `purchase_without_value`, `target_looks_personal`, `target_looks_contact`, `later_stage_shorter_wait`, `whatsapp_double_count`. */
+            /** @description Codes only; none blocks: `stage_retired`, `value_field_gone` (the rule counts as off until changed), `purchase_without_value`, `target_looks_personal`, `target_looks_contact` (never for Google or a target of digits alone), `later_stage_shorter_wait`, `whatsapp_double_count`, `whatsapp_event_not_named` (a Meta WhatsApp rule for an event other than `lead_received` or `stage_entered`: Meta counts WhatsApp ad leads only as received and qualified). */
             warnings: string[];
             /** Format: date-time */
             created_at: string;
@@ -6639,6 +6652,13 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             finished_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the next try is due; only for a waiting result.
+             */
+            next_attempt_at: string | null;
+            /** @description It happened before the platform's last go-live (or the platform never went live); such a result is never sent. */
+            before_live: boolean;
             /**
              * Format: uuid
              * @description null when the viewer may not see that lead.
@@ -24200,6 +24220,11 @@ export interface operations {
                     "application/json": {
                         removed: boolean;
                         results_ended: number;
+                        /**
+                         * @description The platform's mode after it.
+                         * @enum {string}
+                         */
+                        mode: "off" | "test" | "live";
                     };
                 };
             };
