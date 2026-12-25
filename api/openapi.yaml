@@ -630,12 +630,20 @@ paths:
         Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save
         and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish
         by this caller (the rights their actions need, the fields this caller may read, what is still there, and
-        `setups` `not_yet` while several Setups cannot be published); `warnings` never refuse anything (for example
+        `setups` `not_yet` while several Setups cannot be published, `publish` `forbidden` without `workflows.publish`,
+        and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits`
+        `cycle` when it would close a loop with the live chained automations, leaving out the one named by
+        `workflow_id`); `warnings` never refuse anything (for example
         `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed
         there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form)
         and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given.
         Ids and codes only: never a value, never a Setup's title.
       parameters:
+        - name: workflow_id
+          in: query
+          required: false
+          description: The automation being edited, when it is saved already; its live copy is left out of the loop check.
+          schema: { type: string, format: uuid }
         - $ref: '#/components/parameters/CsrfToken'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -666,7 +674,8 @@ paths:
         `lists`: the list of each choice a condition or action may name (`options_from` of
         `GET /v1/workflow-condition-fields`: `inquiry_stages`, `inquiry_lost_reasons`, `inquiry_sources`, `locations`,
         `memberships`, and the fixed codes `source_categories` and `customer_kinds`, whose `label` is null), each only
-        when this caller may read that fact. A person is active staff: the `label` is the person's sign-in e-mail
+        when this caller may read that fact. `locations` holds only the Locations this caller holds `locations.view` for
+        (as `GET /v1/locations` answers; none, an empty list). A person is active staff: the `label` is the person's sign-in e-mail
         when this caller holds `members.manage` tenant-wide (the same that GET /v1/members shows them; null when none is
         on file), and null for every other caller. The e-mail is in this answer only, never in a log, an audit row or an
         error. `fields`: the options
@@ -781,8 +790,9 @@ paths:
         `draft` is the version being written, or null. `run_counts` is how many runs are in each state. A definition
         made of Setups comes back here exactly as it was saved; its full shape is described by
         `GET /v1/workflows/{id}/draft`, which the builder reads. The `ETag` is the version an editor sends back as
-        `If-Match` on a draft save or a rename: it moves with every draft save, rename and publish, and with nothing
-        else.
+        `If-Match` on a draft save or a rename: made of the name, the published `version` and the draft, it moves with
+        every draft save, rename and publish (also one that clears the draft), and with nothing else (a pause does not
+        move it).
       parameters:
         - name: id
           in: path
@@ -793,7 +803,7 @@ paths:
           description: The workflow
           headers:
             ETag:
-              description: The version of the name and the draft, for `If-Match`.
+              description: The version of the name, the published version and the draft, for `If-Match`.
               schema: { type: string }
           content:
             application/json:
@@ -891,7 +901,7 @@ paths:
           description: The definition to edit
           headers:
             ETag:
-              description: The version of the name and the draft, for `If-Match`.
+              description: The version of the name, the published version and the draft, for `If-Match`.
               schema: { type: string }
           content:
             application/json:
@@ -910,8 +920,9 @@ paths:
         definition is the older form (`steps`) or the form made of Setups (`setups`, M16-08d); what is sent is kept as
         it is. `If-Match` is the ETag of `GET /v1/workflows/{id}`: with it, a save after another save, a rename or a
         publish is 412 `precondition_failed` and changes nothing, so of two saves of the same version one wins. Without
-        it the draft is replaced as before. The new version is the `ETag` of the answer. An archived workflow refuses
-        the edit (400). A refusal names the first mistake by `field` and `code`; `POST /v1/workflow-checks` names every
+        it a draft of the older form (`steps`) is replaced as before, but a stored draft made of Setups is not: that
+        save is 428 `precondition_required` and changes nothing (an older screen or client cannot replace what the
+        builder wrote). The new version is the `ETag` of the answer. An archived workflow refuses the edit (400). A refusal names the first mistake by `field` and `code`; `POST /v1/workflow-checks` names every
         one at its Setup and row.
       parameters:
         - name: id
@@ -937,6 +948,7 @@ paths:
               description: The new version, for the next `If-Match`. Not sent on a replay.
               schema: { type: string }
         '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }

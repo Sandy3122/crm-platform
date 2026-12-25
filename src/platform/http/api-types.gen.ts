@@ -283,7 +283,7 @@ export interface paths {
         put?: never;
         /**
          * Every mistake and warning of a definition, at its Setup and row
-         * @description Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish by this caller (the rights their actions need, the fields this caller may read, what is still there, and `setups` `not_yet` while several Setups cannot be published); `warnings` never refuse anything (for example `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form) and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given. Ids and codes only: never a value, never a Setup's title.
+         * @description Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish by this caller (the rights their actions need, the fields this caller may read, what is still there, and `setups` `not_yet` while several Setups cannot be published, `publish` `forbidden` without `workflows.publish`, and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits` `cycle` when it would close a loop with the live chained automations, leaving out the one named by `workflow_id`); `warnings` never refuse anything (for example `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form) and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given. Ids and codes only: never a value, never a Setup's title.
          */
         post: operations["checkWorkflowDefinition"];
         delete?: never;
@@ -301,7 +301,7 @@ export interface paths {
         };
         /**
          * The choices of the builder's pickers, for this caller
-         * @description Needs `workflows.manage`; neither `members.manage` nor `custom_fields.manage`. Tenant data, never cached. `lists`: the list of each choice a condition or action may name (`options_from` of `GET /v1/workflow-condition-fields`: `inquiry_stages`, `inquiry_lost_reasons`, `inquiry_sources`, `locations`, `memberships`, and the fixed codes `source_categories` and `customer_kinds`, whose `label` is null), each only when this caller may read that fact. A person is active staff: the `label` is the person's sign-in e-mail when this caller holds `members.manage` tenant-wide (the same that GET /v1/members shows them; null when none is on file), and null for every other caller. The e-mail is in this answer only, never in a log, an audit row or an error. `fields`: the options of each active choice custom field of the record types automations are about, only when this caller may read the field (a sensitive or health field, or one with any right of its own, only for a caller who holds that right). Retired choices are listed and marked. `list` narrows the answer to one list (`field_definition`: the fields only); a list that is not there is 404, one whose fact this caller may not read is 403. `field` narrows it to one field; a field that is not there, archived, another tenant's or not readable by this caller is 404. `setup_limits` are the platform's limits of an automation made of Setups, the same for every tenant: at most `setups` Setups, `steps_per_setup` steps in one Setup and `steps_in_all` in all, `conditions_per_setup` conditions in one Setup, and a title of `title_chars` characters (the older form keeps `max_steps` of the catalogue).
+         * @description Needs `workflows.manage`; neither `members.manage` nor `custom_fields.manage`. Tenant data, never cached. `lists`: the list of each choice a condition or action may name (`options_from` of `GET /v1/workflow-condition-fields`: `inquiry_stages`, `inquiry_lost_reasons`, `inquiry_sources`, `locations`, `memberships`, and the fixed codes `source_categories` and `customer_kinds`, whose `label` is null), each only when this caller may read that fact. `locations` holds only the Locations this caller holds `locations.view` for (as `GET /v1/locations` answers; none, an empty list). A person is active staff: the `label` is the person's sign-in e-mail when this caller holds `members.manage` tenant-wide (the same that GET /v1/members shows them; null when none is on file), and null for every other caller. The e-mail is in this answer only, never in a log, an audit row or an error. `fields`: the options of each active choice custom field of the record types automations are about, only when this caller may read the field (a sensitive or health field, or one with any right of its own, only for a caller who holds that right). Retired choices are listed and marked. `list` narrows the answer to one list (`field_definition`: the fields only); a list that is not there is 404, one whose fact this caller may not read is 403. `field` narrows it to one field; a field that is not there, archived, another tenant's or not readable by this caller is 404. `setup_limits` are the platform's limits of an automation made of Setups, the same for every tenant: at most `setups` Setups, `steps_per_setup` steps in one Setup and `steps_in_all` in all, `conditions_per_setup` conditions in one Setup, and a title of `title_chars` characters (the older form keeps `max_steps` of the catalogue).
          */
         get: operations["listWorkflowChoices"];
         put?: never;
@@ -345,7 +345,7 @@ export interface paths {
         };
         /**
          * One workflow, with its draft and its run counts
-         * @description Needs `workflows.view`. `definition` is what the runs follow and is null while nothing was ever published; `draft` is the version being written, or null. `run_counts` is how many runs are in each state. A definition made of Setups comes back here exactly as it was saved; its full shape is described by `GET /v1/workflows/{id}/draft`, which the builder reads. The `ETag` is the version an editor sends back as `If-Match` on a draft save or a rename: it moves with every draft save, rename and publish, and with nothing else.
+         * @description Needs `workflows.view`. `definition` is what the runs follow and is null while nothing was ever published; `draft` is the version being written, or null. `run_counts` is how many runs are in each state. A definition made of Setups comes back here exactly as it was saved; its full shape is described by `GET /v1/workflows/{id}/draft`, which the builder reads. The `ETag` is the version an editor sends back as `If-Match` on a draft save or a rename: made of the name, the published `version` and the draft, it moves with every draft save, rename and publish (also one that clears the draft), and with nothing else (a pause does not move it).
          */
         get: operations["getWorkflow"];
         put?: never;
@@ -394,7 +394,7 @@ export interface paths {
         get: operations["getWorkflowDraft"];
         /**
          * Write the draft
-         * @description Needs `workflows.manage`. Replaces the whole draft; it never touches what a running workflow reads. The definition is the older form (`steps`) or the form made of Setups (`setups`, M16-08d); what is sent is kept as it is. `If-Match` is the ETag of `GET /v1/workflows/{id}`: with it, a save after another save, a rename or a publish is 412 `precondition_failed` and changes nothing, so of two saves of the same version one wins. Without it the draft is replaced as before. The new version is the `ETag` of the answer. An archived workflow refuses the edit (400). A refusal names the first mistake by `field` and `code`; `POST /v1/workflow-checks` names every one at its Setup and row.
+         * @description Needs `workflows.manage`. Replaces the whole draft; it never touches what a running workflow reads. The definition is the older form (`steps`) or the form made of Setups (`setups`, M16-08d); what is sent is kept as it is. `If-Match` is the ETag of `GET /v1/workflows/{id}`: with it, a save after another save, a rename or a publish is 412 `precondition_failed` and changes nothing, so of two saves of the same version one wins. Without it a draft of the older form (`steps`) is replaced as before, but a stored draft made of Setups is not: that save is 428 `precondition_required` and changes nothing (an older screen or client cannot replace what the builder wrote). The new version is the `ETag` of the answer. An archived workflow refuses the edit (400). A refusal names the first mistake by `field` and `code`; `POST /v1/workflow-checks` names every one at its Setup and row.
          */
         put: operations["putWorkflowDraft"];
         post?: never;
@@ -10623,7 +10623,10 @@ export interface operations {
     };
     checkWorkflowDefinition: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The automation being edited, when it is saved already; its live copy is left out of the loop check. */
+                workflow_id?: string;
+            };
             header: {
                 /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
                 "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
@@ -10770,7 +10773,7 @@ export interface operations {
             /** @description The workflow */
             200: {
                 headers: {
-                    /** @description The version of the name and the draft, for `If-Match`. */
+                    /** @description The version of the name, the published version and the draft, for `If-Match`. */
                     ETag?: string;
                     [name: string]: unknown;
                 };
@@ -10868,7 +10871,7 @@ export interface operations {
             /** @description The definition to edit */
             200: {
                 headers: {
-                    /** @description The version of the name and the draft, for `If-Match`. */
+                    /** @description The version of the name, the published version and the draft, for `If-Match`. */
                     ETag?: string;
                     [name: string]: unknown;
                 };
@@ -10920,6 +10923,7 @@ export interface operations {
             409: components["responses"]["Problem"];
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
