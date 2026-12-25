@@ -19,7 +19,7 @@ import {
   registerRestoreRebuildKinds,
   registerTenantExport,
 } from '../src/app/tenant-export.ts';
-import { adSharingState } from '../src/modules/contact/ad-sharing.ts';
+import { adSharingState, recordAdSharing } from '../src/modules/contact/ad-sharing.ts';
 import {
   confirmMerge,
   contactErasureKind,
@@ -499,6 +499,41 @@ describe('a move', () => {
     ).toContain(lateNo);
     expect(await stateIn(to, late.id), 'also when an unconfirmed "yes" is the newest row of all').toBe('no');
     expect(await count('platform.business_event', to)).toBe(0);
+  }, 240_000);
+
+  it('a "no" that a form repeats writes no second row, and the one that stays is not lost in a move with a late export', async () => {
+    const c = await clinic('repeat');
+    const early = await person(rig, c, 'Repeat Early');
+    const late = await person(rig, c, 'Repeat Late');
+    await say(rig, c, early.id, 'no', at(-60));
+    const exportId = await takeExport(c);
+    clock.advance(HOUR);
+    const lateNo = await say(rig, c, late.id, 'no', clock.now());
+    // the forms of the same people say "no" again, from the moment after the export
+    for (const who of [early, late])
+      for (const lead of ['lead-1', 'lead-2']) {
+        clock.advance(MINUTE);
+        await t.db.withTenant(c.tenantId, (tx) =>
+          recordAdSharing(ctxOf(rig, tx), {
+            contactId: who.id,
+            choice: 'no',
+            source: 'meta_lead_form',
+            evidenceRef: lead,
+            notOverANo: true,
+          }),
+        );
+      }
+    expect((await rowsOf(rig, c, early.id)).length, 'a repeated "no" writes nothing').toBe(1);
+    expect((await rowsOf(rig, c, late.id)).map((r) => r.id)).toEqual([lateNo]);
+    await enter(c.tenantId);
+    const to = await arrived(c, exportId);
+    await setUp(to);
+    expect(await stateIn(to, early.id)).toBe('no');
+    expect(
+      (await dbRows(to)).map((r) => r.id),
+      'the late "no" comes across with its own id',
+    ).toContain(lateNo);
+    expect(await stateIn(to, late.id)).toBe('no');
   }, 240_000);
 
   it('from an older export (format 12, without the table) the person is there with no record, the report names the table, and a "no" the old business holds still comes across', async () => {

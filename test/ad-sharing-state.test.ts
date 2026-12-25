@@ -12,7 +12,7 @@
 // Real PostgreSQL 18. Synthetic data only; time from the TestClock.
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { adSharingState } from '../src/modules/contact/ad-sharing.ts';
+import { adSharingState, adSharingStatus } from '../src/modules/contact/ad-sharing.ts';
 import {
   addContactPoint,
   confirmMerge,
@@ -61,6 +61,7 @@ beforeAll(async () => {
 afterAll(async () => t?.dispose());
 
 let tieSeq = 0;
+const reasonOf = (id: string) => t.db.withTenant(A.tenantId, (tx) => adSharingStatus(tx, id));
 const minutes = (n: number) => new Date(clock.now().getTime() + n * MINUTE);
 const ALL = new Grants(
   [
@@ -239,6 +240,9 @@ describe('a "no" does not disappear when the number or the e-mail goes', () => {
       'a record keeps the "no" the moment the number goes',
     ).toEqual(['no']);
     expect(new Date(kept[0]?.recorded_at as Date).getTime()).toBe(clock.now().getTime());
+    expect((await reasonOf(p.id)).reason, 'the reason of such a "no" is the opt-out').toBe(
+      'marketing_opt_out',
+    );
     await say(rig, A, p.id, 'yes', minutes(-4)); // still older than the opt-out
     expect(await stateOf(rig, A, p.id)).toBe('no');
     clock.advance(MINUTE);
@@ -257,6 +261,29 @@ describe('a "no" does not disappear when the number or the e-mail goes', () => {
     await t.db.withTenant(A.tenantId, (tx) => removeContactPoint(ctxOf(rig, tx), p.id, p.emailId as string));
     expect(await stateOf(rig, A, p.id)).toBe('no');
     expect((await rowsOf(rig, A, p.id)).map((r) => [r.choice, r.source])).toEqual([['no', 'point_removed']]);
+    expect((await reasonOf(p.id)).reason).toBe('marketing_opt_out');
+  });
+
+  it('a number shared by two people, where only the other person opted out: removing it from the first makes no record and the first is none; the other stays no', async () => {
+    const first = await person(rig, A, 'Ad State Shared First', { phone: true });
+    const other = await person(rig, A, 'Ad State Shared Other', { phone: first.phone as string });
+    expect(other.phoneId).toBe(first.phoneId);
+    await consent(rig, A, {
+      pointId: other.phoneId as string,
+      contactId: other.id,
+      channel: 'whatsapp',
+      kind: 'opt_out',
+    });
+    expect(
+      await stateOf(rig, A, first.id),
+      'planted: the opt-out of the other person reaches the first',
+    ).toBe('no');
+    await t.db.withTenant(A.tenantId, (tx) =>
+      removeContactPoint(ctxOf(rig, tx), first.id, first.phoneId as string),
+    );
+    expect(await rowsOf(rig, A, first.id), 'the "no" is not the first person\'s').toEqual([]);
+    expect(await stateOf(rig, A, first.id)).toBe('none');
+    expect(await stateOf(rig, A, other.id)).toBe('no');
   });
 
   it('a person without an opt-out gets no such record when a point goes, and stays none; an opt-in of messages is not an opt-out', async () => {

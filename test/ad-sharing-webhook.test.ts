@@ -95,7 +95,7 @@ describe('a path mapped as ad_sharing', () => {
     expect(await recordsOf(await contactOf(rig.A, phone))).toEqual([]);
   });
 
-  it('an existing person: a second delivery with the box unticked adds nothing, a third with it ticked adds one record, and there is one person', async () => {
+  it('an existing person: a second delivery with the box unticked adds nothing, a third with it ticked adds nothing (the same "no"), and there is one person', async () => {
     const s = await rig.addSource(rig.A, { status: 'active' });
     await mapBox(s, 'consent.ads', 'no');
     const phone = phoneAE();
@@ -104,7 +104,9 @@ describe('a path mapped as ad_sharing', () => {
     const id = await contactOf(rig.A, phone);
     expect(await recordsOf(id)).toHaveLength(1);
     await deliverTicked(s, phone, true);
-    expect(await recordsOf(id)).toHaveLength(2);
+    expect(await recordsOf(id), 'a "no" equal to the newest counted choice writes no new row').toHaveLength(
+      1,
+    );
     expect(
       await rig.t.db.withTenant(rig.A.tenantId, (tx) =>
         findContactsByPoint(tx, { kind: 'phone', value: phone }),

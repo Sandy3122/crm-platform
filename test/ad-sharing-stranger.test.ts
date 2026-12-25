@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { composeRuntime } from '../src/app/compose.ts';
 import { createLeadIntake } from '../src/app/lead-intake.ts';
-import { adSharingState } from '../src/modules/contact/ad-sharing.ts';
+import { adSharingState, recordAdSharing } from '../src/modules/contact/ad-sharing.ts';
 import { findContactsByPoint } from '../src/modules/contact/index.ts';
 import { listInquiriesOfContact } from '../src/modules/inquiry/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -24,7 +24,17 @@ import {
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import type { Runtime } from '../src/platform/runtime/index.ts';
 import { WorkerPool } from '../src/platform/work/index.ts';
-import { consent, DAY, MINUTE, person, type Rig, rowsOf, say, unconfirmedOf } from './support/ad-sharing.ts';
+import {
+  consent,
+  ctxOf,
+  DAY,
+  MINUTE,
+  person,
+  type Rig,
+  rowsOf,
+  say,
+  unconfirmedOf,
+} from './support/ad-sharing.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 const clock = new TestClock('2032-03-01T09:00:00Z');
@@ -199,8 +209,18 @@ describe('a stranger\'s form never undoes a person\'s "no"', () => {
     const p = await person(rig, A, 'Stranger Says No', { phone });
     await say(rig, A, p.id, 'no', new Date(clock.now().getTime() - DAY));
     await submit(no, { phone });
-    expect((await rowsOf(rig, A, p.id)).map((r) => r.choice)).toEqual(['no', 'no']);
+    expect(
+      (await rowsOf(rig, A, p.id)).map((r) => r.choice),
+      'a "no" equal to the newest counted choice writes no new row',
+    ).toEqual(['no']);
     expect(await unconfirmedOf(rig, A, p.id)).toEqual([]);
+    // a "no" for a person whose newest counted choice is a "yes" is a change, and is written
+    const changed = phoneOf();
+    const q = await person(rig, A, 'Stranger Changes', { phone: changed });
+    await say(rig, A, q.id, 'yes', new Date(clock.now().getTime() - DAY));
+    await submit(no, { phone: changed });
+    expect((await rowsOf(rig, A, q.id)).map((r) => r.choice)).toEqual(['no', 'yes']);
+    expect(await stateOf(q.id)).toBe('no');
 
     const fresh = phoneOf();
     await submit(yes, { phone: fresh });
@@ -208,6 +228,57 @@ describe('a stranger\'s form never undoes a person\'s "no"', () => {
     expect((await rowsOf(rig, A, id)).map((r) => r.choice)).toEqual(['yes']);
     expect(await unconfirmedOf(rig, A, id)).toEqual([]);
     expect(await stateOf(id)).toBe('yes');
+  });
+
+  it('a form\'s "yes" for an existing person without any answer counts (decided): it is a confirmed "yes" and the state is yes', async () => {
+    const f = await form('yes');
+    const phone = phoneOf();
+    const p = await person(rig, A, 'Stranger No Answer Yet', { phone });
+    expect(await stateOf(p.id), 'planted: no answer yet').toBe('none');
+    await submit(f, { phone });
+    expect(
+      await t.db.withTenant(A.tenantId, (tx) => findContactsByPoint(tx, { kind: 'phone', value: phone })),
+    ).toEqual([p.id]);
+    expect((await rowsOf(rig, A, p.id)).map((r) => r.choice)).toEqual(['yes']);
+    expect(await unconfirmedOf(rig, A, p.id)).toEqual([]);
+    expect(await stateOf(p.id)).toBe('yes');
+  });
+
+  it("a form that says what the newest counted choice already says writes no new row; staff's records are always written", async () => {
+    const [yes, no] = [await form('yes'), await form('no')];
+    const phone = phoneOf();
+    const p = await person(rig, A, 'Stranger Repeats', { phone });
+    await submit(yes, { phone });
+    await submit(yes, { phone });
+    await submit(yes, { phone });
+    expect(
+      (await rowsOf(rig, A, p.id)).map((r) => r.choice),
+      'three "yes" forms, one record',
+    ).toEqual(['yes']);
+    // staff: every record is written, also when it says the same
+    for (const choice of ['yes', 'yes', 'no', 'no'] as const) {
+      clock.advance(MINUTE);
+      await t.db.withTenant(A.tenantId, (tx) =>
+        recordAdSharing(ctxOf(rig, tx), { contactId: p.id, choice, source: 'staff' }),
+      );
+    }
+    expect((await rowsOf(rig, A, p.id)).map((r) => r.choice)).toEqual(['no', 'no', 'yes', 'yes', 'yes']);
+    await submit(no, { phone });
+    expect((await rowsOf(rig, A, p.id)).length, 'a "no" form after a staff "no" writes nothing').toBe(5);
+  });
+
+  it('five forms of one source, no and yes in turn, leave one counted "no" and one waiting "yes"', async () => {
+    const [yes, no] = [await form('yes'), await form('no')];
+    const phone = phoneOf();
+    for (const f of [no, yes, no, yes, no]) await submit(f, { phone });
+    const id = await contactOf({ phone });
+    const rows = await rowsOf(rig, A, id);
+    expect(rows.map((r) => r.choice).sort()).toEqual(['no', 'yes']);
+    expect(await unconfirmedOf(rig, A, id), 'the "yes" waits').toEqual([
+      rows.find((r) => r.choice === 'yes')?.id,
+    ]);
+    expect(await stateOf(id)).toBe('no');
+    expect((await leadsOf(id)).length, 'every lead is made').toBe(5);
   });
 
   it('staff can still record a "yes" for a person with a "no" of their own (the person is then yes)', async () => {
