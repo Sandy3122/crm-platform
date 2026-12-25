@@ -66,7 +66,7 @@ The first free migration number is 000090.
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing) comes with M16-08d |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
 | M16-08c | Automations: actions that change the lead | Parts 1 and 2 of 3 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id into a field) done 2026-12-25; part 3 ("Working source") to do |
-| M16-08d, 08e | The new builder screen; trying an automation | To do; the screen's inner model is built |
+| M16-08d, 08e | The new builder screen; trying an automation | The server side of the screen done 2026-12-25; the screen's inner model is built; the screen to do |
 | M16-09 | Campaign report | Part 1 of 2 (the numbers) done 2026-12-24; part 2 (the screen) comes with M16-07 |
 | M16-10 | Exit of Part A | To do |
 | M16-11a to 12b | Opt-out from sharing, the sending engine, its screens (off by default) | To do |

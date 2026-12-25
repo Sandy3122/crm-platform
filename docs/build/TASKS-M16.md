@@ -580,7 +580,7 @@ on a field a person may not see are left out of the list and the counts. For M16
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
-Status: todo · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; the screen itself to do) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
@@ -591,7 +591,11 @@ Steps: screen 5 with all its states; the box "Assign lead field" with Field name
 - [ ] With this editor in place the publish gate for several Setups opens (part 3 of M16-08a2).
 - [ ] A mistake is shown at its row.
 - [ ] The JavaScript stays in its limit.
-Reviewers: ui-reviewer.
+Part 1 built 2026-12-25 (no migration; tests: `test/workflow-builder-api.test.ts`, `workflow-builder-repairs-api`, `workflow-choices-api`): drafts with Setups can be saved and read; a check that names every mistake with its Setup and row and
+saves nothing; rename; pick lists with only what the person may read. A draft has a version: of two people saving it, the second is told. A draft with Setups cannot be saved without its version, so an old browser tab never replaces it. Publishing several
+Setups stays closed. The isolation-auditor found lost saves when somebody else published in between; repaired. Staff have no name in the data: a person in a pick list is shown by e-mail to those who may manage the team, by id to others; the screen has to
+solve that. The present editor sends no version yet and is replaced by this screen.
+Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
 Status: todo · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
