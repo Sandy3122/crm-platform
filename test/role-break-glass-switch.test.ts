@@ -152,7 +152,7 @@ describe('the Doctor template has emergency access (M10-21)', () => {
       ticket: 'OPS-1021',
       catalogue,
     });
-    expect(r?.toppedUp).toEqual([{ name: 'Doctor', added: ['break_glass.use'], holders: 0 }]);
+    expect(r?.toppedUp).toEqual([{ name: 'Doctor', added: ['break_glass.use'], holders: 0, clients: 0 }]);
     expect(await permissionsOf(c.tenantId, c.doctor)).toContain('break_glass.use');
     // the role's own history shows the top-up, as the role switch does (ids and codes only)
     expect(

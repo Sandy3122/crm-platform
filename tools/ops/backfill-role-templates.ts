@@ -11,9 +11,12 @@
 // Templates are CREATE ONLY: a role that already has a template's name is not re-shaped (reported as taken; a "Partner
 // program" role that holds other permissions than the template is also named as one that differs). The one
 // exception is a template's later additions (TEMPLATE_TOP_UPS, M10-20: "Clinic admin" gains roles.assign and
-// forms.submit; M10-21: "Doctor" gains break_glass.use, emergency access): an existing non-system role of that name gains exactly those, nothing else. The dry run lists them per
+// forms.submit; M10-21: "Doctor" gains break_glass.use, emergency access; M16-07: "Marketing" and "Clinic admin" gain
+// tracking.manage): an existing non-system role of that name gains exactly the ones it misses, nothing else. Additions
+// come in waves, so a Clinic admin topped up in M10-20 still gains tracking.manage; a role a person changed, or one whose
+// added right was switched off by hand, is only reported. The dry run lists them per
 // tenant; read it before --yes. Run it only after this build's worker has started once: the worker gives each tenant's
-// Tenant admin role the new roles.assign (M10-12), and until then a Tenant admin cannot give or take away a topped-up
+// Tenant admin role the new rights (roles.assign, tracking.manage; M10-12), and until then a Tenant admin cannot give or take away a topped-up
 // Clinic admin role (the escalation rule: it must hold everything that role holds). Safe to repeat: a
 // second run changes nothing. Tenants are the active and suspended ones (runnableTenantIds); a tenant still being provisioned
 // or offboarded is left alone, and one in maintenance is skipped and named (M12-02d). Handle and ticket are short codes (letters, digits, . _ : -), never a name or an e-mail
@@ -79,7 +82,7 @@ try {
     );
     for (const u of r.toppedUp)
       console.log(
-        `tenant ${r.tenantId}: role "${u.name}" (${u.holders} holder(s)) ${args.yes ? 'gained' : 'would gain'} ${u.added.join(', ')}`,
+        `tenant ${r.tenantId}: role "${u.name}": ${u.holders} people, ${u.clients} API keys ${args.yes ? 'gained' : 'would gain'} ${u.added.join(', ')}`,
       );
     for (const name of r.differs)
       console.log(
@@ -93,7 +96,11 @@ try {
     );
   const failed = results.filter((r) => r.error);
   for (const r of failed) console.error(`NOT DONE: tenant ${r.tenantId} (${r.error})`);
-  if (results.some((r) => r.toppedUp.length > 0))
+  if (results.some((r) => r.toppedUp.some((u) => u.clients > 0)))
+    console.log(
+      'Note: the API keys counted above gain these rights too. A key that should not have them gets another role first.',
+    );
+  if (results.some((r) => r.toppedUp.some((u) => u.added.includes('roles.assign'))))
     console.log(
       'Note: roles.assign makes its holders workspace admins, so a stricter sign-in policy then asks them for a second factor.',
     );
