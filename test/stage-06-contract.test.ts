@@ -84,9 +84,10 @@ describe('writes', () => {
   // no key by contract: searches and previews change nothing, the sign-in steps are single-use by themselves, and a
   // website submission carries its own submission id; an incoming webhook (any outside tool, which cannot send our header) knows a
   // repeat by the webhook-id, the chosen id field or the body (lead-webhook-process.test.ts);
+  // the preview of "also fill older leads" (M16-03b) stores nothing, like the bulk preview;
   // a tap on a website's WhatsApp button is a browser beacon, and its code is stored once (whatsapp-tap-route.test.ts)
   const WITHOUT_KEY =
-    /^POST \/v1\/(search|inquiries\/bulk\/preview|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$)/;
+    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$)/;
 
   it('every write that is not a search, a sign-in step, a website form, an incoming webhook or a WhatsApp tap declares Idempotency-Key', () => {
     const bare = writes.filter((o) => !takes(o, 'idempotency-key')).map((o) => o.name);
