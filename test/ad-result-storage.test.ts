@@ -259,6 +259,7 @@ describe('one row for main and WhatsApp: the newer channel wins before the first
       `update adresult.ad_result set state = 'not_sent', reason = 'corrected', finished_at = $2, next_attempt_at = null where id = $1`,
       [one.id, clock.now()],
     );
+    // a lead-received event is never undone (nothing can correct it), so it has no threshold: it opens at once
     const two = await put(id, 'whatsapp');
     expect(two).toMatchObject({ id: one.id, outcome: 'reopened', state: 'waiting' });
     expect(await rowsOf(id)).toMatchObject([{ channel: 'whatsapp', state: 'waiting', reason: null }]);

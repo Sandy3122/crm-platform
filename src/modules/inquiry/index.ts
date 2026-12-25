@@ -132,6 +132,13 @@ export { existingInquiries, inquiriesOfLeads } from './moved-leads.ts';
 export { registerInquiryPermissions } from './permissions.ts';
 export { readableReferrerNames } from './referrer-names.ts';
 // M16-11b: the shared lock on a lead and its result seed, for the ad-result module
+export {
+  type InquiryResultClickIds,
+  type InquiryResultFacts,
+  type InquiryStageEntry,
+  inquiriesOfAttendees,
+  inquiryResultFacts,
+} from './result-facts.ts';
 export { inquiryResultSeed, lockInquiryShared } from './result-seed.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
 export { indexInquiry, inquiryContactChangeHook, inquirySearchEntity } from './search-index.ts';

@@ -38,7 +38,14 @@ export type WebhookNoticeKind =
   | 'webhook_undelivered'
   | 'webhook_slow'
   | 'webhook_key_lost';
-export type AdminNoticeKind = UsageNoticeKind | RenewalNoticeKind | LifecycleNoticeKind | WebhookNoticeKind;
+/** M16-11b (PADR-101): what an administrator must know about the results sent to ad platforms (M16-12a adds its own) */
+export type AdResultNoticeKind = 'ad_results_rule_off';
+export type AdminNoticeKind =
+  | UsageNoticeKind
+  | RenewalNoticeKind
+  | LifecycleNoticeKind
+  | WebhookNoticeKind
+  | AdResultNoticeKind;
 
 export interface UsageNoticeFacts {
   /** the limit's code, e.g. `automation_actions_month` (the mail turns it into words) */
@@ -71,17 +78,25 @@ export interface WebhookNoticeFacts {
   link: string;
 }
 
+/** M16-11b: a link only (no rule, stage, field, event name or platform answer) */
+export interface AdResultNoticeFacts {
+  /** where an administrator signs in (the staff web app) */
+  link: string;
+}
+
 export type AdminNoticeFacts =
   | UsageNoticeFacts
   | RenewalNoticeFacts
   | LifecycleNoticeFacts
-  | WebhookNoticeFacts;
+  | WebhookNoticeFacts
+  | AdResultNoticeFacts;
 
 export type AdminNoticeMail =
   | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
   | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
   | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
-  | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts };
+  | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
+  | { to: string; kind: AdResultNoticeKind; facts: AdResultNoticeFacts };
 
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;

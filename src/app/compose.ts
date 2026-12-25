@@ -136,6 +136,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { platformKeySet } from '../platform/security/jwt.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { registerWebhookKeySweep } from '../platform/webhooks/index.ts';
+import { registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { feedRules } from './feed-rules.ts';
@@ -352,6 +353,8 @@ export function composeRuntime(
   registerWebhookKeySweep(registry, { clock });
   // M12-13: webhook deliveries and their notices; the API only queues them, the worker sends
   registerWebhookDelivery(registry, { clock, catalogue: buildPermissionCatalogue() });
+  // M16-11b: lead and visit events fill the ad-result record; the API queues the consumer and the notices, the worker runs them
+  registerAdResults(runtime, { clock, catalogue: buildPermissionCatalogue() });
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
