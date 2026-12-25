@@ -274,6 +274,16 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
       'of each result sent or not sent',
     tables: ['adresult.setting', 'adresult.location_switch', 'adresult.rule', 'adresult.ad_result'],
   },
+  {
+    // M16 C0: a new table, and a new column of a table format 14 holds
+    since: 15,
+    code: 'ad_result_connections',
+    what:
+      'which Meta and Google accounts results are sent to (never the token: after a restore or a move each is connected again), ' +
+      'and whether website leads are sent to Meta',
+    tables: ['adresult.connection'],
+    columns: ['adresult.setting.send_website_leads'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -299,6 +309,12 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'adresult.ad_result.turn': 'a counter that fences the answer of one send',
   'adresult.ad_result.next_attempt_at': 'the pace of sending (a loaded record never sends again)',
   'adresult.ad_result.lease_until': 'the lease of a send in progress',
+  // M16 C0: a connection's secret and health are its own (after a restore or a move it is connected again)
+  'adresult.connection.secret_ref': 'a reference to a secret',
+  'adresult.connection.health': 'connection health',
+  'adresult.connection.health_code': 'connection health',
+  'adresult.connection.health_changed_at': 'connection health',
+  'adresult.connection.checked_at': 'connection health',
   'adresult.ad_result.request_id':
     "the platform's id of a request in progress (a loaded record never asks again)",
   'platform.webhook_endpoint.state_changed_at': 'delivery health',
@@ -396,6 +412,8 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'platform.webhook_delivery',
   'platform.webhook_key',
   'platform.work_item',
+  // M16 C0: a Google sign-in in progress, hashes only; it lives 10 minutes
+  'adresult.google_sign_in',
   // M16-06a: a tap on a WhatsApp link waiting for its message. It holds a website visit (the visitor id, click ids and pages)
   // for at most 7 days, and is left out because it lives that short; a code that was used is already on its conversation
   // (conversation.conversation_visit, exported)

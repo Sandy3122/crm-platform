@@ -17,6 +17,37 @@ export {
   stillGoes,
 } from './checks.ts';
 export {
+  AD_CONNECTION_HEALTHS,
+  AD_CONNECTION_PENDING_MS,
+  AD_CONNECTION_PURPOSES,
+  AD_CONNECTION_SECRET_PURPOSE,
+  AD_CONNECTION_STATUSES,
+  AD_CONNECTION_STORE_DEADLINE_MS,
+  AD_GOOGLE_SIGN_INS_OPEN,
+  type AdConnection,
+  type AdConnectionHealth,
+  type AdConnectionInput,
+  AdConnectionNotStored,
+  type AdConnectionPurpose,
+  type AdConnectionStatus,
+  activateAdConnection,
+  activeAdConnection,
+  type ConnectionDeps,
+  type ConnectionRun,
+  cleanUpAdConnections,
+  connectAdPlatform,
+  disconnectAdPlatform,
+  endEveryAdConnection,
+  forgetAdConnectionSecrets,
+  getAdConnection,
+  listAdConnections,
+  purgeGoogleSignIns,
+  removeAdConnection,
+  reserveAdConnection,
+  setAdConnectionHealth,
+  storeAdConnectionToken,
+} from './connections.ts';
+export {
   AD_RESULTS_CONSUMER,
   AD_RESULTS_EVENT_KIND,
   AD_RESULTS_EVENT_TYPES,
@@ -33,7 +64,12 @@ export {
 } from './consumer.ts';
 export { adResultErasureHook, eraseAdResultsOfInquiries } from './erasure.ts';
 export { AD_RESULT_EVENT_ID_VERSION, adResultEventId, eventIdOrReason, lengthPrefixed } from './event-id.ts';
-export { adResultExportSources, adResultRestoreSinks } from './export-sources.ts';
+export {
+  adConnectionExportSource,
+  adConnectionRestoreSink,
+  adResultExportSources,
+  adResultRestoreSinks,
+} from './export-sources.ts';
 export {
   AD_RESULT_RULE_REF,
   AD_RESULTS_NOTICE_KIND,
