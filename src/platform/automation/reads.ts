@@ -7,9 +7,15 @@
 // same 404 as an id that never existed.
 import { sql, type TenantTx } from '../db/index.ts';
 import { settableProblem } from '../fields/fit.ts';
-import { catalogueFor, catalogueId, listFieldDefinitions } from '../fields/index.ts';
+import { catalogueFor, catalogueId, listFieldDefinitions, readableChoiceFields } from '../fields/index.ts';
 import type { Access, FieldCatalogue } from '../policy/index.ts';
-import { type ConditionStep, type FieldOperator, operatorsFor, parseFieldRef } from './conditions.ts';
+import {
+  type ConditionStep,
+  type FactChoice,
+  type FieldOperator,
+  operatorsFor,
+  parseFieldRef,
+} from './conditions.ts';
 import type { ActionDef, AutomationRegistry, RecordPath, TriggerDef } from './registry.ts';
 import { allStepsOf, setupsOf } from './setups.ts';
 
@@ -455,6 +461,75 @@ export async function conditionFieldsFor(
       });
     }
   }
+  return out;
+}
+
+/** The choices of the builder's pickers (M16-08d, G6): the lists the facts name, and the options of choice fields. */
+export interface WorkflowChoices {
+  lists: { list: string; choices: FactChoice[] }[];
+  fields: { field: string; choices: FactChoice[] }[];
+}
+
+/**
+ * What the builder's pickers offer, for THIS caller (M16-08d, G6), without `members.manage` or `custom_fields.manage`:
+ *  * the list of every choice fact a condition may name (`optionsFrom`: `inquiry_stages`, `memberships` ...), from the
+ *    module's port, each only when the caller may read the fact through the one visibility point; a fixed set of codes
+ *    (`source_categories`, `customer_kinds`) comes with its codes only (`label` null: the screen words them);
+ *  * the options of the active choice fields of the record types the triggers are about, by `readableChoiceFields` (the
+ *    one rule every picker shares): a field with a right of its own only for a caller who holds it.
+ * `list` and `field` narrow it. A list or field that is not there, or not of an automation's record type, is
+ * `unknown` (404); a list whose fact the caller may not read is `forbidden` (403); a field the caller may not read is
+ * `unknown`, so the answer never says it is there. Never a value of a record; a person by id only.
+ */
+export async function workflowChoicesFor(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  q: { list?: string; field?: string },
+): Promise<WorkflowChoices | 'unknown' | 'forbidden'> {
+  const grants = await access.grants();
+  const entities = [...new Set(automation.triggers().map((t) => t.entityType))].sort();
+  const out: WorkflowChoices = { lists: [], fields: [] };
+  const wantsLists = q.field === undefined && q.list !== 'field_definition';
+  let named = false;
+  if (wantsLists) {
+    for (const entity of entities) {
+      const port = automation.recordFacts(entity);
+      const facts = port ? await port.facts(tx) : [];
+      const listed = facts.filter(
+        (f) => f.optionsFrom !== undefined && (q.list === undefined || f.optionsFrom === q.list),
+      );
+      if (!port || listed.length === 0) continue;
+      const catalogue = await catalogueFor(
+        tx,
+        access.catalogue,
+        entity,
+        facts.map((f) => f.field),
+      );
+      for (const f of listed) {
+        const list = f.optionsFrom as string;
+        if (!f.options && !port.choices) continue;
+        named = true;
+        if (out.lists.some((l) => l.list === list) || !catalogue.canRead(grants, f.field.id)) continue;
+        const choices: FactChoice[] = f.options
+          ? f.options.map((code) => ({ id: code, label: null, retired: false }))
+          : [...((await port.choices?.(tx, f.field.id)) ?? [])];
+        out.lists.push({ list, choices });
+      }
+    }
+    if (q.list !== undefined) return out.lists.length > 0 ? out : named ? 'forbidden' : 'unknown';
+  }
+  if (q.list !== undefined && q.list !== 'field_definition') return out;
+  let fieldEntities = entities;
+  if (q.field !== undefined) {
+    const ref = parseFieldRef(q.field);
+    if (!ref || !entities.includes(ref.entityType)) return 'unknown';
+    fieldEntities = [ref.entityType];
+  }
+  for (const entity of fieldEntities)
+    for (const f of await readableChoiceFields(tx, access, entity, q.field))
+      out.fields.push({ field: f.id, choices: f.options });
+  if (q.field !== undefined && out.fields.length === 0) return 'unknown';
   return out;
 }
 
