@@ -701,6 +701,7 @@ Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-12b Ad results: connection, rules and log screens
 Status: todo · Depends on: M16-12a, decision 5 · Migration: no · Decisions: PADR-070, 101
+Before it, C0 (the storage of the connections; branch `m16-12b-connection-storage`, migration 000093, export format 15): done 2026-12-25, reviewed by migration-reviewer and isolation-auditor. Tables `adresult.connection` (platform, purpose `results`/`test`/`whatsapp`, accounts, the reference to the token, status, health) and `adresult.google_sign_in`; `adresult.setting.send_website_leads`; `src/modules/adresult/connections.ts` (reserve, store, swap, remove, the hourly clean-up, the offboarding step `ad_result_connections`). A restore or a move brings a connection back as `needs_token`, never over a live one; no token is exported. No route, screen or call to Meta or Google. For 12b-1: strip the dashes people type in a Google customer id (123-456-7890) before writing; the table takes 10 digits only.
 Steps: screens 6 to 8 with their routes; permission `ad_results.manage` for connecting, rules, mode and "Send again", `ad_results.view` for the log; "Send again" only for refused results that are still young enough; remove a connection.
 - [ ] Everything is off for a new business; going live asks again.
 - [ ] The warnings of the table above are shown, and none of them stops the business from going on.
