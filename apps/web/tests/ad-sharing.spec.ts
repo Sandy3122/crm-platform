@@ -244,7 +244,7 @@ test.describe('the choice in a form map', () => {
     await dialog.getByRole('button', { name: /Where the answer goes/ }).click();
     await page.getByRole('option', { name: 'Sharing with ad platforms' }).click();
     await expect(dialog).toContainText('an unticked box records nothing');
-    await expect(dialog).toContainText('kept on the contact, not on a phone or e-mail');
+    await expect(dialog).toContainText('it waits for staff');
     await expect(dialog).toContainText('“You may tell ad platforms what came of my enquiry”');
     await expect(dialog).toContainText('“Do not use my details for ads”');
     await dialog.getByRole('button', { name: 'Map this question' }).click();

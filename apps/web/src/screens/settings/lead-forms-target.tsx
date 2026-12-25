@@ -396,8 +396,7 @@ export function TargetFields({ s }: { s: TargetState }) {
           label={t('leadForms.map.sharing', 'What a ticked box means')}
           description={t(
             'leadForms.map.sharing.help',
-            'For a tick box about ads. A tick that allows sharing is a box like “You may tell ad platforms what came of my enquiry”; one that stops it is a box like “Do not use my details for ads”. Only a ticked box counts; an unticked box records nothing. The choice is kept on the {contact}, not on a phone or e-mail, so the form need not give one. A yes from a form never overrides a no on record: it waits for staff.',
-            { contact: lower(entityLabel('contact', 'one')) },
+            'For a tick box about ads. A tick that allows sharing is a box like “You may tell ad platforms what came of my enquiry”; one that stops it is a box like “Do not use my details for ads”. Only a ticked box counts; an unticked box records nothing. A yes from a form never overrides a no on record: it waits for staff.',
           )}
           value={s.sharing}
           placeholder={t('leadForms.map.sharing.choose', 'Choose what a tick means')}
