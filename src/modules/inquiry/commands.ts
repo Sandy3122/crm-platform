@@ -1204,7 +1204,8 @@ export async function fillEmptyFields(
       .select('p.status')
       .where('i.id', '=', id)
       .executeTakeFirst();
-    if (now?.status === 'active') throw new Error('fill_lead_moved');
+    if (now?.status === 'active')
+      throw Object.assign(new Error('fill_lead_moved'), { code: 'fill_lead_moved' });
     return [];
   }
   if ((await heldAmong(c.tx, 'contact', [cur.contact_id])).size > 0) return [];
