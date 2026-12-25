@@ -17,6 +17,9 @@ describe('activityTitle', () => {
     const t1 = activityTitle({ title: 'automation.setups_not_started', type_code: 'admin_alert' });
     expect(t1).toMatch(/^An automation did not start one of its Setups/);
     expect(t1).not.toContain('automation.');
+    const visits = activityTitle({ title: 'automation.new_visits_not_started', type_code: 'admin_alert' });
+    expect(visits).toMatch(/^An automation did not run its other steps for bookings/);
+    expect(noticeAdvice('automation.new_visits_not_started', 'admin_alert')).not.toContain('run history');
     // a code nobody wrote a sentence for is an honest "look here", not the code
     expect(noticeTitle('automation.some_new_code')).toBe('An automation needs your attention.');
     expect(noticeAdvice('automation.some_new_code', 'admin_alert')).toBe('Open Automations to see why.');

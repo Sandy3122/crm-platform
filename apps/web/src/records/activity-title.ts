@@ -34,6 +34,22 @@ const NOTICES: Record<string, NoticeWords> = {
       ),
     advice: LOOK,
   },
+  'automation.new_visits_not_started': {
+    title: () =>
+      t(
+        'activity.notice.newVisitsNotStarted',
+        'An automation did not run its other steps for {bookings} that arrived after the business was opened again.',
+        { bookings: lower(entityLabel('booking', 'many')) },
+      ),
+    // true to src/platform/restore/reminders.ts `remindNewVisits`: the reminders of these visits are set up by the same
+    // judgement; a Setup that is no reminder has no event to start it, and nothing is written in the run history
+    advice: () =>
+      t(
+        'activity.notice.newVisitsNotStartedAdvice',
+        'Reminders for these {bookings} are set up as usual. The other steps of the automation did not run for them. Look at the newest {bookings} and do those steps by hand.',
+        { bookings: lower(entityLabel('booking', 'many')) },
+      ),
+  },
   'automation.run_blocked': {
     title: () =>
       t('activity.notice.runBlocked', 'An automation is stuck and did nothing for a {contact}.', {
