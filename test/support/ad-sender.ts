@@ -23,6 +23,7 @@ import { type ContactCtx, eraseContact } from '../../src/modules/contact/index.t
 import { inquiryErasureHook } from '../../src/modules/inquiry/index.ts';
 import { adminAlertTasks } from '../../src/modules/task/index.ts';
 import {
+  type AdResultAnswer,
   type AdResultSender,
   type AdResultsSimulatorControls,
   createSimulatedAdResults,
@@ -462,3 +463,92 @@ export const maintenance = (r: Rig, w: World, on: boolean) =>
 
 export type { World };
 export { actx, business, mode, move, newLead, rule };
+
+export interface Held {
+  /** resolves when the request is in the air (the sender called the platform) */
+  entered: Promise<void>;
+  /** the platform answers now */
+  answer(a: AdResultAnswer): void;
+}
+export interface Holding {
+  /** the next send (or the next check) waits for `answer` */
+  hold(what?: 'send' | 'check'): Held;
+  /** the options of every call that reached the platform, in order (what the sender gave the port) */
+  options: Parameters<AdResultSender['send']>[1][];
+}
+
+/**
+ * The simulated platform of a business, wrapped: a request can be held in the air and answered with any answer at a moment the test
+ * chooses (a late `blocked`, a late `access_expired`), and every call's options are kept. Everything else is the simulator's.
+ */
+export function holdingSender(r: SenderRig, w: World, platform: AdPlatform): Holding {
+  const sim = simOf(r, w, platform);
+  const options: Holding['options'] = [];
+  interface Internal extends Held {
+    promise: Promise<AdResultAnswer>;
+    enter(): void;
+  }
+  const held: { send: Internal[]; check: Internal[] } = { send: [], check: [] };
+  const make = (): Internal => {
+    let enter!: () => void;
+    const entered = new Promise<void>((res) => {
+      enter = res;
+    });
+    let answer!: (a: AdResultAnswer) => void;
+    const promise = new Promise<AdResultAnswer>((res) => {
+      answer = res;
+    });
+    return { entered, answer, promise, enter };
+  };
+  const check = sim.sender.check;
+  const sender: AdResultSender = {
+    platform: sim.sender.platform,
+    limits: sim.sender.limits,
+    send: async (m, o) => {
+      options.push(o);
+      const h = held.send.shift();
+      if (!h) return sim.sender.send(m, o);
+      h.enter();
+      return h.promise;
+    },
+    ...(check
+      ? {
+          check: async (id: string, o: Parameters<AdResultSender['send']>[1]) => {
+            options.push(o);
+            const h = held.check.shift();
+            if (!h) return check(id, o);
+            h.enter();
+            return h.promise;
+          },
+        }
+      : {}),
+  };
+  r.sims.set(`${w.tn.tenantId}:${platform}`, { sender, controls: sim.controls });
+  return {
+    options,
+    hold: (what = 'send') => {
+      const h = make();
+      held[what].push(h);
+      return h;
+    },
+  };
+}
+
+/**
+ * The sender of a business that the platform reached, and then fails on our side: the event arrives (counted by the platform), then
+ * the call throws an ordinary error (as a broken library would). The next `times` sends do this; the rest are the simulator's.
+ */
+export function throwingAfterArrival(r: SenderRig, w: World, platform: AdPlatform, times = 1): void {
+  const sim = simOf(r, w, platform);
+  let left = times;
+  const sender: AdResultSender = {
+    ...sim.sender,
+    send: async (m, o) => {
+      if (left <= 0) return sim.sender.send(m, o);
+      left -= 1;
+      await sim.sender.send(m, o); // the platform got it and counted it (the simulator is told to lose the answer)
+      throw new Error('synthetic failure after the platform took the event');
+    },
+  };
+  r.sims.set(`${w.tn.tenantId}:${platform}`, { sender, controls: sim.controls });
+}
