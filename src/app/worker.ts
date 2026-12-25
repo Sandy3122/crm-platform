@@ -149,7 +149,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   const secrets = d.secrets;
   const runtime = buildRuntime(clock);
   // the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
-  runtime.inbound.port = createInboundIdentity({ clock, bus: runtime.bus });
+  runtime.inbound.port = createInboundIdentity({ clock, bus: runtime.bus, reporting: runtime.reporting });
   // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
   runtime.inbound.bookingReply = createBookingReplyWiring({
     clock,

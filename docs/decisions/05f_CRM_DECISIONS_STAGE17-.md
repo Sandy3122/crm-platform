@@ -3910,3 +3910,49 @@ None needed: an unknown action or value in an older definition is kept as it is.
 
 ### Sources (read 2026-12-25)
 Section 36; `src/app/workflow-lead.ts`, `src/platform/automation/engine.ts`, `publish-check.ts`; `src/modules/inquiry/commands.ts`; `docs/build/TASKS-M16.md` (M16-08c).
+
+---
+
+## 44. Amendment 7 to PADR-101, and to PADR-052: how a tap on a website's WhatsApp button reaches the chat and the lead (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). Point 6 changes PADR-052 (what a later message may change on a chat); the rest fills in PADR-101 (section 36).
+
+### Decision
+1. The visitor's browser makes a code of 10 signs when the button is tapped. We keep only its SHA-256 and the cleaned visit, for 7 days.
+2. A message takes a code once, in its own transaction. A used, expired, invented or other business's code joins nothing, and the sender is told nothing.
+3. The time of a click is copied as it was, never "now". Click ids 90 days old or older are not copied.
+4. One function writes the visit of a chat and keeps its click ids apart from its values. The same click ids with another time keep the first time.
+5. When a chat is linked to a lead, or a code joins a chat that names an open lead, the lead's empty places are filled. Ad data and visit are each taken whole or not at all. The first source never changes. When a person links them, the lead is filled only if that person may edit leads at its Location; otherwise only the link is made. The values are the chat's, whoever entered them: linking them on is the decision of the person who may edit the lead.
+6. A later ad click fills the empty ad places of the chat, never the sender's first referral.
+7. The join and the later ad click each run in a savepoint and are skipped from the third attempt of a message. A failure there never loses the message; at worst it arrives on the third attempt.
+
+### Problem/Context
+A customer who taps the WhatsApp button on a website writes from the phone, and nothing tied that message to the ad that brought them. Leads from WhatsApp had no campaign.
+
+### Alternatives
+1. A code from the server: a request has to end before WhatsApp opens; with a slow connection the button would wait or fail.
+2. Keep the code itself: whoever reads the table could take another visitor's visit.
+3. Join after the message, in a second step: a message could be shown and answered before its lead knows the campaign, and a fault would go unseen.
+4. **Chosen:** as above.
+
+### Reason
+No cookie and no extra request before WhatsApp opens, every code works once, and the message always comes first.
+
+### Trade-offs
+A customer who deletes the code from the message arrives without the campaign.
+
+### Risks
+Anybody can send invented visits to the public address: they change a marketing label, never access or consent. Guessing a code is impractical (50 bits, limits per website). A code typed by hand with a mistake joins nothing.
+
+### Operational Impact
+Release the workers before the API. New log lines with fixed codes say when a website is full and when a join or a later ad click failed. The limits per minute are counted in each API process.
+
+### Security/Scalability Impact
+No code, click id, visitor id or page in logs, change feed, audit, events or work items. One website keeps at most 20,000 waiting codes and takes 600 a minute.
+
+### Future Migration Path
+None needed.
+
+### Sources (read 2026-12-25)
+Section 36; migration 000090; `src/platform/inbound/process.ts`, `whatsapp-taps.ts`; `src/modules/conversation/visit.ts`; `src/modules/inquiry/chat-fill.ts`; `docs/build/TASKS-M16.md` (M16-06).
