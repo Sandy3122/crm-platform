@@ -245,6 +245,18 @@ export interface ConsentTable {
   recorded_at: Timestamp;
 }
 
+/** M16-11a: a person's "yes" or "no" to sharing their results with ad platforms (append-only; names the person, never a point). */
+export interface AdSharingTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  contact_id: string;
+  choice: 'yes' | 'no';
+  source: string;
+  evidence_ref: string | null;
+  recorded_by: string | null;
+  recorded_at: Timestamp;
+}
+
 /** Contact tags (PADR-086): the tenant's closed list of tag definitions. The label is tenant configuration. */
 export interface TagDefinitionTable {
   tenant_id: TenantId;
@@ -1569,7 +1581,7 @@ export interface FormFieldMapTable {
   lead_source_id: Generated<string | null>;
   form_id: string;
   field_key: string;
-  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent' | 'visit';
+  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent' | 'visit' | 'ad_sharing';
   /** the kind's details (checked by src/platform/inbound/form-map-store.ts) */
   target: unknown;
   created_at: Generated<Date>;
@@ -2474,6 +2486,7 @@ export interface DB {
   'contact.contact_point': ContactPointTable;
   'contact.contact_point_link': ContactPointLinkTable;
   'contact.consent': ConsentTable;
+  'contact.ad_sharing': AdSharingTable;
   'contact.tag_definition': TagDefinitionTable;
   'contact.contact_tag': ContactTagTable;
   'contact.relationship': RelationshipTable;
