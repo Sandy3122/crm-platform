@@ -6281,6 +6281,70 @@ export interface paths {
         patch: operations["updateTrackingSourceRule"];
         trace?: never;
     };
+    "/v1/tracking/unmapped-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The values of one URL name that no mapping matches yet
+         * @description Needs `tracking.manage` tenant-wide. Read from the leads at this moment, never copied: erasing the only lead with a value removes the value. One value per lead, by the rule the intake uses: the first visit, or the latest when the first has no such value. A value that any mapping of the name matches is left out. Most leads first, at most 200; `more` says that there are more. The values come from leads, so only the leads the caller may see count: Locations with `inquiries.view`, and a held person's leads only with `retention_hold.view`. A caller with no lead right, or a name with a mapping to a field the caller may not read, gets `omitted: true` and no value. A value that looks like an e-mail address or a long number is never shown: `looks_personal_count` counts such values. A click name and a name the business does not have answer an empty list.
+         */
+        get: operations["listTrackingUnmappedValues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/fill/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count what filling older leads would change
+         * @description Needs `tracking.manage` and `inquiries.view`, both tenant-wide (403 otherwise, before anything is read): the counts are about every lead of the business. Stores nothing. Goes through the leads that have a value of a mapped URL name, by the same rule the fill then uses: only an empty field is filled, never a value a person set; a held, erased or merged person's lead is left alone; a mapping whose URL name is ignored, or whose field or option can no longer be written, does nothing. Source rules are never applied to older leads. `complete: false` means it stopped after `leads_scanned` leads and the numbers are a lower estimate. `fields` lists only fields the caller may read. Give `settings_tag` to `POST /v1/tracking/fill`.
+         */
+        post: operations["previewTrackingFill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/fill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether older leads are being filled
+         * @description Needs `tracking.manage` tenant-wide. No count of leads, only the state. `running` while the work goes on (also while it waits, for example in maintenance); `stopped` with `reason` `settings_changed` (a mapping changed after the start: make a new preview and start again) or `failed`; otherwise `idle`. Starting again is always safe: only empty fields change.
+         */
+        get: operations["getTrackingFill"];
+        put?: never;
+        /**
+         * Fill the empty fields of older leads from their URL values, in the background
+         * @description Needs `tracking.manage` and `inquiries.view`, both tenant-wide (403 otherwise, before anything is read): it changes leads at every Location. Fills what the preview counted: only empty fields, origin `parameter_change`, so no automation starts, no message is sent and the inactivity clock of a lead stays as it was. 409 `preview_stale` when a mapping changed after the preview (`settings_tag` differs), 409 `parameter_change_in_progress` while a fill of the business runs. Follow it with `GET /v1/tracking/fill`.
+         */
+        post: operations["startTrackingFill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6501,6 +6565,44 @@ export interface components {
                 position: number;
                 version: number;
             }[];
+        };
+        TrackingUnmappedValues: {
+            name: string;
+            data: {
+                value: string;
+                leads: number;
+            }[];
+            more: boolean;
+            /** @description The caller may see none of these values; `data` is empty. */
+            omitted: boolean;
+            /** @description Values left out because they look personal. */
+            looks_personal_count: number;
+        };
+        TrackingFillPreview: {
+            /** @description Leads with a value of a mapped URL name that were looked at. */
+            leads_scanned: number;
+            /** @description Leads that would get at least one value. */
+            would_fill: number;
+            fields: {
+                /** Format: uuid */
+                field_id: string;
+                would_fill: number;
+            }[];
+            complete: boolean;
+            settings_tag: string;
+        };
+        TrackingFillStart: {
+            settings_tag: string;
+        };
+        TrackingFillState: {
+            /** @enum {string} */
+            state: "idle" | "running" | "stopped";
+            /** @enum {string|null} */
+            reason: "settings_changed" | "failed" | null;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
         };
         SignInCodeRequest: {
             email: string;
@@ -23439,6 +23541,125 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTrackingUnmappedValues: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingUnmappedValues"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    previewTrackingFill: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingFillPreview"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getTrackingFill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingFillState"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    startTrackingFill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingFillStart"];
+            };
+        };
+        responses: {
+            /** @description Started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingFillState"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

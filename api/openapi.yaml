@@ -12704,6 +12704,117 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/unmapped-values:
+    get:
+      operationId: listTrackingUnmappedValues
+      tags: [Tracking]
+      summary: The values of one URL name that no mapping matches yet
+      description: >
+        Needs `tracking.manage` tenant-wide. Read from the leads at this moment, never copied: erasing the only lead with a
+        value removes the value. One value per lead, by the rule the intake uses: the first visit, or the latest when the
+        first has no such value. A value that any mapping of the name matches is left out. Most leads first, at most 200;
+        `more` says that there are more. The values come from leads, so only the leads the caller may see count: Locations
+        with `inquiries.view`, and a held person's leads only with `retention_hold.view`. A caller with no lead right, or a
+        name with a mapping to a field the caller may not read, gets `omitted: true` and no value. A value that looks like
+        an e-mail address or a long number is never shown: `looks_personal_count` counts such values. A click name and a
+        name the business does not have answer an empty list.
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingUnmappedValues' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/fill/preview:
+    post:
+      operationId: previewTrackingFill
+      tags: [Tracking]
+      summary: Count what filling older leads would change
+      description: >
+        Needs `tracking.manage` and `inquiries.view`, both tenant-wide (403 otherwise, before anything is read): the counts
+        are about every lead of the business. Stores nothing. Goes through the leads that have a value of a mapped URL name,
+        by the same rule the fill then uses: only an empty field is filled, never a value a person set; a held, erased or
+        merged person's lead is left alone; a mapping whose URL name is ignored, or whose field or option can no longer be
+        written, does nothing. Source rules are never applied to older leads. `complete: false` means it stopped after
+        `leads_scanned` leads and the numbers are a lower estimate. `fields` lists only fields the caller may read. Give
+        `settings_tag` to `POST /v1/tracking/fill`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, properties: {} }
+      responses:
+        '200':
+          description: The counts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingFillPreview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/fill:
+    get:
+      operationId: getTrackingFill
+      tags: [Tracking]
+      summary: Whether older leads are being filled
+      description: >
+        Needs `tracking.manage` tenant-wide. No count of leads, only the state. `running` while the work goes on (also while it waits, for example in
+        maintenance); `stopped` with `reason` `settings_changed` (a mapping changed after the start: make a new preview
+        and start again) or `failed`; otherwise `idle`. Starting again is always safe: only empty fields change.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingFillState' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: startTrackingFill
+      tags: [Tracking]
+      summary: Fill the empty fields of older leads from their URL values, in the background
+      description: >
+        Needs `tracking.manage` and `inquiries.view`, both tenant-wide (403 otherwise, before anything is read): it changes
+        leads at every Location. Fills what the preview counted: only empty fields, origin
+        `parameter_change`, so no automation starts, no message is sent and the inactivity clock of a lead stays as it
+        was. 409 `preview_stale` when a mapping changed after the preview (`settings_tag` differs), 409
+        `parameter_change_in_progress` while a fill of the business runs. Follow it with `GET /v1/tracking/fill`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingFillStart' }
+      responses:
+        '202':
+          description: Started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingFillState' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -13053,6 +13164,58 @@ components:
               id: { type: string, format: uuid }
               position: { type: integer }
               version: { type: integer }
+    TrackingUnmappedValues:
+      type: object
+      required: [name, data, more, omitted, looks_personal_count]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        data:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [value, leads]
+            additionalProperties: false
+            properties:
+              value: { type: string }
+              leads: { type: integer, minimum: 1 }
+        more: { type: boolean }
+        omitted: { type: boolean, description: 'The caller may see none of these values; `data` is empty.' }
+        looks_personal_count: { type: integer, minimum: 0, description: 'Values left out because they look personal.' }
+    TrackingFillPreview:
+      type: object
+      required: [leads_scanned, would_fill, fields, complete, settings_tag]
+      additionalProperties: false
+      properties:
+        leads_scanned: { type: integer, minimum: 0, description: 'Leads with a value of a mapped URL name that were looked at.' }
+        would_fill: { type: integer, minimum: 0, description: 'Leads that would get at least one value.' }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [field_id, would_fill]
+            additionalProperties: false
+            properties:
+              field_id: { type: string, format: uuid }
+              would_fill: { type: integer, minimum: 0 }
+        complete: { type: boolean }
+        settings_tag: { type: string }
+    TrackingFillStart:
+      type: object
+      required: [settings_tag]
+      additionalProperties: false
+      properties:
+        settings_tag: { type: string, minLength: 1, maxLength: 100 }
+    TrackingFillState:
+      type: object
+      required: [state, reason, started_at, finished_at]
+      additionalProperties: false
+      properties:
+        state: { type: string, enum: [idle, running, stopped] }
+        reason: { type: [string, 'null'], enum: [settings_changed, failed, null] }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
     SignInCodeRequest:
       type: object
       required: [email]
