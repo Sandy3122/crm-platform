@@ -150,6 +150,7 @@ import { registerUsageNotices } from './usage-notices.ts';
 import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowFacts } from './workflow-facts.ts';
+import { registerWorkflowLead } from './workflow-lead.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowPeople } from './workflow-people.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -370,6 +371,15 @@ export function composeRuntime(
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same
   registerWorkflowAssign(automation, { clock, registry });
+  // M16-08c: set a lead's field, stage and Location; the worker registers the same declarations and implementations
+  registerWorkflowLead(automation, {
+    clock,
+    registry,
+    bus,
+    reporting,
+    permissions: buildPermissionCatalogue(),
+    notify: (tx, notice) => runtime.notices.notify?.(tx, notice) ?? Promise.resolve(),
+  });
   // the workflow tag_or_list action (M6-10 slice 3, PADR-086): a Contact tag from the tenant's closed list
   registerWorkflowTags(automation, { clock, registry });
   // the workflow `visit` condition (M6-04b): a person's visits, read from platform.rv_contact_visit; the worker the same
