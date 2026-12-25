@@ -355,7 +355,7 @@ Isolation cases: another tenant's website, value or field answers 404, and its o
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-03b URL values: routes, new values and older leads
-Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the settings routes and the visit of a lead, on branch `m16-03b1-tracking-routes`) · Depends on: M16-03a · Migration: no · Decisions: PADR-034, 038, 052, 101
+Status: in progress (Claude Code; part 1, the settings routes and the visit of a lead, done 2026-12-24; part 2, values without a mapping and older leads, done 2026-12-25 on branch `m16-03b-older-leads`) · Depends on: M16-03a · Migration: no · Decisions: PADR-034, 038, 052, 101
 Steps: (1) routes with permission `tracking.manage`; (2) the list of values without a mapping is read from the leads at that moment, never copied; (3) "fill older leads": preview, then only empty fields, origin `parameter_change`, then
 the affected reports are rebuilt.
 - [ ] Erasing the only lead with a value removes the value from the list.
@@ -365,6 +365,18 @@ the affected reports are rebuilt.
 Two parts, each its own pull request: (1) the settings routes under `/v1/tracking` and `GET /v1/inquiries/{id}/visit`; (2) the values without a mapping and "fill older leads".
 Part 1 built 2026-12-24 (tests: `test/tracking-routes.test.ts`, `test/inquiry-visit-route.test.ts`). A mapping is hidden only when its field carries a right the person lacks; one whose field or option is archived stays in the list with a warning and can be deleted. The visit of a lead leaves out a value
 that is mapped to a field the reader may not see, and does not say so. Opening the settings writes the starting rules only in normal operation, never in maintenance. **No role has `tracking.manage` before M16-07, so no business can open these settings yet.**
+Part 2 built 2026-12-25, reviewed by isolation-auditor (tests: `test/tracking-unmapped-values.test.ts`, `tracking-fill.test.ts`, `tracking-fill-concurrency.test.ts`, `tracking-fill-repairs.test.ts`). `GET /v1/tracking/unmapped-values?name=` reads the values from the leads at that moment: one value per lead (the first visit, the latest when the first has none), most leads first, at most 200 with `more`; a value any mapping matches is left out, one that looks personal is only counted. Only leads the person may see count (Location, hold); without a lead right, or for a name mapped to a field the person may not read, the answer is `omitted`.
+"Fill older leads": `POST /v1/tracking/fill/preview` (stores nothing), `POST /v1/tracking/fill` with the preview's `settings_tag`, `GET /v1/tracking/fill` (`idle`, `running`, `stopped` with `settings_changed` or `failed`). The work kind `inquiry.tracking_fill` (pool d, priority 3, one ordering key per business, never expires, held in maintenance and suspension, 5 tries, dead letters to platform operations) fills 200 leads per transaction and hands the place reached to the next item; no job table, no migration. Only empty fields are filled, origin `parameter_change`: no business event, no automation, no message, no report event, and the inactivity clock stays. A held, erased or merged person's lead is left alone; source rules are never applied to older leads. Every batch compares the settings tag: a mapping changed meanwhile stops the run, and the person starts again from a new preview.
+Criterion 2, "the affected reports are rebuilt": the field breakdown is live (no stored report reads custom fields), so nothing needs a rebuild; the test proves the breakdown agrees after a fill.
+A field emptied by hand is filled again by the next fill. The preview cannot count those: there is no cheap history of field values to read. The screen (M16-07) says it in words.
+Known: the preview looks at 20,000 leads with a value of a mapped name at most and then answers `complete: false` (its numbers are then a lower estimate).
+Rights: the preview and the start need `inquiries.view` tenant-wide as well as `tracking.manage`; the state of a fill shows no count of leads. The templates Clinic admin and Marketing carry both.
+A batch locks its leads in the order of the person's id, as a merge locks its pair, so the two never wait for each other in a circle. A lead a merge moved between the read and the lock (the old person then answers merged or not found) fails the batch, which is tried again; a lead is skipped only when its present person is erased or merged.
+Restore with a fill open: leads brought back below the place the fill had reached are not filled; "start again" (a new preview) covers them.
+A real restore with a fill open is judged by reading the code only (audit 2026-12-25), not by a test: a restore runs in maintenance, where the fill is held, and a test would need a whole restore of a business for a case whose worst result is an empty field that "start again" fills.
+Move of a business: the old business keeps saying `running` until it is offboarded (its work is held there); the new business starts its own fill.
+Speed, measured once by probe: about 48 to 55 ms a batch of 200 leads on 200,000 leads.
+For the screen (M16-07): a fill raises the version of a lead, so somebody saving that lead at the same moment gets the conflict message and saves again.
 Isolation cases: every route with another tenant's id answers 404.
 Reviewers: isolation-auditor.
 
