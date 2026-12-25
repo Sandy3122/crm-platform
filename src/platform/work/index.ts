@@ -365,12 +365,29 @@ export class WorkerPool {
       const others = kinds.filter((k) => !group.has(k.name));
       const room = (left: number) => Math.min(left, Math.max(1, group.cap) - this.#groupInFlight);
       this.#groupFirst = !this.#groupFirst;
+      // `perTenantPerRound` holds for the whole round, not per call: the second call may give no tenant more than what the
+      // first left to the tenant it served most (the claim statement takes one number for every tenant; it stays unchanged)
+      const leftPerTenant = (first: readonly ClaimedItem[]) => {
+        const n = new Map<string, number>();
+        for (const i of first) n.set(i.tenantId, (n.get(i.tenantId) ?? 0) + 1);
+        return this.#o.perTenantPerRound - Math.max(0, ...n.values());
+      };
+      // the first call's items are claimed (committed): a failing second call must not leave them unworked until their lease ends
+      const then = async (first: ClaimedItem[], second: () => Promise<ClaimedItem[]>) => {
+        try {
+          return [...first, ...(await second())];
+        } catch (e) {
+          if (first.length === 0) throw e;
+          this.#tell(() => this.#o.onPollFailed?.(this.#o.pool, errorCodeOf(e)));
+          return first;
+        }
+      };
       if (this.#groupFirst) {
         const g = await this.#claimOf(inGroup, room(free));
-        claimed = [...g, ...(await this.#claimOf(others, free - g.length))];
+        claimed = await then(g, () => this.#claimOf(others, free - g.length, leftPerTenant(g)));
       } else {
         const o = await this.#claimOf(others, free);
-        claimed = [...o, ...(await this.#claimOf(inGroup, room(free - o.length)))];
+        claimed = await then(o, () => this.#claimOf(inGroup, room(free - o.length), leftPerTenant(o)));
       }
       for (const item of claimed) if (group.has(item.kind)) this.#groupInFlight++;
     }
@@ -379,13 +396,17 @@ export class WorkerPool {
   }
 
   /** One call of the claim statement for these kinds only (none, or no room: nothing). */
-  async #claimOf(kinds: readonly WorkKind[], batch: number): Promise<ClaimedItem[]> {
-    if (kinds.length === 0 || batch <= 0) return [];
+  async #claimOf(
+    kinds: readonly WorkKind[],
+    batch: number,
+    perTenantPerRound = this.#o.perTenantPerRound,
+  ): Promise<ClaimedItem[]> {
+    if (kinds.length === 0 || batch <= 0 || perTenantPerRound <= 0) return [];
     return claim(this.#db, {
       pool: this.#o.pool,
       workerId: this.#o.workerId,
       batch,
-      perTenantPerRound: this.#o.perTenantPerRound,
+      perTenantPerRound,
       inflightCapPerTenant: this.#o.inflightCapPerTenant,
       leaseMsByKind: new Map(kinds.map((k) => [k.name, k.leaseMs])),
       defaultLeaseMs: 60_000,

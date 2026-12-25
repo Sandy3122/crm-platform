@@ -39,6 +39,9 @@ export const WAIT_SPREAD = 0.2;
 export const BUSY_FIRST_MS = MINUTE;
 export const BUSY_MAX_MS = HOUR;
 
+/** The gap between two requests of one business and platform (20 a minute: 3 s). */
+export const SEND_GAP_MS = Math.ceil(MINUTE / PER_BUSINESS_PER_MINUTE);
+
 /** The earliest moment of the next request of this business and platform after one at `sentAt`. */
 export function nextSendAt(sentAt: Date, perMinute: number = PER_BUSINESS_PER_MINUTE): Date {
   return new Date(sentAt.getTime() + Math.ceil(MINUTE / perMinute));

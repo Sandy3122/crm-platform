@@ -8,6 +8,7 @@
 // exactly one platform id, a value that is not a hash where a hash belongs. A message is personal data: it lives in
 // memory for one send and is never logged, queued, put in an error or stored as a whole.
 
+import type { SecretRef } from '../secrets/index.ts';
 import { AdResultsError } from './errors.ts';
 
 export type AdPlatform = 'meta' | 'google';
@@ -93,6 +94,13 @@ export interface SendOptions {
   readonly mode: SendMode;
   /** Aborted at the sender's timeout: the call ends with `no_answer`, it never throws for it. */
   readonly signal: AbortSignal;
+  /**
+   * M16-12a: the connection this request goes over and the reference of its token in the secret store, read by the sender right
+   * before the request (the connection still active). An adapter uses exactly this one and never picks a token of its own. Ids and
+   * references only; never logged. Optional only so that the contract tests of the port can call without it; the engine always
+   * passes it.
+   */
+  readonly connection?: { readonly id: string; readonly secretRef: SecretRef } | undefined;
 }
 
 /** Why access ended, when the platform said it: a closed list, so the card can say what to do. */
@@ -165,6 +173,28 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 
 function refuse(): never {
   throw new AdResultsError('invalid_message');
+}
+
+/**
+ * Which part of a message does not fit (for the reason a row ends with; never logged with its value): `event_id`, `platform_id`
+ * (missing, more than one, or not in its form), or `other` (target, time, value, currency, hashes, consent). null: it fits.
+ */
+export function adResultMessageProblem(
+  input: Record<string, unknown>,
+): 'event_id' | 'platform_id' | 'other' | null {
+  try {
+    checkAdResultMessage(input);
+    return null;
+  } catch {
+    // below
+  }
+  if (typeof input.eventId !== 'string' || !EVENT_ID.test(input.eventId)) return 'event_id';
+  const ids = PLATFORM_ID_KINDS.filter((k) => input[k] !== undefined);
+  const one = ids[0];
+  if (ids.length !== 1 || one === undefined) return 'platform_id';
+  const id = input[one];
+  if (typeof id !== 'string' || !ID_FORM[one].test(id)) return 'platform_id';
+  return 'other';
 }
 
 /** The one platform id of a message (the message must have passed `checkAdResultMessage`). */
