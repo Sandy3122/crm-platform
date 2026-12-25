@@ -261,7 +261,7 @@ export interface paths {
         };
         /**
          * The fields a "set a field" step may name, for this viewer
-         * @description Needs `workflows.view`. Tenant data, never cached: the tenant's custom fields an automation may set (active, of the normal class, owned by no other system, not a reference), each only when this viewer can read it. Name, phone, e-mail, consent, first source and notes are no custom fields and are never listed; nor are sensitive and health fields. Never a value of a record. `paths` lists the values of a lead a step may copy; it is empty for now.
+         * @description Needs `workflows.view`. Tenant data, never cached: the tenant's custom fields an automation may set (active, of the normal class, owned by no other system, not a reference), each only when this viewer can read it. Name, phone, e-mail, consent, first source and notes are no custom fields and are never listed; nor are sensitive and health fields. Never a value of a record. `paths` lists the values of a lead a step may copy (`from: path`), such as `{{lead.utm_params.gclid}}`: the kept URL values of the latest and the first visit, every click id, the fixed facts of a lead and the ordinary custom fields without a special right. Names and labels only.
          */
         get: operations["listWorkflowActionFields"];
         put?: never;
@@ -9316,11 +9316,25 @@ export interface components {
             /** @description How many runs this call armed; 0 when it had already run. */
             armed?: number;
         };
-        /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No personal data ever enters a definition. The only text a person types is the value of a condition on an ordinary text field or fact (1 to 200 characters, never an e-mail address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one. */
+        /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No personal data ever enters a definition. The only text a person types is the value of a condition on an ordinary text field or fact (1 to 200 characters, never an e-mail address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one. In an answer the definition comes back exactly as it was saved, `syncGraceMs`, `emits` and `triggerFilter` included (see `WorkflowDefinitionInput`). */
         WorkflowDefinition: {
             steps: {
                 [key: string]: unknown;
             }[];
+        };
+        /** @description A definition as it is sent (create and draft save). The keys below are kept unchanged on save, read and publish; any other key is refused (400), never dropped. Several Setups (`setups`) are not offered here yet and are refused (`definition.setups`, `not_available`). The rules of the steps are those of `WorkflowDefinition`. */
+        WorkflowDefinitionInput: {
+            steps: {
+                [key: string]: unknown;
+            }[];
+            /** @description A run started by a sync waits this long (milliseconds), then exits if the record was rebooked. */
+            syncGraceMs?: number;
+            /** @description The event types the steps cause, for the check against loops at publish. */
+            emits?: string[];
+            /** @description On a "field changed" start only: a run starts only when the change touched this field (`<entity>.cf_<32 hex>`). Without it, every field change starts a run. */
+            triggerFilter?: {
+                changedField: string;
+            };
         };
         WorkflowSummary: {
             /** Format: uuid */
@@ -9390,10 +9404,17 @@ export interface components {
             /** @default false */
             allow_chained: boolean;
         };
+        /** @description A draft as it is saved (`PUT /v1/workflows/{id}/draft`). */
+        WorkflowDraftInput: {
+            trigger_event: string;
+            definition: components["schemas"]["WorkflowDefinitionInput"];
+            /** @default false */
+            allow_chained: boolean;
+        };
         WorkflowDraftCreate: {
             name: string;
             trigger_event: string;
-            definition: components["schemas"]["WorkflowDefinition"];
+            definition: components["schemas"]["WorkflowDefinitionInput"];
             /** @default false */
             allow_chained: boolean;
         };
@@ -9471,11 +9492,14 @@ export interface components {
                 /** @description For a choice, `field_definition` (its options are the field's own). Null otherwise. */
                 options_from: string | null;
             }[];
-            /** @description The values of a lead a step may copy into a field. Empty for now. */
+            /** @description The values of a lead a step may copy into a field. A path that is not listed (unknown, ignored, a field with a special right, a name that usually carries a person) gives a warning at its step and never a value. */
             paths: {
+                /** @description What a step holds as `path`, for example `{{lead.utm_params.gclid}}`. */
                 path: string;
                 label: string;
+                /** @description `lead`, `latest_visit`, `first_visit`, `click_id` or `field`. */
                 group: string;
+                /** @description The type of the value: `text`, `number`, `boolean`, `date` or `datetime`. */
                 type: string;
             }[];
         };
@@ -10625,7 +10649,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorkflowDraft"];
+                "application/json": components["schemas"]["WorkflowDraftInput"];
             };
         };
         responses: {

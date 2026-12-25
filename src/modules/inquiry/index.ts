@@ -116,6 +116,17 @@ export {
   inactivitySweepKind,
   registerInquiryKinds,
 } from './inactivity-kinds.ts';
+// M16-08c part 2: the values of a lead a "set a field" step may copy (`{{lead....}}`)
+export {
+  LEAD_PATH_MAX,
+  type LeadPath,
+  type LeadPathGroup,
+  type LeadPathType,
+  leadPaths,
+  leadPathsFor,
+  parseLeadPath,
+  readLeadPath,
+} from './lead-paths.ts';
 // M12-02e: the Meta leads of a moved clinic and their Inquiries
 export { existingInquiries, inquiriesOfLeads } from './moved-leads.ts';
 export { registerInquiryPermissions } from './permissions.ts';
@@ -196,8 +207,10 @@ export {
 export {
   latestOrOnly,
   readVisit,
+  shutUrlNames,
   type Visit,
   type VisitTouch,
   type VisitValue,
   visitShownTo,
+  visitValue,
 } from './visit-read.ts';
