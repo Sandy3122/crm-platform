@@ -631,7 +631,7 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-08f Messages in lead automations
-Status: in progress 2026-12-25 (Claude Code) · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
+Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2 to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
 
 Found on 2026-12-25: `send_message` was for bookings only "until M16-08", and no task held it. Plan checked by plan-approver.
 
