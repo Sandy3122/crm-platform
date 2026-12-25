@@ -9,7 +9,8 @@
 //     or `none`: no conditions, always runs), its conditions and its steps.
 // M16-08a2 (PADR-101 amendment 2): the engine runs a definition Setup by Setup, one run per Setup, named by the Setup's
 // id (`setupOfRun`, `setupAfter`), and judges a Setup's conditions once as it starts (`judgeSetup`). Publishing more than
-// one Setup, or conditions on a Setup, stays refused (`assertSetupsPublishable`) until the editor reads Setups (M16-08d).
+// one Setup, or conditions on a Setup, stays refused (`assertSetupsPublishable`) until the builder screen is in place
+// (M16-08d, B4). M16-08d B1: a draft of Setups is saved, read and checked over HTTP; the gate stays where it is.
 //
 // A Setup's title is text the business typed: it never goes into a log, an audit row, a metric, the run history or an
 // error text. Nothing in this file writes one anywhere.
@@ -199,17 +200,33 @@ export function assertSetupsPublishable(definition: unknown): void {
     throw new ProblemError('bad_request', { errors: [{ field: 'setups', code: 'not_yet' }] });
 }
 
+/** Where a format error stands (M16-08d): the Setup by its id and the row (a condition or step) by its id, when known. */
+export interface FormatError {
+  field: string;
+  code: string;
+  /** the Setup the error is about, by its id; null when it is about the definition as a whole or the id is unusable */
+  setupId: string | null;
+  /** the condition or step the error is about, by its id; null when it is about the Setup or the whole */
+  rowId: string | null;
+}
+
 /**
  * The format of a definition, before each step is judged on its own (engine.ts `validateDefinition`): which keys, which
- * form, the limits, the modes and the ids. Null when it holds, else the first error (`field`, `code`). The old form keeps
- * the answers it always gave (`definition` / `unknown_field`, `steps` / `required`, `steps` / `too_many`); its step ids
- * are judged with each step, as before. No error carries a title or any other value of the definition.
+ * form, the limits, the modes and the ids. Null when it holds, else the first error (`field`, `code`, and where it
+ * stands, for the builder's check: `setupId`, `rowId`). The old form keeps the answers it always gave (`definition` /
+ * `unknown_field`, `steps` / `required`, `steps` / `too_many`); its step ids are judged with each step, as before. No
+ * error carries a title or any other value of the definition.
  */
 export function definitionFormatError(
   definition: Record<string, unknown>,
   oldFormMaxSteps: number,
-): { field: string; code: string } | null {
-  const err = (field: string, code: string) => ({ field, code });
+): FormatError | null {
+  const err = (field: string, code: string, setupId: string | null = null, rowId: string | null = null) => ({
+    field,
+    code,
+    setupId,
+    rowId,
+  });
   if (Object.keys(definition).some((k) => !TOP_KEYS.includes(k))) return err('definition', 'unknown_field');
   const old = definition.steps;
   const setups = definition.setups;
@@ -229,33 +246,40 @@ export function definitionFormatError(
     ids.add(id);
     return true;
   };
+  const rowOf = (x: unknown): string | null => (isRecord(x) && typeof x.id === 'string' ? x.id : null);
   let inAll = 0;
   for (const s of setups) {
     if (!isRecord(s)) return err('setups', 'invalid');
-    if (Object.keys(s).some((k) => !SETUP_KEYS.includes(k))) return err('setups', 'unknown_field');
+    if (Object.keys(s).some((k) => !SETUP_KEYS.includes(k))) return err('setups', 'unknown_field', rowOf(s));
     if (typeof s.id !== 'string' || !ID.test(s.id)) return err('setups.id', 'invalid');
-    if (!once(s.id)) return err('setups.id', 'duplicate');
+    const at = s.id;
+    if (!once(s.id)) return err('setups.id', 'duplicate', at);
     if (
       typeof s.title !== 'string' ||
       Array.from(s.title).length > SETUP_LIMITS.titleChars ||
       CONTROL.test(s.title)
     )
-      return err('setups.title', 'invalid');
-    if (typeof s.mode !== 'string' || !MODES.includes(s.mode)) return err('setups.mode', 'invalid');
-    if (!Array.isArray(s.conditions)) return err('setups.conditions', 'invalid');
-    if (s.conditions.length > SETUP_LIMITS.conditionsPerSetup) return err('setups.conditions', 'too_many');
-    if (s.mode === 'none' && s.conditions.length > 0) return err('setups.mode', 'no_conditions_allowed');
-    if (s.mode !== 'none' && s.conditions.length === 0) return err('setups.mode', 'condition_required');
+      return err('setups.title', 'invalid', at);
+    if (typeof s.mode !== 'string' || !MODES.includes(s.mode)) return err('setups.mode', 'invalid', at);
+    if (!Array.isArray(s.conditions)) return err('setups.conditions', 'invalid', at);
+    if (s.conditions.length > SETUP_LIMITS.conditionsPerSetup)
+      return err('setups.conditions', 'too_many', at);
+    if (s.mode === 'none' && s.conditions.length > 0) return err('setups.mode', 'no_conditions_allowed', at);
+    if (s.mode !== 'none' && s.conditions.length === 0) return err('setups.mode', 'condition_required', at);
     for (const c of s.conditions) {
-      if (!isRecord(c) || c.type !== 'condition') return err('setups.conditions', 'not_a_condition');
-      if (!once(c.id)) return err('setups.conditions', 'duplicate');
+      if (!isRecord(c) || c.type !== 'condition')
+        return err('setups.conditions', 'not_a_condition', at, rowOf(c));
+      if (!once(c.id)) return err('setups.conditions', 'duplicate', at, rowOf(c));
     }
-    if (!Array.isArray(s.steps) || s.steps.length === 0) return err('setups.steps', 'required');
-    if (s.steps.length > SETUP_LIMITS.stepsPerSetup) return err('setups.steps', 'too_many');
+    if (!Array.isArray(s.steps) || s.steps.length === 0) return err('setups.steps', 'required', at);
+    if (s.steps.length > SETUP_LIMITS.stepsPerSetup) return err('setups.steps', 'too_many', at);
     inAll += s.steps.length;
-    if (inAll > SETUP_LIMITS.stepsInAll) return err('setups.steps', 'too_many_in_all');
-    for (const step of s.steps)
-      if (!once(isRecord(step) ? step.id : undefined)) return err('steps.id', 'invalid');
+    if (inAll > SETUP_LIMITS.stepsInAll) return err('setups.steps', 'too_many_in_all', at);
+    for (const step of s.steps) {
+      // a step that is not an object cannot be judged at all (over HTTP since M16-08d: never a server error)
+      if (!isRecord(step)) return err('setups.steps', 'invalid', at);
+      if (!once(step.id)) return err('steps.id', 'invalid', at, rowOf(step));
+    }
   }
   return null;
 }
