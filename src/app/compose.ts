@@ -1,7 +1,7 @@
 // Composition of the API: the one place that joins the platform and the feature modules (the platform never imports
 // a module). `main.ts` starts it; tests and the dev seed call the same functions, so what they run is what the API runs.
 
-import { adResultErasureHook } from '../modules/adresult/index.ts';
+import { adResultErasureHook, registerAdResultRoutes } from '../modules/adresult/index.ts';
 import {
   companyErasureHook,
   companyMergeMover,
@@ -672,6 +672,8 @@ export function composeApi(deps: {
   });
   // Unite connections (M3-05): add, bind Locations, visit-type map, health; credentials only in the secret store
   registerIntegrationRoutes(server.app, server.pipeline, { clock, registry, secrets: deps.secrets, bus });
+  // M16-12b: the ad platforms, what is sent to them, the log and "Send again"
+  registerAdResultRoutes(server.app, server.pipeline, { clock, secrets: deps.secrets });
   // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
   // contact-time windows; a connect's key pair only in the secret store, the webhook address from the public base URL
   registerWhatsAppSettingsRoutes(server.app, server.pipeline, {
