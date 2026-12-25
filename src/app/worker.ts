@@ -1,6 +1,7 @@
 // Process entry for the worker: runs the work-queue pools, stops cleanly on SIGTERM or SIGINT. Lives in src/app
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
 import { randomUUID } from 'node:crypto';
+import { cleanUpAdConnections } from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
 import {
   ensureContactSearchCurrent,
@@ -511,6 +512,8 @@ export interface HourlySweeps {
   /** the process's own log line, and the logger the lines of one tenant are made from */
   log: ReturnType<Logger['with']>;
   baseLog: Logger;
+  /** M16 C0: the secret store, for the tokens of ad connections nobody uses any more (absent: they wait, and it is said) */
+  secrets?: SecretStore | undefined;
 }
 
 /** The checks the worker makes at its start and every hour. Answers the timer, for the stop of the process. */
@@ -518,7 +521,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
   // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
   // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
   // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
-  const { db, registry, catalogue, clock, log, baseLog } = o;
+  const { db, registry, catalogue, clock, log, baseLog, secrets } = o;
   const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
   const errorCode = (e: unknown): string => {
     const c = (e as { code?: unknown }).code;
@@ -645,6 +648,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .with({ tenantId: t.id, correlationId })
           .warn('webhook.purge_arm_failed', { error_code: errorCode(e) });
       }
+      // M16 C0: the tokens of ad connections that are not used (a connection removed, swapped or never finished): secret first
+      try {
+        await cleanUpAdConnections({ run: (fn) => db.withTenant(t.id, fn), clock, secrets });
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('ad_results.connection_cleanup_failed', { error_code: errorCode(e) });
+      }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {
         await db.withTenant(t.id, (tx) => ensureContactSearchCurrent(tx, registry, clock, correlationId));
@@ -757,6 +768,7 @@ if (import.meta.main) {
     clock: systemClock,
     log,
     baseLog: createLogger({ clock: systemClock }),
+    secrets,
   });
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {

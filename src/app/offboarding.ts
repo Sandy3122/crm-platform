@@ -7,6 +7,8 @@
 //   unite     every Unite connection's credential deleted from the secret store, so no poll can sign in again
 //   webhook_keys (M12-12b) the signing key of every webhook endpoint, and of one that was never saved: secret first, then the
 //             row that names it
+//   ad_result_connections (M16 C0) the token of every connection to Meta and Google: secret first, then the reference. No
+//             call to Meta or Google: the business ends its access there itself (the report says so)
 //   setup_requests (M12-07, always last) the key pair or Page token of a WhatsApp or Meta setup that never finished: only
 //             the request names it. Secret first, then the request is ended and names none; a stopped run goes on there.
 //             Last, because a half-made connection may hold the same secret and needs it to be removed at its provider
@@ -14,6 +16,7 @@
 // reach a provider (no secret store, base URL or Meta app) a tenant that still HAS such a connection is refused
 // `outside_failed`, so a connection is never silently left behind; one with none passes. Routing entries the removals
 // leave (and any other) go with the tenant's tables, so a later notification for that Page or number is parked.
+import { endEveryAdConnection } from '../modules/adresult/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { isUuid } from '../platform/ids.ts';
@@ -32,6 +35,7 @@ import {
 } from '../platform/messaging/index.ts';
 import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
 import {
+  AD_RESULT_CONNECTIONS,
   type OffboardingActor,
   OffboardingRefused,
   type OutsideSystemStep,
@@ -169,6 +173,22 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         for (const key of keys)
           await removeWebhookKey(secrets as SecretStore, key, (fn) => db.withTenant(tenantId, fn));
         return keys.length;
+      },
+    },
+    {
+      system: AD_RESULT_CONNECTIONS,
+      async run(tenantId) {
+        const named = await db.withTenant(tenantId, (tx) =>
+          tx.db
+            .selectFrom('adresult.connection')
+            .select('id')
+            .where('secret_ref', 'is not', null)
+            .limit(1)
+            .execute(),
+        );
+        if (named.length === 0) return 0;
+        if (!secrets) throw new Unreachable(AD_RESULT_CONNECTIONS);
+        return endEveryAdConnection({ run: (fn) => db.withTenant(tenantId, fn), secrets, clock });
       },
     },
     {
