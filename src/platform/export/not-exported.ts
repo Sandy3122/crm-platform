@@ -284,6 +284,14 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     tables: ['adresult.connection'],
     columns: ['adresult.setting.send_website_leads'],
   },
+  {
+    // M16-08f F2a: one new column of a table format 4 holds
+    since: 16,
+    code: 'lead_request_channel',
+    what: "how each lead's request came in (a website form, an incoming webhook or a Meta lead form)",
+    tables: [],
+    columns: ['inquiry.first_touch.request_channel'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
