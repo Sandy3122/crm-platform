@@ -9,6 +9,9 @@ import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import { OLD_FORM_SETUP_ID, type Setup, setupsOf } from './setups.ts';
 
+/** How many older versions are read at a time while a dropped id is looked for. */
+const VERSIONS_PER_READ = 20;
+
 /** What a Setup does: its mode, its conditions and its steps. The title may change freely. */
 const contentOf = (s: Setup): { mode: unknown; conditions: unknown; steps: unknown } => ({
   mode: s.mode,
@@ -38,8 +41,8 @@ function sameJson(a: unknown, b: unknown): boolean {
 /**
  * The first Setup of `definition` whose id a later published version of the workflow dropped, that comes back with other
  * conditions or steps than it had in the last version that had it, while the workflow still has runs of it. Null when
- * there is none (always for a workflow never published). Read in the publish's own transaction: the live version, then
- * only the older versions that hold one of the ids it dropped, compared here.
+ * there is none (always for a workflow never published). Read in the publish's own transaction: the live version, then,
+ * only when it dropped one of the ids, the older versions back to the one that last had it.
  */
 export async function reusedSetupId(
   tx: TenantTx,
@@ -60,20 +63,31 @@ export async function reusedSetupId(
   // kept by the live version: an ordinary edit
   const back = mine.filter((s) => !live.has(s.id));
   if (back.length === 0) return null;
-  const ids = back.map((s) => s.id);
-  // the older versions that hold one of these ids (an older-form `{steps}` is the Setup `setup_1`), newest first
-  const older = await sql<{ definition: unknown }>`
-    select definition from platform.workflow_version
-     where workflow_id = ${workflowId} and version < ${latest.version}
-       and (exists (select 1 from jsonb_array_elements(
-                      case when jsonb_typeof(definition -> 'setups') = 'array' then definition -> 'setups' else '[]'::jsonb end) e
-                     where e ->> 'id' = any(${ids}::text[]))
-            or (${ids.includes(OLD_FORM_SETUP_ID)} and definition -> 'steps' is not null))
-     order by version desc`.execute(tx.db);
+  // the last older version of each of them, newest first and only as far back as needed. `setupsOf` is the one reader of a
+  // stored definition (an older-form `{steps}` is the Setup `setup_1`), so the versions are looked through here, not in SQL
+  const lastSeen = new Map<string, Setup>();
+  let below = latest.version;
+  while (lastSeen.size < back.length) {
+    const page = await tx.db
+      .selectFrom('platform.workflow_version')
+      .select(['version', 'definition'])
+      .where('workflow_id', '=', workflowId)
+      .where('version', '<', below)
+      .orderBy('version', 'desc')
+      .limit(VERSIONS_PER_READ)
+      .execute();
+    for (const v of page) {
+      below = v.version;
+      const setups = setupsOf(v.definition);
+      for (const s of back) {
+        const then = lastSeen.has(s.id) ? undefined : setups.find((x) => x.id === s.id);
+        if (then) lastSeen.set(s.id, then);
+      }
+    }
+    if (page.length < VERSIONS_PER_READ) break; // the first version was in it: what is not found was never published
+  }
   for (const s of back) {
-    const before = older.rows
-      .map((v) => setupsOf(v.definition).find((x) => x.id === s.id))
-      .find((x) => x !== undefined);
+    const before = lastSeen.get(s.id);
     if (!before) continue; // never published: a new Setup
     if (sameJson(contentOf(s), contentOf(before))) continue; // the same content: a version back is allowed
     const run = await tx.db
