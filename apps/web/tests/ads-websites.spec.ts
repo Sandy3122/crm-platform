@@ -14,7 +14,8 @@ test('adds a website, lands on its code line, and the key is in no address, titl
   const page = await visit(browser, w);
   await expect(page.getByText('No website yet')).toBeVisible();
   await expectNoSeriousViolations(page);
-  await page.getByRole('button', { name: 'Add a website' }).first().click();
+  await expect(page.getByRole('button', { name: 'Add a website' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Add a website' }).click();
   const sheet = page.getByRole('dialog');
   await sheet.getByLabel('Name').fill('Main website');
   await sheet.getByLabel('Website addresses').fill('https://www.example.test/\nhttps://shop.example.test');
@@ -31,7 +32,7 @@ test('adds a website, lands on its code line, and the key is in no address, titl
   });
   // the new website opens in place, with the one line to copy: this app's address and the website's key
   await expect(page.getByRole('heading', { name: 'Main website', level: 1 })).toBeVisible();
-  await expect(page.getByText('Not seen yet. Put the script on your website, then open the website once.').first()).toBeVisible();
+  await expect(page.getByText('Put the code line on your website, then open the website once.').first()).toBeVisible();
   const line = (await page.locator('code').filter({ hasText: '/t/v1.js' }).textContent()) ?? '';
   expect(line).toContain(`<script async src="${new URL(page.url()).origin}/t/v1.js"`);
   expect(line).toContain(`data-website="${KEY}"`);
@@ -53,15 +54,15 @@ test('shows never seen, working and paused in words; pause sends the version and
   });
   const page = await visit(browser, w);
   await expect(page.locator('[data-website-id]')).toHaveCount(3);
-  await expect(page.locator(`[data-website-id="${siteId(1)}"]`)).toContainText('Working. Last seen');
-  await expect(page.locator(`[data-website-id="${siteId(2)}"]`)).toContainText('Not seen yet. Put the script on your website');
-  await expect(page.locator(`[data-website-id="${siteId(3)}"]`)).toContainText('Paused. New visits are not saved.');
+  await expect(page.locator(`[data-website-id="${siteId(1)}"]`)).toContainText('Last seen');
+  await expect(page.locator(`[data-website-id="${siteId(2)}"]`)).toContainText('Put the code line on your website');
+  await expect(page.locator(`[data-website-id="${siteId(3)}"]`)).toContainText('New visits are not saved.');
   await shot(page, 'websites-list');
   await page.getByRole('link', { name: 'Main website' }).click();
   await expect(page.getByRole('heading', { name: 'Main website', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Pause' }).click();
   expectWrite(w.sent[0], { method: 'PATCH', path: `/v1/tracking/websites/${siteId(1)}`, ifMatch: '"1"', body: { status: 'paused' } });
-  await expect(page.locator('[data-state-text]')).toHaveText('Paused. New visits are not saved.');
+  await expect(page.locator('[data-state-text]')).toHaveText('New visits are not saved.');
   await expect(page.getByRole('button', { name: 'Switch on again' })).toBeVisible();
 });
 
@@ -110,7 +111,7 @@ test('the form code names the website: chosen already with one, a sentence and a
   });
   await one.locator('li[data-form-id]').first().getByRole('button', { name: 'Key and embed code' }).click();
   const dialog = one.getByRole('dialog', { name: 'Key and embed code' });
-  await expect(dialog.getByRole('heading', { name: 'Which website is this form on?' })).toBeVisible();
+  await expect(dialog.getByLabel('Which website is this form on?')).toBeVisible();
   const code = (await dialog.locator('[data-snippet]').textContent()) ?? '';
   expect(code.indexOf(`data-website="${KEY}"`)).toBeGreaterThan(-1);
   expect(code.indexOf('/t/v1.js')).toBeLessThan(code.indexOf('<form'));
@@ -132,4 +133,23 @@ test('the form code names the website: chosen already with one, a sentence and a
   const d3 = refused.getByRole('dialog', { name: 'Key and embed code' });
   await expect(d3.getByText('Without a website the form works, but the ad is not saved.')).toBeVisible();
   expect((await d3.locator('[data-snippet]').textContent()) ?? '').toContain('<form id="lead-form"');
+});
+
+test('opening a website keeps keyboard focus on its heading after it loads, and a website that waits for consent shows the consent line', async ({ browser }) => {
+  const w = world({ sites: [website(1, { consent_mode: 'wait' })] });
+  const page = await visit(browser, w, {}, {
+    // a slow answer: the page shows its loading state first and the loaded page replaces it
+    '/v1/tracking/websites/:id': async (route) => {
+      await new Promise((r) => setTimeout(r, 400));
+      await route.fulfill({ json: w.sites[0], headers: { etag: '"1"' } });
+    },
+  });
+  await page.getByRole('link', { name: 'Main website' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Main website', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Main website', level: 1 })).toBeFocused();
+  const consent = page.locator('[data-consent-line]');
+  await expect(consent).toContainText('window.crmTracking.consent(true)');
+  await expect(consent).toContainText('Until it does, nothing is saved.');
+  await expect(consent.getByRole('button', { name: 'Copy the consent line' })).toBeVisible();
 });

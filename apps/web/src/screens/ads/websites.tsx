@@ -10,7 +10,7 @@
 // (no Add, Edit or Pause), never seen, working, paused, saving, 412 (Reload, what was typed stays), a search box above 20.
 // The browser has no list of a person's rights; `useMayChangeTracking` (data.ts) asks the one read that needs the right.
 import { Globe, Pause, Pencil, Play, Plus } from 'lucide-react';
-import { type Ref, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { VersionConflict } from '@/components/patterns/states';
 import { Button } from '@/components/ui/button';
@@ -42,14 +42,44 @@ import {
   websiteState,
 } from './rules';
 import { WebsiteForm } from './websites-form';
-import { modeHelp, modeName, modeNote, stateSentence } from './words';
+import {
+  CONSENT_LINE,
+  codeLineHelp,
+  codeLineTitle,
+  codeLineTrouble,
+  consentHelp,
+  consentTitle,
+  modeHelp,
+  modeName,
+  modeNote,
+  stateSentence,
+} from './words';
 
+type HeadingRef = RefObject<HTMLHeadingElement | null>;
+
+/**
+ * Opening a website (from the list, or after adding one) puts keyboard focus on the page heading. The page swaps its
+ * content while the website loads, and the heading it focused is then replaced by a new one: the new page takes the focus
+ * when it has been left on nothing, and never when the person has already moved on.
+ */
 function useFocusHeading(active: boolean) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (active) ref.current?.focus();
+    if (!active) return;
+    const frame = requestAnimationFrame(() => ref.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [active]);
   return ref;
+}
+
+function useFocusWhenLost(ref: HeadingRef) {
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const now = document.activeElement;
+      if (!now || now === document.body) ref.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ref]);
 }
 
 const PAGE_DESCRIPTION = () =>
@@ -85,7 +115,7 @@ function Row({ site }: { site: Website }) {
             <Icon icon={Globe} name="Globe" className="size-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="min-w-0 break-words font-medium text-[var(--color-ink)]">
+            <h2 className="min-w-0 break-words font-medium text-[var(--color-ink)]">
               <Link
                 to={`${WEBSITES_PATH}?${WEBSITE_PARAM}=${site.id}`}
                 data-manage={site.id}
@@ -93,7 +123,7 @@ function Row({ site }: { site: Website }) {
               >
                 {site.name}
               </Link>
-            </h3>
+            </h2>
             <p className={QUIET}>{stateSentence(state, site.last_seen_at)}</p>
           </div>
         </div>
@@ -110,9 +140,9 @@ function Row({ site }: { site: Website }) {
   );
 }
 
-function WebsiteList({ headingRef }: { headingRef: Ref<HTMLHeadingElement> }) {
+function WebsiteList({ headingRef }: { headingRef: HeadingRef }) {
   const query = useWebsites();
-  const { known, may } = useMayChangeTracking();
+  const { known, may, waiting } = useMayChangeTracking();
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState('');
   const navigate = useNavigate();
@@ -122,19 +152,23 @@ function WebsiteList({ headingRef }: { headingRef: Ref<HTMLHeadingElement> }) {
     [rows, search],
   );
   const addLabel = t('ads.websites.add', 'Add a website');
-  const add = may ? (
-    <Button onPress={() => setAdding(true)}>
-      <Icon icon={Plus} name="Plus" className="size-4" />
-      {addLabel}
-    </Button>
-  ) : null;
+  // until the answer is in the button is there but off, so the header does not change size when it arrives
+  const add =
+    may || waiting ? (
+      <Button isDisabled={waiting} onPress={() => setAdding(true)}>
+        <Icon icon={Plus} name="Plus" className="size-4" />
+        {addLabel}
+      </Button>
+    ) : null;
 
   return (
     <SettingsPage
       headingRef={headingRef}
       title={t('ads.websites.title', 'Websites')}
       description={PAGE_DESCRIPTION()}
-      {...(query.status === 'success' ? { count: rows.length, actions: add } : {})}
+      {...(query.status === 'success'
+        ? { count: rows.length, ...(rows.length > 0 && add ? { actions: add } : {}) }
+        : {})}
     >
       {known && !may && query.status === 'success' ? <ReadOnlyNote /> : null}
       <div className={PANEL}>
@@ -198,7 +232,7 @@ function WebsiteList({ headingRef }: { headingRef: Ref<HTMLHeadingElement> }) {
 
 /* ---- one website ---- */
 
-function WebsiteView({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadingElement> }) {
+function WebsiteView({ id, headingRef }: { id: string; headingRef: HeadingRef }) {
   const query = useWebsite(id);
   if (query.status !== 'success') {
     return (
@@ -218,8 +252,9 @@ function WebsiteView({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadi
   return <Loaded site={query.data} headingRef={headingRef} />;
 }
 
-function Loaded({ site, headingRef }: { site: Website; headingRef: Ref<HTMLHeadingElement> }) {
-  const { known, may } = useMayChangeTracking();
+function Loaded({ site, headingRef }: { site: Website; headingRef: HeadingRef }) {
+  const { known, may, waiting } = useMayChangeTracking();
+  useFocusWhenLost(headingRef);
   const [editing, setEditing] = useState(false);
   const state = websiteState(site);
   const pause = useWebsiteWrite<{ status: 'active' | 'paused' }>({
@@ -248,13 +283,18 @@ function Loaded({ site, headingRef }: { site: Website; headingRef: Ref<HTMLHeadi
       title={site.name}
       description={PAGE_DESCRIPTION()}
       actions={
-        may ? (
+        may || waiting ? (
           <>
-            <Button variant="outline" onPress={() => setEditing(true)}>
+            <Button variant="outline" isDisabled={waiting} onPress={() => setEditing(true)}>
               <Icon icon={Pencil} name="Pencil" className="size-4" />
               {t('ads.websites.edit', 'Edit')}
             </Button>
-            <Button variant="outline" isPending={pause.pending} onPress={() => void toggle()}>
+            <Button
+              variant="outline"
+              isDisabled={waiting}
+              isPending={pause.pending}
+              onPress={() => void toggle()}
+            >
               <Icon icon={keeps ? Pause : Play} name={keeps ? 'Pause' : 'Play'} className="size-4" />
               {keeps ? t('ads.websites.pause', 'Pause') : t('ads.websites.resume', 'Switch on again')}
             </Button>
@@ -275,32 +315,27 @@ function Loaded({ site, headingRef }: { site: Website; headingRef: Ref<HTMLHeadi
         className={`${PANEL} flex flex-wrap items-center gap-3`}
       >
         <StateBadge state={state} />
-        <p
-          role="status"
-          data-state-text
-          className="min-w-0 flex-1 text-[length:var(--text-sm)] text-[var(--color-ink)]"
-        >
+        <p data-state-text className="min-w-0 flex-1 text-[length:var(--text-sm)] text-[var(--color-ink)]">
           {stateSentence(state, site.last_seen_at)}
         </p>
       </section>
       <section aria-labelledby="script-h" className={`${PANEL} flex flex-col gap-3`}>
         <h2 id="script-h" className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]">
-          {t('ads.websites.script.title', 'The code line')}
+          {codeLineTitle()}
         </h2>
-        <p className={QUIET}>
-          {t(
-            'ads.websites.script.help',
-            'Put this one line on every page of your website, not only on the page with the form. A page without it never sees the values in the web address.',
-          )}
-        </p>
+        <p className={QUIET}>{codeLineHelp()}</p>
         <CopyValue value={line} label={t('ads.websites.script.label', 'the code line')} />
-        <p className={QUIET}>
-          {t(
-            'ads.websites.script.public',
-            'The key in the line is not a password: it is visible in your page’s source. If your website uses a content security policy, allow this address for scripts and connections.',
-          )}
-        </p>
+        <p className={QUIET}>{codeLineTrouble()}</p>
       </section>
+      {mode === 'wait' ? (
+        <section aria-labelledby="consent-h" className={`${PANEL} flex flex-col gap-3`} data-consent-line>
+          <h2 id="consent-h" className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]">
+            {consentTitle()}
+          </h2>
+          <CopyValue value={CONSENT_LINE} label={t('ads.websites.consent.label', 'the consent line')} />
+          <p className={QUIET}>{consentHelp()}</p>
+        </section>
+      ) : null}
       <section aria-labelledby="facts-h" className={`${PANEL} flex flex-col gap-3`}>
         <h2 id="facts-h" className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]">
           {t('ads.websites.facts.title', 'Settings')}

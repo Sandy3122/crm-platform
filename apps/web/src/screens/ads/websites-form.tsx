@@ -23,7 +23,7 @@ import {
   valuesOf,
   type WebsiteValues,
 } from './rules';
-import { modeHelp, modeName, modeNote, problemWords } from './words';
+import { modeHelp, modeName, modeNote, originsHelp, problemWords } from './words';
 
 type S = components['schemas'];
 const MODES: readonly ConsentMode[] = ['immediate', 'wait'];
@@ -119,10 +119,7 @@ export function WebsiteForm({
       <FormField
         name="allowed_origins"
         label={t('ads.websites.field.origins', 'Website addresses')}
-        description={t(
-          'ads.websites.field.origins.help',
-          'One to a line, like https://www.example.com. Visits from any other address are not saved.',
-        )}
+        description={originsHelp()}
         value={values.origins}
         onChange={(origins) => setValues((v) => ({ ...v, origins }))}
         isRequired

@@ -24,19 +24,22 @@ export const stateName = (state: WebsiteState): string =>
       ? t('ads.websites.state.paused', 'Paused')
       : t('ads.websites.state.never', 'Not seen yet');
 
-/** What a state means and what to do about it, in a sentence the person can act on. */
+/**
+ * What a state means and what to do about it. The state itself ("Working", "Paused") is the badge beside it, so the
+ * sentence does not repeat the word.
+ */
 export function stateSentence(state: WebsiteState, lastSeenAt: string | null): string {
   switch (state) {
     case 'working':
-      return t('ads.websites.state.working.text', 'Working. Last seen {when}.', {
+      return t('ads.websites.state.working.sentence', 'Last seen {when}.', {
         when: isolate(when(lastSeenAt)),
       });
     case 'paused':
-      return t('ads.websites.state.paused.text', 'Paused. New visits are not saved.');
+      return t('ads.websites.state.paused.sentence', 'New visits are not saved.');
     default:
       return t(
-        'ads.websites.state.never.text',
-        'Not seen yet. Put the script on your website, then open the website once.',
+        'ads.websites.state.never.sentence',
+        'Put the code line on your website, then open the website once.',
       );
   }
 }
@@ -58,6 +61,33 @@ export const modeHelp = (mode: ConsentMode): string =>
       );
 
 export const modeNote = (): string => t('ads.websites.mode.note', 'Some countries ask for consent first.');
+
+/* ---- the code line ---- */
+
+export const codeLineTitle = (): string => t('ads.websites.script.title', 'The code line');
+export const codeLineHelp = (): string =>
+  t(
+    'ads.websites.script.where',
+    'Put this one line in the head part of every page of your website, or in the “header code” setting of your website builder. A page without it never sees the values in the web address. If somebody else built your website, send them this line.',
+  );
+export const codeLineTrouble = (): string =>
+  t(
+    'ads.websites.script.trouble',
+    'The key in the line is not a password. If the line does not work, send this page to your web developer.',
+  );
+/** The one line a cookie banner runs when the visitor agrees (the tracking script's own call). */
+export const CONSENT_LINE = 'window.crmTracking.consent(true)';
+export const consentTitle = (): string => t('ads.websites.consent.title', 'When the visitor agrees');
+export const consentHelp = (): string =>
+  t(
+    'ads.websites.consent.help',
+    'Your cookie banner must run this when the visitor agrees. Until it does, nothing is saved.',
+  );
+export const originsHelp = (): string =>
+  t(
+    'ads.websites.field.origins.help',
+    'One to a line, like https://www.example.com. Visits from any other address are not saved. If your website opens both with and without www, add both.',
+  );
 
 export function problemWords(p: WebsiteProblem): string {
   if (p.field === 'name') {
@@ -113,6 +143,26 @@ export function websiteRefusal(error: ApiError): string | null {
 
 export const valueStateName = (state: 'kept' | 'ignored'): string =>
   state === 'kept' ? t('ads.values.state.kept', 'Saved') : t('ads.values.state.ignored', 'Ignored');
+
+/** Said in the row of a name that is no longer saved: what stops and what stays. */
+export const ignoredNote = (): string =>
+  t(
+    'ads.values.ignored.note',
+    'New visits no longer keep this value. Values already saved with a {lead} stay.',
+    { lead: leadWord() },
+  );
+/** A click id that is not saved cannot be reported back: a warning, never a stop. */
+export const clickIdIgnoredWarning = (): string =>
+  t('ads.values.ignored.clickId', 'Without it, results cannot be reported back to the ad platform.');
+export const stoppedToast = (name: string, clickId: boolean): string =>
+  clickId
+    ? t('ads.values.stopped.clickId', '{name} is no longer saved. {warning}', {
+        name: isolate(name),
+        warning: clickIdIgnoredWarning(),
+      })
+    : t('ads.values.stopped', '{name} is no longer saved.', { name: isolate(name) });
+export const startedToast = (name: string): string =>
+  t('ads.values.started', '{name} will be saved from now on.', { name: isolate(name) });
 
 export const clickIdBadge = (): string => t('ads.values.click.badge', 'Private: never shown');
 export const clickIdHelp = (): string =>
