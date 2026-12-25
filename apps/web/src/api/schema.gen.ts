@@ -9033,11 +9033,25 @@ export interface components {
             /** @description How many runs this call armed; 0 when it had already run. */
             armed?: number;
         };
-        /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No personal data ever enters a definition. The only text a person types is the value of a condition on an ordinary text field or fact (1 to 200 characters, never an e-mail address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one. */
+        /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No personal data ever enters a definition. The only text a person types is the value of a condition on an ordinary text field or fact (1 to 200 characters, never an e-mail address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one. In an answer the definition comes back exactly as it was saved, `syncGraceMs`, `emits` and `triggerFilter` included (see `WorkflowDefinitionInput`). */
         WorkflowDefinition: {
             steps: {
                 [key: string]: unknown;
             }[];
+        };
+        /** @description A definition as it is sent (create and draft save). The keys below are kept unchanged on save, read and publish; any other key is refused (400), never dropped. Several Setups (`setups`) are not offered here yet and are refused (`definition.setups`, `not_available`). The rules of the steps are those of `WorkflowDefinition`. */
+        WorkflowDefinitionInput: {
+            steps: {
+                [key: string]: unknown;
+            }[];
+            /** @description A run started by a sync waits this long (milliseconds), then exits if the record was rebooked. */
+            syncGraceMs?: number;
+            /** @description The event types the steps cause, for the check against loops at publish. */
+            emits?: string[];
+            /** @description On a "field changed" start only: a run starts only when the change touched this field (`<entity>.cf_<32 hex>`). Without it, every field change starts a run. */
+            triggerFilter?: {
+                changedField: string;
+            };
         };
         WorkflowSummary: {
             /** Format: uuid */
@@ -9107,10 +9121,17 @@ export interface components {
             /** @default false */
             allow_chained: boolean;
         };
+        /** @description A draft as it is saved (`PUT /v1/workflows/{id}/draft`). */
+        WorkflowDraftInput: {
+            trigger_event: string;
+            definition: components["schemas"]["WorkflowDefinitionInput"];
+            /** @default false */
+            allow_chained: boolean;
+        };
         WorkflowDraftCreate: {
             name: string;
             trigger_event: string;
-            definition: components["schemas"]["WorkflowDefinition"];
+            definition: components["schemas"]["WorkflowDefinitionInput"];
             /** @default false */
             allow_chained: boolean;
         };
@@ -10159,7 +10180,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorkflowDraft"];
+                "application/json": components["schemas"]["WorkflowDraftInput"];
             };
         };
         responses: {

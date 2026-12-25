@@ -760,7 +760,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WorkflowDraft' }
+            schema: { $ref: '#/components/schemas/WorkflowDraftInput' }
       responses:
         '204': { description: Saved. }
         '400': { $ref: '#/components/responses/Problem' }
@@ -15835,12 +15835,46 @@ components:
         The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a
         wait, a wait on an anchor, or a condition. No personal data ever enters a definition. The only text a person
         types is the value of a condition on an ordinary text field or fact (1 to 200 characters, never an e-mail
-        address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one.
+        address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one. In an
+        answer the definition comes back exactly as it was saved, `syncGraceMs`, `emits` and `triggerFilter` included
+        (see `WorkflowDefinitionInput`).
       properties:
         steps:
           type: array
           maxItems: 20
           items: { type: object, additionalProperties: true }
+    WorkflowDefinitionInput:
+      type: object
+      required: [steps]
+      additionalProperties: false
+      description: >
+        A definition as it is sent (create and draft save). The keys below are kept unchanged on save, read and publish;
+        any other key is refused (400), never dropped. Several Setups (`setups`) are not offered here yet and are refused
+        (`definition.setups`, `not_available`). The rules of the steps are those of `WorkflowDefinition`.
+      properties:
+        steps:
+          type: array
+          maxItems: 20
+          items: { type: object, additionalProperties: true }
+        syncGraceMs:
+          type: integer
+          minimum: 0
+          maximum: 86400000
+          description: A run started by a sync waits this long (milliseconds), then exits if the record was rebooked.
+        emits:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: The event types the steps cause, for the check against loops at publish.
+        triggerFilter:
+          type: object
+          required: [changedField]
+          additionalProperties: false
+          description: >
+            On a "field changed" start only: a run starts only when the change touched this field (`<entity>.cf_<32
+            hex>`). Without it, every field change starts a run.
+          properties:
+            changedField: { type: string }
     WorkflowSummary:
       type: object
       required: [id, name, status, version, trigger_event, allow_chained, pause_reason, created_at, has_draft, draft_updated_at, system_type]
@@ -15930,6 +15964,15 @@ components:
         trigger_event: { type: string, minLength: 1, maxLength: 80 }
         definition: { $ref: '#/components/schemas/WorkflowDefinition' }
         allow_chained: { type: boolean, default: false }
+    WorkflowDraftInput:
+      type: object
+      required: [trigger_event, definition]
+      additionalProperties: false
+      description: A draft as it is saved (`PUT /v1/workflows/{id}/draft`).
+      properties:
+        trigger_event: { type: string, minLength: 1, maxLength: 80 }
+        definition: { $ref: '#/components/schemas/WorkflowDefinitionInput' }
+        allow_chained: { type: boolean, default: false }
     WorkflowDraftCreate:
       type: object
       required: [name, trigger_event, definition]
@@ -15937,7 +15980,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         trigger_event: { type: string, minLength: 1, maxLength: 80 }
-        definition: { $ref: '#/components/schemas/WorkflowDefinition' }
+        definition: { $ref: '#/components/schemas/WorkflowDefinitionInput' }
         allow_chained: { type: boolean, default: false }
     WorkflowPublished:
       type: object
