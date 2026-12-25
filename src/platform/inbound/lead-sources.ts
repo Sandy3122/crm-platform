@@ -18,6 +18,19 @@ import type { LeadSourceCategory, LeadSourceStatus } from '../db/schema.ts';
 import { isUuid } from '../ids.ts';
 import { bindKey, endKeysOf, endOverlapOf, rotateKeyOf } from '../webhooks/key-rows.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import { CLICK_ID_NAMES } from './click-ids.ts';
+import {
+  clearUnmappedOfField,
+  listFieldMappings,
+  type MapTarget,
+  parseTarget,
+  removeFieldMapping,
+  setFieldMapping,
+} from './form-map-store.ts';
+import { STANDARD_FIELDS } from './form-mapping.ts';
+import { readLeadSourceBody } from './lead-source-body.ts';
+import { looksPersonal } from './lead-source-names.ts';
+import { keepableUnmapped, leafName } from './lead-source-processing.ts';
 
 /** Against runaway creation (the plan's "Privacy and abuse"); removed sources do not count. */
 export const MAX_LEAD_SOURCES = 100;
@@ -215,6 +228,17 @@ export interface NewLeadSource {
   sourceCategory?: LeadSourceCategory | undefined;
   idPath?: string | null | undefined;
   rateLimitPerMinute?: number | undefined;
+}
+
+/** The checks of `createLeadSource` without its write: run before a secret is made, so a refused request leaves nothing behind. */
+export async function checkNewLeadSource(tx: TenantTx, locationId: string): Promise<void> {
+  if (!(await locationHere(tx, locationId))) throw new LeadSourceRefused('location_not_found');
+  const used = await tx.db
+    .selectFrom('inbound.lead_source')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('status', '<>', 'removed')
+    .executeTakeFirstOrThrow();
+  if (Number(used.n) >= MAX_LEAD_SOURCES) throw new LeadSourceRefused('limit_reached');
 }
 
 /**
@@ -433,4 +457,251 @@ export async function forgetLeadSourceTestValues(tx: TenantTx, sourceId: string)
     .where('id', '=', sourceId)
     .where('test_values', 'is not', null)
     .execute();
+}
+
+// ---- part 05c: the settings (the last test read through the map, the whole map, warnings) ----------------------------
+
+/** One field of the last test as the settings show it. */
+export interface LeadSourceTestField {
+  path: string;
+  type: string;
+  /** null: not shown (gone, older than 24 hours, the caller may not read Contacts, or a value that may hold a click id) */
+  values: string[] | null;
+  /** the business's mapping of this path, if any */
+  mapping: MapTarget | null;
+  /** without a mapping: what the platform does with it by itself (`contact`: a standard key; `visit`: a URL value or click id) */
+  automatic: 'contact' | 'visit' | null;
+}
+
+export interface LeadSourceTestRead {
+  at: string | null;
+  fields: LeadSourceTestField[];
+  /** names left out because they look like a phone number or an e-mail address (their path can be typed by hand) */
+  hidden: number;
+  valuesShown: boolean;
+}
+
+const STANDARD_KEYS = new Set(Object.keys(STANDARD_FIELDS));
+const URL_VALUE = /^utm_[a-z0-9_]{1,59}$/;
+
+/** What the platform does with a path that has no mapping. */
+function automaticOf(path: string): LeadSourceTestField['automatic'] {
+  if (STANDARD_KEYS.has(path.trim().toLowerCase())) return 'contact';
+  const leaf = leafName(path);
+  return CLICK_ID_NAMES.has(leaf) || URL_VALUE.test(leaf) ? 'visit' : null;
+}
+
+/** The stored test fields (lead-source-accept.ts `testCapture`): the paths, and the count of the names left out. */
+function storedTestFields(raw: unknown): { fields: { path: string; type: string }[]; hidden: number } {
+  const fields: { path: string; type: string }[] = [];
+  let hidden = 0;
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (typeof item !== 'object' || item === null) continue;
+    const { path, type, hidden: n } = item as { path?: unknown; type?: unknown; hidden?: unknown };
+    if (typeof n === 'number' && Number.isInteger(n) && n > 0) hidden += n;
+    else if (typeof path === 'string' && path !== '') {
+      // read again with today's rule: a name kept before it was tightened is left out here too
+      if (looksPersonal(path)) hidden += 1;
+      else fields.push({ path, type: typeof type === 'string' ? type : 'text' });
+    }
+  }
+  return { fields, hidden };
+}
+
+/** The current mappings of a source, by path. */
+async function mappingsByPath(tx: TenantTx, sourceId: string): Promise<Map<string, MapTarget>> {
+  const rows = await listFieldMappings(tx, { leadSourceId: sourceId }, sourceId);
+  return new Map(rows.map((m) => [m.fieldKey, m.target]));
+}
+
+/**
+ * The last test of a source read through its map: each path with its type, its mapping and, for a caller who may read Contacts,
+ * its values while they are kept (until the map is saved, at most 24 hours). Values that may carry a click id are never shown.
+ * Null for a source that is not this tenant's (or removed).
+ */
+export async function readLeadSourceTest(
+  tx: TenantTx,
+  sourceId: string,
+  now: Date,
+  opts: { withValues: boolean },
+): Promise<LeadSourceTestRead | null> {
+  if (!isUuid(sourceId)) return null;
+  const r = await tx.db
+    .selectFrom('inbound.lead_source')
+    .select(['test_fields', 'test_values', 'test_at'])
+    .where('id', '=', sourceId)
+    .where('status', '<>', 'removed')
+    .executeTakeFirst();
+  if (!r) return null;
+  if (r.test_at === null) return { at: null, fields: [], hidden: 0, valuesShown: false };
+  const stored = storedTestFields(r.test_fields);
+  const fresh = now.getTime() - new Date(r.test_at).getTime() < TEST_VALUES_KEPT_MS;
+  const rawValues = opts.withValues && fresh && r.test_values !== null ? (r.test_values as unknown) : null;
+  const values =
+    typeof rawValues === 'object' && rawValues !== null ? (rawValues as Record<string, unknown>) : null;
+  const fields = throughMap(await mappingsByPath(tx, sourceId), stored.fields, values);
+  return { at: iso(r.test_at), fields, hidden: stored.hidden, valuesShown: values !== null };
+}
+
+/**
+ * Field paths as the settings show them, with the source's mapping of each. `values` null: none shown; a value that may hold a
+ * click id is never shown. The caller has left out the names that look like a phone number or an e-mail address.
+ */
+function throughMap(
+  maps: Map<string, MapTarget>,
+  fields: readonly { path: string; type: string }[],
+  values: Record<string, unknown> | null,
+): LeadSourceTestField[] {
+  return fields.map((f): LeadSourceTestField => {
+    const own = values && Object.hasOwn(values, f.path) ? values[f.path] : undefined;
+    const list = Array.isArray(own) ? own.filter((v): v is string => typeof v === 'string') : null;
+    const clickId = CLICK_ID_NAMES.has(leafName(f.path));
+    return {
+      path: f.path,
+      type: f.type,
+      values: values === null || clickId ? null : (list ?? []).filter(keepableUnmapped),
+      mapping: maps.get(f.path) ?? null,
+      automatic: maps.has(f.path) ? null : automaticOf(f.path),
+    };
+  });
+}
+
+/** What a stuck webhook lead holds, for staff who repair the map (M16-05 part 05c). */
+export interface StuckLeadFields {
+  /** `kept`: read now; `unreadable`: kept but cannot be read; `deleted`: gone (made into records, dismissed, or day 30) */
+  body: 'kept' | 'unreadable' | 'deleted';
+  fields: LeadSourceTestField[];
+  hidden: number;
+  valuesShown: boolean;
+}
+
+/**
+ * The kept delivery of a webhook entry, read now through its source's map as it is now: paths, types, mappings and, only when
+ * `withValues`, its values. Names that look like a phone number or an e-mail address are left out and counted. In the caller's
+ * tenant transaction; the entry was found there. Nothing is logged: the values are a person's data.
+ */
+export async function readStuckLeadFields(
+  tx: TenantTx,
+  entry: { inboxId: string; leadSourceId: string | null },
+  opts: { withValues: boolean },
+): Promise<StuckLeadFields> {
+  const row = await tx.db
+    .selectFrom('inbound.hosted_submission')
+    .select(['raw_body', 'content_type'])
+    .where('inbox_id', '=', entry.inboxId)
+    .executeTakeFirst();
+  if (!row?.raw_body) return { body: 'deleted', fields: [], hidden: 0, valuesShown: false };
+  const read = await readLeadSourceBody(Buffer.from(row.raw_body), row.content_type);
+  if (read.kind !== 'read') return { body: 'unreadable', fields: [], hidden: 0, valuesShown: false };
+  const kept = read.fields.filter((f) => !looksPersonal(f.path));
+  const values: Record<string, string[]> | null = opts.withValues ? Object.create(null) : null;
+  if (values) for (const f of kept) values[f.path] = [...f.values];
+  const maps = entry.leadSourceId
+    ? await mappingsByPath(tx, entry.leadSourceId)
+    : new Map<string, MapTarget>();
+  return {
+    body: 'kept',
+    fields: throughMap(maps, kept, values),
+    hidden: read.fields.length - kept.length,
+    valuesShown: values !== null,
+  };
+}
+
+export interface LeadSourceMapEntry {
+  path: string;
+  target: MapTarget;
+}
+
+/** The map of a source, oldest key order (by path). */
+export const listLeadSourceMap = (tx: TenantTx, sourceId: string) =>
+  listFieldMappings(tx, { leadSourceId: sourceId }, sourceId);
+
+/**
+ * The whole map of a source is replaced (`cur` from `lockLeadSource`): paths not named lose their mapping, named ones get theirs,
+ * their listed answers go, and the values of the last test go too (they are shown only until the map is saved). A new version
+ * of the source and one audit row with counts only (never a path). The targets were checked by the caller (Locations, fields).
+ */
+export async function saveLeadSourceMap(
+  tx: TenantTx,
+  deps: LeadSourceDeps,
+  actor: LeadSourceActor,
+  cur: LeadSourceView,
+  entries: readonly LeadSourceMapEntry[],
+): Promise<LeadSourceView> {
+  const now = deps.clock.now();
+  const source = { leadSourceId: cur.id };
+  const wanted = new Set(entries.map((e) => e.path));
+  let removed = 0;
+  for (const m of await listFieldMappings(tx, source, cur.id))
+    if (!wanted.has(m.fieldKey) && (await removeFieldMapping(tx, source, cur.id, m.fieldKey))) removed += 1;
+  for (const e of entries) {
+    await setFieldMapping(tx, source, cur.id, e.path, e.target, now);
+    await clearUnmappedOfField(tx, source, cur.id, e.path);
+  }
+  await forgetLeadSourceTestValues(tx, cur.id);
+  await bump(tx, cur.id, now);
+  await auditAs(tx, actor, 'map_saved', cur.id, { mapped: entries.length, removed });
+  return written(tx, cur.id, now);
+}
+
+/** Never a refusal: what may surprise the business, shown beside the source (product rule: warnings, no locks). */
+export type LeadSourceWarning =
+  /** no path is mapped to a phone or an e-mail, and the last test had no standard key for one: leads may not be made */
+  | 'no_contact_field'
+  /** the id field is a phone or an e-mail: two leads of one person count as one */
+  | 'id_field_is_contact'
+  /** the id field was not in the last test: every delivery may count as new */
+  | 'id_field_not_in_test'
+  /** switched on without a test */
+  | 'no_test_received';
+
+const CONTACT_POINTS = new Set(['phone', 'email']);
+const isContactPoint = (t: MapTarget | undefined) =>
+  t?.kind === 'contact' && CONTACT_POINTS.has(t.field as string);
+const standardPoint = (path: string) => {
+  const f = (STANDARD_FIELDS as Record<string, string>)[path.trim().toLowerCase()];
+  return f !== undefined && CONTACT_POINTS.has(f);
+};
+
+/** The warnings of each source, read in two queries for the whole list. */
+export async function leadSourceWarnings(
+  tx: TenantTx,
+  sources: readonly LeadSourceView[],
+): Promise<Map<string, LeadSourceWarning[]>> {
+  const out = new Map<string, LeadSourceWarning[]>();
+  if (sources.length === 0) return out;
+  const ids = sources.map((s) => s.id);
+  const maps = await tx.db
+    .selectFrom('inbound.form_field_map')
+    .select(['lead_source_id', 'field_key', 'kind', 'target'])
+    .where('lead_source_id', 'in', ids)
+    .execute();
+  const tests = await tx.db
+    .selectFrom('inbound.lead_source')
+    .select(['id', 'test_fields'])
+    .where('id', 'in', ids)
+    .execute();
+  for (const s of sources) {
+    const own = new Map<string, MapTarget>();
+    for (const m of maps) {
+      if (m.lead_source_id !== s.id) continue;
+      const t = parseTarget(m.kind, m.target);
+      if (t) own.set(m.field_key, t);
+    }
+    const tested = storedTestFields(tests.find((t) => t.id === s.id)?.test_fields).fields.map((f) => f.path);
+    const w: LeadSourceWarning[] = [];
+    const mappedPoint = [...own.values()].some(isContactPoint);
+    const standard = tested.some((p) => !own.has(p) && standardPoint(p));
+    if (!mappedPoint && !standard) w.push('no_contact_field');
+    if (s.id_path !== null) {
+      const t = own.get(s.id_path);
+      if (isContactPoint(t) || (t === undefined && standardPoint(s.id_path))) w.push('id_field_is_contact');
+      if (s.last_test_at !== null && tested.length > 0 && !tested.includes(s.id_path))
+        w.push('id_field_not_in_test');
+    }
+    if (s.status === 'active' && s.tests_received === 0 && s.last_test_at === null)
+      w.push('no_test_received');
+    out.set(s.id, w);
+  }
+  return out;
 }

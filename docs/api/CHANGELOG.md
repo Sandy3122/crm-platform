@@ -2,6 +2,10 @@
 
 What has changed for partners, newest first. A change of wording is not listed.
 
+## 2026-12-25
+
+- New guide: [Sending leads to an incoming webhook](incoming-webhook.md). Any website builder, form tool or booking tool can send a lead to the address of a business's incoming webhook, with no token: proven by a signature in the Standard Webhooks format or by the secret in a header. It covers the answers (503 with `Retry-After` is never a wrong secret), repeats, the test header `X-Webhook-Test` and a new secret.
+
 ## 2026-12-24
 
 - New: `GET /v1/reports/campaigns` counts leads, qualified, booked, visited and customers of the leads created in a period, per option of one choice field the business maps URL values to (campaign, source, medium), with more rows: `not_mapped`, `no_value` and, for a caller who may not see Contacts on hold, `held`. `GET /v1/reports/campaigns/groups` lists the fields it accepts. Both need `reports.view`.

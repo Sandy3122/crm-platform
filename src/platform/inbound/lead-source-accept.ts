@@ -35,6 +35,7 @@ import {
   storableContentType,
   valueAt,
 } from './lead-source-body.ts';
+import { looksPersonal } from './lead-source-names.ts';
 import { scheduleTestValuesExpiry, testValuesKindRegistered } from './lead-source-test-kind.ts';
 import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from './process.ts';
 
@@ -86,29 +87,20 @@ export async function readDelivery(
 const keyed = (salt: Buffer, kind: string, value: Uint8Array | string): Buffer =>
   createHmac('sha256', salt).update(`${kind}:`).update(value).digest();
 
-// a name that holds a person's address or number is never kept as a field name (privacy review of 05a)
-// the classes do not overlap with their separators (`@`, `.`), so the pattern cannot backtrack without end
-const EMAIL_LIKE = /[^\s@\\]+@[^\s@\\.]+\.[^\s@\\]{2,}/;
-const PHONE_LIKE = /^\+?[\d\s().-]{7,}$/;
-function looksPersonal(path: string): boolean {
-  if (path.includes('@') && EMAIL_LIKE.test(path)) return true;
-  for (const step of path.replace(/\\(.)/g, '$1').split(/[.[\]=]/)) {
-    const digits = step.replace(/\D/g, '').length;
-    if (PHONE_LIKE.test(step.trim()) && digits >= 7 && digits <= 15) return true;
-  }
-  return false;
-}
-
 const jsonBytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v), 'utf8');
 
-/** The names and types of a test, and its values, each under the cap; personal-looking names left out. */
+/**
+ * The names and types of a test, and its values, each under the cap; personal-looking names left out. How many were left out is
+ * kept as a last item `{ hidden: n }` (a count only), so the settings can say so and staff can type such a path by hand (05c).
+ */
 export function testCapture(fields: readonly BodyField[]): {
-  fields: { path: string; type: string }[];
+  fields: ({ path: string; type: string } | { hidden: number })[];
   values: Record<string, string[]>;
 } {
   const kept = fields.filter((f) => !looksPersonal(f.path));
-  const outFields: { path: string; type: string }[] = [];
-  let fieldBytes = 2;
+  const hidden = fields.length - kept.length;
+  const outFields: ({ path: string; type: string } | { hidden: number })[] = [];
+  let fieldBytes = 2 + (hidden > 0 ? jsonBytes({ hidden }) + 1 : 0);
   for (const f of kept) {
     const item = { path: f.path, type: f.type };
     const n = jsonBytes(item) + 1;
@@ -116,6 +108,7 @@ export function testCapture(fields: readonly BodyField[]): {
     fieldBytes += n;
     outFields.push(item);
   }
+  if (hidden > 0) outFields.push({ hidden });
   const values: Record<string, string[]> = Object.create(null);
   let valueBytes = 2;
   for (const f of kept) {
@@ -279,17 +272,21 @@ export async function acceptLeadSourceDelivery(
   }
 }
 
+/** What "Try again" did: queued now, already queued or running, or nothing to do (made into a lead or dismissed meanwhile). */
+export type LeadWebhookQueueing = 'queued' | 'already_queued' | 'already_done' | 'body_deleted';
+
 /**
  * Queues an unprocessed webhook entry again (the repeat that staff make a lead of; "Try again" of part 05c). The entry is locked,
- * so a double press queues one item; an entry already processed, of another system, or with a live item queues nothing.
- * Answers whether an item was queued. In the caller's tenant transaction.
+ * so a double press queues one item; an entry already processed queues nothing, nor one with a live item, nor one whose body
+ * is gone (the purge at day 30: processing could only go dead again). Null for an entry that is not a webhook entry of this
+ * tenant. In the caller's tenant transaction.
  */
 export async function queueLeadWebhookEntry(
   tx: TenantTx,
   deps: { clock: Clock; registry: WorkRegistry },
   inboxId: string,
   correlationId: string,
-): Promise<boolean> {
+): Promise<LeadWebhookQueueing | null> {
   const entry = await tx.db
     .selectFrom('inbound.inbox')
     .select(['id', 'processed'])
@@ -297,7 +294,8 @@ export async function queueLeadWebhookEntry(
     .where('system', '=', 'lead_webhook')
     .forUpdate()
     .executeTakeFirst();
-  if (!entry || entry.processed) return false;
+  if (!entry) return null;
+  if (entry.processed) return 'already_done';
   const live = await tx.db
     .selectFrom('platform.work_item')
     .select('id')
@@ -307,7 +305,14 @@ export async function queueLeadWebhookEntry(
     .where('state', 'in', ['ready', 'claimed', 'failed'])
     .limit(1)
     .executeTakeFirst();
-  if (live) return false;
+  if (live) return 'already_queued';
+  const body = await tx.db
+    .selectFrom('inbound.hosted_submission')
+    .select('inbox_id')
+    .where('inbox_id', '=', inboxId)
+    .where('raw_body', 'is not', null)
+    .executeTakeFirst();
+  if (!body) return 'body_deleted';
   await enqueueInboxProcessing(tx, deps.registry, deps.clock, inboxId, correlationId);
-  return true;
+  return 'queued';
 }

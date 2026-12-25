@@ -47,6 +47,11 @@ export interface LeadAttentionItem {
   readonly reason: string | null;
   /** when a waiting lead is tried again; null otherwise */
   readonly nextTryAt: Date | null;
+  /**
+   * M16-05: when the kept body (an incoming webhook's bytes, a website form's answers) was stored; null once it is gone (made
+   * into records, or deleted at day 30). The purge deletes it HOSTED_ANSWERS_TTL_DAYS after this.
+   */
+  readonly bodyStoredAt: Date | null;
 }
 
 export interface LeadAttentionPage {
@@ -94,6 +99,7 @@ type Row = {
   state: WorkState | null;
   last_error_code: string | null;
   not_before: Date | null;
+  body_stored_at: Date | null;
 };
 
 /**
@@ -126,7 +132,8 @@ export async function countLeadsNeedingAttention(
 export async function listLeadsNeedingAttention(
   tx: TenantTx,
   now: Date,
-  opts: { limit?: number; systems?: readonly LeadSystem[] } = {},
+  /** `inboxId`: only that entry, by the same rules (M16-05: one stuck webhook lead read by staff); `total` is then 0 or 1 */
+  opts: { limit?: number; systems?: readonly LeadSystem[]; inboxId?: string } = {},
 ): Promise<LeadAttentionPage> {
   const systems = opts.systems ?? LEAD_SYSTEMS;
   const limit = Math.min(Math.max(opts.limit ?? ATTENTION_PAGE, 1), ATTENTION_PAGE);
@@ -138,11 +145,13 @@ export async function listLeadsNeedingAttention(
   const r = await sql<Row>`
     with stuck as (
       select i.id, i.system, i.route_id, i.hosted_form_id, i.lead_source_id, i.event_type, i.vendor_event_id, i.source,
-             i.received_at
+             i.received_at, hs.created_at as body_stored_at
         from inbound.inbox i
+        left join inbound.hosted_submission hs on hs.inbox_id = i.id
        where not i.processed
          and i.system in (${sql.join([...systems])})
          and i.received_at < ${cutoff}
+         ${opts.inboxId === undefined ? sql`` : sql`and i.id = ${opts.inboxId}`}
     ),
     latest as (
       select distinct on (wi.ref_id) wi.ref_id, wi.state, wi.last_error_code, wi.not_before
@@ -157,7 +166,8 @@ export async function listLeadsNeedingAttention(
       left join latest w on w.ref_id = s.id
      order by (w.state in ('dead', 'outcome_unknown')) desc nulls last, s.received_at asc, s.id asc
      limit ${limit}`.execute(tx.db);
-  const { total } = await countLeadsNeedingAttention(tx, now, systems);
+  const total =
+    opts.inboxId === undefined ? (await countLeadsNeedingAttention(tx, now, systems)).total : r.rows.length;
   return {
     items: r.rows.map((x) => {
       // a repeat with other content has no processing item: it waits for staff, by its own reason
@@ -175,6 +185,7 @@ export async function listLeadsNeedingAttention(
         status,
         reason: repeat ? REPEAT_EVENT_TYPE : x.last_error_code,
         nextTryAt: status === 'waiting' ? x.not_before : null,
+        bodyStoredAt: x.body_stored_at,
       };
     }),
     total,
