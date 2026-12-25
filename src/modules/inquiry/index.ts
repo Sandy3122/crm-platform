@@ -197,11 +197,12 @@ export {
 export {
   ensureWorkingSourceField,
   ensureWorkingSourceSetup,
-  WORKING_SOURCE_FIELD_ID,
   WORKING_SOURCE_KEY,
   WORKING_SOURCE_KIND,
   WORKING_SOURCE_LIMIT_NOTICE,
   type WorkingSourceNotice,
   type WorkingSourceOutcome,
+  type WorkingSourceStanding,
   workingSourceOptions,
+  workingSourceStanding,
 } from './working-source.ts';

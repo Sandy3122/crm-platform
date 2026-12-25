@@ -172,11 +172,6 @@ const toDef = (r: Row): FieldDefinition => ({
 });
 
 export interface NewFieldDefinition {
-  /**
-   * a ready-made field's fixed id, the same in every business (M16-08c, working-source.ts), so a move finds the exported one
-   * here; default: a new id
-   */
-  id?: string;
   entityType: string;
   key: string;
   label: string;
@@ -272,8 +267,7 @@ export async function createFieldDefinition(
   if (existing.some((r) => r.key === input.key)) bad();
   if (existing.length >= MAX_FIELDS_PER_ENTITY) throw new FieldRejected('too_many_fields');
   const now = clock.now();
-  if (input.id !== undefined && !isUuid(input.id)) bad();
-  const id = input.id ?? uuidv7();
+  const id = uuidv7();
   try {
     await tx.db
       .insertInto('platform.field_definition')

@@ -7,7 +7,6 @@
 import { audit } from '../audit/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { platformExportSources } from '../export/sources.ts';
-import { MAX_OPTIONS } from '../fields/index.ts';
 import { isUuid } from '../ids.ts';
 import { findPack, getLocationLocale, insertSeededLocale } from '../locale/index.ts';
 import { PROGRAM_ROLE_NAMES } from '../policy/index.ts';
@@ -52,78 +51,6 @@ function locationSink(): RestoreSink {
           await insertSeededLocale(tx.db, l.id, pack, { now: () => ctx.now });
       }
       return result;
-    },
-  };
-}
-
-/**
- * M16-08c: a ready-made field has the same id in every business (inquiry's "Working source"), so the new target of a move
- * already has it. On a move, a definition here with the id of an exported one: nobody changed it (version 1), it takes the
- * exported definition; the business changed it, its changes stay (name, order, retired options) and it gets the exported
- * options it lacks, with their ids, labels and retired mark, as far as MAX_OPTIONS allows. So a moved value names an option
- * that exists; one the limit left out is counted for the check list (`field_options_left_out`, field ids), the value stays
- * and nothing fails. Nothing is merged by label. The fixed columns (type, classification, right, uniqueness) are the same
- * for a ready-made field everywhere and are never rewritten. In place, the business keeps its own.
- */
-function fieldDefinitionSink(): RestoreSink {
-  const base = tableSink(src('custom_field_definitions'), { stage: 0, uniqueBy: ['entity_type', 'key'] });
-  return {
-    ...base,
-    async load(tx, rows, ctx) {
-      const result = await base.load(tx, rows, ctx);
-      if (!ctx.move || rows.length === 0) return result;
-      await sql`
-          update platform.field_definition d
-             set label = r.label, required = r.required, options = r.options, filterable = r.filterable,
-                 searchable = r.searchable, status = r.status, version = r.version, updated_at = r.updated_at
-            from jsonb_populate_recordset(null::platform.field_definition, ${JSON.stringify(rows)}::jsonb) r
-           where d.id = r.id and d.entity_type = r.entity_type and d.key = r.key and d.field_type = r.field_type
-             and d.classification = r.classification and d.permission = r.permission and d.version = 1
-             and (d.label, d.required, d.options, d.filterable, d.searchable, d.status, d.version)
-                 is distinct from (r.label, r.required, r.options, r.filterable, r.searchable, r.status, r.version)`.execute(
-        tx.db,
-      );
-      const exported = new Map(rows.map((r) => [String(r.id), r]));
-      const ids = [...exported.keys()].filter(isUuid);
-      if (ids.length === 0) return result;
-      const here = await tx.db
-        .selectFrom('platform.field_definition')
-        .select(['id', 'entity_type', 'key', 'field_type', 'options', 'version'])
-        .where('id', 'in', ids)
-        .where('version', '>', 1)
-        .execute();
-      const leftOut: string[] = [];
-      let notAdded = 0;
-      for (const d of here) {
-        const r = exported.get(d.id);
-        if (!r || r.entity_type !== d.entity_type || r.key !== d.key || r.field_type !== d.field_type)
-          continue;
-        const own = d.options as { id: string }[];
-        const has = new Set(own.map((o) => o.id));
-        const theirs = Array.isArray(r.options) ? (r.options as { id: string }[]) : [];
-        const missing = theirs.filter((o) => !has.has(o.id));
-        if (missing.length === 0) continue;
-        const room = Math.max(0, MAX_OPTIONS - own.length);
-        if (missing.length > room) {
-          leftOut.push(d.id);
-          notAdded += missing.length - room;
-        }
-        if (room === 0) continue;
-        await tx.db
-          .updateTable('platform.field_definition')
-          .set({
-            options: JSON.stringify([...own, ...missing.slice(0, room)]) as never,
-            version: d.version + 1,
-            updated_at: ctx.now,
-          })
-          .where('id', '=', d.id)
-          .execute();
-      }
-      if (leftOut.length === 0) return result;
-      return {
-        ...result,
-        attention: { ...result.attention, field_options_left_out: { count: notAdded, ids: leftOut } },
-      };
     },
   };
 }
@@ -441,7 +368,7 @@ const bookingExternalLinkSink: RestoreSink = {
 
 export const platformRestoreSinks: readonly RestoreSink[] = [
   locationSink(),
-  fieldDefinitionSink(),
+  tableSink(src('custom_field_definitions'), { stage: 0, uniqueBy: ['entity_type', 'key'] }),
   // a role whose name (or the one system role, "Tenant admin") already exists in the target stays the target's own; the
   // source role's permissions then have no role and are counted as missing references, never attached to another role
   tableSink(src('roles'), { stage: 0, skipAnyConflict: true }),

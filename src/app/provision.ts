@@ -7,8 +7,7 @@
 // address (`addStaffMember`, the same path an invite uses) and signs in with the e-mailed code (PADR-071). The tenant's
 // sign-in policy is left at its default, e-mail code only (PADR-095): no policy row is written here.
 
-import { ensureTrackingRows, ensureWorkingSourceField } from '../modules/inquiry/index.ts';
-import { adminAlertTasks } from '../modules/task/index.ts';
+import { ensureTrackingRows } from '../modules/inquiry/index.ts';
 import { audit } from '../platform/audit/index.ts';
 import { seedStarterWorkflows } from '../platform/automation/starters.ts';
 import type { Clock } from '../platform/clock/index.ts';
@@ -296,21 +295,12 @@ export async function finishTenant(
   // no starters; running `seedStarterWorkflows` again fills them in (it is idempotent). Every tenant gets them: the
   // product has one vertical today, and nothing on a tenant says which vertical it is. When a second vertical
   // arrives this is the line that becomes conditional.
-  const { automation, registry } = composeRuntime(db, clock);
+  const automation = composeRuntime(db, clock).automation;
   await db.withTenant(input.tenantId, async (tx) => {
     await seedStarterWorkflows(tx, { clock, automation });
   });
   // M16-03a: the starting URL values and source rules (its own transaction too; safe to run again, `--resume` repairs it)
   await db.withTenant(input.tenantId, async (tx) => {
     await ensureTrackingRows(tx, clock, { actorType: 'system', actorId: null, correlationId: uuidv7() });
-  });
-  // M16-08c: the ready-made lead field "Working source" (its own transaction; safe to run again)
-  await db.withTenant(input.tenantId, async (tx) => {
-    await ensureWorkingSourceField(
-      tx,
-      clock,
-      { actorType: 'system', actorId: null, correlationId: uuidv7() },
-      adminAlertTasks({ clock, registry }),
-    );
   });
 }
