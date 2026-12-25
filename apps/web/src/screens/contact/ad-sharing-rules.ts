@@ -2,7 +2,9 @@
 // functions of that one answer: what the panel says and which choices it offers. Nothing here calls the server.
 //
 // The server decides the answer (`state`, `reason`); the history only explains it. A person's own newest record decides
-// (`own_choice`), unless an opt-out from marketing messages stands (`marketing_opt_out`) or a retention hold does (`held`).
+// (`own_choice`), unless an opt-out from marketing messages stands (`marketing_opt_out`: of the person, of a phone or e-mail
+// of theirs, or of somebody who shares it) or a retention hold does (`held`; only people who may see holds ever read it, for
+// everybody else the person is not found).
 // A "yes" that a form, a Meta lead or a webhook sent while the person's answer was "no" is kept unconfirmed
 // (`confirmed: false`): it never decides, and staff confirm it by recording a "yes".
 import type { components } from '@/api/schema.gen';
@@ -16,7 +18,7 @@ export const newestCounted = (data: AdSharing): Entry | null => data.history.fin
 
 /**
  * When the answer began, for the person's own choice only: the newest counted record that says what the answer says.
- * An opt-out from messages or a hold has no "since" of its own here, so it says none (null).
+ * An opt-out or a hold has no "since" of its own here, so it says none (null).
  */
 export function sinceEntry(data: AdSharing): Entry | null {
   if (data.reason !== 'own_choice' || data.state === 'none') return null;
@@ -36,7 +38,7 @@ export function waitingYes(data: AdSharing): Entry | null {
 }
 
 /**
- * A "yes" is on record but does not count, because an opt-out from marketing messages (or a hold) comes first.
+ * A "yes" is on record but does not count, because an opt-out from marketing messages or a hold comes first.
  * The server keeps it; the panel says it so nobody wonders why the answer is still "no".
  */
 export function yesKeptBehindOptOut(data: AdSharing): Entry | null {
@@ -47,15 +49,39 @@ export function yesKeptBehindOptOut(data: AdSharing): Entry | null {
 
 /**
  * Which records staff can add. Recording what the person's own newest record already says would only add a line to the
- * history, so it is not offered. A "no" stays offered while the "no" comes from an opt-out from messages: it is then the
- * person's own word, and it stays when the opt-out is lifted.
+ * history, so it is not offered. A "no" stays offered while the "no" comes from an exclusion: it is then the person's own
+ * word, and it stays when the exclusion is lifted. Nothing is offered unless the server says the caller may record.
  */
 export function offered(data: AdSharing): { no: boolean; yes: boolean } {
+  if (!mayRecord(data)) return { no: false, yes: false };
   const own = data.reason === 'own_choice';
   return {
     no: !(data.state === 'no' && own),
     yes: !(data.state === 'yes' && own),
   };
+}
+
+/** The server says whether the caller may record (`can_record`, only in the answer to GET). Without it, no button is drawn. */
+export const mayRecord = (data: AdSharing): boolean => data.can_record === true;
+
+/** The server said the caller may not record: the section says so once, in a sentence. */
+export const readOnly = (data: AdSharing): boolean => data.can_record === false;
+
+export type YesKind = 'plain' | 'confirming' | 'held' | 'opt_out' | 'removed_point';
+
+/**
+ * What recording a "yes" does now, for the sentence under its button. A yes never lifts a hold or an opt-out of a phone or
+ * e-mail that is still the person's; it counts once they end. The exception is the "no" kept when a phone or e-mail with an
+ * opt-out left the person (source `point_removed`): a later yes lifts that one, unless another opt-out stands. When the
+ * newest record that counts is that kept "no" the answer says it, otherwise the opt-out is told in words true for both.
+ */
+export function yesKind(data: AdSharing, waiting: boolean): YesKind {
+  if (data.state === 'no' && data.reason === 'held') return 'held';
+  if (data.state === 'no' && data.reason === 'marketing_opt_out') {
+    const counted = newestCounted(data);
+    return counted?.choice === 'no' && counted.source === 'point_removed' ? 'removed_point' : 'opt_out';
+  }
+  return waiting ? 'confirming' : 'plain';
 }
 
 /**

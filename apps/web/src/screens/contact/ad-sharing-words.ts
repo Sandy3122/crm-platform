@@ -3,7 +3,7 @@
 // Dates come in already formatted (in the Location's zone) and are wrapped as bidi isolates by the caller.
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
-import type { AdSharing, Choice, Source } from './ad-sharing-rules';
+import type { AdSharing, Choice, Source, YesKind } from './ad-sharing-rules';
 
 const one = (): string => lower(entityLabel('contact', 'one'));
 
@@ -12,11 +12,11 @@ export const title = (): string => t('contacts.adSharing.title', 'Sharing with a
 export const description = (): string =>
   t(
     'contacts.adSharing.description',
-    'Whether results about this {contact} may be reported back to ad platforms such as Meta and Google.',
-    { contact: one() },
+    'Whether ad platforms such as Meta and Google may be told what came of this {contact}’s {lead}, for example that they booked. No messages or notes are sent.',
+    { contact: one(), lead: lower(entityLabel('inquiry', 'one')) },
   );
 
-export const question = (): string => t('contacts.adSharing.question', 'Results may go to ad platforms');
+export const question = (): string => t('contacts.adSharing.question', 'May ad platforms be told?');
 
 /** The one word of the answer: it sits in the badge next to its icon. */
 export function stateWord(state: AdSharing['state']): string {
@@ -55,7 +55,7 @@ export function howWords(source: Source): string {
 /** The line under the badge: why the answer is what it is, with its date and source when it is the person's own. */
 export function whyWords(data: AdSharing, since: { when: string; how: string } | null): string {
   if (data.state === 'none')
-    return t('contacts.adSharing.why.none', 'No choice is recorded, so results may be shared.');
+    return t('contacts.adSharing.why.none', 'No choice is recorded, so ad platforms may be told.');
   if (data.reason === 'held')
     return t(
       'contacts.adSharing.why.held',
@@ -64,19 +64,19 @@ export function whyWords(data: AdSharing, since: { when: string; how: string } |
   if (data.reason === 'marketing_opt_out')
     return t(
       'contacts.adSharing.why.optOut',
-      'This {contact} opted out of marketing messages, and that comes first.',
+      'A phone or e-mail of this {contact} is opted out of marketing messages, so nothing is shared.',
       { contact: one() },
     );
   if (!since)
     return data.state === 'yes'
-      ? t('contacts.adSharing.why.yes', 'The {contact} said yes.', { contact: one() })
-      : t('contacts.adSharing.why.no', 'The {contact} said no.', { contact: one() });
+      ? t('contacts.adSharing.why.yes', 'Yes, recorded by the {contact}.', { contact: one() })
+      : t('contacts.adSharing.why.no', 'No, recorded by the {contact}.', { contact: one() });
   return data.state === 'yes'
-    ? t('contacts.adSharing.why.yesSince', 'Yes since {when}, {how}.', since)
-    : t('contacts.adSharing.why.noSince', 'No since {when}, {how}.', since);
+    ? t('contacts.adSharing.why.yesSince', 'Yes, recorded {how} on {when}.', since)
+    : t('contacts.adSharing.why.noSince', 'No, recorded {how} on {when}.', since);
 }
 
-/** A "yes" is on record but an opt-out from messages (or a hold) comes first. */
+/** A "yes" is on record but does not count while an opt-out or a hold comes first. */
 export const keptYesWords = (when: string, how: string): string =>
   t(
     'contacts.adSharing.keptYes',
@@ -99,27 +99,50 @@ export const recordYes = (): string => t('contacts.adSharing.record.yes', 'Recor
 export const noSentence = (): string =>
   t(
     'contacts.adSharing.record.no.help',
-    'No result about this {contact} goes to ad platforms any more, also none that is still waiting. It stays until staff record a yes.',
+    'Nothing more about this {contact} goes to ad platforms, including anything still waiting to go.',
     { contact: one() },
   );
 
-export const yesSentence = (confirming: boolean): string =>
-  confirming
-    ? t(
-        'contacts.adSharing.record.yes.confirm',
-        'Confirms the yes that is waiting. Results about this {contact} may go to ad platforms. It does not undo an opt-out from marketing messages.',
-        { contact: one() },
-      )
-    : t(
-        'contacts.adSharing.record.yes.help',
-        'Results about this {contact} may go to ad platforms. It does not undo an opt-out from marketing messages.',
+/** What pressing "Record a yes" does, by the situation (`yesKind` in the rules). */
+export const yesSentence = (kind: YesKind): string => {
+  switch (kind) {
+    case 'held':
+      return t(
+        'contacts.adSharing.record.yes.held',
+        'Records the {contact}’s yes. It counts once the hold ends.',
         { contact: one() },
       );
+    case 'opt_out':
+      return t(
+        'contacts.adSharing.record.yes.optOut',
+        'Records the {contact}’s yes. It counts once the opt-out from marketing messages ends.',
+        { contact: one() },
+      );
+    case 'removed_point':
+      return t(
+        'contacts.adSharing.record.yes.removedPoint',
+        'Records the {contact}’s yes. It lifts the opt-out kept from a phone or e-mail that was removed, unless another opt-out stands.',
+        { contact: one() },
+      );
+    case 'confirming':
+      return t(
+        'contacts.adSharing.record.yes.confirm',
+        'Confirms the yes that is waiting. Ad platforms may be told what came of this {contact}.',
+        { contact: one() },
+      );
+    case 'plain':
+      return t(
+        'contacts.adSharing.record.yes.help',
+        'Ad platforms may be told what came of this {contact}. It does not undo an opt-out from marketing messages.',
+        { contact: one() },
+      );
+  }
+};
 
 export const savedToast = (choice: Choice): string =>
   choice === 'yes'
-    ? t('contacts.adSharing.saved.yes', 'Yes recorded')
-    : t('contacts.adSharing.saved.no', 'No recorded');
+    ? t('contacts.adSharing.saved.yes', 'Recorded: yes')
+    : t('contacts.adSharing.saved.no', 'Recorded: no');
 
 export const readOnly = (): string =>
   t(
@@ -142,7 +165,7 @@ export const loadFailed = (): string =>
   t('contacts.adSharing.failed', 'The sharing choice could not be loaded.');
 
 export const historySummary = (n: number): string =>
-  t('contacts.adSharing.history', '{n, plural, one {Earlier record (#)} other {Earlier records (#)}}', { n });
+  t('contacts.adSharing.history', 'All records ({n})', { n });
 
 export const historyChoice = (choice: Choice): string =>
   choice === 'yes' ? t('contacts.adSharing.history.yes', 'Yes') : t('contacts.adSharing.history.no', 'No');

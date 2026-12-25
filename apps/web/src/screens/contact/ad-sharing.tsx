@@ -4,11 +4,11 @@
 // an earlier "no" stands, and lets staff add a "no" or a "yes". Nothing earlier is changed: a record is only added.
 //
 // It is its own lazy chunk, read only when the Contact screen is open. Designed states: loading (the skeleton), error with a
-// retry, empty ("no choice recorded"), the answer, a waiting yes, a yes behind an opt-out, saving, a refusal in words, merged
-// or erased (the record is read again and the page says so), read-only (a 403 on a write: no buttons any more) and "someone
-// changed this first" (the answer is read again before every save; if it moved, nothing is sent). A 403 on the read draws
-// nothing: no blank section, no error. The browser has no list of a person's rights, so the buttons show until the server
-// refuses once, as on the rest of this screen.
+// retry, empty ("no choice recorded"), the answer, a waiting yes, a yes behind an opt-out or a hold, saving, a refusal in words,
+// merged or erased (the record is read again and the page says so), read-only and "someone changed this first" (the answer
+// is read again before every save; if it moved, or cannot be read, nothing is sent). A 403 on the read draws nothing: no
+// blank section, no error. The buttons are drawn only when the server's answer says `can_record` (a 403 on a write, from a
+// stale page, takes them away too). A hold is read only by people who may see holds; for the others the person is not found.
 // Dates are in the Location's zone and wrapped as bidi isolates; the record word is the business's own.
 import { useQueryClient } from '@tanstack/react-query';
 import { Ban, Check, CircleHelp } from 'lucide-react';
@@ -30,10 +30,12 @@ import {
   changedMeanwhile,
   type Entry,
   offered,
+  readOnly,
   sinceEntry,
   sourceOf,
   waitingYes,
   yesKeptBehindOptOut,
+  yesKind,
 } from './ad-sharing-rules';
 import * as words from './ad-sharing-words';
 
@@ -97,14 +99,18 @@ export default function AdSharingPanel({
     try {
       // Read the answer again first. A record adds a line and is never fenced by a version, so without this a stale page
       // could put a "yes" over a colleague's "no" that it never showed.
-      const fresh = await queryClient
-        .fetchQuery({
+      // If it cannot be read, nothing is sent: the failed read puts the section into its error state, with a retry.
+      let fresh: AdSharing;
+      try {
+        fresh = await queryClient.fetchQuery({
           queryKey: adSharingKey(contactId),
           queryFn: () => readAdSharing(contactId),
           staleTime: 0,
-        })
-        .catch(() => null);
-      if (fresh && changedMeanwhile(data, fresh)) {
+        });
+      } catch {
+        return;
+      }
+      if (changedMeanwhile(data, fresh)) {
         setChanged(true);
         return;
       }
@@ -190,6 +196,7 @@ function Answer({
   const can = offered(data);
   const badge = BADGE[data.state];
   const mayRecord = !denied && !locked;
+  const yesFor = yesKind(data, waiting !== null);
   return (
     <div className="flex flex-col gap-4" data-answer={data.state} data-reason={data.reason ?? 'none'}>
       {/* biome-ignore lint/a11y/useSemanticElements: a named place that takes focus after a save, not a form fieldset */}
@@ -237,7 +244,7 @@ function Answer({
           {message}
         </p>
       ) : null}
-      {mayRecord ? (
+      {mayRecord && (can.no || can.yes) ? (
         <div className="flex flex-col gap-3 border-t border-[var(--color-line)] pt-4" data-part="record">
           {can.no ? (
             <RecordChoice
@@ -252,12 +259,16 @@ function Answer({
             <RecordChoice
               id={`${sentenceId}-yes`}
               label={words.recordYes()}
-              sentence={words.yesSentence(waiting !== null)}
+              sentence={words.yesSentence(yesFor)}
               busy={busy}
               onPress={() => onRecord('yes')}
             />
           ) : null}
         </div>
+      ) : readOnly(data) ? (
+        <p data-hint="read-only" className={QUIET}>
+          {words.readOnly()}
+        </p>
       ) : null}
       {data.history.length > 1 ? (
         <details data-part="history">
