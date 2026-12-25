@@ -17,9 +17,29 @@ const contentOf = (s: Setup): { mode: unknown; conditions: unknown; steps: unkno
 });
 
 /**
+ * The same JSON value whatever the order of an object's keys, as jsonb equality judges it (a stored definition comes back
+ * from jsonb with its keys reordered). Arrays keep their order.
+ */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((x, i) => sameJson(x, b[i]));
+  }
+  if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') {
+    const x = a as Record<string, unknown>;
+    const y = b as Record<string, unknown>;
+    const keys = Object.keys(x).filter((k) => x[k] !== undefined);
+    if (keys.length !== Object.keys(y).filter((k) => y[k] !== undefined).length) return false;
+    return keys.every((k) => Object.hasOwn(y, k) && sameJson(x[k], y[k]));
+  }
+  return a === b;
+}
+
+/**
  * The first Setup of `definition` whose id a later published version of the workflow dropped, that comes back with other
  * conditions or steps than it had in the last version that had it, while the workflow still has runs of it. Null when
- * there is none (always for a workflow never published). Read in the publish's own transaction.
+ * there is none (always for a workflow never published). Read in the publish's own transaction: the live version, then
+ * only the older versions that hold one of the ids it dropped, compared here.
  */
 export async function reusedSetupId(
   tx: TenantTx,
@@ -28,27 +48,34 @@ export async function reusedSetupId(
 ): Promise<string | null> {
   const mine = setupsOf(definition);
   if (mine.length === 0) return null;
-  const versions = await tx.db
+  const latest = await tx.db
     .selectFrom('platform.workflow_version')
     .select(['version', 'definition'])
     .where('workflow_id', '=', workflowId)
     .orderBy('version', 'desc')
-    .execute();
-  const [latest, ...older] = versions;
+    .limit(1)
+    .executeTakeFirst();
   if (!latest) return null;
   const live = new Set(setupsOf(latest.definition).map((s) => s.id));
-  for (const s of mine) {
-    if (live.has(s.id)) continue; // kept by the live version: an ordinary edit
-    const before = older
+  // kept by the live version: an ordinary edit
+  const back = mine.filter((s) => !live.has(s.id));
+  if (back.length === 0) return null;
+  const ids = back.map((s) => s.id);
+  // the older versions that hold one of these ids (an older-form `{steps}` is the Setup `setup_1`), newest first
+  const older = await sql<{ definition: unknown }>`
+    select definition from platform.workflow_version
+     where workflow_id = ${workflowId} and version < ${latest.version}
+       and (exists (select 1 from jsonb_array_elements(
+                      case when jsonb_typeof(definition -> 'setups') = 'array' then definition -> 'setups' else '[]'::jsonb end) e
+                     where e ->> 'id' = any(${ids}::text[]))
+            or (${ids.includes(OLD_FORM_SETUP_ID)} and definition -> 'steps' is not null))
+     order by version desc`.execute(tx.db);
+  for (const s of back) {
+    const before = older.rows
       .map((v) => setupsOf(v.definition).find((x) => x.id === s.id))
       .find((x) => x !== undefined);
     if (!before) continue; // never published: a new Setup
-    // jsonb equality: the same content whatever the order of its keys (a version back is allowed)
-    const same = await sql<{ same: boolean }>`
-      select ${JSON.stringify(contentOf(s))}::jsonb = ${JSON.stringify(contentOf(before))}::jsonb as same`.execute(
-      tx.db,
-    );
-    if (same.rows[0]?.same === true) continue;
+    if (sameJson(contentOf(s), contentOf(before))) continue; // the same content: a version back is allowed
     const run = await tx.db
       .selectFrom('platform.workflow_run')
       .select('id')
