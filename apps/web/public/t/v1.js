@@ -1,13 +1,13 @@
-/*! CRM tracking script, version 1 (M16-04). Plain JavaScript, no dependency, no build step. Guide: docs/runbooks/website-tracking.md
+/*! CRM tracking script, version 1 (M16-04, M16-06). Plain JavaScript, no dependency, no build step. Guide: docs/runbooks/website-tracking.md
  * On every page: <script async src="https://CRM-ADDRESS/t/v1.js" data-website="WEBSITE-KEY" referrerpolicy="no-referrer"></script>
- * It asks the CRM one question (the URL names the business keeps, and whether it waits for consent), keeps the first and
- * latest visit in this website's own browser storage and gives them to the business's form through crmTracking.getVisit().
- * Rules (a change to one is a new file, v2.js): never breaks or delays the page (try blocks, one asynchronous request, 5 s
- * limit, getVisit() answers from memory); its request goes to its own origin with no cookie, no Referer and no page address;
- * in "wait" mode nothing is stored before crmTracking.consent(true) on that page; settings missing: store nothing, give only
- * this page's utm_ values; only kept names, never an empty value, a click id never a value; addresses without query or
- * fragment; first visit kept, latest replaced, a new click id replaces all older ones; not used 90 days after the last page
- * view or 13 months after the first visit, click ids 90 days after the click, and removed at the next visit; sets no cookie.
+ * Rules (a change to one is a new file, v2.js): never breaks, delays or blocks the page or a link (try blocks, asynchronous
+ * requests, getVisit() answers from memory); its requests go to its own origin with no cookie and no Referer; in "wait" mode
+ * nothing is stored before crmTracking.consent(true); settings missing: store nothing, getVisit() gives this page's utm_
+ * values only; only kept names, never an empty value; addresses without query or fragment; first visit kept, latest replaced;
+ * not used 90 days after the last page view, 13 months after the first visit; click ids 90 days after the click; no cookie set.
+ * WhatsApp: only <a data-crm-whatsapp> links (and crmTracking.whatsapp(url)) to wa.me, api.whatsapp.com, web.whatsapp.com or
+ * whatsapp:. On a tap the address gets "Ref: XXXXX-XXXXX" as the last text line and code and visit are sent in the background;
+ * with no settings, consent, visit, secure random or fetch the link opens unchanged. The link never waits for us.
  */
 (function (win, doc) {
   'use strict';
@@ -32,6 +32,8 @@
   var rec = null;
   var saved = false;
   var done = false;
+  var tapCode = '';
+  var tapSent = false;
 
   function has(o, k) {
     return Object.prototype.hasOwnProperty.call(o, k);
@@ -136,7 +138,7 @@
       store().setItem(STORE, JSON.stringify(rec));
       saved = true;
     } catch (e) {
-      saved = false; // blocked or full: this page's visit stays in memory only
+      saved = false;
     }
   }
 
@@ -254,6 +256,71 @@
     return Object.keys(u).length > 0 ? fit({ latest: { at: iso(here.at), values: u } }) : null;
   }
 
+  /** XXXXX-XXXXX: 10 random signs of 32 (no I, L, O, U); throws without secure random */
+  function makeCode() {
+    var a = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    var b = new Uint8Array(10);
+    var c = '';
+    win.crypto.getRandomValues(b);
+    for (var i = 0; i < 10; i++) c += a.charAt(b[i] & 31);
+    return c.slice(0, 5) + '-' + c.slice(5);
+  }
+
+  /** a WhatsApp address with 'Ref: code' as the last line of its text, the rest as written; '' for any other address */
+  function addRef(href, code) {
+    var u = new URL(href);
+    var wa = u.protocol === 'whatsapp:' || (u.protocol === 'https:' && /^(wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)$/.test(u.hostname));
+    if (!wa || u.username || u.password) return '';
+    var h = href.indexOf('#');
+    var rest = h < 0 ? href : href.slice(0, h);
+    var hash = h < 0 ? '' : href.slice(h);
+    var q = rest.indexOf('?');
+    var ref = encodeURIComponent('Ref: ' + code);
+    if (q < 0) return rest + '?text=' + ref + hash;
+    var parts = rest.slice(q + 1) ? rest.slice(q + 1).split('&') : [];
+    var found = false;
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].slice(0, 5) === 'text=') {
+        parts[i] += (parts[i].length > 5 ? '%0A' : '') + ref;
+        found = true;
+      }
+    }
+    if (!found) parts.push('text=' + ref);
+    return rest.slice(0, q + 1) + parts.join('&') + hash;
+  }
+
+  /** the address with this page's code, code and visit sent in the background; '' when anything is missing */
+  function tap(href) {
+    var v = stored();
+    if (!v || !key || !base) return '';
+    var code = tapCode || makeCode();
+    var out = addRef(href, code);
+    if (!out) return '';
+    if (!tapSent) {
+      fetch(base + '/v1/public/websites/' + encodeURIComponent(key) + '/whatsapp-taps', {
+        method: 'POST',
+        body: JSON.stringify({ code: code, visit: v }),
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        mode: 'cors',
+        keepalive: true
+      }).catch(function () {});
+      tapSent = true;
+    }
+    tapCode = code;
+    return out;
+  }
+
+  /** a tap on a marked link: the address gets the code before the browser follows it */
+  function onTap(e) {
+    try {
+      var a = e.target && e.target.closest && e.target.closest('a[data-crm-whatsapp]');
+      if (!a || (tapCode && a.href.indexOf(encodeURIComponent('Ref: ' + tapCode)) > -1)) return;
+      var out = tap(a.href);
+      if (out) a.href = out;
+    } catch (x) {}
+  }
+
   function setConsent(yes) {
     if (yes === true) {
       consent = true;
@@ -323,14 +390,22 @@
           return null;
         }
       },
+      whatsapp: function (u) {
+        try {
+          return tap(String(u)) || u;
+        } catch (e) {
+          return u;
+        }
+      },
       consent: function (yes) {
         try {
           setConsent(yes);
-        } catch (e) {
-          /* never breaks the page */
-        }
+        } catch (e) {}
       }
     };
+    ['click', 'auxclick', 'contextmenu'].forEach(function (n) {
+      doc.addEventListener(n, onTap, true);
+    });
     if (win.crmTrackingConsent === true) consent = true;
     else if (win.crmTrackingConsent === false) setConsent(false);
     if (!key || key.length > 100 || !base) return;
@@ -341,9 +416,7 @@
         return r.ok ? r.json() : null;
       })
       .then(apply)
-      .catch(function () {
-        /* no answer: the mode stays unknown */
-      });
+      .catch(function () {});
   }
 
   try {
