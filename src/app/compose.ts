@@ -275,7 +275,7 @@ export function composeRuntime(
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
   // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
-  runtime.inbound.port = createInboundIdentity({ clock, bus });
+  runtime.inbound.port = createInboundIdentity({ clock, bus, reporting });
   // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
   runtime.inbound.bookingReply = createBookingReplyWiring({
     clock,
@@ -631,6 +631,8 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    bus,
+    reporting,
     ...(runtime.messaging.send ? { sendPath: runtime.messaging.send } : {}),
   });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
