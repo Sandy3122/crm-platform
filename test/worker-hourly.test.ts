@@ -36,6 +36,7 @@ const CHECKS = [
   'unite.quiet_check_failed',
   'webhook.senders_arm_failed',
   'webhook.purge_arm_failed',
+  'ad_results.rule_check_failed', // M16-11b
   'contact.search_rebuild_arm_failed',
   'company.search_rebuild_arm_failed',
   'inquiry.search_rebuild_arm_failed',

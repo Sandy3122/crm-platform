@@ -8,7 +8,7 @@ import { findPack, insertSeededLocale } from '../locale/index.ts';
 import type { TenantKind } from './outside.ts';
 import { insertStartingPlan } from './plan.ts';
 
-export { type TenantStanding, tenantStandingIn } from './suspension.ts';
+export { type TenantStanding, tenantOpenIn, tenantStandingIn } from './suspension.ts';
 
 export interface ProvisionInput {
   name: string;

@@ -5,6 +5,8 @@
 // M11-06 (PADR-097 point 5): the renewal reminders say the product name, the end date and a link, nothing else.
 // M11-08 (PADR-031): the lifecycle notices say the product name, what changed and a link, nothing else (never the reason).
 import type {
+  AdResultNoticeFacts,
+  AdResultNoticeKind,
   LifecycleNoticeFacts,
   LifecycleNoticeKind,
   RenewalNoticeFacts,
@@ -82,21 +84,36 @@ const WEBHOOK: Record<WebhookNoticeKind, (product: string) => { subject: string;
   }),
 };
 
+// M16-11b (PADR-101): the ad-result notices say what happened and what to do, never which rule, stage, field or event name.
+const AD_RESULT: Record<AdResultNoticeKind, (product: string) => { subject: string; body: string }> = {
+  ad_results_rule_off: (p) => ({
+    subject: `${p}: an ad result rule is switched off`,
+    body: 'One of your rules for sending results to an ad platform names a stage that was retired or a value field that was removed, so it is switched off. Nothing is sent for it until it is changed.\n\nWhat you can do: open the ad result rules and choose another stage or value field, or remove the rule.',
+  }),
+};
+
 type NoticeContent =
   | { kind: UsageNoticeKind; facts: UsageNoticeFacts }
   | { kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
   | { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
-  | { kind: WebhookNoticeKind; facts: WebhookNoticeFacts };
+  | { kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
+  | { kind: AdResultNoticeKind; facts: AdResultNoticeFacts };
 const isWebhook = (m: NoticeContent): m is { kind: WebhookNoticeKind; facts: WebhookNoticeFacts } =>
   Object.hasOwn(WEBHOOK, m.kind);
+const isAdResult = (m: NoticeContent): m is { kind: AdResultNoticeKind; facts: AdResultNoticeFacts } =>
+  Object.hasOwn(AD_RESULT, m.kind);
 const isRenewal = (m: NoticeContent): m is { kind: RenewalNoticeKind; facts: RenewalNoticeFacts } =>
   Object.hasOwn(RENEWAL_DAYS, m.kind);
 const isLifecycle = (m: NoticeContent): m is { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts } =>
   Object.hasOwn(LIFECYCLE, m.kind);
 
 export function adminNoticeText(product: string, mail: NoticeContent): { subject: string; text: string } {
-  if (isLifecycle(mail) || isWebhook(mail)) {
-    const { subject, body } = isWebhook(mail) ? WEBHOOK[mail.kind](product) : LIFECYCLE[mail.kind](product);
+  if (isLifecycle(mail) || isWebhook(mail) || isAdResult(mail)) {
+    const { subject, body } = isWebhook(mail)
+      ? WEBHOOK[mail.kind](product)
+      : isAdResult(mail)
+        ? AD_RESULT[mail.kind](product)
+        : LIFECYCLE[mail.kind](product);
     return { subject, text: `${body}\n\nSign in at\n${mail.facts.link}\n` };
   }
   if (isRenewal(mail)) {
