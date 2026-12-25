@@ -276,9 +276,24 @@ export interface WorkerPoolOptions {
   onMerged?: (item: ClaimedItem) => void;
   /** PADR-074 Decision 3: re-checks a kind's declared permission at the delivery fence (see PermissionAtFence) */
   holdsPermission?: PermissionAtFence;
+  /**
+   * M16-12a: a group of this pool's kinds that may hold at most `cap` places of this process at once (the ad-result sender takes at
+   * most half of pool c, so partner webhooks always have room). The claim statement is unchanged: a round claims the other kinds
+   * and the group in two calls, each with only its own kinds; the group goes first every other round, so it never starves either.
+   */
+  kindGroup?: KindGroupCap;
+}
+
+/** M16-12a: see WorkerPoolOptions.kindGroup */
+export interface KindGroupCap {
+  /** whether a kind belongs to the group */
+  has: (kind: string) => boolean;
+  /** places of this process the group may hold at once (at least 1) */
+  cap: number;
 }
 
 type OptionalHooks =
+  | 'kindGroup'
   | 'onOutcome'
   | 'onClaim'
   | 'onLeftToLease'
@@ -316,6 +331,10 @@ export class WorkerPool {
   readonly #clock: Clock;
   readonly #o: Required<Omit<WorkerPoolOptions, OptionalHooks>> & Pick<WorkerPoolOptions, OptionalHooks>;
   readonly #inFlight = new Set<Promise<void>>();
+  /** items of `kindGroup` this process holds now */
+  #groupInFlight = 0;
+  /** flips every claim round: the group of kinds claims first every other round */
+  #groupFirst = false;
   #running = false;
   #abandoned = false;
   readonly #stopping = new AbortController();
@@ -338,18 +357,40 @@ export class WorkerPool {
     const free = this.#o.concurrency - this.#inFlight.size;
     if (free <= 0) return [];
     const kinds = this.#registry.all().filter((k) => k.pool === this.#o.pool);
-    const claimed = await claim(this.#db, {
+    const group = this.#o.kindGroup;
+    const inGroup = group ? kinds.filter((k) => group.has(k.name)) : [];
+    let claimed: ClaimedItem[];
+    if (!group || inGroup.length === 0) claimed = await this.#claimOf(kinds, free);
+    else {
+      const others = kinds.filter((k) => !group.has(k.name));
+      const room = (left: number) => Math.min(left, Math.max(1, group.cap) - this.#groupInFlight);
+      this.#groupFirst = !this.#groupFirst;
+      if (this.#groupFirst) {
+        const g = await this.#claimOf(inGroup, room(free));
+        claimed = [...g, ...(await this.#claimOf(others, free - g.length))];
+      } else {
+        const o = await this.#claimOf(others, free);
+        claimed = [...o, ...(await this.#claimOf(inGroup, room(free - o.length)))];
+      }
+      for (const item of claimed) if (group.has(item.kind)) this.#groupInFlight++;
+    }
+    for (const item of claimed) this.#tell(() => this.#o.onClaim?.(item));
+    return claimed;
+  }
+
+  /** One call of the claim statement for these kinds only (none, or no room: nothing). */
+  async #claimOf(kinds: readonly WorkKind[], batch: number): Promise<ClaimedItem[]> {
+    if (kinds.length === 0 || batch <= 0) return [];
+    return claim(this.#db, {
       pool: this.#o.pool,
       workerId: this.#o.workerId,
-      batch: free,
+      batch,
       perTenantPerRound: this.#o.perTenantPerRound,
       inflightCapPerTenant: this.#o.inflightCapPerTenant,
       leaseMsByKind: new Map(kinds.map((k) => [k.name, k.leaseMs])),
       defaultLeaseMs: 60_000,
       now: this.#clock.now(),
     });
-    for (const item of claimed) this.#tell(() => this.#o.onClaim?.(item));
-    return claimed;
   }
 
   /**
@@ -358,7 +399,7 @@ export class WorkerPool {
    */
   async runOnce(): Promise<ClaimedItem[]> {
     const items = await this.#claimRound();
-    await Promise.all(items.map((i) => this.#track(this.process(i))));
+    await Promise.all(items.map((i) => this.#track(this.process(i), i)));
     return items;
   }
 
@@ -371,6 +412,7 @@ export class WorkerPool {
     for (const i of items)
       void this.#track(
         this.process(i).catch((e) => this.#tell(() => this.#o.onLeftToLease?.(i, errorCodeOf(e)))),
+        i,
       );
     return items;
   }
@@ -412,8 +454,12 @@ export class WorkerPool {
     this.#abandoned = true;
   }
 
-  #track(p: Promise<void>): Promise<void> {
-    const t = p.finally(() => this.#inFlight.delete(t));
+  #track(p: Promise<void>, item?: ClaimedItem): Promise<void> {
+    const grouped = item !== undefined && this.#o.kindGroup?.has(item.kind) === true;
+    const t = p.finally(() => {
+      this.#inFlight.delete(t);
+      if (grouped) this.#groupInFlight--;
+    });
     this.#inFlight.add(t);
     return t;
   }
