@@ -478,7 +478,7 @@ Known: the whole browser suite runs at the milestone close; here only the change
 Reviewers: ui-reviewer.
 
 ## M16-07 Screens for tracking and webhooks
-Status: in progress (Claude Code; pages Websites and URL values, and the website question of the form code, done 2026-12-25 on branch `m16-07-websites`; Meaning of values done 2026-12-25 on branch `m16-07-value-meanings`; incoming webhooks, the campaign report and the lead page to do) · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; pages Websites and URL values, and the website question of the form code, done 2026-12-25 on branch `m16-07-websites`; incoming webhooks done (#333); the campaign report and the visit on the lead page done with M16-09 (#332); Meaning of values done 2026-12-25 on branch `m16-07-value-meanings`; open: part A3b, values waiting for a meaning and "Also fill older leads") · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; raise the size limit in `apps/web/package.json` to 600 kB (decision 5) unless M12-25c has done it; the lead page shows source, medium, campaign, term and content.
 - [ ] A business manager sets up a website, a value, a mapping and a webhook with no developer.
 - [ ] A secret is shown once and never again.
