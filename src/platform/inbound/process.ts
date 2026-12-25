@@ -245,6 +245,37 @@ async function joinTap(
   }
 }
 
+/**
+ * M16-06 (decision 6): the ad of a later message fills its known thread's empty ad places, in a savepoint; a fault undoes it
+ * alone and is said with a fixed code and ids, and the message goes on.
+ */
+async function laterAd(
+  s: Step,
+  port: InboundIdentityPort,
+  call: InboundCall,
+  m: { conversationId: string; referral: Readonly<Record<string, string>>; sentAt: Date },
+  logger: Logger | undefined,
+): Promise<void> {
+  try {
+    await withSavepoint(s.tx, async () => {
+      await port.fillLaterAd?.({ ...call, ...m });
+    });
+  } catch (e) {
+    // the referral and the error text stay out: an error of the database may quote a value
+    logger
+      ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
+      .warn('inbound.later_ad_fill_failed', {
+        outcome: 'failed',
+        error_code:
+          typeof (e as { code?: unknown })?.code === 'string'
+            ? String((e as { code: string }).code)
+            : 'error',
+        ref_type: 'conversation',
+        ref_id: m.conversationId,
+      });
+  }
+}
+
 async function processGallabox(
   s: Step,
   clock: Clock,
@@ -300,6 +331,15 @@ async function processGallabox(
   });
   if (row.conversationId === null || thread.relink)
     await linkConversation(s.tx, row.id, thread.conversationId, { replace: thread.relink });
+  // M16-06: the ad of a later message from a known sender fills its thread's empty ad places; never costs the message
+  else if (event.referral !== undefined && port.fillLaterAd !== undefined && attempt <= JOIN_LAST_ATTEMPT)
+    await laterAd(
+      s,
+      port,
+      call,
+      { conversationId: thread.conversationId, referral: event.referral, sentAt },
+      logger,
+    );
 
   const keyword = keywordOf(event.text);
   if (keyword !== undefined) {

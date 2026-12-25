@@ -27,8 +27,8 @@ export interface ThreadRequest extends InboundCall {
   /** The staff thread the sender's platform row already links to, or null for the sender's first message. */
   readonly conversationId: string | null;
   /**
-   * A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread; on a known thread
-   * (M16-06) it fills the thread's ad data only when the thread has none yet.
+   * A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread only (a known
+   * thread's empty ad places are filled by `fillLaterAd`, M16-06).
    */
   readonly referral: Readonly<Record<string, string>> | undefined;
   /**
@@ -113,6 +113,20 @@ export interface InboundIdentityPort {
    * test ports still fit; without it no code is taken.
    */
   joinVisit?(req: VisitJoinRequest): Promise<void>;
+  /**
+   * M16-06 (decision 6): a referral on a message of a known thread fills the thread's empty ad places. Run by the processor in a
+   * savepoint and not from the third attempt on, so it never costs a message. Optional so narrower test ports still fit.
+   */
+  fillLaterAd?(req: LaterAdRequest): Promise<void>;
+}
+
+/** M16-06 (decision 6): the ad of a later message from a known sender, for its existing thread. */
+export interface LaterAdRequest extends InboundCall {
+  readonly conversationId: string;
+  /** the message's referral (whitelisted string fields). Never logged */
+  readonly referral: Readonly<Record<string, string>>;
+  /** when the message was sent (never later than now): the click time of its click id */
+  readonly sentAt: Date;
 }
 
 export interface VisitJoinRequest extends InboundCall {

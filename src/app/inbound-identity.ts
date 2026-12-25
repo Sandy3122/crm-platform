@@ -46,6 +46,7 @@ import type {
   InboundIdentityPort,
   KeywordRequest,
   KeywordResult,
+  LaterAdRequest,
   MessageRecorded,
   MessageRecordRequest,
   ThreadAnswer,
@@ -195,10 +196,9 @@ async function newContact(
  * M16-06 (decision 6): the ad of a later message from a known sender fills the thread's empty ad places, only when the thread has
  * no ad data yet; the click time is the message's own. The sender's first referral (the platform row) is never touched.
  */
-async function laterAdClick(c: ContactCtx, conversationId: string, req: ThreadRequest): Promise<void> {
+async function laterAdClick(clock: Clock, req: LaterAdRequest): Promise<void> {
   const r = req.referral;
-  if (r === undefined || req.sentAt === undefined) return;
-  await fillThreadAd(c, conversationId, {
+  await fillThreadAd(ctxOf(clock, req), req.conversationId, {
     ...(r.ctwa_clid ? { ctwaClid: r.ctwa_clid } : {}),
     ...(r.source_url ? { waSourceUrl: r.source_url } : {}),
     ...(r.headline ? { waHeadline: r.headline } : {}),
@@ -213,10 +213,7 @@ async function resolveThread(clock: Clock, req: ThreadRequest, bus?: EventBus): 
   let relink = false;
   if (req.conversationId !== null) {
     const existing = await getConversation(req.tx, req.conversationId);
-    if (existing && existing.identityState !== 'detached') {
-      await laterAdClick(c, existing.id, req);
-      return answer(existing);
-    }
+    if (existing && existing.identityState !== 'detached') return answer(existing);
     // The linked thread is gone, or detached by an erasure (an erased person's thread takes no new message). Never let
     // that block this sender for ever or drop the message: a new thread is made as for a first message and the
     // platform row's link is replaced.
@@ -300,6 +297,7 @@ export function createInboundIdentity(deps: {
 }): InboundIdentityPort {
   return {
     joinVisit: (req) => joinVisit(deps.clock, req, deps.bus, deps.reporting),
+    fillLaterAd: (req) => laterAdClick(deps.clock, req),
     resolveThread: (req) => resolveThread(deps.clock, req, deps.bus),
     recordKeyword: (req) => recordKeyword(deps.clock, req),
     recordMessage: (req) => recordMessage(deps.clock, req),
