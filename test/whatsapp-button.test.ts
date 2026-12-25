@@ -116,7 +116,15 @@ async function openPage(url: string, o: { settled?: boolean } = {}): Promise<Pag
     tracking: win.crmTracking as Page['tracking'],
     requests,
     press: (href) => {
-      const a = { href, closest: () => a };
+      // a link as the script reads and gives it back: the address is an attribute
+      const a = {
+        href,
+        getAttribute: () => a.href,
+        setAttribute: (_n: string, v: string) => {
+          a.href = v;
+        },
+        closest: () => a,
+      };
       for (const fn of listeners) fn({ target: a });
       return a.href;
     },

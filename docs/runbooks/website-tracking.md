@@ -120,16 +120,24 @@ number is never touched:
 <a href="https://wa.me/971500000000?text=Hello%20there" data-crm-whatsapp>Chat with us on WhatsApp</a>
 ```
 
-What happens when a visitor taps it (also with the keyboard, a middle click or "open in a new tab"):
+What happens when a visitor clicks it (also with the keyboard or a middle click; "open in a new tab" from the right-click menu carries no code):
 
 - The script makes a random code in the browser (`XXXXX-XXXXX`, 10 signs without I, L, O and U) and adds it to the message as a new
   last line: the text `Hello there` becomes `Hello there`, a line break and `Ref: K7M2Q-9XWRT`. Text you wrote in the link stays, and so does the
-  rest of the address. A link with no text gets only the reference line.
+  rest of the address. A link with no text gets only the reference line. If the address has a `text` written another way
+  (`te%78t=`, `TEXT=`) and no plain `text=`, the link is left as it was written. With two `text=` the line goes to the first.
+- The code is in the opened address only. The script gives the link its own address back right after the click (a moment later,
+  before anyone can look at it), so "copy link address" and "open in a new tab" give the clean address. A right click changes nothing.
 - At the same moment the script sends the code and the visit to the CRM in the background (`keepalive`, no cookie, no `Referer`).
   The link never waits for it and is never stopped: WhatsApp opens at once.
 - The CRM keeps the visit for at most 7 days under the code's fingerprint (never the code itself). When the customer's message
   with that code arrives, the visit joins that conversation, once. Only the names the business keeps are stored.
-- The same page makes one code: a second tap, or a second marked link, uses it again and sends nothing more.
+- The same page makes one code: a second tap, or a second marked link, uses it again and sends nothing more. A page left open for
+  more than a day makes a new code at the next tap and sends it. A visit is used only inside its limits (90 days after the last page
+  view, 13 months after the first visit, click ids 90 days after the click), also on a page that stays open.
+- A visitor who refuses (`consent(false)`) after a tap: the script forgets the code, and the visit already on the server stays there
+  for up to 7 days. It is used only if that message is sent. After a new consent the next tap makes a new code.
+- People who share one browser share its visit: the script cannot tell them apart.
 - Accepted addresses: `https://wa.me/...`, `https://api.whatsapp.com/...`, `https://web.whatsapp.com/...` and `whatsapp://...`.
   Anything else opens unchanged.
 
@@ -144,7 +152,7 @@ window.open(url, '_blank', 'noopener');
 
 When there is **no code**, the link opens exactly as before: the script is blocked or broken, the settings did not load, the business
 waits for consent and the page has not given it (section 3), there is no visit, the browser has no secure random source, the address is
-not a WhatsApp address, or the request cannot be made. A request that fails later (the server is down) changes nothing for the
+not a WhatsApp address, the random source is broken (ten equal bytes), or the request cannot be made. A request that fails later (the server is down) changes nothing for the
 customer: the code is in the message and joins nothing.
 
 A customer who deletes or changes the code arrives **without the campaign**. The conversation works as usual. The campaign can still
