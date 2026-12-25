@@ -2,8 +2,8 @@
 // language, the delivery state, the 24-hour window. A raw error code is never shown. Pure but for the message helper.
 import { i18n } from '@lingui/core';
 import { ApiError, problemMessage } from '@/api/errors';
-import { label } from '@/nav/labels';
-import { num, t } from '@/records/t';
+import { entityLabel, label } from '@/nav/labels';
+import { lower, num, t } from '@/records/t';
 
 // The person who writes to the clinic. A tenant can rename it through the words seam (nav/labels.ts), so no sentence
 // below writes it by hand: it comes in as a placeholder (records/words.test.ts keeps it so).
@@ -118,6 +118,17 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
     default:
       return problemMessage(error);
   }
+}
+
+/** A refusal of "Link to a lead" in words: the lead is the customer's own, open, and the caller may see it. */
+export function linkRefusalWords(error: unknown): string {
+  if (error instanceof ApiError && refusalCode(error) === 'conversation_subject_mismatch')
+    return t(
+      'inbox.link.mismatch',
+      'That {lead} belongs to someone else, so it cannot be linked to this conversation.',
+      { lead: lower(entityLabel('inquiry', 'one')) },
+    );
+  return refusalWords(error);
 }
 
 /** 412 and 428: the version the page holds is not the server's. */
