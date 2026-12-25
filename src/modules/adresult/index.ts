@@ -32,6 +32,7 @@ export {
   type AdConnectionStatus,
   activateAdConnection,
   activeAdConnection,
+  adConnectionMovedOn,
   type ConnectionDeps,
   type ConnectionRun,
   cleanUpAdConnections,
@@ -46,6 +47,7 @@ export {
   reserveAdConnection,
   setAdConnectionHealth,
   storeAdConnectionToken,
+  typedAdId,
 } from './connections.ts';
 export {
   AD_RESULTS_CONSUMER,
@@ -70,6 +72,16 @@ export {
   adResultExportSources,
   adResultRestoreSinks,
 } from './export-sources.ts';
+// M16-12b: the log, "Send again", the rights, the routes and the warnings
+export {
+  AD_RESULT_LOG_DEFAULT,
+  AD_RESULT_LOG_MAX,
+  type AdResultLogQuery,
+  type AdResultLogRow,
+  adResultLogRow,
+  listAdResultLog,
+  resendable,
+} from './log.ts';
 export {
   AD_RESULT_RULE_REF,
   AD_RESULTS_NOTICE_KIND,
@@ -79,6 +91,8 @@ export {
   ensureAdResultRuleNotices,
   queueAdResultNotice,
 } from './notice.ts';
+export { AD_RESULTS_MANAGE, AD_RESULTS_VIEW } from './permissions.ts';
+export { purposeFor, sendAdResultAgain } from './resend.ts';
 export {
   type AdResultRecord,
   adResultsOfInquiry,
@@ -90,6 +104,7 @@ export {
   putAdResult,
   reopenEntries,
 } from './results.ts';
+export { type AdResultRouteDeps, registerAdResultRoutes } from './routes.ts';
 export {
   AD_RULE_TARGET_MAX,
   AD_RULE_WAIT_DEFAULT_MINUTES,
@@ -109,9 +124,12 @@ export {
 export {
   type AdResultLocationSwitch,
   type AdResultSetting,
+  type AdResultSettingChange,
   type AdResultSwitches,
   adResultLocationOn,
+  changeAdResultSetting,
   getAdResultSetting,
+  goLiveAdResults,
   listAdResultLocations,
   listAdResultSettings,
   setAdResultLocation,
@@ -139,3 +157,11 @@ export {
   type AdRuleEvent,
   type AdValueMode,
 } from './types.ts';
+export {
+  AD_RESULT_WARNINGS,
+  type AdResultWarning,
+  connectWarnings,
+  type PlatformFacts,
+  platformWarnings,
+  ruleWarnings,
+} from './warnings.ts';

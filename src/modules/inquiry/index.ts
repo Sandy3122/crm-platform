@@ -41,6 +41,8 @@ export {
 } from './click-id-purge.ts';
 export {
   type AttendeeLinkMethod,
+  // M16-12b: the ad-result log shows a lead's id only to who may see the lead (the same rule as visibleInquiryIds)
+  bulkCandidates,
   type CreateInquiryInput,
   createInquiry,
   createReferrer,
