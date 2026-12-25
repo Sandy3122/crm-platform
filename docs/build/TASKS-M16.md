@@ -486,6 +486,8 @@ Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; rai
 - [ ] The JavaScript stays in its limit.
 Part 1 built 2026-12-25: side menu "Ads" with Websites (state, code line, consent line, pause) and URL values (save, stop, label, new names seen). ui-reviewer: 14 points, all repaired. JavaScript 583.6 of 600 kB; the plan had expected about 7 kB for
 three Ads pages, the first two took 14. The browser is not told which rights a person has, so the menu entry shows for everybody and the page says when it is not permitted.
+
+Link to add (M16-09 review, 2026-12-25): the page "Meaning of values" adds both links to itself when it is built: from the campaign report (the empty state "A grouping appears here once a URL value has a meaning." and the row "Not matched yet") and from the lead page. The campaign report has no link to it until then.
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## The automation builder: rules for M16-08a1 to M16-08e
@@ -617,14 +619,15 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-09 Campaign report
-Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-09-campaign-report`; the screen comes with M16-07) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
+Status: done 2026-12-25 (Claude Code; part 1, the server, on branch `m16-09-campaign-report`; part 2, the screen, on branch `m16-09-campaign-report-screen`; ui-reviewer: all medium points repaired) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
 Steps: (1) a stage can be marked "counts as qualified"; (2) leads, qualified, booked, visited and customers per mapped campaign, source or medium, for the leads
 created in the period; (3) people see only their Locations; (4) unmapped and absent are two separate rows; (5) read as a breakdown at the time of asking, not a new rollup kind; (6) the screen says that changing the "qualified" mark also changes past numbers.
 - [x] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
 - [x] The total equals the leads of the funnel report for the same filter.
 - [x] Erasing a person keeps the count and removes the values.
 - [x] No click id, visitor id, page or raw UTM text is in the report.
-- [ ] The screen says that changing the "qualified" mark also changes past numbers.
+- [x] The screen says that changing the "qualified" mark also changes past numbers (`tests/campaign-report.spec.ts`, "reads the marked stages, writes only the one switch ...": the sentence is on the stages page and is the switch's description).
+Part 2 built 2026-12-25 (web only): the campaign report on `/reports` (leads, qualified, booked, visited, customers; a total first; the rows "Not matched yet", "No campaign" and "Hidden from you" in words; the page's months; a Location when the business has more than one; one automatic retry when busy), a "Qualified" switch per stage on the stages page, and the "Ad and website" section on the lead page. 10 browser tests in `tests/campaign-report.spec.ts`; unit tests `campaign-rules` and `visit-rules`. Open points for the API owner: the visit answer has no "click id kept until" (the lead page cannot say it), and the stage list carries no `counts_as_qualified` (the page reads `qualified-stages` too).
 Part 1 built 2026-12-24 (migration 000089, amendment 4 to PADR-101; tests: `test/reports-campaigns-api.test.ts`, `campaign-stage-mark-export.test.ts`, proof A1). Measured: 100,000 leads over 36 months in 1.8 seconds.
 Isolation cases: another tenant's leads; a Location the person may not see.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
@@ -689,13 +692,19 @@ Isolation cases: the new tables in the A1 catalogue test; rules naming another t
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-12a Sending, retry and alerts
-Status: todo · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
+Status: in progress 2026-12-24 (Claude Code; part 1, the port and the simulator, on branch `m16-12a1-port-simulator`; part 2, the sender, goes on the same branch after M16-11b) · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
 Steps: (1) one sender port with a simulator; one work kind with pool, priority, order, expiry, pause, retry, lease, timeout and dead-letter owner; (2) fixed provider hosts only, as the lead ads adapter does; (3) no database lock during a call; (4) limits per
 business, so one business cannot use up the shared quota; (5) alerts: access expired, platform blocked, nothing accepted for a day.
 - [ ] A timeout is retried with the same event id, and the simulator counts one event.
 - [ ] A refusal is final and has a reason; expired access holds results until reconnect or until they are too old.
 - [ ] Test mode never calls a live dataset or account.
 - [ ] No personal data or token is in logs, metrics or audit.
+Part 1 built 2026-12-24 (`src/platform/adresults`; tests: `test/adresults-port.test.ts`, 60, with the contract the real adapters will pass). Limits are set per kind of id, because Meta removes repeats for a lead id but not for a WhatsApp click.
+For part 2: an id that is not in its platform's form is `invalid_message`; that row alone ends as `no_click_id`, the sender goes on. The limit of 240 requests a minute per process is only a constant so far.
+Port changes of plan 12b-14 section 3.1, also in part 1: the answer `later` (too new; same event id, send again at its time), an optional closed code on `access_expired` (`expired`, `no_permission`, `not_found`), the channel derived from the id kind (`channelOf`: `ctwaClid` is `whatsapp`), the times for asking a taken result (`nextCheckAt`: 30 min, then 1, 2, 4, 8, 16 and 24 h, at most 7) and a contract case for Meta lead ids of 17 digits and more. Part 2 builds the engine side:
+- Health per channel: `setting.health` counts for `main` only; the WhatsApp connection has its own health, and while it is not ok its rows wait and use no attempt.
+- Row states: `later` takes the row back to `waiting` with the same event id until `retryAt`; `taken` from a check asks again at `nextCheckAt` and ends `unknown` (`no_answer`) after the 7th; without access a `checking` row stays until reconnect, at most 45 days.
+- Google's daily limit pauses every business in this process until the reset (midnight Pacific time), not only one.
 Isolation cases: the connection of one tenant is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 
