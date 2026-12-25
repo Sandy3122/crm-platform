@@ -471,12 +471,14 @@ Known: the whole browser suite runs at the milestone close; here only the change
 Reviewers: ui-reviewer.
 
 ## M16-07 Screens for tracking and webhooks
-Status: todo · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; pages Websites and URL values, and the website question of the form code, done 2026-12-25 on branch `m16-07-websites`; Meaning of values, incoming webhooks, the campaign report and the lead page to do) · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; raise the size limit in `apps/web/package.json` to 600 kB (decision 5) unless M12-25c has done it; the lead page shows source, medium, campaign, term and content.
 - [ ] A business manager sets up a website, a value, a mapping and a webhook with no developer.
 - [ ] A secret is shown once and never again.
 - [ ] No URL value, visitor id or key is in a page title, our address bar or browser storage of the staff app.
 - [ ] The JavaScript stays in its limit.
+Part 1 built 2026-12-25: side menu "Ads" with Websites (state, code line, consent line, pause) and URL values (save, stop, label, new names seen). ui-reviewer: 14 points, all repaired. JavaScript 583.6 of 600 kB; the plan had expected about 7 kB for
+three Ads pages, the first two took 14. The browser is not told which rights a person has, so the menu entry shows for everybody and the page says when it is not permitted.
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## The automation builder: rules for M16-08a1 to M16-08e
