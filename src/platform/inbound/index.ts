@@ -120,10 +120,13 @@ export async function disconnectRoute(tx: TenantTx, routeId: string, clock: Cloc
 // ---------------------------------------------------------------------------
 
 export interface InboxEntry {
-  /** Exactly one of routeId and hostedFormId. */
+  /** Exactly one of routeId, hostedFormId and leadSourceId (M16-05: an incoming webhook, system `lead_webhook`). */
   routeId?: string;
   hostedFormId?: string;
-  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form';
+  leadSourceId?: string;
+  /** M16-05: the keyed hash of a webhook delivery's body (the duplicate rule within 24 hours); cleared by the purge */
+  bodyHash?: Buffer;
+  system: 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'hosted_form' | 'lead_webhook';
   vendorEventId: string;
   eventType: string;
   payload?: unknown;
@@ -141,6 +144,8 @@ export async function storeInboxEntry(
     .values({
       route_id: entry.routeId ?? null,
       hosted_form_id: entry.hostedFormId ?? null,
+      ...(entry.leadSourceId ? { lead_source_id: entry.leadSourceId } : {}),
+      ...(entry.bodyHash ? { body_hash: entry.bodyHash } : {}),
       system: entry.system,
       vendor_event_id: entry.vendorEventId,
       event_type: entry.eventType,
