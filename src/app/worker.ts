@@ -1,7 +1,7 @@
 // Process entry for the worker: runs the work-queue pools, stops cleanly on SIGTERM or SIGINT. Lives in src/app
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
 import { randomUUID } from 'node:crypto';
-import { cleanUpAdConnections } from '../modules/adresult/index.ts';
+import { cleanUpAdConnections, ensureAdResultRuleNotices } from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
 import {
   ensureContactSearchCurrent,
@@ -99,6 +99,7 @@ import {
   webhookKeySweepAlert,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
+import { registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
@@ -279,6 +280,14 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
       secrets,
     },
     alert: webhookDeliveryAlert(rootLogger, new MetricsRegistry()),
+    mailer: d.mailer,
+    keys: config.identity,
+    appOrigin: passkeySite(config.webauthn, config.production).origin,
+  });
+  // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same)
+  registerAdResults(runtime, {
+    clock,
+    catalogue: buildPermissionCatalogue(),
     mailer: d.mailer,
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
@@ -655,6 +664,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('ad_results.connection_cleanup_failed', { error_code: errorCode(e) });
+      }
+      // M16-11b: an ad-result rule that is on but names a retired stage or a removed value field is told about, once per version
+      try {
+        await db.withTenant(t.id, (tx) => ensureAdResultRuleNotices(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('ad_results.rule_check_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

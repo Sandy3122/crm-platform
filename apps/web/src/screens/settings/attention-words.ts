@@ -11,7 +11,7 @@ export const bookingsWord = (): string => lower(entityLabel('booking', 'many'));
 export function tabWord(tab: TabId): string {
   switch (tab) {
     case 'all':
-      return t('attention.tab.all', 'All');
+      return t('attention.tab.all', 'All Unite items');
     case 'missing':
       return t('attention.tab.missing', 'Missing in Unite');
     case 'decision':

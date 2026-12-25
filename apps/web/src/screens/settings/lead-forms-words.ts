@@ -4,7 +4,7 @@ import { i18n } from '@lingui/core';
 import { entityLabel } from '../../nav/labels';
 import { lower, t } from '../../records/t';
 import { isolate } from './lead-forms-meta-words';
-import type { Channel, ContactField, MapKind, Reason } from './lead-forms-rules';
+import type { Channel, ContactField, MapKind, Reason, Touch, VisitPart } from './lead-forms-rules';
 
 // the one definition is in lead-forms-meta-words.ts (it loads in plain node; this file cannot)
 export { isolate };
@@ -98,7 +98,34 @@ export function kindWords(kind: MapKind): string {
       return t('leadForms.kind.consent', 'Consent to be contacted');
     case 'ignore':
       return t('leadForms.kind.ignore', 'Ignore this question');
+    case 'visit':
+      return t('leadForms.kind.visit', 'Ad and website details of the {lead}', {
+        lead: lower(entityLabel('inquiry', 'one')),
+      });
   }
+}
+
+export function visitPartWords(part: VisitPart): string {
+  switch (part) {
+    case 'value':
+      return t('leadForms.visit.value', 'A URL value, like utm_source');
+    case 'click_id':
+      return t('leadForms.visit.clickId', 'A click id, like gclid');
+    case 'page':
+      return t('leadForms.visit.page', 'The page the person landed on');
+    case 'referrer':
+      return t('leadForms.visit.referrer', 'The site the person came from');
+    case 'visitor_id':
+      return t('leadForms.visit.visitorId', 'The visitor id of the website script');
+    case 'clicked_at':
+      return t('leadForms.visit.clickedAt', 'The time of the ad click');
+  }
+}
+
+export function touchWords(touch: Touch): string {
+  return touch === 'first'
+    ? t('leadForms.touch.first', 'Keep the first one')
+    : t('leadForms.touch.latest', 'Keep the latest one');
 }
 
 export function contactFieldWords(field: ContactField): string {

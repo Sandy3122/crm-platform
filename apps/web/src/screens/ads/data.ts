@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, unwrap } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
+import { changedFirstWords } from '@/records/conflict-words';
 import { useWrite, type WriteHeaders } from '@/records/write';
 import { etagOfVersion } from './rules';
 import { valueFieldWords, valueRefusal, websiteFieldWords, websiteRefusal } from './words';
@@ -117,7 +118,9 @@ export function useWebsiteWrite<B extends object>(opts: {
     place: (field) => (WEBSITE_FIELDS.includes(field) ? field : null),
     fieldWords: websiteFieldWords,
     send: opts.send,
-    messageFor: websiteRefusal,
+    // in a sheet (with a Reload button) a 412 says what Reload does; a row action reads the list again and says so itself
+    messageFor: (error) =>
+      opts.inSheet && error.status === 412 ? changedFirstWords() : websiteRefusal(error),
   });
 }
 
@@ -136,6 +139,6 @@ export function useValueWrite<B extends object>(opts: {
     place: (field) => (VALUE_FIELDS.includes(field) ? field : null),
     fieldWords: valueFieldWords,
     send: opts.send,
-    messageFor: valueRefusal,
+    messageFor: (error) => (opts.inSheet && error.status === 412 ? changedFirstWords() : valueRefusal(error)),
   });
 }
