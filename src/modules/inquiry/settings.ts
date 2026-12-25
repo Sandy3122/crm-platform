@@ -39,6 +39,8 @@ export interface StageRecord {
   position: number;
   isInitial: boolean;
   isInactivityTarget: boolean;
+  /** M16-09: counts as qualified in the campaign report (the business's setting; none is marked at first) */
+  countsAsQualified: boolean;
   retiredAt: Date | null;
   version: number;
 }
@@ -58,9 +60,15 @@ export async function listStages(tx: TenantTx): Promise<StageRecord[]> {
     position: r.position,
     isInitial: r.is_initial,
     isInactivityTarget: r.is_inactivity_target,
+    countsAsQualified: r.counts_as_qualified,
     retiredAt: r.retired_at,
     version: r.version,
   }));
+}
+
+/** M16-09: the stages marked "counts as qualified", retired ones included (a retired stage keeps its mark), by position. */
+export async function listQualifiedStageIds(tx: TenantTx): Promise<string[]> {
+  return (await listStages(tx)).filter((s) => s.countsAsQualified).map((s) => s.id);
 }
 
 export async function getStage(tx: TenantTx, id: string): Promise<StageRecord | undefined> {
@@ -76,6 +84,7 @@ export async function createStage(
     position?: number;
     isInitial?: boolean;
     isInactivityTarget?: boolean;
+    countsAsQualified?: boolean;
   },
 ): Promise<{ id: string; version: number }> {
   if (!KEY.test(input.key)) bad('key', 'invalid');
@@ -94,6 +103,7 @@ export async function createStage(
         position: input.position ?? 0,
         is_initial: input.isInitial === true,
         is_inactivity_target: input.isInactivityTarget === true,
+        counts_as_qualified: input.countsAsQualified === true,
         created_at: now,
         updated_at: now,
       })
@@ -105,6 +115,8 @@ export async function createStage(
     action: 'inquiry_stage.created',
     entityType: 'inquiry_stage',
     entityId: r.id,
+    // a yes or no, the business's setting: it changes what the campaign report counts as qualified, past months too
+    data: { counts_as_qualified: input.countsAsQualified === true },
   });
   return r;
 }
@@ -117,6 +129,7 @@ export async function updateStage(
     position?: number;
     isInitial?: boolean;
     isInactivityTarget?: boolean;
+    countsAsQualified?: boolean;
     retired?: boolean;
     category?: string;
     expectedVersion?: number;
@@ -158,6 +171,8 @@ export async function updateStage(
         position: input.position ?? cur.position,
         is_initial: input.isInitial ?? cur.is_initial,
         is_inactivity_target: input.isInactivityTarget ?? cur.is_inactivity_target,
+        // a retired stage keeps (and may change) its mark: past numbers do not drop when a stage is tidied away
+        counts_as_qualified: input.countsAsQualified ?? cur.counts_as_qualified,
         retired_at:
           input.retired === undefined ? cur.retired_at : input.retired ? (cur.retired_at ?? now) : null,
         version,
@@ -171,7 +186,13 @@ export async function updateStage(
     action: 'inquiry_stage.updated',
     entityType: 'inquiry_stage',
     entityId: cur.id,
-    data: { version },
+    data: {
+      version,
+      // only when the mark changed: the yes or no it has now (it changes past numbers of the campaign report)
+      ...(input.countsAsQualified !== undefined && input.countsAsQualified !== cur.counts_as_qualified
+        ? { counts_as_qualified: input.countsAsQualified }
+        : {}),
+    },
   });
   return { id: cur.id, version };
 }

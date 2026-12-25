@@ -9,6 +9,20 @@ import { DB_PASSWORD, ROOT_DATABASE_URL, TEMPLATE_DB, urlFor } from './env.ts';
 import { takeUnannounced } from './network-guard.ts';
 import { CAPTURE_DIR } from './telemetry-capture.ts';
 
+/**
+ * One migration as graphile-migrate runs it: in a transaction, unless it says `--! no-transaction` on a line of its own (one
+ * statement that cannot run in one, such as `create index concurrently`, 000087).
+ */
+async function apply(owner: pg.Client, text: string): Promise<void> {
+  if (/^--! no-transaction\s*$/m.test(text)) {
+    await owner.query(text);
+    return;
+  }
+  await owner.query('begin');
+  await owner.query(text);
+  await owner.query('commit');
+}
+
 export default async function setup(): Promise<() => void> {
   rmSync(CAPTURE_DIR, { recursive: true, force: true }); // the privacy scan reads only this run's output
   await bootstrapRoles(
@@ -28,17 +42,9 @@ export default async function setup(): Promise<() => void> {
   const owner = new pg.Client({ connectionString: urlFor(TEMPLATE_DB, 'crm_owner') });
   await owner.connect();
   try {
-    for (const f of committed) {
-      await owner.query('begin');
-      await owner.query(readFileSync(new URL(`committed/${f}`, dir), 'utf8'));
-      await owner.query('commit');
-    }
+    for (const f of committed) await apply(owner, readFileSync(new URL(`committed/${f}`, dir), 'utf8'));
     const current = readFileSync(new URL('current.sql', dir), 'utf8');
-    if (current.replace(/--.*$/gm, '').trim()) {
-      await owner.query('begin');
-      await owner.query(current);
-      await owner.query('commit');
-    }
+    if (current.replace(/--.*$/gm, '').trim()) await apply(owner, current);
   } finally {
     await owner.end();
   }

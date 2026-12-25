@@ -405,9 +405,23 @@ export function restoreWorlds(
     );
     // what was said and sent in it (three messages: more than one batch), the "yes" to marketing and the contact times
     await q(
-      `insert into conversation.conversation_identifier (tenant_id, conversation_id, ctwa_clid) values ($1, $2, 'click-id')`,
-      [s.conversationId],
+      `insert into conversation.conversation_identifier (tenant_id, conversation_id, ctwa_clid, clicked_at, wa_ad_id, wa_ad_type) values ($1, $2, 'click-id', $3, 'ad-1', 'image')`,
+      [s.conversationId, at],
     );
+    // M16-06a (format 12): the website visit joined to a thread, with its click ids and their time. Three threads, so a load
+    // can stop inside a second batch (restore-stopped.test.ts): that thread, and two held for staff
+    const held = [uuidv7(), uuidv7()];
+    for (const id of held)
+      await q(
+        `insert into conversation.conversation (tenant_id, id, channel, contact_id, identity_state, location_id, status, created_at, updated_at)
+         values ($1, $2, 'whatsapp', null, 'held_for_staff', (select id from platform.location where tenant_id = $1 limit 1), 'open', $3, $3)`,
+        [id, at],
+      );
+    for (const id of [s.conversationId, ...held])
+      await q(
+        `insert into conversation.conversation_visit (tenant_id, conversation_id, visit, click_ids, clicked_at, joined_at) values ($1, $2, '{"visitor_id":"v_world"}', '{"gclid":"gclid-world"}', $3, $3)`,
+        [id, at],
+      );
     for (const n of [1, 2, 3])
       await q(
         `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, provider_message_id, sent_at, created_at) values ($1, $2, 'inbound', $3, $4, $5, $5)`,
@@ -549,6 +563,32 @@ export function restoreWorlds(
           [l, kind, `campaign_${s.tag}`],
         );
       }
+    // M16-05a: three incoming-webhook sources (more than one batch), each with a field map row and one unmapped answer of an
+    // entry that is already processed, with its outcome
+    for (const n of [1, 2, 3]) {
+      const source = uuidv7();
+      await q(
+        `insert into inbound.lead_source (tenant_id, id, name, public_id, location_id, status, source_category, id_path)
+         values ($1, $2, $3, $4, (select id from platform.location where tenant_id = $1 order by id limit 1), 'active', 'referral', 'order.id')`,
+        [source, `Webhook ${s.tag} ${n}`, `${s.tag}ws${n}`.padEnd(32, 'w')],
+      );
+      await q(
+        `insert into inbound.form_field_map (tenant_id, id, lead_source_id, form_id, field_key, kind, target, created_at, updated_at)
+         values ($1, $2, $3::uuid, $3::text, 'contact.email', 'ignore', '{}', $4, $4)`,
+        [uuidv7(), source, at],
+      );
+      const entry = uuidv7();
+      await q(
+        `insert into inbound.inbox (tenant_id, id, lead_source_id, system, vendor_event_id, event_type, source, processed, processed_at, received_at, lead_outcome)
+         values ($1, $2, $3, 'lead_webhook', $4, 'lead', 'webhook', true, $5::timestamptz - interval '1 second', $5::timestamptz - interval '1 second', 'created')`,
+        [entry, source, `ws-${s.tag}-${n}`, at],
+      );
+      await q(
+        `insert into inbound.unmapped_answer (tenant_id, id, lead_source_id, form_id, field_key, reason, raw_values, inbox_id, contact_id, created_at)
+         values ($1, $2, $3::uuid, $3::text, 'note', 'no_mapping', '{monday}', $4, $5, $6)`,
+        [uuidv7(), source, entry, s.contactIds[0], at],
+      );
+    }
     // M16-03a: what a business keeps of a visit; three of each where a set-up can have them (more than one batch), two Leads x two
     // click ids of other platforms. The map points at the world's field (the database only needs a field definition of the tenant)
     const urlNames = [1, 2, 3].map((n) => `w_${s.tag}_${n}`);

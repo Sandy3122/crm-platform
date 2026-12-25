@@ -16,6 +16,8 @@
 // the chain keeps coming back. The inbox entries stay (they hold the submission id only); a dead letter retried after
 // the purge finds no answers and goes dead again with `payload_unreadable`. A purge item that ends in the dead letters
 // is said (operations alert) and a fresh one is armed in its tenant, so the chain never ends while answers remain.
+// M16-05: the same purge covers the raw bodies of incoming webhook deliveries (rows of the same table) and clears the hash of
+// such a body 24 hours after it came; while a hash is left the chain is armed for the time the earliest one is due.
 // Alerts, logs, metrics and the work item hold the tenant id and counts only: never an answer.
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
@@ -32,6 +34,10 @@ export const HOSTED_ANSWERS_WARN_DAYS = 7;
 export const HOSTED_ANSWERS_PURGE_BATCH = 1_000;
 export const HOSTED_ANSWERS_PURGE_SOON_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
+/** M16-05: how long the hash of a webhook delivery's body is kept (lead-source-accept.ts reads it for duplicates) */
+const BODY_HASH_KEPT_MS = DAY_MS;
+/** the chain never comes back for a body hash sooner than this */
+const BODY_HASH_RECHECK_MIN_MS = 60_000;
 const PURGE_DEDUPE_KEY = 'hosted_answers_purge';
 const ALERT_CORRELATION = 'hosted-answers-purge';
 
@@ -211,12 +217,37 @@ export function hostedAnswersPurgeKind(deps: HostedAnswersPurgeDeps): WorkKind {
                     and w.ref_type = 'inbox_entry'
                     and w.ref_id = s.inbox_id
                     and w.state in ('ready', 'claimed'))`.execute(tx.db);
+        // M16-05: the hash of a webhook delivery's body is kept 24 hours (the duplicate rule); after that it goes
+        await tx.db
+          .updateTable('inbound.inbox')
+          .set({ body_hash: null })
+          .where('lead_source_id', 'is not', null)
+          .where('body_hash', 'is not', null)
+          .where('received_at', '<=', new Date(now.getTime() - BODY_HASH_KEPT_MS))
+          .execute();
         // every row left counts, protected ones too, so the chain comes back for them
         const left = await tx.db
           .selectFrom('inbound.hosted_submission')
           .select('inbox_id')
           .limit(1)
           .executeTakeFirst();
+        // a body hash left: the chain comes back when the earliest of them is 24 hours old (never later than a day)
+        const earliestHash = await tx.db
+          .selectFrom('inbound.inbox')
+          .select((eb) => eb.fn.min('received_at').as('at'))
+          .where('lead_source_id', 'is not', null)
+          .where('body_hash', 'is not', null)
+          .executeTakeFirst();
+        const hashDue =
+          earliestHash?.at == null
+            ? undefined
+            : Math.min(
+                DAY_MS,
+                Math.max(
+                  BODY_HASH_RECHECK_MIN_MS,
+                  new Date(earliestHash.at).getTime() + BODY_HASH_KEPT_MS - now.getTime(),
+                ),
+              );
         if (purged >= HOSTED_ANSWERS_PURGE_BATCH)
           await scheduleHostedAnswersPurge(
             tx,
@@ -225,7 +256,8 @@ export function hostedAnswersPurgeKind(deps: HostedAnswersPurgeDeps): WorkKind {
             d.correlationId,
             HOSTED_ANSWERS_PURGE_SOON_MS,
           );
-        else if (left) await scheduleHostedAnswersPurge(tx, registryOf(), deps.clock, d.correlationId);
+        else if (left || hashDue !== undefined)
+          await scheduleHostedAnswersPurge(tx, registryOf(), deps.clock, d.correlationId, hashDue ?? DAY_MS);
         await ctx.completeIn(tx);
         return { purged, expiring: Number(expiring.rows[0]?.n ?? 0) };
       });

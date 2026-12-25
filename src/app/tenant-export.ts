@@ -26,10 +26,14 @@ import {
   inquiryExportSources,
   inquiryRestoreSinks,
   inquirySearchRebuildKind,
+  unusableWorkflowTargets,
 } from '../modules/inquiry/index.ts';
 import { integrationExportSources, integrationRestoreSinks } from '../modules/integration/index.ts';
 import { taskExportSources, taskRestoreSinks } from '../modules/task/index.ts';
-import { automationExportSources, automationRestoreSinks } from '../platform/automation/export-sources.ts';
+import {
+  automationExportSources,
+  automationRestoreSinksWith,
+} from '../platform/automation/export-sources.ts';
 import { armHistoryPrune, HISTORY_PRUNE_KIND } from '../platform/automation/retention.ts';
 import { bookingDetailSources } from '../platform/booking/export-sources.ts';
 import type { Clock } from '../platform/clock/index.ts';
@@ -105,7 +109,8 @@ export const EXPORT_SOURCES: readonly ExportSource[] = [
  */
 export const RESTORE_SINKS: readonly RestoreSink[] = [
   ...platformRestoreSinks,
-  ...automationRestoreSinks,
+  // M16-08c: with the Inquiry module's answer for the stage and lost-reason ids a step names
+  ...automationRestoreSinksWith({ unusable: unusableWorkflowTargets }),
   ...notificationRestoreSinks,
   ...messagingRestoreSinks,
   ...formRestoreSinks,

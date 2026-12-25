@@ -16,6 +16,7 @@ import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
+import { tryLifecycleLockShared } from '../tenancy/lifecycle-lock.ts';
 import { isAllowedOrigin, MAX_ORIGINS } from './hosted-forms.ts';
 import { MAX_COPIES, standingOf, theOneThatTakesEntries } from './public-key.ts';
 
@@ -238,4 +239,46 @@ export async function openWebsiteByKey(db: Database, key: string): Promise<Publi
   const site = await lookupWebsiteByKey(db, key);
   if (!site) return undefined;
   return (await db.withTenant(site.tenantId, standingOf)).takesEntries ? site : undefined;
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The public settings route (M16-04)
+// ------------------------------------------------------------------------------------------------------------------------
+
+/** `last_seen_at` moves at most this often: a page view writes nothing in between. */
+export const WEBSITE_SEEN_EVERY_MS = 3_600_000;
+
+/** What the script asks of one website, read as its tenant (the router role may not read the mode); undefined: unknown. */
+export async function readWebsiteTracking(
+  tx: TenantTx,
+  websiteId: string,
+): Promise<{ status: WebsiteStatus; consentMode: ConsentMode } | undefined> {
+  if (!isUuid(websiteId)) return undefined;
+  const r = await tx.db
+    .selectFrom('inbound.website')
+    .select(['status', 'consent_mode'])
+    .where('id', '=', websiteId)
+    .executeTakeFirst();
+  return r && { status: r.status, consentMode: r.consent_mode };
+}
+
+/**
+ * Notes that the script of a website was seen: `last_seen_at` moves only when it is older than an hour (a condition in the
+ * update, so two copies of the API write once), under the shared lifecycle lock and only while the business takes entries.
+ * The lock is only tried: while a lifecycle command holds or waits for it, nothing is written and nothing waits. It raises
+ * no version and writes no audit row: it is not a change of the settings. True when the row was written.
+ */
+export async function markWebsiteSeen(tx: TenantTx, now: Date, websiteId: string): Promise<boolean> {
+  if (!isUuid(websiteId)) return false;
+  if (!(await tryLifecycleLockShared(tx, tx.tenantId))) return false;
+  if (!(await standingOf(tx)).takesEntries) return false;
+  const before = new Date(now.getTime() - WEBSITE_SEEN_EVERY_MS);
+  const r = await tx.db
+    .updateTable('inbound.website')
+    .set({ last_seen_at: now })
+    .where('id', '=', websiteId)
+    .where('status', '=', 'active')
+    .where((eb) => eb.or([eb('last_seen_at', 'is', null), eb('last_seen_at', '<', before)]))
+    .executeTakeFirst();
+  return r.numUpdatedRows === 1n;
 }

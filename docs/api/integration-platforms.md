@@ -12,6 +12,9 @@ An integration platform connects programs by steps that you set up on a screen. 
 If yours cannot sign a JWT, put a small server of your own in between: it fetches the token and passes the calls on. Never give the
 private key to a service that shows it in clear text.
 
+To only send new leads, none of this is needed: a tool that can send a request to an address with a secret in a header can use an
+incoming webhook. See [Sending leads to an incoming webhook](incoming-webhook.md).
+
 ## Recommended: ask on a timer
 
 1. Every 5 minutes, get a token when the old one is nearly over.
@@ -51,4 +54,8 @@ signatures, choose the scheme `v1` for the endpoint. See [Receiving webhooks](we
   number of the step. A new random key in every attempt would create the record twice.
 - To send the entries of a form on your own website, use `POST /v1/form-submissions`. It needs the right `forms.submit`, and it
   makes the Contact and the Inquiry for you. Send it from a server, never from the visitor's browser: the token would be visible.
+  When the website has our tracking script, pass what `getVisit()` gave the page as `visit`: the lead then keeps the UTM values and
+  click ids the business chose. A visit is never a reason to refuse the form. Do not put a click id such as `gclid` among the
+  answers: it is taken into the visit, and kept only if the business keeps it. Only a field the business has mapped stays an
+  answer as well.
 - Your own changes come back to you through the feed. Compare before you write, or two systems will change the same record for ever.

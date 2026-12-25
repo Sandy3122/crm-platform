@@ -10,29 +10,16 @@
 import { randomBytes } from 'node:crypto';
 import type { TenantTx } from '../../platform/db/index.ts';
 
-/** The click ids a visit can carry, besides the WhatsApp click id that comes with the Lead's identifiers. */
-export const VISIT_CLICK_IDS = ['gclid', 'gbraid', 'wbraid', 'fbclid', 'fbc', 'fbp'] as const;
-export type VisitClickId = (typeof VISIT_CLICK_IDS)[number];
+import {
+  OTHER_CLICK_IDS,
+  type OtherClickId,
+  VISIT_CLICK_IDS,
+  type VisitClickId,
+  WHATSAPP_CLICK_ID,
+} from '../../platform/inbound/click-ids.ts';
 
-/**
- * M16-03a: the click ids of other platforms a business may keep. THE one list: the checks on inquiry.touch_click_id and
- * inquiry.touch_value (migration of M16-03a) hold the same eleven, and a test compares them. Such a value is never a URL
- * value: it has a table of its own, which reports and answers never read, and is deleted 90 days after the click.
- */
-export const OTHER_CLICK_IDS = [
-  'msclkid',
-  'ttclid',
-  'twclid',
-  'li_fat_id',
-  'dclid',
-  'yclid',
-  'srsltid',
-  'epik',
-  'sccid',
-  'irclickid',
-  'rdt_cid',
-] as const;
-export type OtherClickId = (typeof OTHER_CLICK_IDS)[number];
+// THE one list of click ids lives in the platform (the form intake reads it too, M16-04); this module re-exports it.
+export { OTHER_CLICK_IDS, type OtherClickId, VISIT_CLICK_IDS, type VisitClickId };
 
 /** The click ids that come as URL names and a business starts with (`fbc` and `fbp` are cookies that follow `fbclid`). */
 export const STANDARD_CLICK_NAMES = ['gclid', 'gbraid', 'wbraid', 'fbclid'] as const;
@@ -74,7 +61,7 @@ const NAME = /^[a-z][a-z0-9_]{0,63}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 /** never a URL value: a click id has its own column and is deleted after 90 days */
-const CLICK_NAMES: ReadonlySet<string> = new Set([...VISIT_CLICK_IDS, 'ctwa_clid']);
+const CLICK_NAMES: ReadonlySet<string> = new Set([...VISIT_CLICK_IDS, WHATSAPP_CLICK_ID]);
 const OTHER_CLICK_NAMES: ReadonlySet<string> = new Set(OTHER_CLICK_IDS);
 /** at most this many names a lead brought that the business has not chosen yet are listed (by name only) */
 const UNKNOWN_NAMES_MAX = 20;

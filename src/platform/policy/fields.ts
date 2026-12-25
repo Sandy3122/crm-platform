@@ -87,7 +87,17 @@ export class FieldCatalogue {
 
   canRead(grants: Grants, fieldId: string, locationId?: string): boolean {
     const f = this.#fields.get(fieldId);
-    return !!f && !f.archived && (f.permission === null || grants.has(f.permission, locationId));
+    return !!f && !f.archived && this.permits(grants, fieldId, locationId);
+  }
+
+  /**
+   * Whether the caller holds the field's own permission, archived or not (unknown: no). For settings that point at a field
+   * (M16-03b mappings): an archived field stays listed so it can be cleaned up, but never for someone its right shuts out.
+   * Never for reading a value: values go through `canRead`.
+   */
+  permits(grants: Grants, fieldId: string, locationId?: string): boolean {
+    const f = this.#fields.get(fieldId);
+    return !!f && (f.permission === null || grants.has(f.permission, locationId));
   }
 
   /** Copies only readable fields. `record` keys are field ids; keys that are not catalogued are dropped. */
