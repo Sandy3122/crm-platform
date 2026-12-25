@@ -104,6 +104,7 @@ import { registerUsageNotices } from './usage-notices.ts';
 import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowFacts } from './workflow-facts.ts';
+import { registerWorkflowLead } from './workflow-lead.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowPeople } from './workflow-people.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -174,6 +175,15 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   });
   // the workflow send_message action (M6-10): through the one send path (set just below by registerSendPath)
   registerWorkflowAssign(runtime.automation, { clock, registry: runtime.registry });
+  // M16-08c: set a lead's field, stage and Location (the same declarations as the API process)
+  registerWorkflowLead(runtime.automation, {
+    clock,
+    registry: runtime.registry,
+    bus: runtime.bus,
+    reporting: runtime.reporting,
+    permissions: buildPermissionCatalogue(),
+    notify: (tx, notice) => runtime.notices.notify?.(tx, notice) ?? Promise.resolve(),
+  });
   // the workflow tag_or_list action (M6-10 slice 3): the same declaration and implementation as the API process
   registerWorkflowTags(runtime.automation, { clock, registry: runtime.registry });
   // the workflow `visit` condition (M6-04b): the same port as the API process, so a run's condition can be judged
