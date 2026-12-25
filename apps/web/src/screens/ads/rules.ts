@@ -13,6 +13,7 @@ export const isWebsiteId = (value: string | null | undefined): value is string =
 export const WEBSITE_PARAM = 'website';
 export const WEBSITES_PATH = '/ads/websites';
 export const URL_VALUES_PATH = '/ads/url-values';
+export const MEANING_PATH = '/ads/meaning';
 
 export const NAME_MAX = 120;
 export const LABEL_MAX = 120;

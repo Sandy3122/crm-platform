@@ -5,4 +5,5 @@ import type { RouteObject } from 'react-router';
 export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/ads/websites': () => import('./websites.tsx'),
   '/ads/url-values': () => import('./url-values.tsx'),
+  '/ads/meaning': () => import('./meaning.tsx'),
 };
