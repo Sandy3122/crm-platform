@@ -20,6 +20,7 @@ import {
   STILL_RAW,
   tryLockSendersAlone,
 } from '../platform/inbound/raw-messages.ts';
+import { emptyReferralsOfThreads } from '../platform/inbound/referral-purge.ts';
 import { parseGallaboxTime } from '../platform/messaging/gallabox-inbound.ts';
 import { endSendsOfErased } from '../platform/messaging/send.ts';
 import {
@@ -97,9 +98,17 @@ export function createMessageErasure(keys: FingerprintKeys | undefined): Message
       const stopped = await endSendsOfErased(c.tx, c.clock, attempts);
       await deleteOutboxRows(c.tx, attempts);
       if (keys) await recordErasedProviderSenders(c, keys, e.erasedIds[0] as string, own.providerIds);
+      // M16-06a: the ad data of the first message on the sender rows linked to the erased threads, a shared number's too (the
+      // threads are still theirs here: the hooks detach them later in this transaction)
+      const referrals = await emptyReferralsOfThreads(
+        c.tx,
+        await conversationIdsOfContacts(c.tx, e.erasedIds),
+      );
+      if (referrals === 'busy') throw new ProblemError('request_in_progress', undefined, 1);
       return {
         raw_messages: await blankMessagesOfSenders(c.tx, c.clock, own.keys),
         queued_messages: stopped,
+        ad_referrals: referrals,
       };
     },
   };

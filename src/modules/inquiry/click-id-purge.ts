@@ -5,6 +5,9 @@
 //    moment it was stored when none was told). Without one (older rows, an older export) the days count from when the Lead's
 //    first touch was stored (inquiry.first_touch.captured_at), which a restore and a move carry over unchanged, so a Lead loaded
 //    from an old export ages out from its first day, not from the day of the load. A row with neither is due at once.
+//  * M16-06: a WhatsApp click filled in from a linked thread has a click time of its own (wa_clicked_at), and its id goes 90 days
+//    after it. Without one (a Lead stored with its WhatsApp click id, an older row or export) it goes with the click time, else
+//    with the first touch, as before. So a Lead with a website click and a later WhatsApp click loses each id at its own time.
 //  * M16-03a: the other platforms' click ids a business keeps (inquiry.touch_click_id, msclkid and ten more) are deleted 90
 //    days after their click time (always set; exactly 90 days old is due), in the same runs and batches.
 //  * The Meta lead id and the result seed stay: the lead id stops a Meta lead from coming in twice, the seed gives the same
@@ -73,28 +76,47 @@ const cutoffOf = (now: Date): Date => new Date(now.getTime() - CLICK_ID_RETENTIO
 const ANY_ID = sql`(x.ctwa_clid is not null or x.gclid is not null or x.gbraid is not null or x.wbraid is not null
   or x.fbclid is not null or x.fbc is not null or x.fbp is not null)`;
 
+/** a website click id (all but the WhatsApp one) */
+const WEB_ID = sql`(x.gclid is not null or x.gbraid is not null or x.wbraid is not null or x.fbclid is not null
+  or x.fbc is not null or x.fbp is not null)`;
+
 /**
- * The due rows (`x` the identifier row) come in two arms that never overlap, each served by its own partial index:
- *  - by the click time: 90 days past it (index first_touch_identifier_click_due). Every Lead stored with a click id since
- *    M16-02 has one. A click time left without its ids is emptied with them.
+ * The due rows (`x` the identifier row) come in three arms, each served by its own partial index (a row may be in two; it is
+ * taken once):
+ *  - by the click time: 90 days past it (index first_touch_identifier_click_due). Every Lead stored with a click id of a
+ *    visit since M16-02 has one. A click time left without its ids is emptied with them.
+ *  - M16-06, by the WhatsApp click time: 90 days past it (index first_touch_identifier_wa_click_due).
  *  - without a click time (rows written before M16-02, and loaded from an older export): 90 days past the first touch, and
- *    at once when there is none (index first_touch_identifier_click_untimed).
+ *    at once when there is none (index first_touch_identifier_click_untimed). A WhatsApp click id with its own time is not
+ *    judged here.
+ * What is emptied is decided per group (`webDue`, `waDue` below), so each id goes at its own time whichever arm found the row.
  */
 const byClick = (cutoff: Date) => sql`
   from inquiry.first_touch_identifier x
   where (${ANY_ID} or x.clicked_at is not null) and x.clicked_at <= ${cutoff}`;
+const byWaClick = (cutoff: Date) => sql`
+  from inquiry.first_touch_identifier x
+  where (x.ctwa_clid is not null or x.wa_clicked_at is not null) and x.wa_clicked_at <= ${cutoff}`;
 const byCapture = (cutoff: Date) => sql`
   from inquiry.first_touch_identifier x
   left join inquiry.first_touch f on f.tenant_id = x.tenant_id and f.inquiry_id = x.inquiry_id
-  where x.clicked_at is null and ${ANY_ID} and (f.captured_at is null or f.captured_at <= ${cutoff})`;
+  where x.clicked_at is null and ${ANY_ID} and (${WEB_ID} or x.wa_clicked_at is null)
+    and (f.captured_at is null or f.captured_at <= ${cutoff})`;
+/** the website click ids and their click time are due (`t` the row, `w.captured_at` its first touch) */
+const webDue = (cutoff: Date) =>
+  sql<boolean>`coalesce(t.clicked_at <= ${cutoff}, w.captured_at is null or w.captured_at <= ${cutoff})`;
+/** the WhatsApp click id and its click time are due: by its own time, else the click time, else the first touch */
+const waDue = (cutoff: Date) =>
+  sql<boolean>`coalesce(coalesce(t.wa_clicked_at, t.clicked_at) <= ${cutoff},
+    w.captured_at is null or w.captured_at <= ${cutoff})`;
 /** M16-03a: the other platforms' click ids (`o`), by their click time (index touch_click_id_clicked) */
 const byOther = (cutoff: Date) => sql`
   from inquiry.touch_click_id o
   where o.clicked_at <= ${cutoff}`;
 /** whether any row of the tenant is due */
 const anyDue = (cutoff: Date) =>
-  sql<boolean>`(exists (select 1 ${byClick(cutoff)}) or exists (select 1 ${byCapture(cutoff)})
-    or exists (select 1 ${byOther(cutoff)}))`;
+  sql<boolean>`(exists (select 1 ${byClick(cutoff)}) or exists (select 1 ${byWaClick(cutoff)})
+    or exists (select 1 ${byCapture(cutoff)}) or exists (select 1 ${byOther(cutoff)}))`;
 
 /**
  * Empty the click ids of at most `batch` due rows (identifier rows and other platforms' click ids together). Nothing is waited
@@ -112,10 +134,18 @@ export async function purgeClickIds(
   const r = await sql<{ n: number }>`
     with by_click as (
       select x.tenant_id, x.inquiry_id ${byClick(cutoff)} limit ${batch} for update of x skip locked
+    ), by_wa_click as (
+      select x.tenant_id, x.inquiry_id ${byWaClick(cutoff)}
+       limit greatest(${batch}::int - (select count(*)::int from by_click), 0) for update of x skip locked
     ), by_capture as (
       select x.tenant_id, x.inquiry_id ${byCapture(cutoff)}
-       limit greatest(${batch}::int - (select count(*)::int from by_click), 0) for update of x skip locked
-    ), due as (select * from by_click union all select * from by_capture),
+       limit greatest(${batch}::int - (select count(*)::int from by_click) - (select count(*)::int from by_wa_click), 0)
+         for update of x skip locked
+    ), due as (
+      select d.tenant_id, d.inquiry_id, f.captured_at
+        from (select * from by_click union select * from by_wa_click union select * from by_capture) d
+        left join inquiry.first_touch f on f.tenant_id = d.tenant_id and f.inquiry_id = d.inquiry_id
+    ),
     by_other as (
       select o.tenant_id, o.inquiry_id, o.name
         from inquiry.touch_click_id o
@@ -127,10 +157,17 @@ export async function purgeClickIds(
          for key share of i skip locked
     ), gone as (
       update inquiry.first_touch_identifier t
-         set ctwa_clid = null, gclid = null, gbraid = null, wbraid = null, fbclid = null, fbc = null, fbp = null,
-             clicked_at = null
-        from due
-       where t.tenant_id = due.tenant_id and t.inquiry_id = due.inquiry_id
+         set gclid = case when ${webDue(cutoff)} then null else t.gclid end,
+             gbraid = case when ${webDue(cutoff)} then null else t.gbraid end,
+             wbraid = case when ${webDue(cutoff)} then null else t.wbraid end,
+             fbclid = case when ${webDue(cutoff)} then null else t.fbclid end,
+             fbc = case when ${webDue(cutoff)} then null else t.fbc end,
+             fbp = case when ${webDue(cutoff)} then null else t.fbp end,
+             clicked_at = case when ${webDue(cutoff)} then null else t.clicked_at end,
+             ctwa_clid = case when ${waDue(cutoff)} then null else t.ctwa_clid end,
+             wa_clicked_at = case when ${waDue(cutoff)} then null else t.wa_clicked_at end
+        from due w
+       where t.tenant_id = w.tenant_id and t.inquiry_id = w.inquiry_id
       returning 1
     ), other_gone as (
       delete from inquiry.touch_click_id t

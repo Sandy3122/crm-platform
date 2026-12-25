@@ -1,6 +1,14 @@
 // Conversation module: the public interface (PADR-014 amendment E; 05a:401, 406; 09:211, 309, 310). Threads with a
 // person (linked to a Contact, held for staff, or detached by an erasure) and their logged message stubs. No channel
 // logic and no sending (M4). Other modules use these, never the tables.
+
+// M16-06: the 90-day deletion of a thread's click ids (the API registers the kind, the worker arms and runs it)
+export {
+  CHAT_CLICK_ID_PURGE_KIND,
+  chatClickIdPurgeAlert,
+  ensureChatClickIdPurge,
+  registerConversationKinds,
+} from './click-id-purge.ts';
 export {
   type AssigneeCheck,
   assignConversation,

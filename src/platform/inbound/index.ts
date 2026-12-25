@@ -388,6 +388,8 @@ export async function upsertConversation(
       created_at: now,
       updated_at: now,
       first_touch_referral: referral ? JSON.stringify(referral) : null,
+      // M16-06a: the click id of the referral ages from when the message was sent, not from when it was processed
+      first_touch_at: referral ? sent : null,
     })
     .onConflict((oc) =>
       oc.columns(['tenant_id', 'connection_id', 'contact_wa_id']).doUpdateSet({

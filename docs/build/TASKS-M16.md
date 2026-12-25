@@ -424,7 +424,7 @@ Part 05c built 2026-12-25 (no migration; tests: `test/lead-source-settings-api.t
 For the screen (M16-07): the queue of stuck leads links to the list of Meta and form leads only, so show both lists; the secret once with a copy button; "a delivery with a wrong secret came"; the number of hidden field names with a box to type a path.
 
 ## M16-06 WhatsApp: join the click to the lead
-Status: todo · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
+Status: in progress (Claude Code; part 1 of 3, storage and deletions, done 2026-12-25 on branch `m16-06a-chat-click-storage`; part 2, the routes and the join, and part 3, the script and "link to a lead", to do) · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
 Steps: (1) linking a chat to a lead copies the chat's ad data and click id to the lead only into empty places, and never changes the first source; (2) the script's WhatsApp button asks us for a
 short code when it is tapped and puts it in the message; only then is the visit stored, for 7 days; (3) an incoming message with a valid code
 joins that visit to the chat, once; (4) unused codes are deleted; (5) the chat's own copy of the WhatsApp click id is deleted 90 days after the click as well (found in M16-02; PADR-101 point 9).
@@ -433,6 +433,10 @@ joins that visit to the chat, once; (4) unused codes are deleted; (5) the chat's
 - [ ] A used, expired, invented or other business's code joins nothing and is not told to the sender.
 - [ ] If the code cannot be made, the button still opens WhatsApp.
 Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stays unproven until a real click.
+Part 1 built 2026-12-25 (migration 000090; export format 12; tests: `test/chat-click-*.test.ts`, `test/proofs/a1-m16-chat-click.test.ts`; migration-reviewer and isolation-auditor, findings repaired). Step 5 is done: click ids of a chat, of the
+sender's first message and of a joined visit go 90 days after the message was sent; an erasure empties the ad data of the chat at once. Nothing makes or takes a code yet.
+Conditions for part 2 (from the reviews): the time of a click is copied from its source, never "now"; ids 90 days old or older are refused; a visit is written through one function that takes click ids out of its values; a later ad click fills
+`conversation_identifier`, never the sender's first referral. Follow-up for the close of M16: the 90-day deletions wait while a business is leaving (leads and chats alike).
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-07a Side menu: work areas come out of Settings
