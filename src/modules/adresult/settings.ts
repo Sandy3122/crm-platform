@@ -114,6 +114,29 @@ export async function listAdResultSettings(tx: TenantTx): Promise<AdResultSettin
   return [await getAdResultSetting(tx, 'meta'), await getAdResultSetting(tx, 'google')];
 }
 
+/**
+ * M16-12a: the row of the platform, made when missing, locked FOR NO KEY UPDATE until commit. The one lock order of ad results:
+ * this row first, then the platform's connection rows, then its result rows (the sender's turn, a swap, a removal, a health write).
+ */
+export async function lockAdResultSettingRow(
+  tx: TenantTx,
+  now: Date,
+  platform: AdPlatform,
+): Promise<AdResultSetting> {
+  await tx.db
+    .insertInto('adresult.setting')
+    .values({ platform, created_at: now, updated_at: now })
+    .onConflict((oc) => oc.columns(['tenant_id', 'platform']).doNothing())
+    .execute();
+  const r = await tx.db
+    .selectFrom('adresult.setting')
+    .select(COLUMNS)
+    .where('platform', '=', platform)
+    .forNoKeyUpdate()
+    .executeTakeFirstOrThrow();
+  return toSetting(r as SettingRow);
+}
+
 /** The row of the platform, made when missing, locked until commit (one writer of a setting at a time). */
 async function lockSetting(c: AdResultCtx, platform: AdPlatform): Promise<AdResultSetting> {
   const now = c.clock.now();

@@ -138,6 +138,7 @@ export {
   type InquiryStageEntry,
   inquiriesOfAttendees,
   inquiryResultFacts,
+  inquiryResultNumber,
 } from './result-facts.ts';
 export { inquiryResultSeed, lockInquiryShared } from './result-seed.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
@@ -164,6 +165,9 @@ export {
   listUrlValueMaps,
   listUrlValues,
   loadTracking,
+  mappedFields,
+  mapWritable,
+  matches,
   noteUnknownUrlNames,
   orderSourceRules,
   orderUrlValueMaps,
@@ -193,6 +197,17 @@ export {
   updateUrlValueMap,
   warningsOf,
 } from './tracking.ts';
+// M16-03b part 2: values without a mapping and filling older leads
+export {
+  fillPage,
+  previewFill,
+  startFill,
+  TRACKING_FILL_KIND,
+  trackingFillKind,
+  trackingFillState,
+  trackingSettingsTag,
+  unmappedValues,
+} from './tracking-fill.ts';
 // M16-03b: the tracking settings routes
 export { registerTrackingRoutes, type TrackingRouteDeps } from './tracking-routes.ts';
 export {

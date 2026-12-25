@@ -791,6 +791,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-03a part 1 done 2026-12-24 (migration 000085):** websites, URL names, mappings, source rules and other platforms' click ids have their tables, starting rows, deletion, export and restore. A lead from outside with an empty required field is saved.
 **M16-03a part 2 done 2026-12-24:** when a lead arrives, the business's URL names, mappings and source rules are used; a fault there never loses the lead. Nothing brings a visit yet (M16-04, M16-05). First free migration number: 000086.
 **M16-03b part 1 done 2026-12-24:** routes to set up websites, URL names, mappings and source rules, and to read the visit of a lead. No role has the right to them before M16-07. Values without a mapping and older leads are part 2.
+**M16-03b part 2 done 2026-12-25 (server; the screen part comes with M16-07):** a business can see which values of a URL name no mapping catches yet, and fill the empty fields of older leads from their visits (preview first, in the background, no automation starts). No migration.
 **M16-04 part 1 done 2026-12-24:** both form routes take the visit that led to the form, and a website can ask for its tracking settings with its public key; a visit never makes a form fail.
 **M16-04 part 2 done 2026-12-24:** the tracking script for a business's website is built (`/t/v1.js`): it keeps the first and latest visit in the visitor's browser and gives them to the form; with "wait for consent" it stores nothing before the visitor agrees. The screen to add a website comes with M16-07.
 **M16-05 part 1 done 2026-12-24 (migrations 000086 to 000088):** incoming webhooks have their table, secrets, export, restore and deletion; a restored one comes back paused and without its secret. Nothing receives a lead yet.
@@ -803,6 +804,8 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-11b part 1 done 2026-12-25 (migration 000092):** the storage for ad results: settings per platform, a switch per Location, rules, and one record per lead, platform and target, so a result goes out at most once. Everything is off and nothing is sent yet.
 
 **M16-11b part 2 done 2026-12-25 (no migration; isolation audit in three rounds, findings repaired):** lead and visit events fill the record (a consumer that reads the real state of the lead), the checks before sending, and a notice when a rule is switched off because its stage or value field went. Nothing is sent yet: that is M16-12a.
+
+**M16-12a part 2a built 2026-12-26 (no migration):** the sender of ad results: one result at a time per business and platform, never with the database waiting on a call, at most half of the shared pool, every answer recorded only by the request it belongs to. Outside production it talks to the simulator only; production has no sender yet, so results wait. Part 2b follows.
 
 **M16 C0 done 2026-12-25 (migration 000093; export format 15):** where the connections to Meta and Google are kept: the account, a reference to the token in the secret store (never the token), the status and the health, with a safe order for connecting, swapping and removing, an hourly clean-up of unused tokens and an offboarding step. A restore or a move brings a connection back waiting for a new token. No screen and no call to Meta or Google yet.
 
