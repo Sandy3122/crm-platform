@@ -148,12 +148,13 @@ var url = window.crmTracking ? window.crmTracking.whatsapp('https://wa.me/971500
 window.open(url, '_blank', 'noopener');
 ```
 
-`whatsapp(url)` gives the address with the code at once, or the same address when anything is missing.
+`whatsapp(url)` gives the address with the code at once, or the same address when anything is missing. Use it also when your page stops
+the click and opens the link itself a moment later ("count the click, then go"): by then the link has its clean address again.
 
 When there is **no code**, the link opens exactly as before: the script is blocked or broken, the settings did not load, the business
 waits for consent and the page has not given it (section 3), there is no visit, the browser has no secure random source, the address is
-not a WhatsApp address, the random source is broken (ten equal bytes), or the request cannot be made. A request that fails later (the server is down) changes nothing for the
-customer: the code is in the message and joins nothing.
+not a WhatsApp address, or the random source is broken (ten equal bytes). A request that cannot be made or fails later (the server is
+down) changes nothing for the customer: the code is in the message and joins nothing.
 
 A customer who deletes or changes the code arrives **without the campaign**. The conversation works as usual. The campaign can still
 be linked later by staff: in the conversation, More actions, "Link to a lead" fills the lead's empty campaign details from the

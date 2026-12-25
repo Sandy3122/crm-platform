@@ -213,6 +213,16 @@ describe('the code stays in the opened address only', () => {
     expect(a.href).toBe('https://wa.me/971500000099?text=Other');
   });
 
+  it('an address the page added to in between keeps the addition and loses the code', async () => {
+    const p = await open(new Site(), PAGE);
+    const a = p.link(LINK);
+    p.press(a);
+    a.setAttribute('href', `${a.href}&x=1`);
+    expect(a.href).toContain('Ref%3A%20');
+    await settle();
+    expect(a.href).toBe(`${LINK}&x=1`);
+  });
+
   it('a link without an address is left alone', async () => {
     const p = await open(new Site(), PAGE);
     const a = p.link(null);

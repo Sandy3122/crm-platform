@@ -344,12 +344,14 @@
     return out;
   }
 
-  /** the page's own address back on a link we changed, unless the page changed it again meanwhile */
+  /** the page's own address back on a link we changed; if the page changed it meanwhile, only our line is taken out */
   function undo(item) {
     var i = touched.indexOf(item);
     if (i > -1) touched.splice(i, 1);
     try {
-      if (item.a.getAttribute('href') === item.out) item.a.setAttribute('href', item.was);
+      var now = item.a.getAttribute('href');
+      if (now === item.out) item.a.setAttribute('href', item.was);
+      else if (now && now.indexOf(item.ref) > -1) item.a.setAttribute('href', now.replace('%0A' + item.ref, '').replace(item.ref, ''));
     } catch (e) {}
   }
 
@@ -363,7 +365,7 @@
       var was = a.getAttribute('href');
       var out = was !== null && tap(a.href);
       if (!out) return;
-      var item = { a: a, was: was, out: out };
+      var item = { a: a, was: was, out: out, ref: encodeURIComponent('Ref: ' + tapCode) };
       touched.push(item);
       a.setAttribute('href', out);
       setTimeout(function () {
