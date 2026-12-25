@@ -148,6 +148,9 @@ const save = (
   trigger = TRIGGER,
   headers: Record<string, string> = {},
 ) => call(h, cookie, 'PUT', `/v1/workflows/${id}/draft`, { trigger_event: trigger, definition }, headers);
+/** a save that sends the version it read: a draft of Setups is replaced only so (a save without it is 428) */
+const saveRead = async (cookie: string, id: string, definition: Json, trigger = TRIGGER) =>
+  save(cookie, id, definition, trigger, { 'if-match': (await detail(cookie, id)).etag ?? '' });
 const detail = (cookie: string, id: string) => call(h, cookie, 'GET', `/v1/workflows/${id}`);
 /** the stored draft as the detail route answers it, and as the editor's own route answers it: both must agree */
 async function stored(cookie: string, id: string) {
@@ -186,7 +189,7 @@ describe('setups over HTTP: saved, read back and checked with nothing lost or ch
         { ...(second as Json), steps: [...((second as Json).steps as Json[]), act('b4')] },
       ],
     };
-    const put = await save(cookie, id, edited, FIELD_TRIGGER);
+    const put = await saveRead(cookie, id, edited, FIELD_TRIGGER);
     expect(put.status, put.text).toBe(204);
     const after = await stored(cookie, id);
     expect(after.definition, 'after PUT').toEqual(edited);
@@ -219,7 +222,8 @@ describe('setups over HTTP: saved, read back and checked with nothing lost or ch
       ],
     };
     const { id } = await make(cookie, definition);
-    expect((await save(cookie, id, definition)).status).toBe(204);
+    const resaved = await saveRead(cookie, id, definition);
+    expect(resaved.status, `${resaved.text} / detail ${(await detail(cookie, id)).status}`).toBe(204);
     // one Setup without conditions can be published (the gate is for several); its audit row must not carry the title either
     const plain = { setups: [setup(S1, title, 'none', [], [act('a1')])] };
     const ok = await make(cookie, plain);
@@ -262,7 +266,7 @@ describe('setups over HTTP: saved, read back and checked with nothing lost or ch
     const asSetups: Json = { setups: [setup(S1, '', 'none', [], [act('s1')])] };
     expect((await save(cookie, id, asSetups)).status).toBe(204);
     expect((await stored(cookie, id)).definition).toEqual(asSetups);
-    expect((await save(cookie, id, old('third'))).status).toBe(204);
+    expect((await saveRead(cookie, id, old('third'))).status).toBe(204);
     const back = (await stored(cookie, id)).definition as Json;
     expect(back).toEqual(old('third'));
     expect(Object.keys(back)).not.toContain('setups');
@@ -306,7 +310,7 @@ describe('setups over HTTP: saved, read back and checked with nothing lost or ch
       });
       expect(post.status, `POST ${name}: ${post.text}`).toBe(400);
       expect(post.body.code, `POST ${name}`).toBe('bad_request');
-      const put = await save(cookie, id, definition, FIELD_TRIGGER);
+      const put = await saveRead(cookie, id, definition, FIELD_TRIGGER);
       expect(put.status, `PUT ${name}: ${put.text}`).toBe(400);
       expect(put.body.code, `PUT ${name}`).toBe('bad_request');
     }
@@ -315,7 +319,7 @@ describe('setups over HTTP: saved, read back and checked with nothing lost or ch
     expect(after.definition, 'no refused PUT changed or dropped anything').toEqual(good);
     expect(after.detail.etag, 'nor moved the version').toBe(etagBefore);
     // the control: the same body minus the fault is accepted
-    expect((await save(cookie, id, { ...good, syncGraceMs: 2_000 }, FIELD_TRIGGER)).status).toBe(204);
+    expect((await saveRead(cookie, id, { ...good, syncGraceMs: 2_000 }, FIELD_TRIGGER)).status).toBe(204);
   });
 
   it('the limits of the format are refused over HTTP, each with its own code: 11 Setups, a duplicate Setup id, a title of 81 characters, a mode that needs conditions', async () => {
