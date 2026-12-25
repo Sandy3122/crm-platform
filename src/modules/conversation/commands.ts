@@ -346,6 +346,8 @@ export interface CreateConversationInput {
   inquiryId?: string | null;
   firstTouch?: ConversationFirstTouch;
   identifiers?: ConversationIdentifiers;
+  /** M16-06a: when the click of `identifiers.ctwaClid` happened (the message's sending time); default now */
+  clickedAt?: Date;
   flaggedForStaff?: boolean;
 }
 
@@ -398,6 +400,8 @@ export async function createConversation(
         wa_source_url: identifiers.waSourceUrl ?? null,
         wa_headline: identifiers.waHeadline ?? null,
         raw_source_value: identifiers.rawSourceValue ?? null,
+        // M16-06: the WhatsApp click id has its click time, so its 90-day deletion counts from it (click-id-purge.ts)
+        clicked_at: identifiers.ctwaClid ? (input.clickedAt ?? now) : null,
       })
       .execute();
   await log(c, 'conversation.created', id, 1, 'created', {
@@ -977,13 +981,13 @@ export const conversationMergeMover: MergeMover = async (c, m) => {
 /**
  * The Conversation module's part of an erasure (runs as crm_app inside eraseContact, which holds the Contacts
  * locked). The erased Contacts' threads STAY (amendment E: the thread is the clinic's record) but lose everything
- * personal: message bodies and provider ids are nulled, the identifier rows are deleted, and the thread is detached
+ * personal: message bodies and provider ids are nulled, the identifier rows and the joined visit (M16-06) are deleted, and the thread is detached
  * (contact_id null, identity_state 'detached'). Channel, status, Location, first-touch codes, direction and sent_at
  * stay. A second run finds nothing (the threads no longer name the erased ids). Restore never re-links and never
  * brings bodies back.
  */
 export const conversationErasureHook: ErasureHook = async (c, e) => {
-  const none = { conversations: 0, message_bodies: 0, identifiers: 0 };
+  const none = { conversations: 0, message_bodies: 0, identifiers: 0, visits: 0 };
   if (e.erasedIds.length === 0) return none;
   const threads = await c.tx.db
     .selectFrom('conversation.conversation')
@@ -1003,6 +1007,12 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     .execute();
   const gone = await c.tx.db
     .deleteFrom('conversation.conversation_identifier')
+    .where('conversation_id', 'in', ids)
+    .returning('conversation_id')
+    .execute();
+  // M16-06: the website visit joined to a thread (pages, URL values, click ids) goes with the person
+  const visits = await c.tx.db
+    .deleteFrom('conversation.conversation_visit')
     .where('conversation_id', 'in', ids)
     .returning('conversation_id')
     .execute();
@@ -1029,7 +1039,12 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
       origin: c.origin,
       correlationId: c.actor.correlationId,
     });
-  return { conversations: rows.length, message_bodies: bodies.length, identifiers: gone.length };
+  return {
+    conversations: rows.length,
+    message_bodies: bodies.length,
+    identifiers: gone.length,
+    visits: visits.length,
+  };
 };
 
 /** The ids of these Contacts' threads (M12-21: the erasure finds the WhatsApp senders linked to them). Ids only. */

@@ -82,11 +82,12 @@ const pathOf = (o: Operation) => {
 
 describe('writes', () => {
   // no key by contract: searches and previews change nothing, the sign-in steps are single-use by themselves, and a
-  // website submission carries its own submission id
+  // website submission carries its own submission id; an incoming webhook (any outside tool, which cannot send our header) knows a
+  // repeat by the webhook-id, the chosen id field or the body (lead-webhook-process.test.ts)
   const WITHOUT_KEY =
-    /^POST \/v1\/(search|inquiries\/bulk\/preview|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/)/;
+    /^POST \/v1\/(search|inquiries\/bulk\/preview|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/)/;
 
-  it('every write that is not a search, a sign-in step or a website form declares Idempotency-Key', () => {
+  it('every write that is not a search, a sign-in step, a website form or an incoming webhook declares Idempotency-Key', () => {
     const bare = writes.filter((o) => !takes(o, 'idempotency-key')).map((o) => o.name);
     expect(bare.filter((name) => !WITHOUT_KEY.test(name))).toEqual([]);
   });

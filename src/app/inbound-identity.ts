@@ -118,7 +118,7 @@ const fits = (v: string | undefined): v is string => !!v && v.length <= IDENTIFI
  * the ad address and the headline in the identifiers kept apart (erasable, never returned). A field the thread's own
  * rules would refuse is left out, never cut: the platform row keeps the whole whitelisted referral.
  */
-function touchOf(r: Readonly<Record<string, string>> | undefined) {
+function touchOf(r: Readonly<Record<string, string>> | undefined, at?: Date) {
   if (r === undefined) return {};
   const firstTouch = {
     ...(code(r.source_type) ? { waSourceType: r.source_type } : {}),
@@ -132,6 +132,8 @@ function touchOf(r: Readonly<Record<string, string>> | undefined) {
   return {
     ...(Object.keys(firstTouch).length > 0 ? { firstTouch } : {}),
     ...(Object.keys(identifiers).length > 0 ? { identifiers } : {}),
+    // M16-06a: the click id ages from when the message was sent
+    ...(at !== undefined ? { clickedAt: at } : {}),
   };
 }
 
@@ -140,6 +142,7 @@ async function heldThread(
   referral: Readonly<Record<string, string>> | undefined,
   relink: boolean,
   mapped: string | undefined,
+  at?: Date,
 ): Promise<ThreadAnswer> {
   return answer(
     await createConversation(c, {
@@ -147,7 +150,7 @@ async function heldThread(
       contactId: null,
       locationId: mapped ?? (await firstLocation(c.tx)),
       flaggedForStaff: true,
-      ...touchOf(referral),
+      ...touchOf(referral, at),
     }),
     relink,
   );
@@ -159,6 +162,7 @@ async function attachedThread(
   referral: Readonly<Record<string, string>> | undefined,
   relink: boolean,
   mapped: string | undefined,
+  at?: Date,
 ): Promise<ThreadAnswer> {
   const contact = await getContact(c.tx, contactId);
   return answer(
@@ -166,7 +170,7 @@ async function attachedThread(
       channel: 'whatsapp',
       contactId,
       locationId: mapped ?? contact?.locationId ?? (await firstLocation(c.tx)),
-      ...touchOf(referral),
+      ...touchOf(referral, at),
     }),
     relink,
   );
@@ -198,13 +202,14 @@ async function resolveThread(clock: Clock, req: ThreadRequest, bus?: EventBus): 
     relink = true;
   }
   const mapped = await mappedLocation(req.tx, req.connectionId);
-  if (req.sender.kind !== 'phone') return heldThread(c, req.referral, relink, mapped);
+  const at = req.sentAt;
+  if (req.sender.kind !== 'phone') return heldThread(c, req.referral, relink, mapped, at);
   const e164 = e164Of(req.sender.digits);
-  if (e164 === undefined) return heldThread(c, req.referral, relink, mapped);
+  if (e164 === undefined) return heldThread(c, req.referral, relink, mapped, at);
   const ids = await findContactsByPoint(req.tx, { kind: 'phone', value: e164 });
-  if (ids.length > 1) return heldThread(c, req.referral, relink, mapped);
+  if (ids.length > 1) return heldThread(c, req.referral, relink, mapped, at);
   const contactId = ids[0] ?? (await newContact(c, e164, req.profileName, mapped));
-  return attachedThread(c, contactId, req.referral, relink, mapped);
+  return attachedThread(c, contactId, req.referral, relink, mapped, at);
 }
 
 /** The contact point of the number, found through a Contact that uses it; undefined when nobody uses it. */

@@ -19,7 +19,12 @@ import {
   validateDefinition,
   WORKFLOW_TIMER_KIND,
 } from './engine.ts';
-import { assertNotOperator, assertPublisherMayPublish, assertTypedTextAllowed } from './publish-check.ts';
+import {
+  assertActionDraftAllowed,
+  assertNotOperator,
+  assertPublisherMayPublish,
+  assertTypedTextAllowed,
+} from './publish-check.ts';
 import { endWaitingRuns } from './records.ts';
 import type { AutomationRegistry } from './registry.ts';
 import { assertDefinitionReadable, assertSetupsPublishable, stepCountOf } from './setups.ts';
@@ -83,6 +88,7 @@ export async function createDraft(
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
   // M16-08b: a typed value only where it is allowed (ordinary text), already in a draft
   await assertTypedTextAllowed(tx, deps.access, input.definition, deps.automation);
+  await assertActionDraftAllowed(tx, deps.access, input.definition, deps.automation, input.triggerEvent);
   try {
     const now = clock.now();
     const r = await tx.db
@@ -125,6 +131,7 @@ export async function editDraft(
   await assertNotSystem(tx, workflowId);
   validateDefinition(input.definition, input.triggerEvent, deps.automation);
   await assertTypedTextAllowed(tx, deps.access, input.definition, deps.automation);
+  await assertActionDraftAllowed(tx, deps.access, input.definition, deps.automation, input.triggerEvent);
   const row = await tx.db
     .selectFrom('platform.workflow')
     .select('status')

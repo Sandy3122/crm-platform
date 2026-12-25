@@ -25,7 +25,7 @@ import {
   type RecordFactsPort,
   takesList,
 } from './conditions.ts';
-import type { AutomationRegistry } from './registry.ts';
+import type { ActionPublisher, AutomationRegistry } from './registry.ts';
 import { allStepsOf } from './setups.ts';
 import { typedValueError } from './typed-value.ts';
 
@@ -79,7 +79,10 @@ export async function assertPublisherMayPublish(
   await assertConditionsPublishable(tx, access, definition, automation, triggerEvent);
   await assertAnchorsPublishable(tx, access, definition, automation, triggerEvent);
   await assertTriggerFilterPublishable(tx, access, definition, automation, triggerEvent);
-  await assertActionParamsPublishable(tx, definition, automation);
+  await assertActionParamsPublishable(tx, definition, automation, {
+    access,
+    entityType: automation.triggers().find((t) => t.eventType === triggerEvent)?.entityType,
+  });
 }
 
 /**
@@ -165,11 +168,13 @@ export async function assertActionParamsPublishable(
   tx: TenantTx,
   definition: unknown,
   automation: AutomationRegistry,
+  publisher: ActionPublisher,
 ): Promise<void> {
   for (const step of allStepsOf<CheckedStep>(definition)) {
     if (step.type !== 'action' || step.action === undefined) continue;
     for (const def of automation.actions().filter((a) => a.kind === step.action)) {
-      const why = await def.checkParamsLive?.(tx, step.params ?? {});
+      // M16-08c: with the publisher, so a target the publisher cannot read (a field with a right they lack) is refused
+      const why = await def.checkParamsLive?.(tx, step.params ?? {}, publisher);
       if (why) throw new ProblemError('bad_request', { errors: [{ field: 'steps.params', code: why }] });
     }
   }
@@ -378,6 +383,59 @@ export async function assertTypedTextAllowed(
     for (const v of typed) {
       const why = typedValueError(v, { plainNumbers });
       if (why) bad(why);
+    }
+  }
+}
+
+/** One warning about a step that may still be published (M16-08c): the step's id, the param it is about, a code. */
+export interface StepWarning {
+  step_id: string;
+  field: string;
+  code: string;
+}
+
+/**
+ * What the editor is told about a definition that may be published (a unique target field ...): codes only, never a
+ * refusal. Read with the viewer's rights; a step the viewer cannot judge gives no warning (the publish check refuses it).
+ */
+export async function definitionWarnings(
+  tx: TenantTx,
+  access: Access,
+  definition: unknown,
+  automation: AutomationRegistry,
+  triggerEvent: string,
+): Promise<StepWarning[]> {
+  const out: StepWarning[] = [];
+  const entityType = automation.triggers().find((t) => t.eventType === triggerEvent)?.entityType;
+  for (const raw of allStepsOf<CheckedStep & { id?: string }>(definition)) {
+    if (raw.type !== 'action' || raw.action === undefined || typeof raw.id !== 'string') continue;
+    for (const def of automation.actions().filter((a) => a.kind === raw.action)) {
+      for (const w of (await def.warningsOf?.(tx, raw.params ?? {}, { access, entityType })) ?? [])
+        if (!out.some((x) => x.step_id === raw.id && x.field === w.field && x.code === w.code))
+          out.push({ step_id: raw.id, field: w.field, code: w.code });
+    }
+  }
+  return out;
+}
+
+/**
+ * M16-08c: at every DRAFT save, an action that holds a typed value (set a field) says itself what its value may be
+ * (`ActionDef.checkDraft`; for a field the one answer `value_not_allowed`, 08b's rule). At publish the action's live check
+ * answers instead, with the publish codes (`unknown_field` ...).
+ */
+export async function assertActionDraftAllowed(
+  tx: TenantTx,
+  access: Access,
+  definition: unknown,
+  automation: AutomationRegistry,
+  triggerEvent: string,
+): Promise<void> {
+  const entityType = automation.triggers().find((t) => t.eventType === triggerEvent)?.entityType;
+  for (const raw of allStepsOf<CheckedStep>(definition)) {
+    if (raw.type !== 'action' || raw.action === undefined) continue;
+    for (const def of automation.actions().filter((a) => a.kind === raw.action)) {
+      const why = await def.checkDraft?.(tx, raw.params ?? {}, { access, entityType });
+      if (why) throw new ProblemError('bad_request', { errors: [{ field: 'steps.params', code: why }] });
     }
   }
 }

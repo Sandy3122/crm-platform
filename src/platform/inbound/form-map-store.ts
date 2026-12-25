@@ -14,6 +14,7 @@
 import { sql, type TenantTx } from '../db/index.ts';
 import { listFieldDefinitions } from '../fields/index.ts';
 import type { FormQuestion } from '../leadads/types.ts';
+import { CLICK_ID_NAMES } from './click-ids.ts';
 import type {
   ConsentTarget,
   ContactField,
@@ -21,10 +22,15 @@ import type {
   FormMap,
   UnmappedAnswer,
   UnmappedReason,
+  VisitPart,
 } from './form-mapping.ts';
 import { STANDARD_FIELDS } from './form-mapping.ts';
 
-export type FormSource = { readonly routeId: string } | { readonly hostedFormId: string };
+/** M16-05: a lead source (incoming webhook) is the third owner of a map; its form id is its own id. */
+export type FormSource =
+  | { readonly routeId: string }
+  | { readonly hostedFormId: string }
+  | { readonly leadSourceId: string };
 
 /** A hosted form has one form: its map and its unmapped answers use this form id. */
 export const HOSTED_FORM_ID = 'hosted';
@@ -86,15 +92,50 @@ export function parseTarget(kind: string, target: unknown): MapTarget | undefine
       return CHANNELS.includes(t.channel as ConsentTarget['channel']) && t.purpose === 'marketing'
         ? { kind: 'consent', channel: t.channel as ConsentTarget['channel'], purpose: 'marketing' }
         : undefined;
+    case 'visit':
+      return visitTarget(t);
     default:
       return undefined;
   }
 }
 
+const VISIT_PARTS: readonly VisitPart[] = [
+  'value',
+  'click_id',
+  'page',
+  'referrer',
+  'visitor_id',
+  'clicked_at',
+];
+const VALUE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** M16-05: a part of the lead's visit; a URL value or a click id names itself, a touch is the first or the latest. */
+function visitTarget(t: Obj): MapTarget | undefined {
+  const part = t.part as VisitPart;
+  if (!VISIT_PARTS.includes(part)) return undefined;
+  if (t.touch !== undefined && t.touch !== 'first' && t.touch !== 'latest') return undefined;
+  const touch = t.touch as 'first' | 'latest' | undefined;
+  const touched = part === 'value' || part === 'page' || part === 'referrer';
+  if (touch !== undefined && !touched) return undefined;
+  if (part === 'value') {
+    if (typeof t.name !== 'string' || !VALUE_NAME.test(t.name) || CLICK_ID_NAMES.has(t.name))
+      return undefined;
+    return { kind: 'visit', part, name: t.name, ...(touch ? { touch } : {}) };
+  }
+  if (part === 'click_id') {
+    if (typeof t.name !== 'string' || !CLICK_ID_NAMES.has(t.name)) return undefined;
+    return { kind: 'visit', part, name: t.name };
+  }
+  if (t.name !== undefined) return undefined;
+  return { kind: 'visit', part, ...(touch ? { touch } : {}) };
+}
+
 const sourceCols = (s: FormSource) =>
   'routeId' in s
-    ? { route_id: s.routeId, hosted_form_id: null }
-    : { route_id: null, hosted_form_id: s.hostedFormId };
+    ? { route_id: s.routeId, hosted_form_id: null, lead_source_id: null }
+    : 'hostedFormId' in s
+      ? { route_id: null, hosted_form_id: s.hostedFormId, lead_source_id: null }
+      : { route_id: null, hosted_form_id: null, lead_source_id: s.leadSourceId };
 
 /**
  * Whether the source is this tenant's: a Meta lead route (any status: the maps of a disconnected Page stay) or a
@@ -108,6 +149,16 @@ export async function formSourceExists(tx: TenantTx, source: FormSource): Promis
       .select('id')
       .where('id', '=', source.routeId)
       .where('system', '=', 'meta_leadgen')
+      .executeTakeFirst();
+    return r !== undefined;
+  }
+  if ('leadSourceId' in source) {
+    if (!UUID.test(source.leadSourceId)) return false;
+    const r = await tx.db
+      .selectFrom('inbound.lead_source')
+      .select('id')
+      .where('id', '=', source.leadSourceId)
+      .where('status', '<>', 'removed')
       .executeTakeFirst();
     return r !== undefined;
   }
@@ -140,6 +191,7 @@ export async function loadFormMap(
     cols.hosted_form_id === null
       ? q.where('hosted_form_id', 'is', null)
       : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  if (cols.lead_source_id !== null) q = q.where('lead_source_id', '=', cols.lead_source_id);
   const rows = await q.execute();
   const fields: Record<string, FieldTarget> = Object.create(null);
   const consents: Record<string, ConsentTarget | { kind: 'ignore' }> = Object.create(null);
@@ -218,6 +270,7 @@ export async function removeFieldMapping(
     cols.hosted_form_id === null
       ? q.where('hosted_form_id', 'is', null)
       : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  if (cols.lead_source_id !== null) q = q.where('lead_source_id', '=', cols.lead_source_id);
   const r = await q.executeTakeFirst();
   return r.numDeletedRows > 0n;
 }
@@ -244,6 +297,7 @@ export async function listFieldMappings(
     cols.hosted_form_id === null
       ? q.where('hosted_form_id', 'is', null)
       : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  if (cols.lead_source_id !== null) q = q.where('lead_source_id', '=', cols.lead_source_id);
   const rows = await q.orderBy('field_key').execute();
   const out: FieldMapping[] = [];
   for (const r of rows) {
@@ -332,6 +386,7 @@ export async function clearUnmappedOfField(
     cols.hosted_form_id === null
       ? q.where('hosted_form_id', 'is', null)
       : q.where('hosted_form_id', '=', cols.hosted_form_id);
+  if (cols.lead_source_id !== null) q = q.where('lead_source_id', '=', cols.lead_source_id);
   const r = await q.executeTakeFirst();
   return Number(r.numDeletedRows);
 }
@@ -353,10 +408,15 @@ export async function recordUnmapped(
   // the source must be the inbox entry's own route or hosted form (never another form of the tenant)
   const entry = await tx.db
     .selectFrom('inbound.inbox')
-    .select(['route_id', 'hosted_form_id'])
+    .select(['route_id', 'hosted_form_id', 'lead_source_id'])
     .where('id', '=', input.inboxId)
     .executeTakeFirst();
-  if (!entry || entry.route_id !== cols.route_id || entry.hosted_form_id !== cols.hosted_form_id)
+  if (
+    !entry ||
+    entry.route_id !== cols.route_id ||
+    entry.hosted_form_id !== cols.hosted_form_id ||
+    entry.lead_source_id !== cols.lead_source_id
+  )
     throw new FormMapError('invalid_key');
   const r = await tx.db
     .insertInto('inbound.unmapped_answer')
@@ -411,6 +471,7 @@ export async function listUnmapped(tx: TenantTx, source: FormSource): Promise<Un
     cols.hosted_form_id === null
       ? counts.where('hosted_form_id', 'is', null)
       : counts.where('hosted_form_id', '=', cols.hosted_form_id);
+  if (cols.lead_source_id !== null) counts = counts.where('lead_source_id', '=', cols.lead_source_id);
   const groups = await counts.execute();
   // samples: only for choice answers (an unknown option or clinic), the newest few, cut short; never free text
   let sq = tx.db
@@ -423,6 +484,7 @@ export async function listUnmapped(tx: TenantTx, source: FormSource): Promise<Un
     cols.hosted_form_id === null
       ? sq.where('hosted_form_id', 'is', null)
       : sq.where('hosted_form_id', '=', cols.hosted_form_id);
+  if (cols.lead_source_id !== null) sq = sq.where('lead_source_id', '=', cols.lead_source_id);
   const sampleRows = await sq.orderBy('created_at', 'desc').limit(500).execute();
   const samples = new Map<string, Set<string>>();
   for (const r of sampleRows) {

@@ -12,6 +12,9 @@ An integration platform connects programs by steps that you set up on a screen. 
 If yours cannot sign a JWT, put a small server of your own in between: it fetches the token and passes the calls on. Never give the
 private key to a service that shows it in clear text.
 
+To only send new leads, none of this is needed: a tool that can send a request to an address with a secret in a header can use an
+incoming webhook. See [Sending leads to an incoming webhook](incoming-webhook.md).
+
 ## Recommended: ask on a timer
 
 1. Every 5 minutes, get a token when the old one is nearly over.

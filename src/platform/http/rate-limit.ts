@@ -42,6 +42,14 @@ const HOUR_MS = 3_600_000;
 /** M16-04: database reads of one website's tracking settings, and page views from one source address, per minute. */
 export const WEBSITE_PER_MINUTE = 6000;
 export const WEBSITE_PER_SOURCE_PER_MINUTE = 120;
+/** M16-05: refused deliveries to incoming webhooks per minute: from one address, and from one address to one source. */
+export const LEAD_SOURCE_UNPROVEN_PER_ADDRESS = 120;
+export const LEAD_SOURCE_UNPROVEN_PER_SOURCE_ADDRESS = 30;
+/**
+ * M16-05 R1: look-ups of ids that have no row, per address: a burst of 30, then one every 2 s (30 a minute). Only such a
+ * look-up spends it; while it is empty the address's look-ups of ids not remembered get 503, the router is not asked.
+ */
+export const LEAD_SOURCE_NO_ROW_PER_ADDRESS = 30;
 /** What a person or a partner may ask an endpoint to be sent, per minute (M12-14, PADR-050): for one endpoint and for one tenant. */
 export const WEBHOOK_ASKED_PER_MINUTE = {
   ping: { endpoint: 6, tenant: 20 },
@@ -332,6 +340,61 @@ export class RateLimiter {
       [`webhook-${what}:${tenantId}:${endpointId}`, per.endpoint, true],
       [`webhook-${what}:${tenantId}`, per.tenant, true],
     ]);
+  }
+
+  /**
+   * A delivery to an incoming webhook that PROVED itself (M16-05 part 05b): the source's own bucket, from its settings. Only
+   * proven traffic spends it, so a stranger cannot use up a business's limit. Pinned: a flood of new keys cannot evict it.
+   */
+  leadSource(sourceId: string, perMinute: number): void {
+    if (typeof perMinute !== 'number' || !Number.isFinite(perMinute) || perMinute < 1)
+      throw new Error('lead source rate limit is missing or not a positive number');
+    this.#take([[`lead-source:${sourceId}`, perMinute, true]]);
+  }
+
+  /**
+   * A delivery to an incoming webhook that did NOT prove itself (M16-05 part 05b, B1): no proof, a wrong secret, an unknown or
+   * removed source. Spent only after the proof failed, per source address and per address and id TEXT of the path (`idKey`, a
+   * digest the caller makes): the same two buckets for an unknown id as for a real one, so the answers and their count say
+   * nothing about which ids exist. Unproven traffic can never cost a proven delivery its 429. Over the limit the refusal
+   * becomes a 429.
+   */
+  leadSourceUnproven(source: string, idKey: string): void {
+    const address = sourceKey(source);
+    this.#take([
+      [`lead-source-unproven:${address}`, LEAD_SOURCE_UNPROVEN_PER_ADDRESS],
+      [`lead-source-unproven:${idKey}:${address}`, LEAD_SOURCE_UNPROVEN_PER_SOURCE_ADDRESS],
+    ]);
+  }
+
+  /**
+   * Whether this address may look up an id the incoming webhook does not remember (M16-05 R1). Spends nothing: only a look-up
+   * that found no row spends (`leadSourceNoRow`). Answers the seconds to wait when the bucket is empty, else 0.
+   */
+  leadSourceLookupWait(source: string): number {
+    const b = this.#bucketNow(`lead-source-no-row:${sourceKey(source)}`, LEAD_SOURCE_NO_ROW_PER_ADDRESS);
+    if (b.bucket.tokens >= 1) return 0;
+    return Math.max(1, Math.ceil((1 - b.bucket.tokens) / b.ratePerMs / 1000));
+  }
+
+  /** A look-up of this address ended without a source (M16-05 R1): one token of its bucket goes; never below zero, never a throw. */
+  leadSourceNoRow(source: string): void {
+    const key = `lead-source-no-row:${sourceKey(source)}`;
+    const { bucket } = this.#bucketNow(key, LEAD_SOURCE_NO_ROW_PER_ADDRESS);
+    bucket.tokens = Math.max(0, bucket.tokens - 1);
+    this.#store(key, bucket, this.#clock.now().getTime());
+  }
+
+  /** The per-minute bucket of a key, refilled up to now (not stored). */
+  #bucketNow(key: string, perMinute: number): { bucket: Bucket; ratePerMs: number } {
+    const now = this.#clock.now().getTime();
+    const perCopy = Math.max(1, Math.ceil(perMinute / this.#cfg.copies));
+    const ratePerMs = perCopy / 60_000;
+    const old = this.#buckets.get(key);
+    const bucket: Bucket = old ?? { tokens: perCopy, at: now };
+    bucket.tokens = Math.min(perCopy, bucket.tokens + (now - bucket.at) * ratePerMs);
+    bucket.at = now;
+    return { bucket, ratePerMs };
   }
 
   /** A signed-in staff user: the tenant's reserved UI bucket. */
