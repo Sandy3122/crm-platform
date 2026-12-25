@@ -408,6 +408,53 @@ test('a person who may not look is told; a limit and a removal are said in words
   expectSent(w.sent.at(-1), { method: 'DELETE', path: `${BASE}/${sourceId(1)}`, ifMatch: '"1"' });
   await expect(page.getByText('No incoming webhook yet')).toBeVisible();
   expect(page.url()).not.toContain('source=');
+
+  const gone = world();
+  const away = await visit(browser, gone, { path: detail(1) });
+  // the SAME field changed by both, and the page read the webhook again meanwhile: the save is still refused (it carries
+  // the version the sheet opened with), the colleague's name stays, and after Reload the typed name goes with the new version
+  await away.getByRole('button', { name: 'Edit', exact: true }).click();
+  const again = away.getByRole('dialog');
+  await again.getByLabel('Name').fill('Mine');
+  const live = gone.sources[0];
+  let theirs = 0;
+  if (live) {
+    live.name = 'Theirs';
+    live.version += 1;
+    theirs = live.version;
+  }
+  const count = gone.sent.length;
+  // a webhook that waits for its first test is read every 5 seconds: the page behind the sheet shows the colleague's name
+  await expect(away.locator('h1').first()).toContainText('Theirs', { timeout: 14000 });
+  await again.getByRole('button', { name: 'Save changes' }).click();
+  await expect(again).toContainText('Someone changed this first. Press Reload to see it; what you typed stays.');
+  expect(gone.sent.length).toBe(count + 1);
+  expect(live?.name).toBe('Theirs');
+  await again.getByRole('button', { name: 'Reload', exact: true }).click();
+  await expect(again.getByLabel('Name')).toHaveValue('Mine');
+  await again.getByRole('button', { name: 'Save changes' }).click();
+  await expect(again).toHaveCount(0);
+  expectSent(gone.sent.at(-1), {
+    method: 'PATCH',
+    path: `${BASE}/${sourceId(1)}`,
+    ifMatch: `"${theirs}"`,
+    body: { name: 'Mine' },
+  });
+  // somebody else removes the webhook while a sheet is open: the sheet says so and offers only Close, the page says so and
+  // links to the list
+  await away.getByRole('button', { name: 'Edit', exact: true }).click();
+  const open = away.getByRole('dialog');
+  await open.getByLabel('Name').fill('Too late');
+  gone.sources = [];
+  await open.getByRole('button', { name: 'Save changes' }).click();
+  await expect(open).toContainText('Someone removed this incoming webhook. Close this to go back to the list.');
+  await expect(open.getByRole('button', { name: 'Save changes' })).toHaveCount(0);
+  await expect(open.getByRole('button', { name: 'Close' })).toBeVisible();
+  await open.getByRole('button', { name: 'Close' }).click();
+  const note = away.locator('[data-state="removed"]');
+  await expect(note).toContainText('Someone removed this incoming webhook.');
+  await note.getByRole('link', { name: 'Back to the list' }).click();
+  await expect(away.getByText('No incoming webhook yet')).toBeVisible();
 });
 
 test('a create that is answered again shows no secret and no address', async ({ browser }) => {

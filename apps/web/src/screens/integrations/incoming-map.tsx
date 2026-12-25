@@ -4,6 +4,8 @@
 // CRM places by itself says so. A name that looks like a phone number or an e-mail is hidden by the server; its count is
 // said here and the person can type its path. The server takes the whole map in one request, so every other path is sent
 // again; a saved map hides the test's values. Warnings are shown and never block.
+
+import { useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, Trash2, Waypoints } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { fieldMessage } from '@/api/errors';
@@ -16,6 +18,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
 import { entityLabel } from '@/nav/labels';
 import { ConfirmDialog } from '@/records/confirm-dialog';
+import { changedFirstWords } from '@/records/conflict-words';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
 import { useLocations } from '@/records/lookups';
@@ -23,6 +26,7 @@ import { t } from '@/records/t';
 import { useInquiryFields } from '../settings/lead-forms-data';
 import { TargetFields, type TargetValue, targetSummary, useTarget } from '../settings/lead-forms-target';
 import {
+  latestMap,
   type MapSet,
   type Source,
   saveMap,
@@ -35,6 +39,7 @@ import {
   checkPath,
   type FieldRow,
   fieldRows,
+  keysOfMap,
   type Mapping,
   mappingKey,
   mappingsAfter,
@@ -91,11 +96,10 @@ function MapSheet({
     : undefined;
   const target = useTarget(existing, { visit: true, focusBlocked: Boolean(pathError) });
   const sent = useRef<readonly { path: string }[]>([]);
-  // what each path held when the sheet showed it (and after Reload): a save over a matching that changed since is told about
-  const [seen] = useState<Record<string, string>>(() =>
-    path === null ? {} : { [path]: mappingKey(row?.mapping) },
-  );
-  const [told, setTold] = useState(false);
+  // what every path held when the sheet showed it (and after Reload): a save over a matching that changed since is told about
+  const queryClient = useQueryClient();
+  const [seen, setSeen] = useState<Record<string, string>>(() => keysOfMap(map));
+  const [note, setNote] = useState<string | null>(null);
   const write = useSourceWrite({
     id: source.id,
     version,
@@ -120,18 +124,12 @@ function MapSheet({
     const body = target.validate();
     if (problem || !body) return;
     // a colleague matched this field while the sheet was open (a refresh brought it in): say so, do not overwrite in silence
-    if (!told && pathChangedMeanwhile(map, typed.trim(), seen)) {
-      write.errors.applyProblem(
-        {
-          title: t(
-            'incoming.map.changedMeanwhile',
-            'Someone else matched this field while you were editing. Reload to see their matching in the list behind this sheet; your choices here stay. Save again if you still want yours.',
-          ),
-        },
-        412,
-      );
+    if (pathChangedMeanwhile(map, typed.trim(), seen)) {
+      setNote(null);
+      write.errors.applyProblem({ title: changedFirstWords() }, 412);
       return;
     }
+    setNote(null);
     const mappings = mappingsAfter(map, typed.trim(), body);
     sent.current = mappings;
     if (await write.submit({ mappings: mappings as MapSet['mappings'] })) {
@@ -140,10 +138,14 @@ function MapSheet({
     }
   };
 
-  // Reload: the map is read again and the person has been told, so the next save may replace what is now there
+  // Reload: the map is read again. What every path holds now is what the person has been told about, so the next save may
+  // replace it, and a third change after this is told again
   const reload = async () => {
     await write.refresh();
-    setTold(true);
+    const fresh = latestMap(queryClient, source.id);
+    if (fresh) setSeen(keysOfMap(fresh.data));
+    write.reset();
+    setNote(t('incoming.map.reloaded', 'Read again. Your choices here are kept; save to replace theirs.'));
   };
 
   return (
@@ -176,6 +178,11 @@ function MapSheet({
         <Input dir="ltr" autoComplete="off" spellCheck={false} />
       </FormField>
       <TargetFields s={target} />
+      {note ? (
+        <p role="status" data-state="reloaded" className={QUIET}>
+          {note}
+        </p>
+      ) : null}
     </SheetForm>
   );
 }
@@ -263,7 +270,9 @@ export function FieldStep({ source }: { source: Source }) {
     fieldLabel: (key: string) => inquiryFields.data?.find((f) => f.key === key)?.label,
   };
   const [editing, setEditing] = useState<{ path: string | null } | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
+  // the path to remove, with what it held when the person pressed Remove: a matching changed since is told about first
+  const [removing, setRemoving] = useState<{ path: string; key: string } | null>(null);
+  const queryClient = useQueryClient();
   const removed = useRef<readonly { path: string }[]>([]);
   const remove = useSourceWrite({
     id: source.id,
@@ -320,7 +329,7 @@ export function FieldStep({ source }: { source: Source }) {
                   row={r}
                   labels={labels}
                   onMatch={() => setEditing({ path: r.path })}
-                  onRemove={() => setRemoving(r.path)}
+                  onRemove={() => setRemoving({ path: r.path, key: mappingKey(r.mapping) })}
                 />
               ))}
             </ul>
@@ -376,10 +385,29 @@ export function FieldStep({ source }: { source: Source }) {
         pendingLabel={t('incoming.map.remove.pending', 'Removing…')}
         destructive
         write={remove}
-        onReload={() => void remove.refresh()}
+        onReload={() =>
+          void remove.refresh().then(() => {
+            const fresh = latestMap(queryClient, source.id);
+            const now = removing ? fresh?.data.find((m) => m.path === removing.path) : undefined;
+            if (removing) setRemoving({ path: removing.path, key: mappingKey(now) });
+            remove.reset();
+            remove.errors.applyProblem(
+              {
+                title: t('incoming.map.remove.reloaded', 'Read again. Confirm to remove what is there now.'),
+              },
+              400,
+            );
+          })
+        }
         fallbackFocus={() => document.querySelector<HTMLElement>('h1')}
         onConfirm={() => {
-          const mappings = mappingsAfter(current, removing ?? '', null);
+          if (!removing) return;
+          const live = current.find((m) => m.path === removing.path);
+          if (mappingKey(live) !== removing.key) {
+            remove.errors.applyProblem({ title: changedFirstWords() }, 412);
+            return;
+          }
+          const mappings = mappingsAfter(current, removing.path, null);
           removed.current = mappings;
           void remove.submit({ mappings: mappings as MapSet['mappings'] }).then((r) => {
             if (r !== null) setRemoving(null);

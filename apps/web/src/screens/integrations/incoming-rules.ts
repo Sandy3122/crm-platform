@@ -194,8 +194,14 @@ export function mappingKey(m: { kind: string; target?: unknown } | null | undefi
 
 /**
  * A save of one path replaces the matching of that path. It may do so unannounced only when the path still holds what the
- * sheet showed: a colleague who matched the same field meanwhile is told about, never overwritten in silence.
+ * sheet showed. `seen` holds the key of EVERY matched path at the time (`keysOfMap`), so a path that had no matching then
+ * (a path typed by hand, or a field not matched yet) differs only when a matching has appeared since, and one that was
+ * matched before the sheet opened is not taken for a change of a colleague's. A colleague's change is told, never
+ * overwritten in silence.
  */
+export const keysOfMap = (map: readonly Mapping[]): Record<string, string> =>
+  Object.fromEntries(map.map((m) => [m.path, mappingKey(m)]));
+
 export const pathChangedMeanwhile = (
   map: readonly Mapping[],
   path: string,

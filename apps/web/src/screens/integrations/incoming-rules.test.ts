@@ -10,6 +10,7 @@ import {
   fieldRows,
   isSourceId,
   isTruncated,
+  keysOfMap,
   lastRefusal,
   mappingKey,
   mappingsAfter,
@@ -220,5 +221,24 @@ describe('the edit sheet and a colleague who changed the source meanwhile', () =
     // a path that was unmatched and still is: no change; matched by a colleague meanwhile: change
     expect(pathChangedMeanwhile([], 'c.d', seen)).toBe(false);
     expect(pathChangedMeanwhile([{ path: 'c.d', kind: 'ignore', target: {} }], 'c.d', seen)).toBe(true);
+  });
+
+  it("does not take a matching that was there before the sheet opened for a colleague's (a path typed by hand)", () => {
+    const map = [{ path: 'a.b', kind: 'ignore' as const, target: {} }];
+    const seen = keysOfMap(map);
+    // typed by hand after the sheet showed it already matched: unchanged
+    expect(pathChangedMeanwhile(map, 'a.b', seen)).toBe(false);
+    // a colleague changed it, or matched another path, since
+    expect(
+      pathChangedMeanwhile([{ path: 'a.b', kind: 'contact', target: { field: 'full_name' } }], 'a.b', seen),
+    ).toBe(true);
+    expect(pathChangedMeanwhile([...map, { path: 'x.y', kind: 'ignore', target: {} }], 'x.y', seen)).toBe(
+      true,
+    );
+    // after Reload what is there now is what was seen: a third change is told again
+    const after = [{ path: 'a.b', kind: 'contact' as const, target: { field: 'full_name' } }];
+    const seenAgain = keysOfMap(after);
+    expect(pathChangedMeanwhile(after, 'a.b', seenAgain)).toBe(false);
+    expect(pathChangedMeanwhile([{ path: 'a.b', kind: 'ignore', target: {} }], 'a.b', seenAgain)).toBe(true);
   });
 });
