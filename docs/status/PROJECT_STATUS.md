@@ -69,6 +69,7 @@ The first free migration number is 000090.
 | M16-08d, 08e | The new builder screen; trying an automation | To do; the screen's inner model is built |
 | M16-09 | Campaign report | Part 1 of 2 (the numbers) done 2026-12-24; part 2 (the screen) comes with M16-07 |
 | M16-10 | Exit of Part A | To do |
+| M16-17 | Repair: texts in the finished web app showed raw codes instead of counts and names | Done 2026-12-25 |
 | M16-11a to 12b | Opt-out from sharing, the sending engine, its screens (off by default) | To do |
 | M16-13a to 13c | Results to Meta | To do |
 | M16-14a to 14c | Results to Google | To do |

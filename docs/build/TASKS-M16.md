@@ -627,6 +627,16 @@ independent review. A checkpoint, not a release (decision 10); the browser gate 
 - [ ] No high or medium finding is open.
 Reviewers: proof-runner, independent-reviewer.
 
+## M16-17 Texts in the finished web app (repair)
+Status: done 2026-12-25 (Claude Code; branch `m16-07-smaller-bundle`; independent-reviewer) · Depends on: none · Migration: no · Decisions: PADR-070
+Found on 2026-12-25 while measuring the program's size: a production build of the web app showed raw text codes ("{count, plural, one {# day} other {# days}} left") wherever a text holds a count, a name or a date. Present since M1. Nobody saw it,
+because the browser specs run on the development server; nothing was deployed, so no customer was affected.
+Steps: (1) `apps/web/build/messages.ts` puts every text into its final form when the app is built; (2) the build stops with file and line for a text it cannot put into that form; (3) the long names of the texts are shortened in the build only, which also makes the app about 8 kB smaller.
+- [x] Every text reads the same in the finished app as in the development app, with English and Arabic plural rules. (`apps/web/src/lib/production-messages.test.ts`)
+- [x] The finished app itself is looked at by a browser test. (`apps/web/tests/production-build.spec.ts`, 4 tests; runs with the whole browser suite at the milestone close)
+- [x] The fault cannot come back unseen: the build fails.
+Reviewers: independent-reviewer.
+
 ---
 
 # Part B — the sending engine
