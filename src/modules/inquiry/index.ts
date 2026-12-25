@@ -138,6 +138,7 @@ export {
   type InquiryStageEntry,
   inquiriesOfAttendees,
   inquiryResultFacts,
+  inquiryResultNumber,
 } from './result-facts.ts';
 export { inquiryResultSeed, lockInquiryShared } from './result-seed.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';

@@ -39,7 +39,7 @@ export type WebhookNoticeKind =
   | 'webhook_slow'
   | 'webhook_key_lost';
 /** M16-11b (PADR-101): what an administrator must know about the results sent to ad platforms (M16-12a adds its own) */
-export type AdResultNoticeKind = 'ad_results_rule_off';
+export type AdResultNoticeKind = 'ad_results_rule_off' | 'ad_results_access_expired' | 'ad_results_blocked';
 export type AdminNoticeKind =
   | UsageNoticeKind
   | RenewalNoticeKind

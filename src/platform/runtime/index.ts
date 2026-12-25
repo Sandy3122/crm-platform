@@ -33,7 +33,14 @@ import {
 } from '../reporting/index.ts';
 import { runnableTenantIds } from '../tenancy/index.ts';
 import { fanOutOrQueue } from '../webhooks/index.ts';
-import { type PermissionAtFence, type Pool, WorkerPool, WorkRegistry, workMetrics } from '../work/index.ts';
+import {
+  type KindGroupCap,
+  type PermissionAtFence,
+  type Pool,
+  WorkerPool,
+  WorkRegistry,
+  workMetrics,
+} from '../work/index.ts';
 
 /**
  * Arms every tenant's nightly and weekly reporting rebuilds (the items re-arm themselves, so this only fills in new
@@ -215,6 +222,13 @@ export function buildRuntime(clock: Clock, log?: BoundLogger): Runtime {
 export const POOL_CONCURRENCY: Record<Pool, number> = { a: 4, b: 4, c: 8, d: 2, e: 1 };
 /** Places one tenant may take in a pool; half of it where nothing is said. */
 export const TENANT_CAP: Partial<Record<Pool, number>> = { c: 3 };
+/**
+ * M16-12a: kinds that may hold at most this many places of a pool in one process. Pool c is shared by partner webhooks and the
+ * ad-result sender (`ad_results.*`); the sender takes at most half, so a platform that hangs never stops the webhooks.
+ */
+export const KIND_GROUP_CAP: Partial<Record<Pool, KindGroupCap>> = {
+  c: { has: (kind) => kind.startsWith('ad_results.'), cap: Math.floor(POOL_CONCURRENCY.c / 2) },
+};
 
 export interface RunningWorkers {
   metrics: MetricsRegistry;
@@ -248,6 +262,7 @@ export function startWorkers(
         workerId: `${opts.workerId}-${pool}`,
         concurrency: POOL_CONCURRENCY[pool],
         ...(TENANT_CAP[pool] ? { inflightCapPerTenant: TENANT_CAP[pool] } : {}),
+        ...(KIND_GROUP_CAP[pool] ? { kindGroup: KIND_GROUP_CAP[pool] } : {}),
         ...(opts.pollMs ? { pollMs: opts.pollMs } : {}),
         onOutcome: wm.onOutcome,
         onClaim: wm.onClaim,

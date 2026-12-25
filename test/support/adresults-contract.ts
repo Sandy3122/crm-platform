@@ -275,9 +275,28 @@ export const adResultsContract: AdResultsCase[] = [
       if (!kind) throw new Error('no kind');
       const retryAt = new Date(h.clock.now().getTime() + 120_000);
       h.will({ kind: 'busy', retryAt }, { kind: 'busy' });
-      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'busy', retryAt });
-      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'busy', retryAt: null });
+      // M16-12a: a busy answer says whether the platform may have counted the request; unsure or not said: it was certainly not
+      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'busy', retryAt, taken: 'no' });
+      expect(await h.sender.send(message(h, kind), live())).toEqual({
+        kind: 'busy',
+        retryAt: null,
+        taken: 'no',
+      });
       expect(h.counted(h.target, EVENT_ID)).toBe(0);
+    },
+  },
+  {
+    name: 'a 5xx that may have been taken says so (taken: maybe): the platform has counted the event and the sender must not count it again',
+    async run(h) {
+      const [kind] = kindsOf(h.sender);
+      if (!kind) throw new Error('no kind');
+      h.will({ kind: 'busy', retryAt: null, taken: 'maybe' });
+      expect(await h.sender.send(message(h, kind), live())).toEqual({
+        kind: 'busy',
+        retryAt: null,
+        taken: 'maybe',
+      });
+      expect(h.counted(h.target, EVENT_ID)).toBe(1);
     },
   },
   {
