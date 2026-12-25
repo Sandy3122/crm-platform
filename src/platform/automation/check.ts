@@ -11,6 +11,7 @@ import type { TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access } from '../policy/index.ts';
 import {
+  assertNoChainCycle,
   isStepId,
   MAX_STEPS,
   type Step,
@@ -81,7 +82,7 @@ async function refusalOf(check: () => unknown): Promise<{ field: string; code: s
 export async function checkDefinition(
   tx: TenantTx,
   deps: { access: Access; automation: AutomationRegistry },
-  input: { triggerEvent: string; definition: unknown },
+  input: { triggerEvent: string; definition: unknown; allowChained?: boolean; workflowId?: string },
 ): Promise<DefinitionCheck> {
   const { access, automation } = deps;
   // the right of the one who edits a draft: the check tells what the save and the publish would say
@@ -90,6 +91,12 @@ export async function checkDefinition(
   const definition = input.definition as StoredDefinition;
   const errors: CheckItem[] = [];
   const publishErrors: CheckItem[] = [];
+  const chained = input.allowChained === true;
+  // the rights of the publish itself, as the publish asks them, first (M16-08d, audit)
+  if (!(await access.can('workflows.publish')))
+    publishErrors.push({ setup_id: null, row_id: null, field: 'publish', code: 'forbidden' });
+  if (chained && !(await access.can('workflows.publish_chained')))
+    publishErrors.push({ setup_id: null, row_id: null, field: 'allow_chained', code: 'forbidden' });
 
   // the definition as a whole: the trigger, the form, its limits, `syncGraceMs`, `emits`, `triggerFilter`
   const frame = await refusalOf(() => validateDefinitionFrame(definition, triggerEvent, automation));
@@ -148,6 +155,19 @@ export async function checkDefinition(
       assertTriggerFilterPublishable(tx, access, definition, automation, triggerEvent),
     );
     if (filter) publishErrors.push({ setup_id: null, row_id: null, ...filter });
+    // a chained one: the loop check of the publish, against the other live chained automations (one read, nothing
+    // locked); the automation being edited (`workflowId`) is left out, as the publish leaves it out
+    if (chained) {
+      const loop = await refusalOf(() =>
+        assertNoChainCycle(
+          tx,
+          automation,
+          { name: '\u0000checked', triggerEvent, definition }, // a name no automation has
+          input.workflowId !== undefined ? { id: input.workflowId } : {},
+        ),
+      );
+      if (loop) publishErrors.push({ setup_id: null, row_id: null, ...loop });
+    }
     const gate = await refusalOf(() => assertSetupsPublishable(definition));
     if (gate) publishErrors.push({ setup_id: null, row_id: null, ...gate });
   }

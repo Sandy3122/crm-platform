@@ -11,9 +11,10 @@
 //  * Another tenant's workflow, version or run is 404 (row level security finds nothing).
 //  * No personal data anywhere: a run says which RECORD it is about by id, and nothing about the person.
 //  * `Idempotency-Key` on every write, through `pipeline.runWrite`. The draft is a full replace. M16-08d (G4): the
-//    detail answers an ETag (`workflowEtagOf`: the name and the draft's stamp, not `workflow.version`, which numbers
-//    PUBLISHED versions); a draft save that sends it as `If-Match` is 412 when another save, a rename or a publish came
-//    first, checked in the UPDATE itself. A save without it replaces the draft as before (the screen always sends it).
+//    detail answers an ETag (`workflowEtagOf`: the name, the published `version` and the draft's stamp); a draft save
+//    that sends it as `If-Match` is 412 when another save, a rename or a publish came first, checked in the UPDATE
+//    itself. A save without it replaces a draft of the older form as before, but a stored draft with Setups only with
+//    it (428 otherwise, in the same UPDATE): the builder sends it on every save, an older screen or client does not.
 //    A rename (PATCH) needs it.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
@@ -967,10 +968,19 @@ export function registerWorkflowRoutes(
       code: { type: 'string' },
     },
   } as const;
-  app.post<{ Body: { trigger_event: string; definition: WorkflowDefinition; allow_chained?: boolean } }>(
+  app.post<{
+    Querystring: { workflow_id?: string };
+    Body: { trigger_event: string; definition: WorkflowDefinition; allow_chained?: boolean };
+  }>(
     '/v1/workflow-checks',
     {
       schema: {
+        // the automation being edited, if it is saved already: the loop check leaves its live copy out, as its publish does
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { workflow_id: { type: 'string', format: 'uuid' } },
+        },
         body: draftBodySchema,
         response: {
           200: {
@@ -990,7 +1000,12 @@ export function registerWorkflowRoutes(
         const body = await checkDefinition(
           p.tx,
           { access: p.access, automation },
-          { triggerEvent: req.body.trigger_event, definition: req.body.definition },
+          {
+            triggerEvent: req.body.trigger_event,
+            definition: req.body.definition,
+            ...(req.body.allow_chained === true ? { allowChained: true } : {}),
+            ...(req.query.workflow_id !== undefined ? { workflowId: req.query.workflow_id } : {}),
+          },
         );
         return { status: 200, body };
       });

@@ -512,9 +512,19 @@ export async function workflowChoicesFor(
         if (!f.options && !port.choices) continue;
         named = true;
         if (out.lists.some((l) => l.list === list) || !catalogue.canRead(grants, f.field.id)) continue;
-        const choices: FactChoice[] = f.options
+        let choices: FactChoice[] = f.options
           ? f.options.map((code) => ({ id: code, label: null, retired: false }))
           : [...((await port.choices?.(tx, f.field.id)) ?? [])];
+        // a Location's name only to a caller who may see that Location, as GET /v1/locations answers (audit, M16-08d)
+        if (list === 'locations') {
+          const visible = grants.locations('locations.view');
+          choices =
+            visible === 'none'
+              ? []
+              : visible === 'all'
+                ? choices
+                : choices.filter((c) => visible.locationIds.includes(c.id));
+        }
         out.lists.push({ list, choices });
       }
     }
