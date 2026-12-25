@@ -5,7 +5,7 @@
 // storage. Switching on and every other choice that may surprise is saved and worded as a warning, never refused here;
 // the server decides every write, and a refusal is said in words.
 import { CircleCheck, KeyRound, Pause, Pencil, Play, RotateCw, Trash2 } from 'lucide-react';
-import { type Ref, useState } from 'react';
+import { type RefObject, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { VersionConflict } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
@@ -32,8 +32,16 @@ import {
 } from './incoming-data';
 import { SourceForm } from './incoming-form';
 import { FieldStep } from './incoming-map';
-import { H2, PANEL, QUIET, QueryBody, SecretDialog, StateBadge } from './incoming-parts';
-import { addressOf, INCOMING_PATH, lastRefusal, ofSource, secretsOf, sourceState } from './incoming-rules';
+import { H2, HowToSend, PANEL, QUIET, QueryBody, SecretDialog, StateBadge } from './incoming-parts';
+import {
+  addressOf,
+  INCOMING_PATH,
+  isTruncated,
+  lastRefusal,
+  ofSource,
+  secretsOf,
+  sourceState,
+} from './incoming-rules';
 import { StuckLeads } from './incoming-stuck';
 import {
   categoryWords,
@@ -46,6 +54,17 @@ import {
   warningWords,
   when,
 } from './incoming-words';
+
+/** Opening a source puts the focus on its heading once; a page that lost the focus while it loaded takes it back. */
+function useFocusWhenLost(ref: RefObject<HTMLHeadingElement | null>) {
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const now = document.activeElement;
+      if (!now || now === document.body) ref.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ref]);
+}
 
 const DESCRIPTION = () =>
   t(
@@ -99,17 +118,13 @@ function SecretsStep({ source, onSecret }: { source: Source; onSecret: (made: So
   });
   return (
     <>
-      <CopyValue
-        value={addressOf(window.location.origin, source.public_id)}
-        label={t('incoming.address.label', 'the address')}
-      />
-      <p className={QUIET}>
-        {t(
-          'incoming.address.help',
-          'Your tool sends its {leads} to this address. The address only picks this incoming webhook; the secret proves the sender.',
-          { leads: leadsWord() },
-        )}
-      </p>
+      {source.public_id === '' ? null : (
+        <CopyValue
+          value={addressOf(window.location.origin, source.public_id)}
+          label={t('incoming.address.label', 'the address')}
+        />
+      )}
+      <HowToSend />
       <ul aria-label={t('incoming.secrets', 'Secrets')} className="flex flex-col gap-1" data-secrets>
         {current ? (
           <li className="flex flex-wrap items-center gap-2 text-[length:var(--text-sm)] text-[var(--color-ink)]">
@@ -201,7 +216,22 @@ function SecretsStep({ source, onSecret }: { source: Source; onSecret: (made: So
   );
 }
 
-function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHeadingElement> }) {
+function Loaded({
+  source,
+  headingRef,
+  stale,
+  stopped,
+  onCheckAgain,
+}: {
+  source: Source;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  /** the last read of this page failed: what shows is the last one that worked */
+  stale: { retry: () => void } | null;
+  /** the 30 minutes of asking for a first test are over */
+  stopped: boolean;
+  onCheckAgain: () => void;
+}) {
+  useFocusWhenLost(headingRef);
   const navigate = useNavigate();
   const locations = useLocations();
   const [editing, setEditing] = useState(false);
@@ -211,6 +241,8 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
   const refusal = lastRefusal(source);
   const stuck = useWebhookEntries();
   const stuckHere = stuck.data ? ofSource(stuck.data.data, source.id).length : 0;
+  // 100 at most are read over all incoming webhooks: when more wait, some of this one's may be out of sight
+  const canTryAll = stuckHere > 0 || isTruncated(stuck.data);
   const on = source.status === 'active';
   const toggle = useSourceWrite<{ status: 'active' | 'paused' }, Source>({
     id: source.id,
@@ -250,6 +282,28 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
             ),
       );
   };
+
+  const refusalNote = refusal ? (
+    <Note
+      tone="warning"
+      state={`refused-${refusal.code}`}
+      title={refusalWords(refusal.code, refusal.at).title}
+    >
+      <p>{refusalWords(refusal.code, refusal.at).body}</p>
+    </Note>
+  ) : null;
+  // each box sits in the step it is about: a wrong secret in 1, a delivery too large in 2, one while paused in 4
+  const noteFor = (...codes: string[]) => (refusal && codes.includes(refusal.code) ? refusalNote : null);
+  const warningNote =
+    source.warnings.length > 0 ? (
+      <Note tone="warning" state="warnings" title={warningTitle()}>
+        <ul className="flex flex-col gap-1">
+          {source.warnings.map((w) => (
+            <li key={w}>{warningWords(w)}</li>
+          ))}
+        </ul>
+      </Note>
+    ) : null;
 
   return (
     <SettingsPage
@@ -297,23 +351,13 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
           })}
         </p>
       </section>
-      {refusal ? (
-        <Note
-          tone="warning"
-          state={`refused-${refusal.code}`}
-          title={refusalWords(refusal.code, refusal.at).title}
-        >
-          <p>{refusalWords(refusal.code, refusal.at).body}</p>
-        </Note>
-      ) : null}
-      {source.warnings.length > 0 ? (
-        <Note tone="warning" state="warnings" title={warningTitle()}>
-          <ul className="flex flex-col gap-1">
-            {source.warnings.map((w) => (
-              <li key={w}>{warningWords(w)}</li>
-            ))}
-          </ul>
-        </Note>
+      {stale ? (
+        <p role="status" data-state="stale" className={`${QUIET} flex flex-wrap items-center gap-2`}>
+          {t('incoming.stale', 'We could not refresh this page. What you see may be out of date.')}
+          <Button variant="ghost" size="sm" onPress={stale.retry}>
+            {t('incoming.stale.retry', 'Try again')}
+          </Button>
+        </p>
       ) : null}
       <Step
         n={1}
@@ -321,21 +365,24 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
         done={secrets.current !== null}
       >
         <SecretsStep source={source} onSecret={setFresh} />
+        {noteFor('wrong_secret')}
       </Step>
       <Step n={2} title={t('incoming.step2', 'Send a test')} done={source.tests_received > 0}>
         <p className={QUIET}>
           {t(
             'incoming.step2.help',
-            'Send a delivery from your tool. While this is in test mode a delivery makes no {lead}: the page keeps its field names so you can match them.',
+            'Most tools have a "Send test" button: press it. If your tool signs what it sends (the webhook-signature header), use the secret as the signing key. While this is in test mode a delivery makes no {lead}; the page keeps its field names so you can match them.',
             { lead: leadWord() },
           )}
         </p>
         <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-ink)]" data-test-state>
           {source.tests_received === 0
-            ? t(
-                'incoming.step2.waiting',
-                'Waiting for a test. This page checks every few seconds while it is open.',
-              )
+            ? stopped
+              ? t('incoming.step2.stopped', 'We stopped checking after 30 minutes.')
+              : t(
+                  'incoming.step2.waiting',
+                  'Waiting for a test. This page checks every few seconds while it is open.',
+                )
             : t(
                 'incoming.step2.got',
                 '{count, plural, one {# test} other {# tests}} received, the last {when}.',
@@ -345,19 +392,22 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
                 },
               )}
         </p>
-        <p className={QUIET}>
-          {t(
-            'incoming.step2.later',
-            'After you switch this on, add the header X-Webhook-Test: true to send a test that makes no {lead}.',
-            { lead: leadWord() },
-          )}
-        </p>
+        {source.tests_received === 0 && stopped ? (
+          <div>
+            <Button variant="outline" size="sm" onPress={onCheckAgain}>
+              <Icon icon={RotateCw} name="RotateCw" className="size-4" />
+              {t('incoming.step2.again', 'Check again')}
+            </Button>
+          </div>
+        ) : null}
+        {noteFor('too_large', 'other')}
       </Step>
       <Step
         n={3}
         title={t('incoming.step3', 'Match the fields')}
         done={source.tests_received > 0 && !source.warnings.includes('no_contact_field')}
       >
+        {warningNote}
         <FieldStep source={source} />
       </Step>
       <Step n={4} title={t('incoming.step4', 'Switch on')} done={on}>
@@ -372,9 +422,16 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
               )
             : t(
                 'incoming.step4.off',
-                'Switching on makes every delivery with the right secret a {lead}. You can switch on before a test or a matching; the page then shows a warning, never a block.',
+                'Switching on makes every delivery with the right secret a {lead}. You can switch on before a test. The page then lists what to check.',
                 { lead: leadWord() },
               )}
+        </p>
+        <p className={QUIET}>
+          {t(
+            'incoming.step4.test',
+            'After switching on, a test that makes no {lead} carries the header X-Webhook-Test: true.',
+            { lead: leadWord() },
+          )}
         </p>
         {on ? null : (
           <div>
@@ -384,13 +441,14 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
             </Button>
           </div>
         )}
+        {noteFor('paused')}
       </Step>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className={H2}>
             {t('incoming.stuck.title', 'Deliveries that did not become a {lead}', { lead: leadWord() })}
           </h2>
-          {stuckHere > 0 ? (
+          {canTryAll ? (
             <Button variant="outline" size="sm" isPending={again.pending} onPress={() => void tryAll()}>
               <Icon icon={RotateCw} name="RotateCw" className="size-4" />
               {t('incoming.retryAll', 'Try all again')}
@@ -441,7 +499,8 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
         title={t('incoming.remove.title', 'Remove {name}?', { name: isolate(source.name) })}
         description={t(
           'incoming.remove.description',
-          'Deliveries sent to its address are refused from then on. Its field matching and the deliveries it kept stay on record.',
+          "Your tool's {leads} are refused from then on. Its field matching and the deliveries it kept stay on record.",
+          { leads: leadsWord() },
         )}
         confirmLabel={t('incoming.remove.confirm', 'Remove incoming webhook')}
         pendingLabel={t('incoming.remove.pending', 'Removing…')}
@@ -469,9 +528,16 @@ function Loaded({ source, headingRef }: { source: Source; headingRef: Ref<HTMLHe
   );
 }
 
-export function SourceView({ id, headingRef }: { id: string; headingRef: Ref<HTMLHeadingElement> }) {
-  const query = useSource(id);
-  if (query.status !== 'success') {
+export function SourceView({
+  id,
+  headingRef,
+}: {
+  id: string;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
+  const { query, stopped, checkAgain } = useSource(id);
+  // a read that fails after one worked keeps the page (a secret on screen must not vanish): the last data stays, with a note
+  if (!query.data) {
     return (
       <SettingsPage
         headingRef={headingRef}
@@ -486,5 +552,16 @@ export function SourceView({ id, headingRef }: { id: string; headingRef: Ref<HTM
       </SettingsPage>
     );
   }
-  return <Loaded source={query.data} headingRef={headingRef} />;
+  return (
+    <Loaded
+      source={query.data}
+      headingRef={headingRef}
+      stale={query.isError ? { retry: () => void query.refetch() } : null}
+      stopped={stopped}
+      onCheckAgain={() => {
+        checkAgain();
+        void query.refetch();
+      }}
+    />
+  );
 }

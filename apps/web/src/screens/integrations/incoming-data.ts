@@ -4,11 +4,12 @@
 // a path or a value. A secret is not read here at all: it is in the answer of the write that made it, and the page keeps it
 // in its own state until the person has copied it. A test's values live in a query that is dropped as soon as the page leaves
 // it (gcTime 0). Every write goes through useWrite: one Idempotency-Key per submit, If-Match on a change.
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { useWrite, type WriteHeaders } from '@/records/write';
-import { etagOf, MAX_SOURCES, POLL_MS } from './incoming-rules';
+import { etagOf, MAX_SOURCES, POLL_STOP_MS, pollDelay } from './incoming-rules';
 import { sourceFieldWords, sourceRefusal } from './incoming-words';
 
 type S = components['schemas'];
@@ -32,38 +33,50 @@ export function useSources() {
 }
 
 /**
- * One source. While it waits for its first test the page asks again every 5 seconds; TanStack Query does not ask while the
- * tab is hidden (`refetchIntervalInBackground` stays off), so a hidden tab sends nothing.
+ * One source. While it waits for its first test the page asks again every 5 seconds, for 30 minutes; TanStack Query does
+ * not ask while the tab is hidden (`refetchIntervalInBackground` stays off), so a hidden tab sends nothing. After the 30
+ * minutes `stopped` is true and "Check again" (`checkAgain`) starts another 30.
  */
 export function useSource(id: string) {
-  return useQuery({
+  const [since, setSince] = useState(() => Date.now());
+  const [stopped, setStopped] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `since` restarts the 30 minutes (Check again)
+  useEffect(() => {
+    setStopped(false);
+    const timer = window.setTimeout(() => setStopped(true), POLL_STOP_MS);
+    return () => window.clearTimeout(timer);
+  }, [since]);
+  const query = useQuery({
     queryKey: [ROOT, id],
     retry: false,
-    refetchInterval: (query) => {
-      const s = query.state.data;
-      return s && s.status === 'testing' && s.tests_received === 0 ? POLL_MS : false;
+    refetchInterval: (q) => {
+      const s = q.state.data;
+      return pollDelay(Boolean(s && s.status === 'testing' && s.tests_received === 0), Date.now() - since);
     },
     queryFn: async () =>
       unwrap(await api().GET('/v1/integrations/lead-sources/{id}', { params: { path: { id } } })),
   });
+  return { query, stopped, checkAgain: () => setSince(Date.now()) };
 }
 
 /** The fields of the last test. The values are only in memory and only while the person is on this page. */
-export function useLastTest(id: string, enabled: boolean) {
+export function useLastTest(id: string, stamp: string) {
   return useQuery({
-    queryKey: [ROOT, id, 'test'],
-    enabled,
+    // a new test (its count and time are in the key) is a new read; the old fields stay until the new ones come
+    queryKey: [ROOT, id, 'test', stamp],
     retry: false,
     gcTime: 0,
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       unwrap(await api().GET('/v1/integrations/lead-sources/{id}/last-test', { params: { path: { id } } })),
   });
 }
 
-export function useSourceMap(id: string) {
+export function useSourceMap(id: string, stamp: string) {
   return useQuery({
-    queryKey: [ROOT, id, 'map'],
+    queryKey: [ROOT, id, 'map', stamp],
     retry: false,
+    placeholderData: keepPreviousData,
     queryFn: async () =>
       unwrap(await api().GET('/v1/integrations/lead-sources/{id}/field-map', { params: { path: { id } } })),
   });
@@ -176,6 +189,8 @@ export function useSourceWrite<B extends object, W>(opts: {
   version?: number;
   send: (body: B, h: WriteHeaders) => Result<W>;
   inSheet?: boolean;
+  /** the screen's own words for a field refusal (null: the shared ones) */
+  fieldWords?: (field: string, code: string) => string | null;
 }) {
   return useWrite<B, W>({
     resource: ROOT,
@@ -183,7 +198,7 @@ export function useSourceWrite<B extends object, W>(opts: {
     ...(opts.version !== undefined ? { etag: etagOf(opts.version) } : {}),
     ...(opts.inSheet ? { deferRefresh: true } : {}),
     place: (field) => (SOURCE_FIELDS.includes(field) ? (PLACES[field] ?? null) : null),
-    fieldWords: sourceFieldWords,
+    fieldWords: (field, code) => opts.fieldWords?.(field, code) ?? sourceFieldWords(field, code),
     send: opts.send,
     messageFor: sourceRefusal,
   });

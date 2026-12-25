@@ -1,7 +1,7 @@
 // Small pieces of the Incoming webhooks page (M16-07, A4): the state badge, the answer to a read that is refused, a
 // scrolling table region and the dialog that shows a secret once. Nothing here fetches anything.
 import { CircleCheck, Clock, PauseCircle, Waypoints } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { ApiError, isForbidden } from '@/api/errors';
 import { ErrorState, LoadingState, NotPermittedState } from '@/components/patterns/states';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
@@ -31,6 +31,7 @@ const BADGE: Record<
 > = {
   waiting_for_test: { variant: 'secondary', icon: Clock, name: 'Clock' },
   needs_mapping: { variant: 'warning', icon: Waypoints, name: 'Waypoints' },
+  ready: { variant: 'outline', icon: CircleCheck, name: 'CircleCheck' },
   active: { variant: 'success', icon: CircleCheck, name: 'CircleCheck' },
   paused: { variant: 'warning', icon: PauseCircle, name: 'PauseCircle' },
   paused_no_secret: { variant: 'warning', icon: PauseCircle, name: 'PauseCircle' },
@@ -113,6 +114,29 @@ export function Region({ label, children }: { label: string; children: ReactNode
   );
 }
 
+/** The header a tool puts the secret in, with the one other way and the one thing never to do. */
+export const SECRET_HEADER = 'X-Webhook-Secret';
+
+export function HowToSend() {
+  return (
+    <div className="flex flex-col gap-2" data-how-to-send>
+      <p className={QUIET}>
+        {t(
+          'incoming.send.how',
+          'Your tool sends a POST request to this address with this header. The secret is its value.',
+        )}
+      </p>
+      <CopyValue value={SECRET_HEADER} label={t('incoming.send.header', 'the header name')} />
+      <p className={QUIET}>
+        {t(
+          'incoming.send.other',
+          'Or send the header Authorization with Bearer and the secret. Never put the secret in a page of a website: anyone can read it there.',
+        )}
+      </p>
+    </div>
+  );
+}
+
 /**
  * The dialog that shows a secret once. The secret is in this component's props and nowhere else: not in the query cache,
  * the address, the title or browser storage. It cannot be dismissed by a click outside or Escape; the one button says the
@@ -132,6 +156,22 @@ export function SecretDialog({
   replaced: boolean;
   onDone: () => void;
 }) {
+  const [copied, setCopied] = useState(false);
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setCopied(false);
+      setAsked(false);
+    }
+  }, [open]);
+  // closing without a copy asks once: the secret is gone after this
+  const done = () => {
+    if (secret && !copied && !asked) {
+      setAsked(true);
+      return;
+    }
+    onDone();
+  };
   return (
     <DialogContent
       isOpen={open}
@@ -179,7 +219,12 @@ export function SecretDialog({
               <span className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
                 {t('incoming.secret.label.title', 'Secret')}
               </span>
-              <CopyValue value={secret} label={t('incoming.secret.label', 'the secret')} />
+              <CopyValue
+                value={secret}
+                label={t('incoming.secret.label', 'the secret')}
+                autoFocus
+                onCopied={() => setCopied(true)}
+              />
             </div>
           </>
         ) : (
@@ -196,15 +241,30 @@ export function SecretDialog({
             </p>
           </Note>
         )}
-        <div className="flex flex-col gap-1">
-          <span className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
-            {t('incoming.address.title', 'Address')}
-          </span>
-          <CopyValue value={address} label={t('incoming.address.label', 'the address')} />
-        </div>
+        {address === '' ? null : (
+          <div className="flex flex-col gap-1">
+            <span className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
+              {t('incoming.address.title', 'Address')}
+            </span>
+            <CopyValue value={address} label={t('incoming.address.label', 'the address')} />
+          </div>
+        )}
+        {secret ? <HowToSend /> : null}
+        {asked && !copied ? (
+          <p
+            role="alert"
+            data-state="not-copied"
+            className="text-[length:var(--text-sm)] text-[var(--color-danger)]"
+          >
+            {t(
+              'incoming.secret.notCopied',
+              'You have not copied the secret, and it is not shown again. Copy it now, or press Done again to close without it.',
+            )}
+          </p>
+        ) : null}
       </div>
       <DialogFooter>
-        <Button autoFocus onPress={onDone}>
+        <Button {...(secret ? {} : { autoFocus: true })} onPress={done}>
           {secret
             ? t('incoming.secret.done', 'Done, I have copied it')
             : t('incoming.secret.doneNone', 'Done')}

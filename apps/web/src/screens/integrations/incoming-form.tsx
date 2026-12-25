@@ -54,6 +54,10 @@ export function SourceForm({
   const [category, setCategory] = useState<Category>(source?.source_category ?? 'website');
   const [idPath, setIdPath] = useState(source?.id_path ?? '');
   const [rate, setRate] = useState(String(source?.rate_limit_per_minute ?? DEFAULT_RATE));
+  // the two rarely needed settings stay closed unless they hold something or are wrong
+  const [more, setMore] = useState(
+    Boolean(source?.id_path) || (source ? source.rate_limit_per_minute !== DEFAULT_RATE : false),
+  );
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [nothing, setNothing] = useState(false);
   const create = useSourceWrite<Parameters<typeof createSource>[0], SourceWithSecret>({
@@ -89,6 +93,7 @@ export function SourceForm({
               }),
     };
     setErrors(found);
+    if (found.id_path || found.rate) setMore(true);
     if (Object.values(found).some(Boolean)) return;
     const path = idPath.trim();
     if (!source) {
@@ -186,42 +191,54 @@ export function SourceForm({
           setNothing(false);
         }}
       />
-      <FormField
-        name="id_path"
-        label={t('incoming.form.idPath', 'Id field (optional)')}
-        description={t(
-          'incoming.form.idPath.help',
-          'The path of the field that names a {lead} in your tool, for example {example}. The same id twice is one {lead}.',
-          { lead: lower(entityLabel('inquiry', 'one')), example: 'data.id' },
-        )}
-        value={idPath}
-        onChange={(v) => {
-          setIdPath(v);
-          setNothing(false);
-        }}
-        validationBehavior="aria"
-        {...(errors.id_path ? { error: errors.id_path } : {})}
+      <details
+        open={more}
+        onToggle={(e) => setMore(e.currentTarget.open)}
+        className="flex flex-col gap-4"
+        data-more-settings
       >
-        <Input dir="ltr" autoComplete="off" spellCheck={false} />
-      </FormField>
-      <FormField
-        name="rate"
-        label={t('incoming.form.rate', 'Deliveries a minute')}
-        description={t(
-          'incoming.form.rate.help',
-          'The most deliveries it takes each minute. More are told to wait.',
-        )}
-        value={rate}
-        onChange={(v) => {
-          setRate(v);
-          setNothing(false);
-        }}
-        isRequired
-        validationBehavior="aria"
-        {...(errors.rate ? { error: errors.rate } : {})}
-      >
-        <Input dir="ltr" inputMode="numeric" autoComplete="off" />
-      </FormField>
+        <summary className="w-fit cursor-pointer rounded-[var(--radius-control)] text-[length:var(--text-sm)] font-medium text-[var(--color-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]">
+          {t('incoming.form.more', 'More settings')}
+        </summary>
+        <div className="mt-4 flex flex-col gap-4">
+          <FormField
+            name="id_path"
+            label={t('incoming.form.idPath', 'Id field')}
+            description={t(
+              'incoming.form.idPath.help',
+              'The path of the field that names a {lead} in your tool, for example {example}. The same id twice is one {lead}.',
+              { lead: lower(entityLabel('inquiry', 'one')), example: 'data.id' },
+            )}
+            value={idPath}
+            onChange={(v) => {
+              setIdPath(v);
+              setNothing(false);
+            }}
+            validationBehavior="aria"
+            {...(errors.id_path ? { error: errors.id_path } : {})}
+          >
+            <Input dir="ltr" autoComplete="off" spellCheck={false} />
+          </FormField>
+          <FormField
+            name="rate"
+            label={t('incoming.form.rate', 'Deliveries a minute')}
+            description={t(
+              'incoming.form.rate.help',
+              'The most deliveries it takes each minute. More are told to wait.',
+            )}
+            value={rate}
+            onChange={(v) => {
+              setRate(v);
+              setNothing(false);
+            }}
+            isRequired
+            validationBehavior="aria"
+            {...(errors.rate ? { error: errors.rate } : {})}
+          >
+            <Input dir="ltr" inputMode="numeric" autoComplete="off" />
+          </FormField>
+        </div>
+      </details>
     </SheetForm>
   );
 }

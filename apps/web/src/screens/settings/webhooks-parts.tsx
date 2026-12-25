@@ -93,7 +93,19 @@ export function Note({
  * it says "Copied" or "Could not copy" for everyone. `label` names what is copied: several buttons that all say "Copy"
  * would be indistinguishable to a screen reader.
  */
-export function CopyValue({ value, label }: { value: string; label: string }) {
+export function CopyValue({
+  value,
+  label,
+  autoFocus,
+  onCopied,
+}: {
+  value: string;
+  label: string;
+  /** focus goes to the Copy button when this appears (a secret shown once) */
+  autoFocus?: boolean;
+  /** called after the text reached the clipboard */
+  onCopied?: () => void;
+}) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -102,6 +114,7 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
     try {
       await navigator.clipboard.writeText(value);
       setState('copied');
+      onCopied?.();
     } catch {
       setState('failed');
     }
@@ -120,6 +133,7 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
           variant="outline"
           size="sm"
           onPress={() => void copy()}
+          {...(autoFocus ? { autoFocus: true } : {})}
           aria-label={t('settings.webhooks.copy.named', 'Copy {what}', { what: label })}
         >
           <Icon
