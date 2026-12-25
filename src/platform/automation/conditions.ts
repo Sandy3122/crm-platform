@@ -167,6 +167,13 @@ export interface RecordFact {
   options?: readonly string[];
 }
 
+/** One choice of a choice fact (M16-08d): its id, the tenant's word for it, and whether it is retired. */
+export interface FactChoice {
+  id: string;
+  label: string | null;
+  retired: boolean;
+}
+
 /**
  * How the engine asks a module about the facts of its record type, without importing it (M16-08b). The composition
  * root registers it in the API AND the worker (src/app/workflow-facts.ts); left out, every `fact` condition blocks.
@@ -181,6 +188,13 @@ export interface RecordFactsPort {
   locationFact?: string;
   /** which of these choice ids may be chosen now: in this tenant, not retired, not removed */
   liveOptions: (tx: TenantTx, factId: string, ids: readonly string[]) => Promise<ReadonlySet<string>>;
+  /**
+   * M16-08d: the choices of a choice fact that has a list (`optionsFrom`), for the builder's pickers: this tenant's own
+   * list, retired ones marked. A person is named by id only (`label` null: staff have no name of their own; the route adds the sign-in e-mail for a
+   * caller who may manage members).
+   * Without it, the list is not offered.
+   */
+  choices?: (tx: TenantTx, factId: string) => Promise<readonly FactChoice[]>;
   /** the fact's value now: a value, null (empty), or why it cannot be read (never "empty" when in doubt) */
   read: (
     tx: TenantTx,

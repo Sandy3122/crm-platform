@@ -1,6 +1,7 @@
 // Composition of the API: the one place that joins the platform and the feature modules (the platform never imports
 // a module). `main.ts` starts it; tests and the dev seed call the same functions, so what they run is what the API runs.
 
+import { adResultErasureHook } from '../modules/adresult/index.ts';
 import {
   companyErasureHook,
   companyMergeMover,
@@ -70,6 +71,7 @@ import {
 } from '../modules/integration/index.ts';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modules/scheduling/index.ts';
 import {
+  adminAlertTasks,
   engineNoticeTasks,
   registerTaskAutomation,
   registerTaskKinds,
@@ -276,7 +278,7 @@ export function composeRuntime(
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
   // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
-  runtime.inbound.port = createInboundIdentity({ clock, bus });
+  runtime.inbound.port = createInboundIdentity({ clock, bus, reporting });
   // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
   runtime.inbound.bookingReply = createBookingReplyWiring({
     clock,
@@ -353,7 +355,14 @@ export function composeRuntime(
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
-  registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
+  registerInquiryKinds(registry, {
+    clock,
+    reporting,
+    bus,
+    inactivity,
+    // M16-08c: a business with no room for "Working source" is told so (the worker does the same)
+    notifyAdmins: adminAlertTasks({ clock, registry }),
+  });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
   registerContactGuards(automation);
   // M6-22: the first real triggers, so a published workflow can run on a deployed copy, not only in tests
@@ -585,7 +594,12 @@ export function composeApi(deps: {
   // the tenant's closed list of Contact tags and the tags on one Contact (M6-10, PADR-086)
   registerContactTagRoutes(server.app, server.pipeline, { clock, registry, bus });
   // the workflow API (M6-15): the builder UI and a server-side client read and publish workflows through it
-  registerWorkflowRoutes(server.app, server.pipeline, { clock, registry, automation });
+  registerWorkflowRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    automation,
+    ...(config.identity ? { identityKeys: config.identity } : {}),
+  });
   // the notification types and their cutover controls (M6-12): protected system workflows, changed only here
   registerNotificationRoutes(server.app, server.pipeline, { clock, registry });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
@@ -632,6 +646,8 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    bus,
+    reporting,
     ...(runtime.messaging.send ? { sendPath: runtime.messaging.send } : {}),
   });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
@@ -748,6 +764,8 @@ export function composeApi(deps: {
     hooks: [
       companyErasureHook,
       inquiryErasureHook,
+      // M16-11b: after the Inquiry module's part (it deletes the result seeds); waiting results stop, their ids go
+      adResultErasureHook,
       taskErasureHook,
       conversationErasureHook,
       dealErasureHook,

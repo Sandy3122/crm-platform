@@ -6,3 +6,9 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Cross-Origin-Opener-Policy: same-origin-allow-popups
   Strict-Transport-Security: max-age=31536000
+
+# The tracking script runs on other websites (M16-04): one hour in the browser, and other origins may load it.
+# A change that breaks pages gets a new file (v2.js), never an edit in place that cannot be undone within the hour.
+/t/*
+  Cache-Control: public, max-age=3600
+  Cross-Origin-Resource-Policy: cross-origin

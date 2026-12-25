@@ -19,6 +19,14 @@ export {
   startBulkStage,
 } from './bulk.ts';
 export { type BulkKindDeps, bulkStageKind } from './bulk-kinds.ts';
+// M16-06: a Lead filled from a linked WhatsApp thread (its empty places only)
+export {
+  type ChatAd,
+  type ChatFill,
+  type ChatVisit,
+  chatHasFill,
+  fillFromChat,
+} from './chat-fill.ts';
 // M16-02: the 90-day deletion of click ids
 export {
   CLICK_ID_PURGE_BATCH,
@@ -108,10 +116,23 @@ export {
   inactivitySweepKind,
   registerInquiryKinds,
 } from './inactivity-kinds.ts';
+// M16-08c part 2: the values of a lead a "set a field" step may copy (`{{lead....}}`)
+export {
+  LEAD_PATH_MAX,
+  type LeadPath,
+  type LeadPathGroup,
+  type LeadPathType,
+  leadPaths,
+  leadPathsFor,
+  parseLeadPath,
+  readLeadPath,
+} from './lead-paths.ts';
 // M12-02e: the Meta leads of a moved clinic and their Inquiries
 export { existingInquiries, inquiriesOfLeads } from './moved-leads.ts';
 export { registerInquiryPermissions } from './permissions.ts';
 export { readableReferrerNames } from './referrer-names.ts';
+// M16-11b: the shared lock on a lead and its result seed, for the ad-result module
+export { inquiryResultSeed, lockInquiryShared } from './result-seed.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
 export { indexInquiry, inquiryContactChangeHook, inquirySearchEntity } from './search-index.ts';
 export {
@@ -188,8 +209,23 @@ export {
 export {
   latestOrOnly,
   readVisit,
+  shutUrlNames,
   type Visit,
   type VisitTouch,
   type VisitValue,
   visitShownTo,
+  visitValue,
 } from './visit-read.ts';
+// M16-08c: the ready-made field "Working source"
+export {
+  ensureWorkingSourceField,
+  ensureWorkingSourceSetup,
+  WORKING_SOURCE_KEY,
+  WORKING_SOURCE_KIND,
+  WORKING_SOURCE_LIMIT_NOTICE,
+  type WorkingSourceNotice,
+  type WorkingSourceOutcome,
+  type WorkingSourceStanding,
+  workingSourceOptions,
+  workingSourceStanding,
+} from './working-source.ts';

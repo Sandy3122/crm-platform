@@ -20,9 +20,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { msg } from '@/nav/labels';
+import { entityLabel, msg } from '@/nav/labels';
 import { useLocations } from '@/records/lookups';
-import { t } from '@/records/t';
+import { lower, t } from '@/records/t';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
 import { nowMs, useNow } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
@@ -54,6 +54,7 @@ const TemplateDialog = lazy(() => import('./template-dialog'));
 const PickPatientDialog = lazy(() => import('./pick-patient-dialog'));
 const BookVisit = lazy(() => import('./book-visit'));
 const SentTwiceDialog = lazy(() => import('./sent-twice-dialog'));
+const LinkLeadDialog = lazy(() => import('./link-lead-dialog'));
 
 const FOCUS =
   'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
@@ -311,6 +312,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
   const [booking, setBooking] = useState(false);
   // "Sent twice": the report that a standard message reached this patient more than once (M6-18)
   const [sentTwice, setSentTwice] = useState(false);
+  // "Link to a lead" (M16-06c): the customer's open leads, one of them linked to this conversation
+  const [linking, setLinking] = useState(false);
   const sendLock = useRef(false);
   const actLock = useRef(false);
   const replyKeys = useRef(createKeyKeeper());
@@ -607,8 +610,20 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
               placement="bottom end"
               onAction={(key) => {
                 if (key === 'sent-twice') setSentTwice(true);
+                if (key === 'link-lead') setLinking(true);
               }}
             >
+              {canBook ? (
+                <DropdownMenuItem id="link-lead" data-action="link-lead">
+                  {thread.inquiry_id
+                    ? t('inbox.link.change', 'Change the linked {lead}', {
+                        lead: lower(entityLabel('inquiry', 'one')),
+                      })
+                    : t('inbox.link.open', 'Link to a {lead}', {
+                        lead: lower(entityLabel('inquiry', 'one')),
+                      })}
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem id="sent-twice" data-action="sent-twice">
                 {t('inbox.sentTwice.open', 'Report a message sent twice')}
               </DropdownMenuItem>
@@ -732,6 +747,16 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       {sentTwice ? (
         <Suspense fallback={null}>
           <SentTwiceDialog id={id} onClose={() => setSentTwice(false)} />
+        </Suspense>
+      ) : null}
+      {linking && thread.contact_id ? (
+        <Suspense fallback={null}>
+          <LinkLeadDialog
+            id={id}
+            contactId={thread.contact_id}
+            linkedId={thread.inquiry_id}
+            onClose={() => setLinking(false)}
+          />
         </Suspense>
       ) : null}
       {booking && thread.contact_id ? (
