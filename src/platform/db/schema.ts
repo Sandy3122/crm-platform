@@ -255,6 +255,8 @@ export interface AdSharingTable {
   evidence_ref: string | null;
   recorded_by: string | null;
   recorded_at: Timestamp;
+  /** false: a "yes" from a form for a person whose answer was "no"; never counts until staff record a "yes" */
+  confirmed: Generated<boolean>;
 }
 
 /** Contact tags (PADR-086): the tenant's closed list of tag definitions. The label is tenant configuration. */

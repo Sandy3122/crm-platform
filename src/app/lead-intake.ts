@@ -330,7 +330,9 @@ export function createLeadIntake(deps: {
         }
       }
       // M16-11a: a ticked box of the person's "yes" or "no" to sharing results with ad platforms (no contact point needed). A
-      // late form's "no" counts from now, its "yes" from when it was sent (ad-sharing.ts)
+      // late form's "no" counts from now, its "yes" from when it was sent (ad-sharing.ts). Whoever knows a phone or an e-mail can
+      // send a form: its "yes" never overturns a known person's "no" (checked under the lock of the write). It is kept UNCONFIRMED
+      // with the person, once per delivery (source and evidence), for staff to see; staff confirm it by recording a "yes".
       if (intake.adSharing)
         await recordAdSharing(c, {
           contactId,
@@ -338,6 +340,7 @@ export function createLeadIntake(deps: {
           source: req.consentSource,
           ...(REF.test(req.leadRef) ? { evidenceRef: req.leadRef } : {}),
           saidAt: req.submittedAt,
+          notOverANo: !newContact,
         });
       return { outcome: 'created', contactId, inquiryId: inquiry.id, newContact, unmapped: custom.unmapped };
     },

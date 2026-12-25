@@ -4,7 +4,10 @@
 --  * contact.ad_sharing: APPEND-ONLY for crm_app (select and insert; no update, no delete), as contact.consent. It names the
 --    person, never a phone or an e-mail, so the choice stays when a number is removed or changed. One row per choice, with a
 --    short source code (`staff`, `merge`, `meta_lead_form`, `website_form`, `webhook`) and an id as evidence, never text.
---    The newest record of the person decides; on equal times a "no" wins (src/modules/contact/ad-sharing.ts). Only the
+--    The newest record of the person decides; on equal times a "no" wins (src/modules/contact/ad-sharing.ts). `confirmed`
+--    false: a "yes" that came from a form, a lead or a webhook for a person whose answer was "no" (anybody who knows a phone can
+--    send one). It is kept with the person for staff to see and never counts; staff confirm it by recording a "yes". Only a
+--    "yes" can be unconfirmed (a check). Only the
 --    erasure role deletes a person's rows (crm_eraser: the id and the person, and delete), as in 000020 for consent; the
 --    offboarding role gets its delete right from protect_tenant_table.
 --  * inbound.form_field_map: a ticked box may be mapped to `ad_sharing` (`{choice: yes | no}`). The check of 000086 is found
@@ -67,6 +70,18 @@ begin
   create index ad_sharing_contact_idx on contact.ad_sharing (tenant_id, contact_id, recorded_at desc, id desc);
 end
 $m16_11a$;
+
+-- added apart from the table, so a database that ran an earlier draft of this file gets it too (metadata only: a constant default)
+alter table contact.ad_sharing add column if not exists confirmed boolean not null default true;
+do $m16_11a_confirmed$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'ad_sharing_only_yes_unconfirmed'
+                  and conrelid = 'contact.ad_sharing'::regclass) then
+    alter table contact.ad_sharing
+      add constraint ad_sharing_only_yes_unconfirmed check (choice = 'yes' or confirmed);
+  end if;
+end
+$m16_11a_confirmed$;
 
 revoke all on contact.ad_sharing from crm_app, crm_eraser;
 grant select, insert on contact.ad_sharing to crm_app;

@@ -17,11 +17,11 @@
 // treats it as `none`.
 // Sources: `staff` (a person in the business, or an integration through the API: `api`), `merge`, and the form's own codes
 // (`meta_lead_form`, `website_form`, `webhook`). The history goes to the audit log as ids and codes only; no change-feed type.
-import { audit } from '../../platform/audit/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
-import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { isUuid } from '../../platform/ids.ts';
 import { activeHold } from '../../platform/retention/index.ts';
+import { appendAdSharing, countedChoices, lockAdSharing } from './ad-sharing-store.ts';
 import {
   type Channel,
   type ContactCtx,
@@ -48,6 +48,8 @@ export interface AdSharingRecord {
   evidenceRef: string | null;
   recordedBy: string | null;
   recordedAt: Date;
+  /** false: a form's "yes" for a person whose answer was "no"; kept for staff, never counts */
+  confirmed: boolean;
 }
 
 const SOURCE = /^[a-z][a-z0-9_.:-]{0,63}$/;
@@ -66,8 +68,7 @@ async function newestOwn(
   tx: TenantTx,
   contactId: string,
 ): Promise<{ choice: AdSharingChoice; recordedAt: Date } | undefined> {
-  const r = await tx.db
-    .selectFrom('contact.ad_sharing')
+  const r = await countedChoices(tx)
     .select(['choice', 'recorded_at'])
     .where('contact_id', '=', contactId)
     .orderBy('recorded_at', 'desc')
@@ -129,7 +130,7 @@ export async function adSharingHistory(tx: TenantTx, contactId: string): Promise
   if (!isUuid(contactId)) return [];
   const rows = await tx.db
     .selectFrom('contact.ad_sharing')
-    .select(['id', 'choice', 'source', 'evidence_ref', 'recorded_by', 'recorded_at'])
+    .select(['id', 'choice', 'source', 'evidence_ref', 'recorded_by', 'recorded_at', 'confirmed'])
     .where('contact_id', '=', contactId)
     .orderBy('recorded_at', 'desc')
     .orderBy('choice', 'asc')
@@ -142,6 +143,7 @@ export async function adSharingHistory(tx: TenantTx, contactId: string): Promise
     evidenceRef: r.evidence_ref,
     recordedBy: r.recorded_by,
     recordedAt: new Date(r.recorded_at),
+    confirmed: r.confirmed,
   }));
 }
 
@@ -155,46 +157,49 @@ export interface RecordAdSharingInput {
   /** the Membership that typed it */
   recordedBy?: string;
   /**
-   * When the person said it (a form's own time). A "no" is always recorded at now: a form that arrives late must not lose its
-   * "no" to a "yes" recorded meanwhile. A "yes" keeps the form's time (never later than now), so a "no" recorded meanwhile wins.
+   * When the person said it (a form's own time). A "no" is dated the later of now and the person's newest record, so a form that
+   * arrives late never loses its "no" to a "yes" recorded meanwhile. A "yes" keeps the form's time (never later than now), so a
+   * "no" recorded meanwhile wins (ad-sharing-store.ts).
    */
   saidAt?: Date;
+  /**
+   * A "yes" from someone who only had to know a phone or an e-mail (a form, a lead, a webhook): while the person's answer is `no`,
+   * for any reason, it is kept UNCONFIRMED (it never counts, staff see it and confirm it by recording a "yes"), once per delivery
+   * (source and evidence). Checked under the lock of the write.
+   */
+  notOverANo?: boolean;
 }
 
 /**
  * Appends a choice. The person must be active: a share lock on the Contact until commit, so an erasure or a merge (which lock it
- * exclusively) waits for this write and a choice is never written for a person being erased or merged away.
+ * exclusively) waits for this write and a choice is never written for a person being erased or merged away. `confirmed` false:
+ * a "yes" with `notOverANo` kept unconfirmed; `id` null: such a "yes" of the same delivery was kept already.
  */
-export async function recordAdSharing(c: ContactCtx, i: RecordAdSharingInput): Promise<{ id: string }> {
+export async function recordAdSharing(
+  c: ContactCtx,
+  i: RecordAdSharingInput,
+): Promise<{ id: string | null; confirmed: boolean }> {
   if (i.choice !== 'yes' && i.choice !== 'no') bad('choice', 'invalid');
   if (!SOURCE.test(i.source)) bad('source', 'invalid');
   if (i.evidenceRef !== undefined && !EVIDENCE.test(i.evidenceRef)) bad('evidence_ref', 'invalid');
   if (i.recordedBy !== undefined && !isUuid(i.recordedBy)) bad('recorded_by', 'invalid');
   await lockContactShared(c, i.contactId);
-  const now = c.clock.now();
-  // a "no" counts from the moment it is here; a "yes" from when it was said, never later than now
-  const at = i.choice === 'no' || i.saidAt === undefined || i.saidAt > now ? now : i.saidAt;
-  const id = uuidv7();
-  await c.tx.db
-    .insertInto('contact.ad_sharing')
-    .values({
-      id,
-      contact_id: i.contactId,
-      choice: i.choice,
-      source: i.source,
-      evidence_ref: i.evidenceRef ?? null,
-      recorded_by: i.recordedBy ?? null,
-      recorded_at: at,
-    })
-    .execute();
-  await audit(c.tx, {
-    ...c.actor,
-    action: `contact.ad_sharing_${i.choice}`,
-    entityType: 'contact',
-    entityId: i.contactId,
-    data: { record_id: id, source: i.source },
+  let confirmed = true;
+  if (i.choice === 'yes' && i.notOverANo) {
+    // the same lock as the write: no other choice can be written between this answer and the record
+    await lockAdSharing(c.tx, i.contactId);
+    confirmed = (await adSharingState(c.tx, i.contactId)) !== 'no';
+  }
+  const id = await appendAdSharing(c, {
+    contactId: i.contactId,
+    choice: i.choice,
+    source: i.source,
+    ...(i.evidenceRef !== undefined ? { evidenceRef: i.evidenceRef } : {}),
+    ...(i.recordedBy !== undefined ? { recordedBy: i.recordedBy } : {}),
+    ...(i.saidAt !== undefined ? { saidAt: i.saidAt } : {}),
+    confirmed,
   });
-  return { id };
+  return { id, confirmed };
 }
 
 /**
@@ -210,34 +215,14 @@ export async function mergeAdSharing(
 ): Promise<number> {
   const loser = await newestOwn(c.tx, loserId);
   if (!loser) return 0;
-  const survivor = await c.tx.db
-    .selectFrom('contact.ad_sharing')
-    .select(sql<Date | null>`max(recorded_at)`.as('at'))
-    .where('contact_id', '=', survivorId)
-    .executeTakeFirst();
-  const lastAt = survivor?.at ? new Date(survivor.at) : null;
-  if (loser.choice === 'yes' && lastAt) return 0;
-  const now = c.clock.now();
-  const at = lastAt && lastAt > now ? lastAt : now;
-  const id = uuidv7();
-  await c.tx.db
-    .insertInto('contact.ad_sharing')
-    .values({
-      id,
-      contact_id: survivorId,
-      choice: loser.choice,
-      source: 'merge',
-      evidence_ref: mergeRequestId,
-      recorded_by: c.actor.actorId ?? null,
-      recorded_at: at,
-    })
-    .execute();
-  await audit(c.tx, {
-    ...c.actor,
-    action: `contact.ad_sharing_${loser.choice}`,
-    entityType: 'contact',
-    entityId: survivorId,
-    data: { record_id: id, source: 'merge' },
+  await lockAdSharing(c.tx, survivorId);
+  if (loser.choice === 'yes' && (await newestOwn(c.tx, survivorId))) return 0;
+  await appendAdSharing(c, {
+    contactId: survivorId,
+    choice: loser.choice,
+    source: 'merge',
+    evidenceRef: mergeRequestId,
+    recordedBy: c.actor.actorId ?? null,
   });
   return 1;
 }
