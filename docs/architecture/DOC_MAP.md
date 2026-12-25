@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (389 KB, 3913 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (395 KB, 4003 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1481,6 +1481,28 @@
     - 3905: Security/Scalability Impact
     - 3908: Future Migration Path
     - 3911: Sources (read 2026-12-25)
+  - 3916: 44. Amendment 7 to PADR-101, and to PADR-052: how a tap on a website's WhatsApp button reaches the chat and the lead (AMENDMENT)
+    - 3921: Decision
+    - 3930: Problem/Context
+    - 3933: Alternatives
+    - 3939: Reason
+    - 3942: Trade-offs
+    - 3945: Risks
+    - 3948: Operational Impact
+    - 3951: Security/Scalability Impact
+    - 3954: Future Migration Path
+    - 3957: Sources (read 2026-12-25)
+  - 3960: 45. Amendment 8 to PADR-101: whose word counts when results are shared with ad platforms (AMENDMENT)
+    - 3965: Decision
+    - 3975: Problem/Context
+    - 3978: Alternatives
+    - 3983: Reason
+    - 3986: Trade-offs
+    - 3989: Risks
+    - 3992: Operational Impact
+    - 3995: Security/Scalability Impact
+    - 3998: Future Migration Path
+    - 4001: Sources (read 2026-12-25)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

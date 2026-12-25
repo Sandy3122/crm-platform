@@ -9,10 +9,10 @@
 //     proposals are superseded; the feed gets `erased` (ids only). The erasure name sweep runs here, holding the names
 //     only in memory, and returns a review list of other records' ids. No business event is emitted. Their raw incoming
 //     WhatsApp messages are blanked and their queued messages ended here too (M12-21, `MessageErasurePort`).
-//  2. The work (`contact.erasure`, crm_eraser): deletes what crm_app may never delete - the person's consent records
-//     and the contact points nobody uses any more (with their consent records). It refuses an id that is not in the
-//     ledger. A retry repeats the same deletes harmlessly, so success is returned without completeIn (the effect runs
-//     under another role, in another transaction).
+//  2. The work (`contact.erasure`, crm_eraser): deletes what crm_app may never delete - the person's consent records, their
+//     choices on sharing results with ad platforms (M16-11a) and the contact points nobody uses any more (with their consent
+//     records). It refuses an id that is not in the ledger. A retry repeats the same deletes harmlessly, so success is
+//     returned without completeIn (the effect runs under another role, in another transaction).
 //
 // The objection is kept (PADR-042, 05e 120): on a phone or e-mail the person shared with someone who stays, an opt-out
 // of theirs becomes a number-level opt-out (source `erasure`), so the family phone still gets no marketing; on their
@@ -437,6 +437,8 @@ export async function clearErasedContact(
     if (!entry) return 'not_in_ledger';
     // only the erased person's own consent records: other people's records on the same number are append-only
     await tx.db.deleteFrom('contact.consent').where('contact_id', '=', contactId).execute();
+    // their "yes" or "no" to sharing results with ad platforms (M16-11a): an erased person is never shared anyway
+    await tx.db.deleteFrom('contact.ad_sharing').where('contact_id', '=', contactId).execute();
     if (entry.related_ids.length > 0) {
       const unused = sql<boolean>`not exists (select 1 from contact.contact_point_link l where l.contact_point_id = ${sql.ref('contact.contact_point.id')})`;
       const gone = await tx.db

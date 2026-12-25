@@ -24,6 +24,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { ConversationChannel, ConversationIdentityState } from '../../platform/db/schema.ts';
+import type { EventBus } from '../../platform/events/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
@@ -39,6 +40,7 @@ import { type DeliveryStatus, deliveryStatusesOf } from '../../platform/messagin
 import type { SendPath } from '../../platform/messaging/send.ts';
 import type { OutboundContent } from '../../platform/messaging/types.ts';
 import { type Grants, loadGrants, type PermissionCatalogue } from '../../platform/policy/index.ts';
+import type { Reporting } from '../../platform/reporting/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
@@ -372,6 +374,9 @@ export interface ConversationRouteDeps {
    * fails loudly (500): it is never sent another way.
    */
   sendPath?: SendPath;
+  /** M16-06: a Lead filled from a thread it is linked to sends `inquiry.click_ids_filled` and marks its reports */
+  bus?: EventBus;
+  reporting?: Reporting;
 }
 
 export function registerConversationRoutes(
@@ -393,6 +398,8 @@ export function registerConversationRoutes(
     registry,
     actor: actorOf(req, p),
     origin: p.principal.kind === 'membership' ? 'user' : 'integration',
+    ...(deps.bus ? { bus: deps.bus } : {}),
+    ...(deps.reporting ? { reporting: deps.reporting } : {}),
   });
 
   /** A thread the caller may see; anything else answers like an unknown one. A holder's read is audited. */
@@ -529,8 +536,11 @@ export function registerConversationRoutes(
     return rec;
   }
 
-  /** An Inquiry the caller may see (inquiries.view in its Location). */
-  async function inquirySeen(p: PipelineContext, id: string): Promise<void> {
+  /**
+   * An Inquiry the caller may see (inquiries.view in its Location). Answers whether the caller may also change it
+   * (inquiries.manage there): only then does a link copy the thread's ad data and visit to it (M16-06).
+   */
+  async function inquirySeen(p: PipelineContext, id: string): Promise<boolean> {
     const grants = await p.access.grants();
     const r = isUuid(id)
       ? await p.tx.db
@@ -540,6 +550,7 @@ export function registerConversationRoutes(
           .executeTakeFirst()
       : undefined;
     if (!r || !grants.has('inquiries.view', r.location_id)) throw new ProblemError('not_found');
+    return grants.has('inquiries.manage', r.location_id);
   }
 
   const reply200 = (reply: FastifyReply, r: { status: number; body: unknown; replayed?: boolean }) => {
@@ -684,7 +695,7 @@ export function registerConversationRoutes(
         const grants = await p.access.grants();
         if (!grants.hasAny('conversations.manage')) throw new ProblemError('forbidden');
         const contact = b.contact_id !== undefined ? await activeContact(p, req, b.contact_id) : undefined;
-        if (b.inquiry_id !== undefined) await inquirySeen(p, b.inquiry_id);
+        const fillsLead = b.inquiry_id !== undefined ? await inquirySeen(p, b.inquiry_id) : false;
         const locationId = b.location_id ?? contact?.locationId ?? undefined;
         if (locationId === undefined) return bad('location_id', 'required');
         await p.access.require('conversations.manage', locationId);
@@ -697,6 +708,7 @@ export function registerConversationRoutes(
           ...(b.inquiry_id !== undefined ? { inquiryId: b.inquiry_id } : {}),
           ...(b.flagged_for_staff !== undefined ? { flaggedForStaff: b.flagged_for_staff } : {}),
           ...(firstTouch ? { firstTouch } : {}),
+          fillsLead,
           identifiers: {
             ...(ids.ctwa_clid !== undefined ? { ctwaClid: ids.ctwa_clid } : {}),
             ...(ids.meta_lead_id !== undefined ? { metaLeadId: ids.meta_lead_id } : {}),
@@ -768,7 +780,8 @@ export function registerConversationRoutes(
           if (Object.keys(b).length === 0) bad('body', 'no_writable_field');
           // linking needs the Contact visible and active; it moves the thread to the Contact's Location
           const contact = b.contact_id !== undefined ? await activeContact(p, req, b.contact_id) : undefined;
-          if (b.inquiry_id !== undefined && b.inquiry_id !== null) await inquirySeen(p, b.inquiry_id);
+          const fillsLead =
+            b.inquiry_id !== undefined && b.inquiry_id !== null ? await inquirySeen(p, b.inquiry_id) : false;
           const target =
             b.location_id ??
             (contact && cur.contactId === null ? (contact.locationId ?? undefined) : undefined);
@@ -782,6 +795,7 @@ export function registerConversationRoutes(
             ...(b.flagged_for_staff !== undefined ? { flaggedForStaff: b.flagged_for_staff } : {}),
             ...(b.status !== undefined ? { status: b.status } : {}),
             expectedVersion,
+            fillsLead,
           });
           return { status: 200, body: { id: rec.id, version: rec.version } };
         });

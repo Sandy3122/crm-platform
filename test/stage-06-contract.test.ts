@@ -83,11 +83,12 @@ const pathOf = (o: Operation) => {
 describe('writes', () => {
   // no key by contract: searches and previews change nothing, the sign-in steps are single-use by themselves, and a
   // website submission carries its own submission id; an incoming webhook (any outside tool, which cannot send our header) knows a
-  // repeat by the webhook-id, the chosen id field or the body (lead-webhook-process.test.ts)
+  // repeat by the webhook-id, the chosen id field or the body (lead-webhook-process.test.ts);
+  // a tap on a website's WhatsApp button is a browser beacon, and its code is stored once (whatsapp-tap-route.test.ts)
   const WITHOUT_KEY =
-    /^POST \/v1\/(search|inquiries\/bulk\/preview|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/)/;
+    /^POST \/v1\/(search|inquiries\/bulk\/preview|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$)/;
 
-  it('every write that is not a search, a sign-in step, a website form or an incoming webhook declares Idempotency-Key', () => {
+  it('every write that is not a search, a sign-in step, a website form, an incoming webhook or a WhatsApp tap declares Idempotency-Key', () => {
     const bare = writes.filter((o) => !takes(o, 'idempotency-key')).map((o) => o.name);
     expect(bare.filter((name) => !WITHOUT_KEY.test(name))).toEqual([]);
   });
@@ -108,6 +109,9 @@ describe('writes', () => {
       'PATCH /v1/members/{id}',
       'POST /v1/service-clients/{id}/rotate-key',
       'PATCH /v1/conversations/{id}',
+      // M16-08d: the version is optional here (a save without it works as before), and the body is judged first; its 412 (stale,
+      // two at once, after a rename or a publish) and its no-version case are in test/workflow-builder-api.test.ts
+      'PUT /v1/workflows/{id}/draft',
     ];
     const versioned = writes.filter((x) => takes(x, 'if-match') && !ELSEWHERE.includes(x.name));
     for (const o of versioned)
@@ -120,6 +124,36 @@ describe('writes', () => {
         if (r.status !== status) wrong.push(`${o.name}: ${r.status} for ${status} ${r.text.slice(0, 160)}`);
       }
     expect(wrong).toEqual([]);
+  });
+});
+
+describe('the routes of the automation builder (M16-08d B1) are in the contract, so every check above covers them', () => {
+  const find = (name: string) => operations.find((o) => o.name === name);
+  const header = (o: Operation | undefined, name: string) =>
+    o?.params.find((p) => p.in === 'header' && p.name.toLowerCase() === name);
+
+  it('PATCH rename, POST check, GET draft and GET choices exist; each write takes the idempotency key; the rename needs a version and the draft save may send one', () => {
+    for (const name of [
+      'PATCH /v1/workflows/{id}',
+      'POST /v1/workflow-checks',
+      'GET /v1/workflows/{id}/draft',
+      'GET /v1/workflow-choices',
+    ])
+      expect(find(name), `${name} is not in api/openapi.yaml`).toBeDefined();
+    for (const name of [
+      'PATCH /v1/workflows/{id}',
+      'POST /v1/workflow-checks',
+      'PUT /v1/workflows/{id}/draft',
+    ])
+      expect(header(find(name), 'idempotency-key'), `${name} declares the key`).toBeDefined();
+    expect(header(find('PATCH /v1/workflows/{id}'), 'if-match')?.required, 'a rename needs the version').toBe(
+      true,
+    );
+    expect(
+      header(find('PUT /v1/workflows/{id}/draft'), 'if-match'),
+      'a draft save may send it',
+    ).toBeDefined();
+    expect(header(find('PUT /v1/workflows/{id}/draft'), 'if-match')?.required ?? false).toBe(false);
   });
 });
 

@@ -19,6 +19,14 @@ export {
   startBulkStage,
 } from './bulk.ts';
 export { type BulkKindDeps, bulkStageKind } from './bulk-kinds.ts';
+// M16-06: a Lead filled from a linked WhatsApp thread (its empty places only)
+export {
+  type ChatAd,
+  type ChatFill,
+  type ChatVisit,
+  chatHasFill,
+  fillFromChat,
+} from './chat-fill.ts';
 // M16-02: the 90-day deletion of click ids
 export {
   CLICK_ID_PURGE_BATCH,
@@ -206,3 +214,16 @@ export {
   visitShownTo,
   visitValue,
 } from './visit-read.ts';
+// M16-08c: the ready-made field "Working source"
+export {
+  ensureWorkingSourceField,
+  ensureWorkingSourceSetup,
+  WORKING_SOURCE_KEY,
+  WORKING_SOURCE_KIND,
+  WORKING_SOURCE_LIMIT_NOTICE,
+  type WorkingSourceNotice,
+  type WorkingSourceOutcome,
+  type WorkingSourceStanding,
+  workingSourceOptions,
+  workingSourceStanding,
+} from './working-source.ts';

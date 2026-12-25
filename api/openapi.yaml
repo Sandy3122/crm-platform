@@ -621,6 +621,95 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-checks:
+    post:
+      operationId: checkWorkflowDefinition
+      tags: [Workflows]
+      summary: Every mistake and warning of a definition, at its Setup and row
+      description: >
+        Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save
+        and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish
+        by this caller (the rights their actions need, the fields this caller may read, what is still there, and
+        `setups` `not_yet` while several Setups cannot be published, `publish` `forbidden` without `workflows.publish`,
+        and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits`
+        `cycle` when it would close a loop with the live chained automations, leaving out the one named by
+        `workflow_id`); `warnings` never refuse anything (for example
+        `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed
+        there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form)
+        and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given.
+        Ids and codes only: never a value, never a Setup's title.
+      parameters:
+        - name: workflow_id
+          in: query
+          required: false
+          description: The automation being edited, when it is saved already; its live copy is left out of the loop check.
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowDraftInput' }
+      responses:
+        '200':
+          description: The mistakes and warnings, possibly none
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowCheck' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-choices:
+    get:
+      operationId: listWorkflowChoices
+      tags: [Workflows]
+      summary: The choices of the builder's pickers, for this caller
+      description: >
+        Needs `workflows.manage`; neither `members.manage` nor `custom_fields.manage`. Tenant data, never cached.
+        `lists`: the list of each choice a condition or action may name (`options_from` of
+        `GET /v1/workflow-condition-fields`: `inquiry_stages`, `inquiry_lost_reasons`, `inquiry_sources`, `locations`,
+        `memberships`, and the fixed codes `source_categories` and `customer_kinds`, whose `label` is null), each only
+        when this caller may read that fact. `locations` holds only the Locations this caller holds `locations.view` for
+        (as `GET /v1/locations` answers; none, an empty list). A person is active staff: the `label` is the person's sign-in e-mail
+        when this caller holds `members.manage` tenant-wide (the same that GET /v1/members shows them; null when none is
+        on file), and null for every other caller. The e-mail is in this answer only, never in a log, an audit row or an
+        error. `fields`: the options
+        of each active choice custom field of the record types automations are about, only when this caller may read
+        the field (a sensitive or health field, or one with any right of its own, only for a caller who holds that
+        right). Retired choices are listed and marked. `list` narrows the answer to one list (`field_definition`: the
+        fields only); a list that is not there is 404, one whose fact this caller may not read is 403. `field` narrows
+        it to one field; a field that is not there, archived, another tenant's or not readable by this caller is 404.
+        `setup_limits` are the platform's limits of an automation made of Setups, the same for every tenant: at most
+        `setups` Setups, `steps_per_setup` steps in one Setup and `steps_in_all` in all, `conditions_per_setup`
+        conditions in one Setup, and a title of `title_chars` characters (the older form keeps `max_steps` of the
+        catalogue).
+      parameters:
+        - name: list
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+        - name: field
+          in: query
+          required: false
+          description: A custom field, `<entity>.cf_<32 hex>`.
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}\.cf_[0-9a-f]{32}$' }
+      responses:
+        '200':
+          description: The choices
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowChoices' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/workflows:
     get:
       operationId: listWorkflows
@@ -698,7 +787,12 @@ paths:
       summary: One workflow, with its draft and its run counts
       description: >
         Needs `workflows.view`. `definition` is what the runs follow and is null while nothing was ever published;
-        `draft` is the version being written, or null. `run_counts` is how many runs are in each state.
+        `draft` is the version being written, or null. `run_counts` is how many runs are in each state. A definition
+        made of Setups comes back here exactly as it was saved; its full shape is described by
+        `GET /v1/workflows/{id}/draft`, which the builder reads. The `ETag` is the version an editor sends back as
+        `If-Match` on a draft save or a rename: made of the name, the published `version` and the draft, it moves with
+        every draft save, rename and publish (also one that clears the draft), and with nothing else (a pause does not
+        move it).
       parameters:
         - name: id
           in: path
@@ -707,12 +801,59 @@ paths:
       responses:
         '200':
           description: The workflow
+          headers:
+            ETag:
+              description: The version of the name, the published version and the draft, for `If-Match`.
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Workflow' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: renameWorkflow
+      tags: [Workflows]
+      summary: Change the workflow's name
+      description: >
+        Needs `workflows.manage` and `If-Match`, the ETag of `GET /v1/workflows/{id}` (428 without, 412
+        `precondition_failed` when another save, rename or publish came first). The checks of a new workflow: a name
+        already used in the tenant is 400 (`errors[].code` `duplicate`), a name beginning `notification:` is 400
+        `name_reserved`. A protected system workflow (`system_workflow`) and an archived one (`archived`) refuse it. The
+        new version is the `ETag` of the answer.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowRename' }
+      responses:
+        '204':
+          description: Renamed.
+          headers:
+            ETag:
+              description: The new version, for the next `If-Match`.
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/workflows/{id}/warnings:
@@ -741,18 +882,56 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/workflows/{id}/draft:
+    get:
+      operationId: getWorkflowDraft
+      tags: [Workflows]
+      summary: What the editor opens, in either form
+      description: >
+        Needs `workflows.view`. The draft when there is one (`from: draft`), else the published definition
+        (`published`); `none` only for a workflow that has neither. The definition is the older form (`steps`) or the
+        form made of Setups (`setups`), exactly as it was saved. The `ETag` is the same as that of
+        `GET /v1/workflows/{id}`: send it back as `If-Match` on the next draft save.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The definition to edit
+          headers:
+            ETag:
+              description: The version of the name, the published version and the draft, for `If-Match`.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowDraftView' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
     put:
       operationId: putWorkflowDraft
       tags: [Workflows]
       summary: Write the draft
       description: >
-        Needs `workflows.manage`. Replaces the whole draft; it never touches what a running workflow reads. There is
-        no `If-Match`: the version number counts PUBLISHED versions and does not move when a draft changes, so an
-        ETag on it would promise a staleness check it cannot make. An archived workflow refuses the edit (400).
+        Needs `workflows.manage`. Replaces the whole draft; it never touches what a running workflow reads. The
+        definition is the older form (`steps`) or the form made of Setups (`setups`, M16-08d); what is sent is kept as
+        it is. `If-Match` is the ETag of `GET /v1/workflows/{id}`: with it, a save after another save, a rename or a
+        publish is 412 `precondition_failed` and changes nothing, so of two saves of the same version one wins. Without
+        it a draft of the older form (`steps`) is replaced as before, but a stored draft made of Setups is not: that
+        save is 428 `precondition_required` and changes nothing (an older screen or client cannot replace what the
+        builder wrote). The new version is the `ETag` of the answer. An archived workflow refuses the edit (400). A refusal names the first mistake by `field` and `code`; `POST /v1/workflow-checks` names every
+        one at its Setup and row.
       parameters:
         - name: id
           in: path
           required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: false
           schema: { type: string }
         - $ref: '#/components/parameters/CsrfToken'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -762,7 +941,14 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/WorkflowDraftInput' }
       responses:
-        '204': { description: Saved. }
+        '204':
+          description: Saved.
+          headers:
+            ETag:
+              description: The new version, for the next `If-Match`. Not sent on a replay.
+              schema: { type: string }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -11321,6 +11507,58 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/public/websites/{key}/whatsapp-taps:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: The website's public key (from the code for every page of the website).
+        schema: { type: string, maxLength: 100 }
+    post:
+      operationId: postWebsiteWhatsappTap
+      tags: [Integrations]
+      summary: A tap on the website's WhatsApp button (public, no token)
+      description: >
+        Called by the tracking script in the visitor's browser when a marked WhatsApp link is tapped; no token, no session
+        and no cookie. The script made a short code, put it in the WhatsApp message, and sends the code with the visit here
+        without waiting for the answer. The body is JSON sent as `text/plain` (so the browser needs no preflight), at most
+        16 KiB: `{"code": "XXXXX-XXXXX", "visit": {...}}`, the code being 10 of the signs `0-9` and `A-Z` without I, L, O
+        and U (case ignored, the dash optional), the visit in the shape the forms take. Only the SHA-256 of the code is
+        kept, with the visit cleaned and holding only the names the business keeps, for at most 7 days; the customer's
+        message with that code joins the visit to its chat once. The business comes from the key's website, never from the
+        body. An unknown key, a paused website, another business's key, a key held by more than one business, and a
+        missing or not-allowed `Origin` all answer the same 404 with no CORS headers, before the body is read. An allowed
+        origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`. A body that is not
+        such JSON, or a code of another shape, answers 400. A stored tap, a code that is there already, a visit with
+        nothing to keep, and a website that has reached its limits all answer the same 204: the answer never tells whether
+        a code is known. Limits: per source address before the key is read, then 20 taps a minute per source and website
+        (429 with Retry-After); at most 600 taps stored a minute and 20,000 waiting per website (above them nothing is
+        stored, still 204).
+      security: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          description: The page's origin; must equal one of the website's allowed origins exactly.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+              maxLength: 16384
+              description: 'JSON text: `{"code": "XXXXX-XXXXX", "visit": {...}}`.'
+      responses:
+        '204':
+          description: Taken (or nothing to keep; the two answer alike).
+          headers:
+            Access-Control-Allow-Origin: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/public/lead-sources/{id}:
     parameters:
       - name: id
@@ -11459,6 +11697,77 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ContactTimePreference' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contacts/{id}/ad-sharing:
+    get:
+      operationId: getContactAdSharing
+      tags: [Contacts]
+      summary: Whether a Contact's results may be shared with ad platforms
+      description: >
+        Needs `contacts.view` that reaches the Contact (as for the Contact itself). `state` is the one answer every
+        sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or
+        `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing
+        messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention
+        hold. `history` holds the person's records, newest first. A merged Contact answers 301 to the survivor's.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactAdSharing' }
+        '301':
+          description: The Contact was merged; the Location header points to the survivor's answer.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: recordContactAdSharing
+      tags: [Contacts]
+      summary: Record a Contact's yes or no to sharing results with ad platforms
+      description: >
+        Needs `contacts.manage` in the Contact's Location. Adds a record; nothing earlier is changed. On the same moment a
+        `no` wins. A `yes` during an opt-out from marketing messages is kept, and `state` stays `no` with the reason.
+        409 `record_merged` or 410 `record_erased` for a merged or erased Contact.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactAdSharingSet' }
+      responses:
+        '201':
+          description: Recorded; the answer after it.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactAdSharing' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -16345,17 +16654,22 @@ components:
           items: { type: object, additionalProperties: true }
     WorkflowDefinitionInput:
       type: object
-      required: [steps]
       additionalProperties: false
       description: >
-        A definition as it is sent (create and draft save). The keys below are kept unchanged on save, read and publish;
-        any other key is refused (400), never dropped. Several Setups (`setups`) are not offered here yet and are refused
-        (`definition.setups`, `not_available`). The rules of the steps are those of `WorkflowDefinition`.
+        A definition as it is sent (create, draft save and check). Exactly one of `steps` (the older form: one list of
+        steps) and `setups` (M16-08d: Setups that run from first to last, each with its conditions and its steps); else
+        400 (`steps` `required`, or `definition` `invalid` for both). The keys below are kept unchanged on save, read and
+        publish; any other key is refused (400), never dropped. The rules of the steps are those of
+        `WorkflowDefinition`; the limits of Setups are the `setup_limits` of `GET /v1/workflow-choices`. Publishing more than one
+        Setup, or a Setup with conditions, is refused for now (400 `setups` `not_yet`).
       properties:
         steps:
           type: array
           maxItems: 20
           items: { type: object, additionalProperties: true }
+        setups:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowSetup' }
         syncGraceMs:
           type: integer
           minimum: 0
@@ -16375,6 +16689,140 @@ components:
             hex>`). Without it, every field change starts a run.
           properties:
             changedField: { type: string }
+    WorkflowSetup:
+      type: object
+      required: [id, title, mode, conditions, steps]
+      additionalProperties: false
+      description: >
+        One Setup. `id` names it for good (`setup_1` is the one Setup of an older automation; a new or copied Setup gets
+        an id never used before in that automation). `title` is the business's own name for it (at most 80 characters,
+        may be empty): shown to staff, never in a log, audit entry, notice, error or run history. `mode`: `all` (every
+        condition true), `any` (one true) or `none` (no conditions: it always runs). `conditions` are condition steps,
+        judged when the Setup starts; `steps` are actions and waits, in order.
+      properties:
+        id: { type: string, pattern: '^[a-z][a-z0-9_.]{0,63}$' }
+        title: { type: string, maxLength: 80 }
+        mode: { type: string, enum: [all, any, none] }
+        conditions:
+          type: array
+          maxItems: 20
+          items: { type: object, additionalProperties: true }
+        steps:
+          type: array
+          maxItems: 20
+          items: { type: object, additionalProperties: true }
+    WorkflowDefinitionRead:
+      type: object
+      additionalProperties: false
+      description: >
+        A definition as it is read back (`GET /v1/workflows/{id}/draft`): the older form (`steps`) or the form made of
+        Setups (`setups`), with the keys it was saved with, unchanged.
+      properties:
+        steps:
+          type: array
+          items: { type: object, additionalProperties: true }
+        setups:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowSetup' }
+        syncGraceMs: { type: integer }
+        emits:
+          type: array
+          items: { type: string }
+        triggerFilter:
+          type: object
+          required: [changedField]
+          additionalProperties: false
+          properties:
+            changedField: { type: string }
+    WorkflowDraftView:
+      type: object
+      required: [from, trigger_event, allow_chained, definition, updated_at]
+      additionalProperties: false
+      properties:
+        from:
+          type: string
+          enum: [draft, published, none]
+          description: The draft, else the published version; `none` for a workflow that has neither.
+        trigger_event: { type: string }
+        allow_chained: { type: boolean }
+        definition:
+          oneOf:
+            - $ref: '#/components/schemas/WorkflowDefinitionRead'
+            - type: 'null'
+        updated_at: { type: [string, 'null'], format: date-time, description: 'When the draft was saved; null otherwise.' }
+    WorkflowRename:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+    WorkflowCheck:
+      type: object
+      required: [errors, publish_errors, warnings]
+      additionalProperties: false
+      properties:
+        errors: { type: array, items: { $ref: '#/components/schemas/WorkflowCheckItem' } }
+        publish_errors: { type: array, items: { $ref: '#/components/schemas/WorkflowCheckItem' } }
+        warnings: { type: array, items: { $ref: '#/components/schemas/WorkflowCheckItem' } }
+    WorkflowCheckItem:
+      type: object
+      required: [setup_id, row_id, field, code]
+      additionalProperties: false
+      properties:
+        setup_id:
+          type: [string, 'null']
+          description: The Setup it is about, by its id; null when it is about the whole definition.
+        row_id:
+          type: [string, 'null']
+          description: The condition or step it is about, by its id; null when it is about the Setup or the whole.
+        field: { type: string, description: 'As in a refusal (`steps.params`, `setups.mode` ...), or the field a warning is about.' }
+        code: { type: string, description: 'The code a save or publish would answer, or a warning code. Never a value.' }
+    WorkflowChoice:
+      type: object
+      required: [id, label, retired]
+      additionalProperties: false
+      properties:
+        id: { type: string, description: 'What a definition holds: an id, or a fixed code.' }
+        label:
+          type: [string, 'null']
+          description: >
+            The tenant's own word for it; for a person the sign-in e-mail, only for a caller who holds `members.manage`,
+            else null; null for a fixed code (the screen words it).
+        retired: { type: boolean }
+    WorkflowChoices:
+      type: object
+      required: [lists, fields, setup_limits]
+      additionalProperties: false
+      properties:
+        setup_limits: { $ref: '#/components/schemas/WorkflowSetupLimits' }
+        lists:
+          type: array
+          items:
+            type: object
+            required: [list, choices]
+            additionalProperties: false
+            properties:
+              list: { type: string, description: 'The `options_from` code.' }
+              choices: { type: array, items: { $ref: '#/components/schemas/WorkflowChoice' } }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [field, choices]
+            additionalProperties: false
+            properties:
+              field: { type: string, description: 'The custom field, `<entity>.cf_<32 hex>`.' }
+              choices: { type: array, items: { $ref: '#/components/schemas/WorkflowChoice' } }
+    WorkflowSetupLimits:
+      type: object
+      required: [setups, steps_per_setup, steps_in_all, conditions_per_setup, title_chars]
+      additionalProperties: false
+      properties:
+        setups: { type: integer }
+        steps_per_setup: { type: integer }
+        steps_in_all: { type: integer }
+        conditions_per_setup: { type: integer }
+        title_chars: { type: integer }
     WorkflowSummary:
       type: object
       required: [id, name, status, version, trigger_event, allow_chained, pause_reason, created_at, has_draft, draft_updated_at, system_type]
@@ -16737,6 +17185,48 @@ components:
       additionalProperties: false
       properties:
         preference: { type: [string, 'null'], enum: [any, morning, afternoon, evening, null] }
+    ContactAdSharing:
+      type: object
+      required: [contact_id, state, reason, history]
+      additionalProperties: false
+      properties:
+        contact_id: { type: string, format: uuid }
+        state:
+          type: string
+          enum: ['yes', 'no', none]
+          description: '`no`: never shared; `yes`: the person said yes; `none`: no record, may be shared.'
+        reason:
+          type: [string, 'null']
+          enum: [own_choice, marketing_opt_out, held, null]
+          description: >
+            Why: `own_choice` (the person's newest record), `marketing_opt_out` (an opt-out from marketing messages) or
+            `held` (a retention hold). Null for `none`.
+        history:
+          type: array
+          maxItems: 100
+          description: The person's records, newest first (at most 100).
+          items:
+            type: object
+            required: [id, choice, source, recorded_at, confirmed]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              choice: { type: string, enum: ['yes', 'no'] }
+              source:
+                type: string
+                description: A code such as `staff`, `api`, `merge`, `meta_lead_form`, `website_form` or `webhook`.
+              recorded_at: { type: string, format: date-time }
+              confirmed:
+                type: boolean
+                description: >
+                  False: a "yes" from a form, a lead or a webhook while the person's answer was `no`. It is kept for staff and
+                  never counts; staff confirm it by recording a "yes".
+    ContactAdSharingSet:
+      type: object
+      required: [choice]
+      additionalProperties: false
+      properties:
+        choice: { type: string, enum: ['yes', 'no'] }
     HostedForm:
       type: object
       required: [id, form_key, allowed_origins, rate_limit_per_minute, rate_limit_per_source_per_minute, status, created_at]
@@ -16785,7 +17275,9 @@ components:
           description: >
             By kind. contact `{field}` (full_name, first_name, last_name, phone, email); inquiry_field
             `{field_key, options?}` (answer value to option key); location `{values}` (answer value to Location id);
-            consent `{channel, purpose}` (whatsapp, sms or email; marketing); ignore `{}`.
+            consent `{channel, purpose}` (whatsapp, sms or email; marketing), or `{purpose: ad_sharing, choice}` (yes or no):
+            a ticked box is the person's yes or no to sharing results with ad platforms, with no phone or e-mail needed and
+            an unticked box recording nothing; ignore `{}`.
         updated_at: { type: string, format: date-time }
     FormFieldMapList:
       type: object

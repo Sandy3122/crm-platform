@@ -245,6 +245,20 @@ export interface ConsentTable {
   recorded_at: Timestamp;
 }
 
+/** M16-11a: a person's "yes" or "no" to sharing their results with ad platforms (append-only; names the person, never a point). */
+export interface AdSharingTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  contact_id: string;
+  choice: 'yes' | 'no';
+  source: string;
+  evidence_ref: string | null;
+  recorded_by: string | null;
+  recorded_at: Timestamp;
+  /** false: a "yes" from a form for a person whose answer was "no"; never counts until staff record a "yes" */
+  confirmed: Generated<boolean>;
+}
+
 /** Contact tags (PADR-086): the tenant's closed list of tag definitions. The label is tenant configuration. */
 export interface TagDefinitionTable {
   tenant_id: TenantId;
@@ -1569,7 +1583,7 @@ export interface FormFieldMapTable {
   lead_source_id: Generated<string | null>;
   form_id: string;
   field_key: string;
-  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent' | 'visit';
+  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent' | 'visit' | 'ad_sharing';
   /** the kind's details (checked by src/platform/inbound/form-map-store.ts) */
   target: unknown;
   created_at: Generated<Date>;
@@ -2011,13 +2025,13 @@ export interface InquiryFirstTouchIdentifierTable {
   raw_source_value: ColumnType<string | null, string | null, never>;
   // M16-02, M16-06: an empty click id or click time may be filled and a filled one emptied, never changed into another value
   // (a trigger, migration 000090); the seed never changes
-  gclid: ColumnType<string | null, string | null | undefined, null>;
-  gbraid: ColumnType<string | null, string | null | undefined, null>;
-  wbraid: ColumnType<string | null, string | null | undefined, null>;
-  fbclid: ColumnType<string | null, string | null | undefined, null>;
-  fbc: ColumnType<string | null, string | null | undefined, null>;
-  fbp: ColumnType<string | null, string | null | undefined, null>;
-  clicked_at: ColumnType<Date | null, Date | null | undefined, null>;
+  gclid: ColumnType<string | null, string | null | undefined, string | null>;
+  gbraid: ColumnType<string | null, string | null | undefined, string | null>;
+  wbraid: ColumnType<string | null, string | null | undefined, string | null>;
+  fbclid: ColumnType<string | null, string | null | undefined, string | null>;
+  fbc: ColumnType<string | null, string | null | undefined, string | null>;
+  fbp: ColumnType<string | null, string | null | undefined, string | null>;
+  clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   result_seed: ColumnType<string | null, string | null | undefined, never>;
   // M16-06: the WhatsApp click's own time (older rows count ctwa_clid from clicked_at), the ad id and the ad type (filled once)
   wa_clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
@@ -2474,6 +2488,7 @@ export interface DB {
   'contact.contact_point': ContactPointTable;
   'contact.contact_point_link': ContactPointLinkTable;
   'contact.consent': ConsentTable;
+  'contact.ad_sharing': AdSharingTable;
   'contact.tag_definition': TagDefinitionTable;
   'contact.contact_tag': ContactTagTable;
   'contact.relationship': RelationshipTable;
