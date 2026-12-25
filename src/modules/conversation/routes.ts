@@ -24,6 +24,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { ConversationChannel, ConversationIdentityState } from '../../platform/db/schema.ts';
+import type { EventBus } from '../../platform/events/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
@@ -39,6 +40,7 @@ import { type DeliveryStatus, deliveryStatusesOf } from '../../platform/messagin
 import type { SendPath } from '../../platform/messaging/send.ts';
 import type { OutboundContent } from '../../platform/messaging/types.ts';
 import { type Grants, loadGrants, type PermissionCatalogue } from '../../platform/policy/index.ts';
+import type { Reporting } from '../../platform/reporting/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
@@ -372,6 +374,9 @@ export interface ConversationRouteDeps {
    * fails loudly (500): it is never sent another way.
    */
   sendPath?: SendPath;
+  /** M16-06: a Lead filled from a thread it is linked to sends `inquiry.click_ids_filled` and marks its reports */
+  bus?: EventBus;
+  reporting?: Reporting;
 }
 
 export function registerConversationRoutes(
@@ -393,6 +398,8 @@ export function registerConversationRoutes(
     registry,
     actor: actorOf(req, p),
     origin: p.principal.kind === 'membership' ? 'user' : 'integration',
+    ...(deps.bus ? { bus: deps.bus } : {}),
+    ...(deps.reporting ? { reporting: deps.reporting } : {}),
   });
 
   /** A thread the caller may see; anything else answers like an unknown one. A holder's read is audited. */
