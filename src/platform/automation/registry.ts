@@ -176,6 +176,25 @@ export interface ActionPublisher {
   entityType: string | undefined;
 }
 
+/** One value of a record a "set a field" step may copy (M16-08c part 2): never a value, only where to find one. */
+export interface RecordPath {
+  /** as a step holds it, `{{lead....}}` */
+  path: string;
+  label: string;
+  group: string;
+  type: string;
+}
+
+/**
+ * The paths of a record type for the editor's picker (M16-08c part 2), for THIS viewer (their `Access`, typed loosely as in
+ * `ActionPublisher`). Registered by the composition root; left out, the list is empty. The action itself reads a path
+ * through its module, after the record is locked.
+ */
+export interface RecordPathsPort {
+  entityType: string;
+  paths: (tx: TenantTx, viewer: ActionPublisher['access']) => Promise<readonly RecordPath[]>;
+}
+
 /**
  * The guards the ENGINE itself implements, which every step may name without a module registering anything. They
  * live here, beside the registered ones, because two places that list guards drift apart: `validateDefinition`
@@ -258,6 +277,7 @@ export class AutomationRegistry {
   #visits: VisitPort | undefined;
   readonly #facts = new Map<string, RecordFactsPort>();
   #people: RecordPeoplePort | undefined;
+  readonly #paths = new Map<string, RecordPathsPort>();
 
   /**
    * The Contact module's answer to "does this person carry tag X" (PADR-086 point 7), for the `contact_tag` condition.
@@ -313,6 +333,20 @@ export class AutomationRegistry {
 
   recordPeople(): RecordPeoplePort | undefined {
     return this.#people;
+  }
+
+  /** M16-08c part 2: the paths of a record type a "set a field" step may copy; one port per record type. */
+  registerRecordPaths(port: RecordPathsPort): this {
+    if (!/^[a-z][a-z0-9_]*$/.test(port.entityType))
+      throw new Error(`record paths need a record type, not "${port.entityType}"`);
+    if (this.#paths.has(port.entityType))
+      throw new Error(`the paths of "${port.entityType}" are already registered`);
+    this.#paths.set(port.entityType, port);
+    return this;
+  }
+
+  recordPaths(entityType: string): RecordPathsPort | undefined {
+    return this.#paths.get(entityType);
   }
 
   recordFacts(entityType: string): RecordFactsPort | undefined {
