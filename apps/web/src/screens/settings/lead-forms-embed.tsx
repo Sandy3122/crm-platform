@@ -44,7 +44,7 @@ const BLOCK =
   'overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] p-3 font-mono text-[length:var(--text-sm)] text-[var(--color-ink)]';
 
 export function EmbedSheetBody({ form, onClose }: { form: HostedForm; onClose: () => void }) {
-  // the address of this CRM as the browser knows it: the public address of the form page may differ once it is enabled
+  // the address of this CRM as the browser knows it
   const snippet = embedSnippet(form.form_key, window.location.origin);
   return (
     <div className="flex flex-col gap-5 p-6" data-embed>
@@ -77,7 +77,7 @@ export function EmbedSheetBody({ form, onClose }: { form: HostedForm; onClose: (
           dir="ltr"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
           tabIndex={0}
-          className={BLOCK}
+          className={`${BLOCK} max-h-80 overflow-y-auto`}
           data-snippet
           aria-label={t('leadForms.embed.code.label', 'Embed code')}
         >
@@ -86,12 +86,6 @@ export function EmbedSheetBody({ form, onClose }: { form: HostedForm; onClose: (
           </pre>
         </section>
         <CopyButton text={snippet} label={t('leadForms.embed.copyCode', 'Copy code')} />
-        <p role="note" data-embed-waiting className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
-          {t(
-            'leadForms.embed.waiting',
-            'The page that receives entries is not switched on yet, so entries sent from this code are not accepted. Copy the code again once it is switched on.',
-          )}
-        </p>
       </section>
       <div className="flex justify-end">
         <Button variant="outline" onPress={onClose}>

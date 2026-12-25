@@ -566,3 +566,11 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Source: project code. Licence: project code. Dependencies added: none. Bundle cost: 0.5 kB gzip (all JavaScript 567.29 kB of 570 kB; 566.77 kB before).
 - Tests: `src/nav/config.test.ts` (the new places, the old addresses, no page twice, permissions unchanged); three browser tests in `tests/nav.spec.ts`.
 - Fix round 1: collapsed menu (`CollapsedGroup` in `components/layout/sidebar.tsx`, on the existing `DropdownMenu`, React Aria `Menu`/`Popover`; links wrapped in `Focusable` so the tooltip works); current link scrolled into view in the menu only; command palette shows "Entry, Page" and the entry's icon; the People heading; the tab title and `index.html` say "CRM Platform".
+
+## Tracking script and copied form code (M16-04b)
+
+- New file: `apps/web/public/t/v1.js` (static, served as it is, not part of the app bundle; the service worker does not precache it: `globIgnores: ['t/**']` in `vite.config.ts`). `public/_headers` adds one hour of cache and `Cross-Origin-Resource-Policy: cross-origin` for `/t/*`. Plain JavaScript, no dependency, no build step; about 4 kB gzip.
+- Changed: `screens/settings/lead-forms-rules.ts` (`embedSnippet(formKey, origin, websiteKey?)` reads the visit in a `try` and has the script line when a website key is given), `lead-forms-embed.tsx` (the text "is not switched on yet" is gone: the route is mounted in `compose.ts`).
+- The staff app cannot read a website key before a route lists websites (M16-03b or M16-07), so the copied code has no script line yet; that criterion of M16-04 stays open.
+- Source: project code. Licence: project code. Dependencies added: none. Bundle cost of the app: 0 (the script is outside `dist/assets`).
+- Tests: `src/tracking-script.test.ts` (the script on a fake page), `lead-forms-rules.test.ts` (the copied code with and without the script).
