@@ -197,3 +197,31 @@ export const inquiryRestoreSinks: readonly RestoreSink[] = [
   ...inquiryHistorySinks,
   ...trackingRestoreSinks,
 ];
+
+/**
+ * M16-08c: of these stage and lost-reason ids a workflow step names, the ones that cannot be used here (not there, or
+ * retired), for the restore report (`automationRestoreSinksWith` in the platform). Ids only.
+ */
+export async function unusableWorkflowTargets(
+  tx: TenantTx,
+  ids: { stages: string[]; lostReasons: string[] },
+): Promise<Set<string>> {
+  const live = new Set<string>();
+  if (ids.stages.length > 0)
+    for (const r of await tx.db
+      .selectFrom('inquiry.stage')
+      .select('id')
+      .where(sql<boolean>`id::text = any(${ids.stages}::text[])`)
+      .where('retired_at', 'is', null)
+      .execute())
+      live.add(r.id);
+  if (ids.lostReasons.length > 0)
+    for (const r of await tx.db
+      .selectFrom('inquiry.lost_reason')
+      .select('id')
+      .where(sql<boolean>`id::text = any(${ids.lostReasons}::text[])`)
+      .where('retired_at', 'is', null)
+      .execute())
+      live.add(r.id);
+  return new Set([...ids.stages, ...ids.lostReasons].filter((x) => !live.has(x)));
+}
