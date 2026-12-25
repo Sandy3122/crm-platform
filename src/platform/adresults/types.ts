@@ -115,8 +115,13 @@ export type AdResultAnswer =
   | { readonly kind: 'access_expired'; readonly code?: AccessProblem }
   /** The platform blocks this account or dataset. */
   | { readonly kind: 'blocked' }
-  /** 429 or 5xx; `retryAt` from Retry-After when the platform gave one. */
-  | { readonly kind: 'busy'; readonly retryAt: Date | null }
+  /**
+   * 429 or 5xx; `retryAt` from Retry-After when the platform gave one. `taken` says whether the platform may have counted it:
+   * `no` only when it certainly did not (429, or 503 with Retry-After): the result goes again and the attempt is given back;
+   * `maybe` for any other 5xx: handled like `no_answer` (the attempt counts, the repeat rule decides). An adapter that is not
+   * sure says `maybe`.
+   */
+  | { readonly kind: 'busy'; readonly retryAt: Date | null; readonly taken: 'no' | 'maybe' }
   /** A timeout or a lost connection after the request may have arrived: handled by the sender's `repeat` rule. */
   | { readonly kind: 'no_answer' };
 

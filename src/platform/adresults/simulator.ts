@@ -49,7 +49,8 @@ export type SimBehaviour =
   /** taken: `check` answers `taken` until `settleTaken`, then `accepted` */
   | { readonly kind: 'take' }
   | { readonly kind: 'refuse'; readonly code: string }
-  | { readonly kind: 'busy'; readonly retryAt?: Date | null }
+  /** `taken` (default `no`): `maybe` is a 5xx after which the platform counted the event after all */
+  | { readonly kind: 'busy'; readonly retryAt?: Date | null; readonly taken?: 'no' | 'maybe' }
   /** too new (a conversion action just made): not counted; send again at `retryAt` with the same event id */
   | { readonly kind: 'later'; readonly retryAt: Date }
   /** received and counted, but the answer is lost on the way back: `no_answer` */
@@ -189,8 +190,11 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
       switch (b.kind) {
         case 'refuse':
           return { kind: 'refused', code: safeRefusalCode(b.code) };
-        case 'busy':
-          return { kind: 'busy', retryAt: b.retryAt ?? null };
+        case 'busy': {
+          const taken = b.taken ?? 'no';
+          if (taken === 'maybe') arrive(m, o.mode, rule);
+          return { kind: 'busy', retryAt: b.retryAt ?? null, taken };
+        }
         case 'later':
           return { kind: 'later', retryAt: new Date(b.retryAt.getTime()) };
         case 'accept':
