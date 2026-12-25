@@ -11,7 +11,16 @@ import type { TenantTx } from '../../platform/db/index.ts';
 import { splitVisitClicks } from '../../platform/inbound/visit-envelope.ts';
 import type { ChatFill } from '../inquiry/index.ts';
 
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** The same click ids by their contents (names and values), whatever the order of the keys (jsonb keeps its own order). */
+function sameClickIds(a: unknown, b: unknown): boolean {
+  const map = (v: unknown): Record<string, unknown> | null =>
+    v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  const x = map(a);
+  const y = map(b);
+  if (x === null || y === null) return x === y;
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => Object.hasOwn(y, k) && x[k] === y[k]);
+}
 
 /** Writes (or replaces) the thread's joined visit. Answers whether a row was written. */
 export async function writeConversationVisit(
@@ -48,7 +57,8 @@ export async function writeConversationVisit(
   // (the same time with other ids would be a re-timing, which the table refuses: the older ids stay then)
   let clicks: { click_ids: string | null; clicked_at: Date | null } | undefined;
   if (split.clickIds === null) clicks = { click_ids: null, clicked_at: null };
-  else if (sameJson(split.clickIds, cur.click_ids)) clicks = undefined;
+  // the same ids (by their contents) keep their stored time, also when this visit names another time
+  else if (sameClickIds(split.clickIds, cur.click_ids)) clicks = undefined;
   else if (cur.clicked_at !== null && new Date(cur.clicked_at).getTime() === split.clickedAt?.getTime())
     clicks = undefined;
   else clicks = { click_ids: JSON.stringify(split.clickIds), clicked_at: split.clickedAt };

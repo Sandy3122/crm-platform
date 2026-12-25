@@ -30,6 +30,7 @@ import type { EventBus } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { CLICK_ID_MAX_AGE_MS } from '../../platform/inbound/visit-envelope.ts';
 import { attemptFailedSql } from '../../platform/messaging/delivery.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
@@ -356,6 +357,11 @@ export interface CreateConversationInput {
   /** M16-06a: when the click of `identifiers.ctwaClid` happened (the message's sending time); default now */
   clickedAt?: Date;
   flaggedForStaff?: boolean;
+  /**
+   * M16-06: copy the thread's ad data to the Lead's empty places. The caller decides it from the one permission point (the Lead
+   * edit right in the Lead's Location); without it the link is made and nothing is written to the Lead.
+   */
+  fillsLead?: boolean;
 }
 
 export async function createConversation(
@@ -379,9 +385,10 @@ export async function createConversation(
   const locationId = await assertLocation(c, wanted);
   // M16-06: a new thread with ad data copies it to its Lead, so the Lead is locked for that change from the start
   const adData =
-    !!(identifiers.ctwaClid || identifiers.waSourceUrl || identifiers.waHeadline) ||
-    firstTouch.ad_id !== undefined ||
-    firstTouch.wa_source_type !== undefined;
+    input.fillsLead === true &&
+    (!!(identifiers.ctwaClid || identifiers.waSourceUrl || identifiers.waHeadline) ||
+      firstTouch.ad_id !== undefined ||
+      firstTouch.wa_source_type !== undefined);
   const inquiryId =
     input.inquiryId === undefined || input.inquiryId === null
       ? null
@@ -475,6 +482,8 @@ export interface UpdateConversationInput {
   flaggedForStaff?: boolean;
   status?: ConversationStatus;
   expectedVersion?: number;
+  /** M16-06: a link to a Lead fills its empty places only when the caller may change that Lead (see the create input) */
+  fillsLead?: boolean;
 }
 
 export async function updateConversation(
@@ -519,7 +528,10 @@ export async function updateConversation(
   else if (relinked && linking?.locationId) locationId = linking.locationId;
   let inquiryId: string | null | undefined;
   // M16-06: what the thread gives a Lead it is linked to, read from its own rows before the Lead is locked
-  const chat = typeof input.inquiryId === 'string' ? await chatFillOf(c.tx, cur.id) : undefined;
+  const chat =
+    typeof input.inquiryId === 'string' && input.fillsLead === true
+      ? await chatFillOf(c.tx, cur.id)
+      : undefined;
   if (input.inquiryId === null) inquiryId = null;
   else if (input.inquiryId !== undefined)
     inquiryId = await lockInquiryOf(c, input.inquiryId, contactId, chatHasFill(chat));
@@ -616,7 +628,9 @@ export async function fillThreadAd(c: ConversationCtx, id: string, ad: LaterAdCl
     .forUpdate()
     .executeTakeFirst();
   if (row && Object.values(row).some((v) => v !== null)) return false;
-  const ctwa = keptText(ad.ctwaClid);
+  // a click id 90 days old or older is not written (the 90-day rule of every click id); its other ad data still is
+  const young = ad.clickedAt.getTime() > c.clock.now().getTime() - CLICK_ID_MAX_AGE_MS;
+  const ctwa = young ? keptText(ad.ctwaClid) : null;
   const fill = {
     ctwa_clid: ctwa,
     clicked_at: ctwa !== null ? ad.clickedAt : null,
