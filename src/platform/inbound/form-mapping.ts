@@ -47,7 +47,23 @@ export type FieldTarget =
     }
   /** a "which clinic" question: an answer value to a Location id */
   | { readonly kind: 'location'; readonly values: Readonly<Record<string, string>> }
+  /**
+   * M16-05: a part of the lead's website visit (an incoming webhook only). Read by the caller before this mapper runs
+   * (lead-source-processing.ts); here such an answer is left alone, never listed.
+   */
+  | VisitTarget
   | { readonly kind: 'ignore' };
+
+/** M16-05: where a value of a tool's body goes in the lead's visit. */
+export type VisitPart = 'value' | 'click_id' | 'page' | 'referrer' | 'visitor_id' | 'clicked_at';
+export interface VisitTarget {
+  readonly kind: 'visit';
+  readonly part: VisitPart;
+  /** the URL value's or click id's name (`utm_source`, `gclid`); only for `value` and `click_id` */
+  readonly name?: string;
+  /** the touch a value, page or referrer belongs to; the first by default */
+  readonly touch?: 'first' | 'latest';
+}
 
 export interface ConsentTarget {
   readonly kind: 'consent';
@@ -129,7 +145,13 @@ export function applyFormMap(
   answers: readonly FormAnswer[],
   checkboxes: readonly FormCheckbox[],
   map: FormMap,
+  /**
+   * M16-05: `mapFirst` (an incoming webhook): the business's map wins over the standard keys, because a tool's top-level
+   * `email` may be the account owner's. Meta and the website forms keep the standard keys first.
+   */
+  opts: { readonly mapFirst?: boolean } = {},
 ): FormIntake {
+  const mapped = (key: string) => opts.mapFirst === true && own(map.fields, key) !== undefined;
   const contact: Record<ContactField, string | null> = {
     full_name: null,
     first_name: null,
@@ -174,17 +196,18 @@ export function applyFormMap(
   // standard keys first, whatever the question order: a tenant's own `contact` key never takes their place
   for (const a of valid) {
     const standard = own<ContactField>(STANDARD_FIELDS, a.keyNorm);
-    if (standard !== undefined) toContact(a.key, standard, a.values);
+    if (standard !== undefined && !mapped(a.key)) toContact(a.key, standard, a.values);
   }
   for (const a of valid) {
-    if (own<ContactField>(STANDARD_FIELDS, a.keyNorm) !== undefined) continue;
+    if (own<ContactField>(STANDARD_FIELDS, a.keyNorm) !== undefined && !mapped(a.key)) continue;
     const values = a.values;
     const target = own(map.fields, a.key);
     if (target === undefined) {
       if (values.length > 0) unmapped.push({ fieldKey: a.key, values, reason: 'no_mapping' });
       continue;
     }
-    if (target.kind === 'ignore') continue;
+    // a visit's part is read by the caller (an incoming webhook); never an answer and never listed
+    if (target.kind === 'ignore' || target.kind === 'visit') continue;
     if (target.kind === 'contact') {
       toContact(a.key, target.field, values);
       continue;

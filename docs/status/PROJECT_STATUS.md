@@ -58,7 +58,7 @@ The first free migration number is 000090.
 | M16-03a | URL values, what they mean, and rules for the source | Done 2026-12-24 (#305 and part 2). Used from M16-04 and M16-05 on, which bring the visit |
 | M16-03b | The settings for URL values and source rules | Part 1 of 2 (the settings routes, the visit of a lead) done 2026-12-24; part 2 (values without a mapping, older leads) to do. No role can open them before M16-07 |
 | M16-04 | The tracking script and our forms | Part 1 of 2 (the server: forms take the visit) done 2026-12-24; part 2 (the script for the website) to do |
-| M16-05 | One incoming webhook for any website or tool | Part 1 of 3 (the storage) done 2026-12-24; part 2 (receiving leads) and part 3 (settings) to do |
+| M16-05 | One incoming webhook for any website or tool | Parts 1 and 2 of 3 done (the storage 2026-12-24, receiving leads 2026-12-25); part 3 (settings) to do, only then can a business use it |
 | M16-06 | WhatsApp: the ad click is joined to the lead | To do |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
 | M16-07 | Screens for tracking and webhooks | To do |

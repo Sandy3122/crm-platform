@@ -5379,6 +5379,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/lead-sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The lead source's public id (32 characters, from its settings). It only selects the source; the secret proves the sender. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a lead from any website or tool to an incoming webhook (public, no token)
+         * @description For a business's own website builder, form tool or booking tool, from its server: no token and no session, and no CORS headers (the secret must never be in a browser page). The sender proves itself with the source's secret in one of two ways: the secret in `X-Webhook-Secret` or `Authorization: Bearer`, or a Standard Webhooks v1 signature over the exact bytes (`webhook-id`, `webhook-timestamp` at most 5 minutes away, `webhook-signature`). When a signature header is sent it must be valid; there is no fallback to a header secret. A secret is never accepted in the address. After a new secret is made the previous one works 24 hours more, unless it is stopped. Any content type: JSON (also sent as text), form data and multipart form data are read, and the bytes are kept as they came; at most 64 KiB (more is 400). A no proof, a wrong secret, an unknown or removed source and a source without a working secret all answer the same 401. A proven delivery to a paused source answers 403 `paused` and stores nothing. A business that is being moved, or a secret store that does not answer, answers 503 with Retry-After. Limits: the source's own limit for proven deliveries, and limits per address for deliveries that fail their proof (429 with Retry-After). A delivery is stored and answered 202 at once; it becomes a Contact and a Lead asynchronously, through the source's field map. The same delivery twice (by the source's id field, the `webhook-id` or the same body within 24 hours) makes one lead. A source that is testing, or a delivery with `X-Webhook-Test: true`, keeps the field names for mapping and makes no lead.
+         */
+        post: operations["deliverToLeadSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/contact-time": {
         parameters: {
             query?: never;
@@ -9376,6 +9399,16 @@ export interface components {
         PublicFormAccepted: {
             /** @enum {string} */
             status: "accepted";
+        };
+        /** @description The answer of the incoming webhook to a proven delivery while its source is paused. */
+        LeadSourcePaused: {
+            /** @constant */
+            type: "about:blank";
+            title: string;
+            /** @constant */
+            status: 403;
+            /** @constant */
+            code: "paused";
         };
         FormSubmissionAccepted: {
             submission_id: string;
@@ -20580,6 +20613,66 @@ export interface operations {
             404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    deliverToLeadSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The source's secret, for a tool that cannot sign. */
+                "X-Webhook-Secret"?: string;
+                /** @description `true`: a test, kept for mapping only (no lead). */
+                "X-Webhook-Test"?: string;
+                "webhook-id"?: string;
+                /** @description Seconds since 1970; at most 5 minutes from the server's time. */
+                "webhook-timestamp"?: string;
+                /** @description `v1,` and the base64 HMAC-SHA256 of `webhook-id.webhook-timestamp.body`; several are separated by a space. */
+                "webhook-signature"?: string;
+            };
+            path: {
+                /** @description The lead source's public id (32 characters, from its settings). It only selects the source; the secret proves the sender. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "*/*": string;
+            };
+        };
+        responses: {
+            /** @description Accepted (stored, a repeat of a delivery already stored, or a test). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicFormAccepted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            /** @description A proven delivery to a paused source; nothing is stored. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["LeadSourcePaused"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            /** @description The business is being moved, the secret store does not answer, or the route is busy for a moment; try again after Retry-After seconds. */
+            503: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     getContactTimePreference: {

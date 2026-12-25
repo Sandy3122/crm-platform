@@ -10765,6 +10765,86 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/public/lead-sources/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The lead source's public id (32 characters, from its settings). It only selects the source; the secret proves the sender.
+        schema: { type: string, maxLength: 100 }
+    post:
+      operationId: deliverToLeadSource
+      tags: [Integrations]
+      summary: Send a lead from any website or tool to an incoming webhook (public, no token)
+      description: >
+        For a business's own website builder, form tool or booking tool, from its server: no token and no session, and no
+        CORS headers (the secret must never be in a browser page). The sender proves itself with the source's secret in one of
+        two ways: the secret in `X-Webhook-Secret` or `Authorization: Bearer`, or a Standard Webhooks v1 signature over the
+        exact bytes (`webhook-id`, `webhook-timestamp` at most 5 minutes away, `webhook-signature`). When a signature header is
+        sent it must be valid; there is no fallback to a header secret. A secret is never accepted in the address. After a new
+        secret is made the previous one works 24 hours more, unless it is stopped. Any content type: JSON (also sent as text),
+        form data and multipart form data are read, and the bytes are kept as they came; at most 64 KiB (more is 400). A no
+        proof, a wrong secret, an unknown or removed source and a source without a working secret all answer the same 401.
+        A proven delivery to a paused source answers 403 `paused` and stores nothing. A business that is being moved, or a
+        secret store that does not answer, answers 503 with Retry-After. Limits: the source's own limit for proven
+        deliveries, and limits per address for deliveries that fail their proof (429 with Retry-After). A delivery is stored
+        and answered 202 at once; it becomes a Contact and a Lead asynchronously, through the source's field map. The same
+        delivery twice (by the source's id field, the `webhook-id` or the same body within 24 hours) makes one lead. A source
+        that is testing, or a delivery with `X-Webhook-Test: true`, keeps the field names for mapping and makes no lead.
+      security: []
+      parameters:
+        - name: X-Webhook-Secret
+          in: header
+          required: false
+          description: The source's secret, for a tool that cannot sign.
+          schema: { type: string, maxLength: 200 }
+        - name: X-Webhook-Test
+          in: header
+          required: false
+          description: '`true`: a test, kept for mapping only (no lead).'
+          schema: { type: string }
+        - name: webhook-id
+          in: header
+          required: false
+          schema: { type: string, maxLength: 255 }
+        - name: webhook-timestamp
+          in: header
+          required: false
+          description: Seconds since 1970; at most 5 minutes from the server's time.
+          schema: { type: string }
+        - name: webhook-signature
+          in: header
+          required: false
+          description: '`v1,` and the base64 HMAC-SHA256 of `webhook-id.webhook-timestamp.body`; several are separated by a space.'
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          '*/*':
+            schema: { type: string, format: binary, maxLength: 65536 }
+      responses:
+        '202':
+          description: Accepted (stored, a repeat of a delivery already stored, or a test).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicFormAccepted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403':
+          description: A proven delivery to a paused source; nothing is stored.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/LeadSourcePaused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503':
+          description: The business is being moved, the secret store does not answer, or the route is busy for a moment; try again after Retry-After seconds.
+          headers:
+            Retry-After:
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/contacts/{id}/contact-time:
     get:
       operationId: getContactTimePreference
@@ -16206,6 +16286,16 @@ components:
       additionalProperties: false
       properties:
         status: { type: string, enum: [accepted] }
+    LeadSourcePaused:
+      type: object
+      description: The answer of the incoming webhook to a proven delivery while its source is paused.
+      required: [type, title, status, code]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: 'about:blank' }
+        title: { type: string }
+        status: { type: integer, const: 403 }
+        code: { type: string, const: paused }
     FormSubmissionAccepted:
       type: object
       required: [submission_id, status]
