@@ -259,6 +259,9 @@ describe('one row for main and WhatsApp: the newer channel wins before the first
       `update adresult.ad_result set state = 'not_sent', reason = 'corrected', finished_at = $2, next_attempt_at = null where id = $1`,
       [one.id, clock.now()],
     );
+    // a decision for the same moment as the end is the old one and never opens it (11b part 2: only what is after the end opens a corrected row)
+    expect(await put(id, 'whatsapp')).toMatchObject({ id: one.id, outcome: 'kept', state: 'not_sent' });
+    clock.advance(MINUTE);
     const two = await put(id, 'whatsapp');
     expect(two).toMatchObject({ id: one.id, outcome: 'reopened', state: 'waiting' });
     expect(await rowsOf(id)).toMatchObject([{ channel: 'whatsapp', state: 'waiting', reason: null }]);
