@@ -574,3 +574,11 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - The staff app cannot read a website key before a route lists websites (M16-03b or M16-07), so the copied code has no script line yet; that criterion of M16-04 stays open.
 - Source: project code. Licence: project code. Dependencies added: none. Bundle cost of the app: 0 (the script is outside `dist/assets`).
 - Tests: `src/tracking-script.test.ts` (the script on a fake page), `lead-forms-rules.test.ts` (the copied code with and without the script).
+
+## WhatsApp button of the tracking script, and "Link to a lead" (M16-06c)
+
+- Changed: `apps/web/public/t/v1.js` (the button: a delegated listener for `a[data-crm-whatsapp]`, `crmTracking.whatsapp(url)`; no dependency, about 5 kB gzip, outside the app bundle). Runbook: `docs/runbooks/website-tracking.md` section 5.
+- New: `src/screens/conversation/link-lead-dialog.tsx` (a lazy dialog on the existing `DialogContent`, react-aria `ListBox`, `Badge`, `Skeleton`, `Button`, the same pattern as `pick-patient-dialog.tsx`; no new primitive). New entry "Link to a lead" in the thread's More actions menu (`thread.tsx`); `words.ts` has `linkRefusalWords`.
+- Reads `GET /v1/contacts/{id}/inquiries` (ids only in the query key, not kept after the dialog closes) and writes `PATCH /v1/conversations/{id}` `{inquiry_id}`.
+- Source: project code. Licence: project code. Dependencies added: none. Bundle cost: see the report of M16-06c (size-limit).
+- Tests: `src/tracking-whatsapp.test.ts` (the button on a fake page), `test/whatsapp-button.test.ts` (the real script against the real routes), `tests/inbox-link-lead.spec.ts` (written, runs at the milestone close).
