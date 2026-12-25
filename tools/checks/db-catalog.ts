@@ -252,6 +252,8 @@ const ERASER_COLUMNS: Record<string, { select: string[]; delete: boolean }> = {
   'platform.erasure_ledger': { select: ['entity_type', 'record_id', 'related_ids'], delete: false },
   'contact.contact_point_link': { select: ['contact_point_id'], delete: false },
   'contact.consent': { select: ['id', 'contact_point_id', 'contact_id'], delete: true },
+  // M16-11a: the erased person's "yes" or "no" to sharing results with ad platforms
+  'contact.ad_sharing': { select: ['id', 'contact_id'], delete: true },
   // kind and value: the work turns a deleted point of the erased person into the number to clear from the inbound tables
   'contact.contact_point': { select: ['id', 'kind', 'value'], delete: true },
   'inbound.whatsapp_conversation': { select: ['contact_wa_id'], delete: true },
@@ -282,6 +284,7 @@ const IDENTITY_REMOVER: Record<string, { select: string[]; delete: boolean }> = 
 // Append-only for the application: no UPDATE or DELETE (PADR-030 Stage 03, PADR-042).
 const APPEND_ONLY = [
   'contact.consent', // M1-04, 05f §7.1 #11: consent is append-only; only the erasure role deletes (M1-09)
+  'contact.ad_sharing', // M16-11a: a person's choice on sharing results with ad platforms, as consent
   'platform.erasure_ledger', // M1-08: the erasure decision, ids only
   'platform.erasure_fingerprint', // M1-08: blocks re-import of an erased person's phones and e-mails
   'platform.audit_log',

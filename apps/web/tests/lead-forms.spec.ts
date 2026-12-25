@@ -419,13 +419,13 @@ test.describe('review fixes', () => {
     expect(await on.getAttribute('class')).not.toMatch(/success|warning/);
   });
 
-  test('says once that the code must be copied again, and never promises it will work unchanged', async ({ browser }) => {
+  test('the code sheet does not say the code is not switched on yet, and never promises it will work unchanged', async ({ browser }) => {
     const page = await visit(browser, world());
     expect(await page.locator('main').innerText()).not.toMatch(/with no change|once that is enabled/i);
     await page.locator('li[data-form-id]').getByRole('button', { name: /Key and embed code/ }).click();
     const text = await page.getByRole('dialog').innerText();
-    expect(text).toContain('Copy the code again once it is switched on');
-    expect(text.match(/again/g)?.length).toBe(1);
+    // the route is on: the sheet no longer asks the person to copy the code again later
+    expect(text).not.toMatch(/switched on|again/i);
     expect(text).not.toMatch(/no change/i);
   });
 

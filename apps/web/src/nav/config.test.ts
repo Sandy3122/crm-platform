@@ -187,11 +187,15 @@ describe('navigation config rules', () => {
     expect(by('products')?.section).toBe('main');
     expect(by('team')?.section).toBe('admin');
     expect(by('developers')?.section).toBe('admin');
-    expect(by('ads')).toBeUndefined(); // Ads comes with its first page (M16-07), never as an empty entry
+    // Ads came with its first pages (M16-07): never an empty entry
+    expect(by('ads')?.section).toBe('main');
+    expect(by('ads')?.children?.map((c) => c.id)).toEqual(['ads-websites', 'ads-url-values']);
     expect(routes.map((r) => r.path)).toEqual(
       expect.arrayContaining([
         '/automations/workflows',
         '/automations/standard-messages',
+        '/ads/websites',
+        '/ads/url-values',
         '/products',
         '/team/people',
         '/team/roles',
@@ -262,6 +266,8 @@ describe('navigation config rules', () => {
     expect(by('/team/field-visibility')).toBe('roles.manage');
     expect(by('/products')).toBe('deals.manage');
     expect(by('/automations/workflows')).toBe('workflows.view');
+    expect(by('/ads/websites')).toBe('tracking.manage');
+    expect(by('/ads/url-values')).toBe('tracking.manage');
     expect(by('/developers/webhooks')).toBe('webhooks.manage');
     expect(by('/developers/api-clients')).toBe('service_clients.manage');
   });

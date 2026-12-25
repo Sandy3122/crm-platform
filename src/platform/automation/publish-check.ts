@@ -26,7 +26,7 @@ import {
   takesList,
 } from './conditions.ts';
 import type { ActionPublisher, AutomationRegistry } from './registry.ts';
-import { allStepsOf } from './setups.ts';
+import { allStepsOf, placedStepsOf, setupsOf } from './setups.ts';
 import { typedValueError } from './typed-value.ts';
 
 /** A stored step as these checks read it; every step and condition of every Setup comes through `allStepsOf`. */
@@ -394,6 +394,14 @@ export interface StepWarning {
   code: string;
 }
 
+/** A warning with where it stands (M16-08d): the Setup and the row by their ids. Codes only, never a value. */
+export interface PlacedWarning {
+  setupId: string;
+  rowId: string;
+  field: string;
+  code: string;
+}
+
 /**
  * What the editor is told about a definition that may be published (a unique target field ...): codes only, never a
  * refusal. Read with the viewer's rights; a step the viewer cannot judge gives no warning (the publish check refuses it).
@@ -406,16 +414,79 @@ export async function definitionWarnings(
   triggerEvent: string,
 ): Promise<StepWarning[]> {
   const out: StepWarning[] = [];
+  for (const w of await placedWarnings(tx, access, definition, automation, triggerEvent))
+    if (!out.some((x) => x.step_id === w.rowId && x.field === w.field && x.code === w.code))
+      out.push({ step_id: w.rowId, field: w.field, code: w.code });
+  return out;
+}
+
+/**
+ * The warnings of every row of every Setup, each with its Setup and row (M16-08d): what the actions say about their
+ * params (`warningsOf`), and `plain_number` beside a plain run of digits typed into a condition on a URL value, which is
+ * allowed there and would be refused as a phone number anywhere else (amendment 3 to PADR-101: the editor says so).
+ * Only about a fact this viewer may read. Codes only, never a value.
+ */
+export async function placedWarnings(
+  tx: TenantTx,
+  access: Access,
+  definition: unknown,
+  automation: AutomationRegistry,
+  triggerEvent: string,
+): Promise<PlacedWarning[]> {
+  const out: PlacedWarning[] = [];
+  const setups = setupsOf(definition);
   const entityType = automation.triggers().find((t) => t.eventType === triggerEvent)?.entityType;
-  for (const raw of allStepsOf<CheckedStep & { id?: string }>(definition)) {
-    if (raw.type !== 'action' || raw.action === undefined || typeof raw.id !== 'string') continue;
+  const plainFacts = await plainNumberFacts(tx, access, automation, entityType);
+  const add = (w: PlacedWarning) => {
+    if (!out.some((x) => x.rowId === w.rowId && x.field === w.field && x.code === w.code)) out.push(w);
+  };
+  for (const placed of placedStepsOf<CheckedStep & { id?: string }>(definition)) {
+    const raw = placed.step;
+    const setupId = setups[placed.setupIndex]?.id;
+    if (typeof raw.id !== 'string' || setupId === undefined) continue;
+    const rowId = raw.id;
+    if (raw.type === 'condition') {
+      const step = raw as unknown as ConditionStep;
+      if (step.kind !== 'fact' || !plainFacts.has(step.fact)) continue;
+      const typed = [step.value, ...(step.values ?? [])].filter(
+        (v): v is string => typeof v === 'string' && !isPlainOperand(v),
+      );
+      // allowed here (a URL value), refused as a phone number anywhere else: the editor puts a note beside it
+      if (
+        typed.some((v) => typedValueError(v, { plainNumbers: true }) === null && typedValueError(v) !== null)
+      )
+        add({ setupId, rowId, field: step.fact, code: 'plain_number' });
+      continue;
+    }
+    if (raw.type !== 'action' || raw.action === undefined) continue;
     for (const def of automation.actions().filter((a) => a.kind === raw.action)) {
       for (const w of (await def.warningsOf?.(tx, raw.params ?? {}, { access, entityType })) ?? [])
-        if (!out.some((x) => x.step_id === raw.id && x.field === w.field && x.code === w.code))
-          out.push({ step_id: raw.id, field: w.field, code: w.code });
+        add({ setupId, rowId, field: w.field, code: w.code });
     }
   }
   return out;
+}
+
+/** The facts of the trigger's record type where a plain run of digits may be typed, and this viewer may read. */
+async function plainNumberFacts(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  entityType: string | undefined,
+): Promise<ReadonlySet<string>> {
+  const port = entityType === undefined ? undefined : automation.recordFacts(entityType);
+  if (!port || entityType === undefined) return new Set();
+  const facts = await port.facts(tx);
+  const plain = facts.filter((f) => f.plainNumbers === true);
+  if (plain.length === 0) return new Set();
+  const catalogue = await catalogueFor(
+    tx,
+    access.catalogue,
+    entityType,
+    facts.map((f) => f.field),
+  );
+  const grants = await access.grants();
+  return new Set(plain.filter((f) => catalogue.canRead(grants, f.field.id)).map((f) => f.field.id));
 }
 
 /**

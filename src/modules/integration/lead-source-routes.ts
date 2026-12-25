@@ -78,7 +78,7 @@ import type { SecretStore } from '../../platform/secrets/index.ts';
 import { connectStandingIn } from '../../platform/tenancy/connect-guard.ts';
 import { KeyNotStored, makeStoredKey, reserveKey } from '../../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
-import { checkedTarget, presentTarget } from './form-routes.ts';
+import { apiKind, checkedTarget, presentTarget } from './form-routes.ts';
 import { INTEGRATIONS_MANAGE as MANAGE, INTEGRATIONS_VIEW as VIEW } from './permissions.ts';
 
 const BASE = '/v1/integrations/lead-sources';
@@ -207,7 +207,7 @@ const presentSource = (s: LeadSourceView, warnings: readonly string[]) => ({
 });
 const presentMapping = (path: string, t: MapTarget, updatedAt: Date) => ({
   path,
-  kind: t.kind,
+  kind: apiKind(t),
   target: presentTarget(t),
   updated_at: updatedAt.toISOString(),
 });
@@ -236,7 +236,7 @@ const presentField = (f: LeadSourceTestField) => ({
   path: f.path,
   type: f.type,
   values: f.values,
-  mapping: f.mapping ? { kind: f.mapping.kind, target: presentTarget(f.mapping) } : null,
+  mapping: f.mapping ? { kind: apiKind(f.mapping), target: presentTarget(f.mapping) } : null,
   automatic: f.automatic,
 });
 

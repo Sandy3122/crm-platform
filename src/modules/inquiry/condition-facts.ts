@@ -14,7 +14,12 @@
 //    condition, src/app/workflow-people.ts); a Contact that cannot be read (merged away, not there) is
 //    `blocked_no_contact` for "repeated". Never "empty" when in doubt.
 // URL values and click ids (part 2) are more facts in this same port.
-import type { FactValue, RecordFact, RecordFactsPort } from '../../platform/automation/conditions.ts';
+import type {
+  FactChoice,
+  FactValue,
+  RecordFact,
+  RecordFactsPort,
+} from '../../platform/automation/conditions.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { isUuid } from '../../platform/ids.ts';
 import type { FieldDef } from '../../platform/policy/index.ts';
@@ -130,6 +135,67 @@ async function liveIds(tx: TenantTx, factId: string, ids: readonly string[]): Pr
   return new Set(rows.map((r) => r.id));
 }
 
+/**
+ * The choices of a fact with a list (M16-08d), for the builder's pickers: the tenant's stages, lost reasons and sources
+ * (retired ones marked), its Locations, and its active staff by id only (staff have no name of their own; the route adds
+ * the sign-in e-mail for a caller who may manage members). In the order the business sees them elsewhere.
+ */
+async function choicesOf(tx: TenantTx, factId: string): Promise<readonly FactChoice[]> {
+  const listed = (rows: { id: string; label: string; retired_at: Date | string | null }[]) =>
+    rows.map((r) => ({ id: r.id, label: r.label, retired: r.retired_at !== null }));
+  switch (factId) {
+    case 'inquiry.stage':
+      return listed(
+        await tx.db
+          .selectFrom('inquiry.stage')
+          .select(['id', 'label', 'retired_at'])
+          .orderBy('position')
+          .orderBy('id')
+          .execute(),
+      );
+    case 'inquiry.lost_reason':
+      return listed(
+        await tx.db
+          .selectFrom('inquiry.lost_reason')
+          .select(['id', 'label', 'retired_at'])
+          .orderBy('label')
+          .orderBy('id')
+          .execute(),
+      );
+    case 'inquiry.source':
+      return listed(
+        await tx.db
+          .selectFrom('inquiry.source')
+          .select(['id', 'label', 'retired_at'])
+          .orderBy('label')
+          .orderBy('id')
+          .execute(),
+      );
+    case 'inquiry.location':
+      return (
+        await tx.db
+          .selectFrom('platform.location')
+          .select(['id', 'name'])
+          .orderBy('name')
+          .orderBy('id')
+          .execute()
+      ).map((r) => ({ id: r.id, label: r.name, retired: false }));
+    case 'inquiry.assignee':
+      // the same people `liveIds` accepts: active staff, never a platform operator's temporary Membership
+      return (
+        await tx.db
+          .selectFrom('iam.membership')
+          .select('id')
+          .where('status', '=', 'active')
+          .where('kind', '=', 'staff')
+          .orderBy('id')
+          .execute()
+      ).map((r) => ({ id: r.id, label: null, retired: false }));
+    default:
+      return [];
+  }
+}
+
 /** Whether another lead of the same Contact was created before this one. */
 async function repeated(tx: TenantTx, leadId: string, lead: LeadRow): Promise<boolean> {
   const r = await sql<{ found: boolean }>`
@@ -186,5 +252,6 @@ export const inquiryConditionFacts: RecordFactsPort = {
   facts: async () => FACTS,
   locationFact: 'inquiry.location',
   liveOptions: liveIds,
+  choices: choicesOf,
   read: readFact,
 };
