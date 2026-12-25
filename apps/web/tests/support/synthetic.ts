@@ -115,6 +115,9 @@ export async function mockApi(page: Page, handlers: Record<string, Answer>): Pro
   const all: Record<string, Answer> = {
     '/v1/locations': page1([location()]),
     '/v1/inquiry-stages': list([stage(1, 'open'), stage(2, 'won')]),
+    // the stages page and the lead page read these too: no stage marked as qualified, and a lead with no website visit
+    '/v1/reports/campaigns/qualified-stages': (route) => route.fulfill({ json: { data: [] } }),
+    '/v1/inquiries/:id/visit': (route) => route.fulfill({ json: { first: null, latest: null } }),
     // the Contact screen reads the contact-time preference: a neutral default, so no spec reaches the 500 fallback for it
     '/v1/contacts/:id/contact-time': (route) =>
       route.request().method() === 'GET'

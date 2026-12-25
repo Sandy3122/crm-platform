@@ -237,7 +237,7 @@ function RolesEditor({
       {rows.length === 0 ? (
         <p className={QUIET}>
           {t(
-            'settings.clients.roles.none',
+            'settings.clients.roles.noneExplained',
             'No role. Without a role the client can do nothing: whatever it asks, the answer is no.',
           )}
         </p>

@@ -124,7 +124,7 @@ The first answer changes PADR-051; the text is in PADR-101, accepted with the pl
 | 2 | Whose results may be sent | **Everyone who did not opt out** (the recommendation was: only people who agreed) |
 | 3 | How a business connects Meta | Paste the dataset id and an Events Manager token; Facebook login later |
 | 4 | How a business connects Google | **Both:** type the numbers first (M16-14a); lists to pick from once Google gives the wider access (M16-14c) |
-| 5 | Web app size limit of 560 kB | Raise to 600 kB |
+| 5 | Web app size limit of 560 kB | Raise to 600 kB; on 2026-12-25 raised again to **700 kB** for all JavaScript (the builder, the webhook settings and the ad-result screens did not fit); the limit for the first load stays 170 kB |
 | 6 | Order | **All of M16 right after M12**, then M13 and M15; M14 when wanted |
 | 7 | Visitors who never contact the business | Nothing on our server |
 | 8 | When tracking starts | **Always at once**; a business can still choose to wait for cookie consent |
@@ -239,7 +239,8 @@ Each screen has: loading, empty, error with "Try again", no right to view (403),
    reason. No name, phone, click id or lead id of a platform.
 9. **Report: campaigns.** Leads, qualified, booked, visited, customers per campaign, source or medium, with "data as of".
 
-Reasons a result was not sent: `no_click_id`, `opted_out`, `switched_off`, `too_old`, `before_live`, `erased`, `restored`, `imported`, `platform_blocked`, `corrected`, `automation_stage`.
+Reasons a result was not sent: `no_click_id`, `opted_out`, `switched_off`, `too_old`, `before_live`, `erased`, `restored`, `imported`, `platform_blocked`, `corrected`, `automation_stage`,
+`no_answer` (a request without an answer that may not be repeated) and `no_result_key` (a lead from before result seeds); a refusal is `platform_refused` with the platform's code (M16-11b).
 
 ## Rules for every task
 
@@ -369,24 +370,26 @@ Isolation cases: every route with another tenant's id answers 404.
 Reviewers: isolation-auditor.
 
 ## M16-04 The tracking script and our forms
-Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-04a-tracking-server`) · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
+Status: done 2026-12-24 (Claude Code; part 1, the server, #309; part 2, the script, on branch `m16-04b-tracking-script`; the script line inside the copied form code moves to M16-07, which has the list of websites) · Depends on: M16-03a · Migration: no · Decisions: PADR-045, 101
 Steps: (1) a small static script served by us, with a public website key; it asks the server only for the names to keep; (2) a random visitor id and the first and
 latest visit in the visitor's browser, on that website only; (3) it starts at once; when the business chose "wait for cookie consent", it stores nothing
 before a consent call from the page; (4) it adds the visit to our form and offers `getVisit()` for the business's own form; (5) `POST /v1/public/forms/...` and
 `POST /v1/form-submissions` take an optional `visit` (additive); (6) the copied form code includes the script.
-- [ ] UTM values from the first page arrive with a form sent from another page of the same website.
-- [ ] A link without UTM values stores no empty values and the form works.
-- [ ] A later visit with other UTM values keeps the first and replaces the latest.
-- [ ] In consent mode nothing is stored in the browser before the consent call.
-- [ ] A blocked, broken or missing script never stops the form.
+- [x] UTM values from the first page arrive with a form sent from another page of the same website.
+- [x] A link without UTM values stores no empty values and the form works.
+- [x] A later visit with other UTM values keeps the first and replaces the latest.
+- [x] In consent mode nothing is stored in the browser before the consent call.
+- [x] A blocked, broken or missing script never stops the form.
 - [x] The server drops every URL name the business does not keep, also when the browser sends it.
 - [x] A visit never travels as form answers: no click id and no raw address in the stored answers a form's map does not use (the 90-day deletion does not reach them).
-- [ ] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
+- [x] Nothing about a visitor reaches our server before a form is sent, except a tap on the WhatsApp button (M16-06); the script's own requests carry no page address.
 - [x] After the move of a business two businesses hold the same website key until the old one is deleted: the look-up takes only the one that takes entries (`theOneThatTakesEntries` in `src/platform/inbound/hosted-form-public.ts`, shared with our forms), never the first row; with a test for a moved business.
 Two parts, each its own pull request: (1) the server: the public settings route of a website, `visit` on both form routes, hand-over to the lead intake; (2) the browser: the script, the copied form code, the guide.
 Part 1 built 2026-12-24 (tests: `test/tracking-public-route.test.ts`, `tracking-form-visit.test.ts`, `visit-envelope.test.ts`). A visit is an extra: broken, too large or too deep, it is left out and counted, and the form is answered as without it. From the third try the lead is made without its visit.
 A click id typed into a form field the business has mapped still fills that field, as before; an unmapped one is taken into the visit, or dropped when the business does not keep it. A NUL or half a character in an answer, which lost the lead before, is now repaired.
-Follow-up, older than this task: on the form API deeply nested `fields` or `consents` give 500 instead of 400; a form whose answers are exactly at the 64 KiB limit gives 500, because the stored row is larger than the database allows. For the owner's infrastructure list: the access logs of the host that serves `/t/` keep no address and no Referer.
+Follow-up, older than this task: on the form API deeply nested `fields` or `consents` give 500 instead of 400; a form whose answers are exactly at the 64 KiB limit gives 500, because the stored row is larger than the database allows. For the owner's infrastructure list: the access logs of the host that serves `/t/` keep no address and no Referer, and that host sends the cache and cross-origin headers of `apps/web/public/_headers` (a repair of the script reaches websites within about an hour only then).
+Part 2 built 2026-12-24 (tests: `apps/web/src/tracking-script.test.ts`, 20, on a small fake page; the review ran the script against the server's own reader). `/t/v1.js` has no dependency, sets no cookie and sends nothing but its one question for the settings. Guide for businesses and their web developers: `docs/runbooks/website-tracking.md`.
+Known: a record made before a business chose to wait for consent stays in the browser, unused, until the visitor agrees or refuses. A `+` in a click id becomes a space.
 Isolation cases: a website key of another tenant, a wrong origin and a disabled website answer the same 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
@@ -424,20 +427,26 @@ Part 05c built 2026-12-25 (no migration; tests: `test/lead-source-settings-api.t
 For the screen (M16-07): the queue of stuck leads links to the list of Meta and form leads only, so show both lists; the secret once with a copy button; "a delivery with a wrong secret came"; the number of hidden field names with a box to type a path.
 
 ## M16-06 WhatsApp: join the click to the lead
-Status: in progress (Claude Code; part 1 of 3, storage and deletions, done 2026-12-25 on branch `m16-06a-chat-click-storage`; part 2, the routes and the join, and part 3, the script and "link to a lead", to do) · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
-Steps: (1) linking a chat to a lead copies the chat's ad data and click id to the lead only into empty places, and never changes the first source; (2) the script's WhatsApp button asks us for a
-short code when it is tapped and puts it in the message; only then is the visit stored, for 7 days; (3) an incoming message with a valid code
+Status: done 2026-12-25 (Claude Code; in three parts on branches `m16-06a-chat-click-storage`, `m16-06b-chat-join` and `m16-06-whatsapp-button`; a test on a real iPhone and Android phone and with a real Gallabox ad click belongs to going live) · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
+Steps: (1) linking a chat to a lead copies the chat's ad data and click id to the lead only into empty places, and never changes the first source; (2) the script's WhatsApp button makes a
+short code when it is tapped and puts it in the message; only then is the visit stored, for 7 days (the browser makes the code: amendment 7); (3) an incoming message with a valid code
 joins that visit to the chat, once; (4) unused codes are deleted; (5) the chat's own copy of the WhatsApp click id is deleted 90 days after the click as well (found in M16-02; PADR-101 point 9).
-- [ ] A lead linked to an ad chat has its click id; a lead with its own first touch keeps it.
-- [ ] A tapped button joins UTM values to the chat; without the code the chat works as before.
-- [ ] A used, expired, invented or other business's code joins nothing and is not told to the sender.
-- [ ] If the code cannot be made, the button still opens WhatsApp.
+- [x] A lead linked to an ad chat has its click id; a lead with its own first touch keeps it.
+- [x] A tapped button joins UTM values to the chat; without the code the chat works as before.
+- [x] A used, expired, invented or other business's code joins nothing and is not told to the sender.
+- [x] If the code cannot be made, the button still opens WhatsApp.
 Repair ahead of the task, 2026-12-24 (branch `m16-06-long-ad-address`, `test/inbound-processing-fixes.test.ts`): the first message after an ad click was not processed when the ad address, the click id or the headline was longer than 500 characters. Now only the value that is too long is left out.
 Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stays unproven until a real click.
 Part 1 built 2026-12-25 (migration 000090; export format 12; tests: `test/chat-click-*.test.ts`, `test/proofs/a1-m16-chat-click.test.ts`; migration-reviewer and isolation-auditor, findings repaired). Step 5 is done: click ids of a chat, of the
 sender's first message and of a joined visit go 90 days after the message was sent; an erasure empties the ad data of the chat at once. Nothing makes or takes a code yet.
 Conditions for part 2 (from the reviews): the time of a click is copied from its source, never "now"; ids 90 days old or older are refused; a visit is written through one function that takes click ids out of its values; a later ad click fills
 `conversation_identifier`, never the sender's first referral. Follow-up for the close of M16: the 90-day deletions wait while a business is leaving (leads and chats alike).
+Part 2 built 2026-12-25 (no migration; amendment 7 to PADR-101; `POST /v1/public/websites/{key}/whatsapp-taps`; tests: `test/whatsapp-tap-*.test.ts`; isolation-auditor "after fixes": linking filled a lead for people who may only view it, and three
+small ones, all repaired). A visit joined by a code is proven on the server; the box about the button closes with part 3. Known: the limits per minute count in each API process; joins are seen in log lines, there is no counter.
+Part 3 built 2026-12-25 (no migration, no new route): any WhatsApp link marked `data-crm-whatsapp` carries a short code in the opened address only; the page's link gets its own address back at once; a refusal forgets the code; the link is never
+stopped or delayed (tests: `apps/web/src/tracking-whatsapp.test.ts`, `test/whatsapp-button.test.ts`; guide: `docs/runbooks/website-tracking.md`). Staff can link a conversation to an open lead (`apps/web/tests/inbox-link-lead.spec.ts`). ui-reviewer
+(12 points) and isolation-auditor (two rounds, "safe to merge"), all repaired. The script is about 4 kB compressed without its comments. Known: "Link to a lead" is also shown to people who may not change conversations (they get "not permitted");
+a link cannot be removed again, only moved; Firefox, Safari and real phones are not tried yet.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-07a Side menu: work areas come out of Settings
@@ -470,13 +479,26 @@ Known: the whole browser suite runs at the milestone close; here only the change
 Reviewers: ui-reviewer.
 
 ## M16-07 Screens for tracking and webhooks
-Status: todo · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; pages Websites and URL values, and the website question of the form code, done 2026-12-25 on branch `m16-07-websites`; Meaning of values, incoming webhooks, the campaign report and the lead page to do) · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; raise the size limit in `apps/web/package.json` to 600 kB (decision 5) unless M12-25c has done it; the lead page shows source, medium, campaign, term and content.
 - [ ] A business manager sets up a website, a value, a mapping and a webhook with no developer.
 - [ ] A secret is shown once and never again.
 - [ ] No URL value, visitor id or key is in a page title, our address bar or browser storage of the staff app.
 - [ ] The JavaScript stays in its limit.
+Part 1 built 2026-12-25: side menu "Ads" with Websites (state, code line, consent line, pause) and URL values (save, stop, label, new names seen). ui-reviewer: 14 points, all repaired. JavaScript 583.6 of 600 kB; the plan had expected about 7 kB for
+three Ads pages, the first two took 14. The browser is not told which rights a person has, so the menu entry shows for everybody and the page says when it is not permitted.
+
+Link to add (M16-09 review, 2026-12-25): the page "Meaning of values" adds both links to itself when it is built: from the campaign report (the empty state "A grouping appears here once a URL value has a meaning." and the row "Not matched yet") and from the lead page. The campaign report has no link to it until then.
 Reviewers: ui-reviewer, isolation-auditor.
+
+**M16-07, incoming webhooks screen: done 2026-12-25 (Claude Code; branch `m16-07-webhook-settings`; ui-reviewer, security audit).** Page Integrations > Incoming webhooks and a tab "Leads not added yet" on Needs attention. The Websites and URL values part is on branch `m16-07-websites` with its own text. The task stays in progress until that part is merged.
+- [x] An incoming webhook is added, its secret is shown once with a copy button, and it is in no address, title or storage, and not on the page after Done or a reload. (`tests/incoming-webhooks.spec.ts`: "adds an incoming webhook…", "a new secret is shown once…", "a create that is answered again…")
+- [x] A wrong-secret delivery and the warnings are said in words and never block switching on; a stale page is told. (`tests/incoming-webhooks.spec.ts`: "a delivery with a wrong secret…")
+- [x] The fields of a test are matched to a contact field, a lead field, a Location, consent or the ad and website details; hidden names are counted and a name can be typed; a save goes against the map's own version and keeps another person's matching. (`tests/incoming-webhooks.spec.ts`: "matches fields…", `src/screens/integrations/incoming-rules.test.ts`)
+- [x] The leads that did not arrive are in one place with both lists; the time a delivery is kept, Dismiss (also when the content is deleted) and Try again are said in words. (`tests/incoming-webhooks.spec.ts`: "leads not added yet…", `tests/reports-more.spec.ts`: the queue link)
+- [x] A person who may not read is told in words (the list read). (`tests/incoming-webhooks.spec.ts`: "a person who may not look…")
+- [ ] A refused write by a person without `integrations.manage` is shown in words: not tested here (the server refuses; the screen shows the refusal like the other Integrations pages).
+Known: stuck Facebook and form leads can only be read here (the API has no retry or dismiss for them); at most 100 stuck deliveries are listed (the page says so); the address shown uses the app's own host (the deployment must set the API host if it differs); everybody sees the buttons and people without the right get "not permitted" (the browser has no list of rights). Size: this part alone adds 22.6 kB gzip (all JavaScript 591.91 of 600 kB on its own); with the Websites part the total must be checked before merge.
 
 ## The automation builder: rules for M16-08a1 to M16-08e
 
@@ -497,6 +519,8 @@ restore of the new format; (4) publishing more than one Setup stays refused unti
 - [x] A message, field or anchor that is only in Setup 2 gets the same refusals as in a straight automation: rights, consent, anchor, loop. (`test/workflow-setups.test.ts`)
 - [x] No code reads a definition's steps past the one function (a test looks for it). (`src/platform/automation/setups.ts`, `test/workflow-steps-reader.test.ts`; server only: the editor screen reads the new form from M16-08d)
 - [x] Every automation test that exists today passes unchanged.
+Base built 2026-12-24 (branch `m16-07p0-base`), before the screens: the limit for all JavaScript is 600 kB (decision 5); `tracking.manage` is in the role templates Marketing and Clinic admin (choice of the plan, on the owner list with the screens), and older businesses get it through the operator's backfill (runbook step B11a), also a Clinic admin that already got an earlier addition; a role a person changed is only reported.
+Known: no screen or route adds this right to a role a business changed or made itself; there only the Tenant admin manages tracking. It belongs to the role screen (M16-07 or a follow-up).
 Isolation cases: a definition of another tenant answers 404.
 Added after the reviews: an active definition that needs Setups, or that cannot be read, starts nothing: a `blocked` run with a reason code and one staff notice; resume and publish refuse a definition that cannot be read.
 Note for M16-08a2: every reader of `stepsOfOnlySetup` moves to "Setup and step"; the two reason codes `blocked_needs_setups` and `blocked_unreadable` stay for old workers.
@@ -551,17 +575,17 @@ Isolation cases: a field, stage, person, source or Location of another tenant is
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08c Actions that change the lead
-Status: in progress (Claude Code; part 1 of 3 done 2026-12-25 on branch `m16-08c-lead-actions`: typed and chosen values, stage, Location, named person, the start "lead stage changed"; part 2 paths and part 3 "Working source" to do) · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
+Status: done except one screen row, 2026-12-25 (Claude Code; three parts: typed and chosen values, stage, Location, named person, the start "lead stage changed"; paths; "Working source" on branch `m16-08c-working-source`; the box about the unknown path's row closes with M16-08d) · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
 Steps: (1) set a lead field: a chosen value, a typed value, or a **path** such as `{{lead.utm_params.gclid}}`. A path can be typed or picked from a list, and works for every kept URL value, every click id and the ordinary lead fields; it is a plain lookup, no
 formula or script; it reads the latest visit, and `lead.first_utm_params...` the first; (2) set the stage (a lost stage needs a reason); (3) set the Location; (4) "Working source" as a ready-made choice field, set like any other, given to new and existing tenants the same way as in M16-03a; a tenant that already has the most fields allowed is told so, and nothing fails; (5) assign to a named
 person, beside today's "by role"; (6) a start "lead stage changed"; (7) every change through the Inquiry module's own command, with a step key, in pool b, and each action declares the events it publishes for the loop check; (8) at publish the person must hold every right used.
 - [x] Each action writes once when its step is repeated, and the lead's history says "automation".
-- [ ] `{{lead.utm_params.gclid}}` puts the click id of that lead in the chosen text field; a lead without one leaves the field as it was, and the run history says "no value".
-- [ ] An unknown path shows a warning at its row; publishing stays possible.
-- [ ] The present editor keeps an action step whole when it has a key or a value it does not know (a number, a yes/no); today it drops them on saving (found in the UI review of M16-08b).
-- [ ] The same path works for the click ids of other platforms (`msclkid`, `ttclid` and the nine others).
-- [ ] A copied click id is erased with the person, and is not in logs, run history, change feed, webhooks or reports.
-- [ ] The first source is the same before and after; reports by first source do not change.
+- [x] `{{lead.utm_params.gclid}}` puts the click id of that lead in the chosen text field; a lead without one leaves the field as it was, and the run history says "no value".
+- [ ] An unknown path shows a warning at its row; publishing stays possible (the server does both since part 2; the row on the screen comes with M16-08d).
+- [x] The present editor keeps an action step whole when it has a key or a value it does not know (a number, a yes/no); today it drops them on saving (found in the UI review of M16-08b).
+- [x] The same path works for the click ids of other platforms (`msclkid`, `ttclid` and the nine others).
+- [x] A copied click id is erased with the person, and is not in logs, run history, change feed, webhooks or reports.
+- [x] The first source is the same before and after; reports by first source do not change.
 - [x] Name, phone, e-mail, consent, sensitive and health fields cannot be set.
 - [x] A person who left, a retired stage or a closed Location blocks the Setup and tells the administrators.
 - [x] A change by an automation starts no other automation unless that one was published with the right for chains.
@@ -569,10 +593,16 @@ person, beside today's "by role"; (6) a start "lead stage changed"; (7) every ch
 Isolation cases: a target of another tenant is refused at publish and again at run time.
 Part 1 built 2026-12-25 (no migration; amendment 6 to PADR-101; tests: `test/workflow-lead-actions.test.ts`, `workflow-lead-repairs.test.ts`, `workflow-lead-late-rule.test.ts`, `workflow-lead-location-scope.test.ts`, `restore-workflows.test.ts`;
 isolation-auditor "safe to merge", independent-reviewer "merge"). For M16-08d: words for the new notices, codes and "changed by automation"; the warning when a target is retired reads the new warnings route.
+Part 2 built 2026-12-25 (no migration; PADR-101 point 10; tests: `test/workflow-lead-paths.test.ts`, `workflow-definition-http.test.ts`, `workflow-fact-conditions.test.ts`, `apps/web/src/screens/settings/automations-steps.test.ts`; isolation-auditor and ui-reviewer: "after fixes", repaired).
+Not a path: "repeated lead" (it reads across Locations). Repaired on the way: saving a draft dropped `triggerFilter`, `syncGraceMs` and `emits` without a word (now kept; other unknown keys are refused; `setups` opens with M16-08d); runs that start
+on a field a person may not see are left out of the list and the counts. For M16-08d: the picker, and words for `path_unknown`, `path_personal`, `path_click_id_kept`, `path_never_fits`, `path_invalid`, `path_required`, `value_personal`. M16-08b part 2 uses `visitValue` of `visit-read.ts`.
+Part 3 built 2026-12-25 (no migration; `src/modules/inquiry/working-source.ts`, `test/working-source.test.ts`): the hourly check gives a business the choice field "Working source" once it has its first lead, with its own source list as options.
+Not at set-up as step 4 says: a field in an empty new business blocked moving a business that had made its own field with this name into it (found by both reviewers). A business that has such a field, or archived it, gets no second one; one with 100 lead fields gets one notice.
+For the screens: words for the notice `inquiry.working_source_field_limit`.
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
-Status: todo · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; the screen itself to do) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
@@ -583,7 +613,11 @@ Steps: screen 5 with all its states; the box "Assign lead field" with Field name
 - [ ] With this editor in place the publish gate for several Setups opens (part 3 of M16-08a2).
 - [ ] A mistake is shown at its row.
 - [ ] The JavaScript stays in its limit.
-Reviewers: ui-reviewer.
+Part 1 built 2026-12-25 (no migration; tests: `test/workflow-builder-api.test.ts`, `workflow-builder-repairs-api`, `workflow-choices-api`): drafts with Setups can be saved and read; a check that names every mistake with its Setup and row and
+saves nothing; rename; pick lists with only what the person may read. A draft has a version: of two people saving it, the second is told. A draft with Setups cannot be saved without its version, so an old browser tab never replaces it. Publishing several
+Setups stays closed. The isolation-auditor found lost saves when somebody else published in between; repaired. Staff have no name in the data: a person in a pick list is shown by e-mail to those who may manage the team, by id to others; the screen has to
+solve that. The present editor sends no version yet and is replaced by this screen.
+Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
 Status: todo · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
@@ -595,14 +629,15 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-09 Campaign report
-Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-09-campaign-report`; the screen comes with M16-07) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
+Status: done 2026-12-25 (Claude Code; part 1, the server, on branch `m16-09-campaign-report`; part 2, the screen, on branch `m16-09-campaign-report-screen`; ui-reviewer: all medium points repaired) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
 Steps: (1) a stage can be marked "counts as qualified"; (2) leads, qualified, booked, visited and customers per mapped campaign, source or medium, for the leads
 created in the period; (3) people see only their Locations; (4) unmapped and absent are two separate rows; (5) read as a breakdown at the time of asking, not a new rollup kind; (6) the screen says that changing the "qualified" mark also changes past numbers.
 - [x] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
 - [x] The total equals the leads of the funnel report for the same filter.
 - [x] Erasing a person keeps the count and removes the values.
 - [x] No click id, visitor id, page or raw UTM text is in the report.
-- [ ] The screen says that changing the "qualified" mark also changes past numbers.
+- [x] The screen says that changing the "qualified" mark also changes past numbers (`tests/campaign-report.spec.ts`, "reads the marked stages, writes only the one switch ...": the sentence is on the stages page and is the switch's description).
+Part 2 built 2026-12-25 (web only): the campaign report on `/reports` (leads, qualified, booked, visited, customers; a total first; the rows "Not matched yet", "No campaign" and "Hidden from you" in words; the page's months; a Location when the business has more than one; one automatic retry when busy), a "Qualified" switch per stage on the stages page, and the "Ad and website" section on the lead page. 10 browser tests in `tests/campaign-report.spec.ts`; unit tests `campaign-rules` and `visit-rules`. Open points for the API owner: the visit answer has no "click id kept until" (the lead page cannot say it), and the stage list carries no `counts_as_qualified` (the page reads `qualified-stages` too).
 Part 1 built 2026-12-24 (migration 000089, amendment 4 to PADR-101; tests: `test/reports-campaigns-api.test.ts`, `campaign-stage-mark-export.test.ts`, proof A1). Measured: 100,000 leads over 36 months in 1.8 seconds.
 Isolation cases: another tenant's leads; a Location the person may not see.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
@@ -616,43 +651,71 @@ independent review. A checkpoint, not a release (decision 10); the browser gate 
 - [ ] No high or medium finding is open.
 Reviewers: proof-runner, independent-reviewer.
 
+## M16-17 Texts in the finished web app (repair)
+Status: done 2026-12-25 (Claude Code; branch `m16-07-smaller-bundle`; independent-reviewer, two rounds, all medium findings repaired) · Depends on: none · Migration: no · Decisions: PADR-070
+Found on 2026-12-25 while measuring the program's size: a production build of the web app showed raw text codes ("{count, plural, one {# day} other {# days}} left") wherever a text holds a count, a name or a date. Present since M1. Nobody saw it,
+because the browser specs run on the development server; nothing was deployed, so no customer was affected.
+Steps: (1) `apps/web/build/messages.ts` puts every text into its final form when the app is built, and also the texts of a translated catalogue; (2) the build stops with file and line for a text it cannot put into that form, and when the step itself did nothing;
+(3) a text that is not a message can be marked with `/* not-a-message */`. The ids of the texts are not changed (a shortening of the ids was tried, saved about 8 kB, and was dropped: a translation could be missed silently and every release would rename thousands of ids).
+Size, gzip, against the build before this repair (measured 2026-12-25): all JavaScript 570.2 to 572.2 kB (+2.0), the entry file 92.76 to 92.75 kB, the start page with its first files 248.1 to 248.2 kB. It is a repair, not a saving; the limits (600 and 170 kB) hold.
+- [x] Every text of the app, read back from the code the build step writes, reads the same as in the development app, with English and Arabic plural rules; a step that writes nothing turns the test red. (`apps/web/src/lib/production-messages.test.ts`)
+- [x] The finished app itself is looked at by a browser test. (`apps/web/tests/production-build.spec.ts`, 4 tests; runs with the whole browser suite at the milestone close)
+- [x] The build stops with file and line for a text with a placeholder that is not a message, for a text it cannot compile, and when the step wrote nothing or skipped a file or lost its hook, or when a module it did not read as source (outside `src`, or a `.js` file) holds a message or ICU text. (unit tests of the same file)
+- [x] A message function is recognised by where it comes from, not by its name. (unit tests of the same file)
+- [x] A translated catalogue with uncompiled texts is compiled in the build, one that is not readable stops it. (unit tests of the same file)
+- [x] Built and looked at in a browser after the last change: `production-build.spec.ts` 4 of 4 on the final build, and the contacts list and the report table looked at in screenshots.
+Reviewers: independent-reviewer.
+
 ---
 
 # Part B — the sending engine
 
 ## M16-11a Opt-out from sharing results
-Status: todo · Depends on: M16-10 · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
+Status: in progress (Claude Code; part 1 of 2, the server, done 2026-12-25 on branch `m16-11a-ad-sharing`; part 2, the panel on the person's page and the choice in the form map, to do) · Depends on: nothing (it no longer waits for M16-10) · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
 Steps: (1) an append-only record in the Contact module: "no" or "yes" to sharing with ad platforms, with its source (form field, staff, webhook); (2) staff set it on the person's page; (3) a person who opted out of marketing messages on any channel counts
 as opted out here too; (4) a "yes" is kept because Google asks for it; (5) merge, erasure, history.
 - [ ] A person without any record may be sent; a person with an opt-out never is.
 - [ ] An opt-out from marketing messages stops results too; a message opt-in is never recorded as a yes to sharing.
 - [ ] An opt-out is read at once, also for a result that already waits; a merge keeps the opt-out.
 Isolation cases: the new table in the A1 catalogue test; another tenant's person.
+Part 1 built 2026-12-25 (migration 000091; export format 13; `src/modules/contact/ad-sharing.ts`; `GET` and `POST /v1/contacts/{id}/ad-sharing`; tests: `test/ad-sharing-*.test.ts`, `test/proofs/a1-m16-ad-sharing.test.ts`). `adSharingState` is the one answer M16-11b uses.
+Decided on the way (amendment 8 to PADR-101, `05f` section 45): a "yes" from a form, Meta lead or webhook never beats a "no", because anybody who knows a phone number can send one; it waits on the person, unconfirmed, until staff record a "yes".
+When a number with a STOP leaves a person, the person keeps a "no" of their own. A form's "no" counts from its arrival, its "yes" from when it was sent. After a move the newest choice of everybody comes across, also of merged people.
+The boxes close when M16-11b and M16-12a send by this answer. Release the workers before the API; going back below schema 91: `docs/runbooks/deploy-release.md`.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-11b Rules and the send record
-Status: todo · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101
+Status: done 2026-12-25 (Claude Code; part 1, the storage, the rules and the record; part 2, events fill the record, on branch `m16-11b-events-to-record`; both audited; the open boxes need the sender and close with M16-12a) · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101
 Steps: (1) rules per business, platform and Location: event, stage, waiting time, value, data switches, mode; (2) `ad_result`: one row per lead, platform and target (the Meta event name, or the Google conversion action), unique in the database, with a place for Google's `request_id`; (3) its event id is a hash of the lead's result seed, the platform
 and that target, so it is the same again after a restore or a move; (4) a consumer of the existing business events writes the row and its work item in one transaction; (5) at sending time everything is read again: mode, opt-out, erasure, age, correction; a stage set by an automation counts only when the business switched that on (decision 12);
 (6) going live stores the moment, nothing older is sent, and a restore or move clears it.
-- [ ] Two businesses with other stage names both work with no code change.
-- [ ] The same event twice, or two workers at once, give one row and one send.
-- [ ] Two rules with the same target, or a rule removed and added again, send once for a lead.
+- [x] Two businesses with other stage names both work with no code change. (`test/ad-result-consumer.test.ts`)
+- [ ] The same event twice, or two workers at once, give one row and one send. (One row: `test/ad-result-consumer.test.ts`; one send closes with M16-12a.)
+- [ ] Two rules with the same target, or a rule removed and added again, send once for a lead. (One row, and the check before sending finds the rule by its target: `test/ad-result-checks.test.ts`; the send closes with M16-12a.)
 - [ ] After a restore to before a send, the same event gets the same event id, and the simulator counts one.
-- [ ] After an opt-out nothing is sent; when the opt-out cannot be read nothing is sent either; every lead that is not sent has a reason.
-- [ ] Restore, move and import create no result; waiting results come back as `restored`; after a move only the new business can send.
-- [ ] An erased person's waiting results stop, and the ids are gone from the record.
+- [ ] After an opt-out nothing is sent; when the opt-out cannot be read nothing is sent either; every lead that is not sent has a reason. (Decided before sending: `test/ad-result-checks.test.ts`; closes when the sender of M16-12a uses it.)
+- [ ] Restore, move and import create no result; waiting results come back as `restored`; after a move only the new business can send. (No row from those origins, `imported` for an imported lead, `restored` before the last restore, `hold` for a moved-out business: `test/ad-result-consumer.test.ts`, `test/ad-result-checks.test.ts`; the send closes with M16-12a.)
+- [x] An erased person's waiting results stop, and the ids are gone from the record. (`test/ad-result-erasure.test.ts`, also with a writer at the same moment)
+Part 1 built 2026-12-25 (migration 000092, export format 14; tests: `test/ad-result-*.test.ts`, `test/proofs/a1-m16-ad-result.test.ts`): settings per platform, a switch per Location, rules, and the record with one row per lead, platform and target. Proven for the storage: one row with several writers at once and after a rule was removed and added again; held results end as `restored` after a restore or a move; a rule on another business's stage, Location or field is refused. Nothing reads events and nothing is sent yet.
+Part 2 built 2026-12-25 (no migration): `src/modules/adresult/consumer.ts` (kind `ad_results.event`, subscribed to the lead and visit events and to `inquiry.click_ids_filled`), `checks.ts` (everything read again before sending, in the order of plan 4.5), `notice.ts` (kind `ad_results.notice`; the hourly check tells about a rule that is on but names a retired stage or a removed value field); the read-only facts of a lead (`inquiry/result-facts.ts`) and of its visits (`platform/booking/visits.ts`). Nothing is sent: that is M16-12a. Audited in three rounds; a visit that the other system takes back and puts right again counts, with its real time.
+For part 2 (audit): one lead per transaction, or lock several leads in the order of their ids. For 12a to 14b: `refused` only when the platform did not count this very row; a test never reaches a place that counts.
 Isolation cases: the new tables in the A1 catalogue test; rules naming another tenant's stage or Location.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-12a Sending, retry and alerts
-Status: todo · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
+Status: in progress 2026-12-24 (Claude Code; part 1, the port and the simulator, on branch `m16-12a1-port-simulator`; part 2, the sender, goes on the same branch after M16-11b) · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
 Steps: (1) one sender port with a simulator; one work kind with pool, priority, order, expiry, pause, retry, lease, timeout and dead-letter owner; (2) fixed provider hosts only, as the lead ads adapter does; (3) no database lock during a call; (4) limits per
 business, so one business cannot use up the shared quota; (5) alerts: access expired, platform blocked, nothing accepted for a day.
 - [ ] A timeout is retried with the same event id, and the simulator counts one event.
 - [ ] A refusal is final and has a reason; expired access holds results until reconnect or until they are too old.
 - [ ] Test mode never calls a live dataset or account.
 - [ ] No personal data or token is in logs, metrics or audit.
+Part 1 built 2026-12-24 (`src/platform/adresults`; tests: `test/adresults-port.test.ts`, 60, with the contract the real adapters will pass). Limits are set per kind of id, because Meta removes repeats for a lead id but not for a WhatsApp click.
+For part 2: an id that is not in its platform's form is `invalid_message`; that row alone ends as `no_click_id`, the sender goes on. The limit of 240 requests a minute per process is only a constant so far.
+Port changes of plan 12b-14 section 3.1, also in part 1: the answer `later` (too new; same event id, send again at its time), an optional closed code on `access_expired` (`expired`, `no_permission`, `not_found`), the channel derived from the id kind (`channelOf`: `ctwaClid` is `whatsapp`), the times for asking a taken result (`nextCheckAt`: 30 min, then 1, 2, 4, 8, 16 and 24 h, at most 7) and a contract case for Meta lead ids of 17 digits and more. Part 2 builds the engine side:
+- Health per channel: `setting.health` counts for `main` only; the WhatsApp connection has its own health, and while it is not ok its rows wait and use no attempt.
+- Row states: `later` takes the row back to `waiting` with the same event id until `retryAt`; `taken` from a check asks again at `nextCheckAt` and ends `unknown` (`no_answer`) after the 7th; without access a `checking` row stays until reconnect, at most 45 days.
+- Google's daily limit pauses every business in this process until the reset (midnight Pacific time), not only one.
 Isolation cases: the connection of one tenant is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 

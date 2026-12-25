@@ -16,6 +16,7 @@ import { listFieldDefinitions } from '../fields/index.ts';
 import type { FormQuestion } from '../leadads/types.ts';
 import { CLICK_ID_NAMES } from './click-ids.ts';
 import type {
+  AdSharingTarget,
   ConsentTarget,
   ContactField,
   FieldTarget,
@@ -65,7 +66,7 @@ function table(v: unknown, value: (x: unknown) => boolean): Readonly<Record<stri
   return out;
 }
 
-export type MapTarget = FieldTarget | ConsentTarget;
+export type MapTarget = FieldTarget | ConsentTarget | AdSharingTarget;
 
 /** Checks a target against its kind; anything that does not fit is `undefined` (treated as no mapping). */
 export function parseTarget(kind: string, target: unknown): MapTarget | undefined {
@@ -94,6 +95,8 @@ export function parseTarget(kind: string, target: unknown): MapTarget | undefine
         : undefined;
     case 'visit':
       return visitTarget(t);
+    case 'ad_sharing':
+      return t.choice === 'yes' || t.choice === 'no' ? { kind: 'ad_sharing', choice: t.choice } : undefined;
     default:
       return undefined;
   }
@@ -194,11 +197,11 @@ export async function loadFormMap(
   if (cols.lead_source_id !== null) q = q.where('lead_source_id', '=', cols.lead_source_id);
   const rows = await q.execute();
   const fields: Record<string, FieldTarget> = Object.create(null);
-  const consents: Record<string, ConsentTarget | { kind: 'ignore' }> = Object.create(null);
+  const consents: Record<string, ConsentTarget | AdSharingTarget | { kind: 'ignore' }> = Object.create(null);
   for (const r of rows) {
     const t = parseTarget(r.kind, r.target);
     if (t === undefined) continue;
-    if (t.kind === 'consent') consents[r.field_key] = t;
+    if (t.kind === 'consent' || t.kind === 'ad_sharing') consents[r.field_key] = t;
     else if (t.kind === 'ignore') {
       // an ignored key is ignored as a question and as a checkbox (the two key spaces never mean different things)
       fields[r.field_key] = t;

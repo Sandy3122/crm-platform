@@ -32,20 +32,19 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { cacheKey } from '../../platform/cache/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { Database, TenantTx } from '../../platform/db/index.ts';
-import { ProblemError } from '../../platform/http/problems.ts';
-import { type RateLimiter, sourceKey } from '../../platform/http/rate-limit.ts';
+import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import {
   type ConsentMode,
   markWebsiteSeen,
-  openWebsiteByKey,
   type PublicWebsite,
   readWebsiteTracking,
   WEBSITE_SEEN_EVERY_MS,
 } from '../../platform/inbound/websites.ts';
 import type { BoundLogger, MetricsRegistry } from '../../platform/log/index.ts';
+import { admitWebsite, websiteGone } from './website-admit.ts';
+import { registerPublicWhatsappTapRoute } from './whatsapp-tap-route.ts';
 
 export const PUBLIC_WEBSITE_TRACKING_PATH = '/v1/public/websites/:key/tracking';
-const MAX_KEY_LENGTH = 100;
 /** a browser keeps the answer this long */
 const CACHE_SECONDS = 600;
 /** websites whose last write this process remembers; when full the memory starts again (the update's condition still holds) */
@@ -68,11 +67,11 @@ export interface WebsiteTrackingDeps {
   db: Database;
   log: BoundLogger;
   clock: Clock;
-  /** this route's own rate limiter (the pre-lookup source limit and the websites' limits) */
+  /** this route's own rate limiter (the pre-lookup source limit and the websites' limits); the tap route has buckets of its own in it */
   limiter: RateLimiter;
-  /** the kept names, read in the website's tenant transaction */
+  /** the kept names, read in the website's tenant transaction (also what a WhatsApp tap keeps of a visit) */
   trackingNames: TrackingNames;
-  /** accepted for the shape the public routes share; this route counts nothing (no metric may name a visitor) */
+  /** accepted for the shape the public routes share; these routes count by fixed outcomes only (no metric may name a visitor) */
   metrics?: MetricsRegistry;
 }
 
@@ -83,26 +82,10 @@ export function registerPublicWebsiteRoutes(app: FastifyInstance, deps: WebsiteT
   /** cache key (tenant and website) → the answer and when it was read, in ms of the platform clock */
   const held = new Map<string, { answer: WebsiteTrackingAnswer; at: number }>();
 
-  /** Steps 0 to 2: the website and the Origin, or the one 404 an unknown key gets. */
-  const admit = async (req: FastifyRequest, reply: FastifyReply): Promise<PublicWebsite> => {
-    limiter.preAuth(sourceKey(req.ip), 'website_tracking');
-    const key = (req.params as { key?: unknown } | undefined)?.key;
-    const origin = req.headers.origin;
-    const site =
-      typeof key === 'string' && key.length <= MAX_KEY_LENGTH ? await openWebsiteByKey(db, key) : undefined;
-    if (site?.status !== 'active' || typeof origin !== 'string' || !site.allowedOrigins.includes(origin))
-      throw new ProblemError('not_found');
-    reply.header('access-control-allow-origin', origin);
-    reply.header('vary', 'Origin');
-    return site;
-  };
-
-  /** The same 404 as an unknown key: the CORS headers set by `admit` go. */
-  const gone = (reply: FastifyReply): never => {
-    reply.removeHeader('access-control-allow-origin');
-    reply.removeHeader('vary');
-    throw new ProblemError('not_found');
-  };
+  /** Steps 0 to 2 (website-admit.ts, shared with the WhatsApp tap route) */
+  const admit = (req: FastifyRequest, reply: FastifyReply): Promise<PublicWebsite> =>
+    admitWebsite(db, limiter, 'website_tracking', req, reply);
+  const gone = websiteGone;
 
   /** At most once an hour per website and process; a fault is said with ids and a code, the answer goes out anyway. */
   const noteSeen = async (site: PublicWebsite): Promise<void> => {
@@ -118,6 +101,9 @@ export function registerPublicWebsiteRoutes(app: FastifyInstance, deps: WebsiteT
       log.warn('inbound.website_seen_failed', { ref_type: 'website', ref_id: site.websiteId });
     }
   };
+
+  // M16-06: the tap on the website's WhatsApp button, under the same admission, with buckets of its own
+  registerPublicWhatsappTapRoute(app, deps);
 
   app.get(PUBLIC_WEBSITE_TRACKING_PATH, async (req, reply) => {
     const site = await admit(req, reply);

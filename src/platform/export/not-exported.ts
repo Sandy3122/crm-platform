@@ -258,6 +258,22 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
       'inbound.whatsapp_conversation.first_touch_at',
     ],
   },
+  {
+    // M16-11a: a new table
+    since: 13,
+    code: 'ad_sharing_choices',
+    what: 'each person\'s "yes" or "no" to sharing their results with ad platforms (Meta, Google)',
+    tables: ['contact.ad_sharing'],
+  },
+  {
+    // M16-11b: four new tables
+    since: 14,
+    code: 'ad_results',
+    what:
+      'which results are sent to ad platforms (Meta, Google): the settings, the switch per Location, the rules, and the record ' +
+      'of each result sent or not sent',
+    tables: ['adresult.setting', 'adresult.location_switch', 'adresult.rule', 'adresult.ad_result'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -276,6 +292,15 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'iam.service_client.previous_key_expires_at': 'when a replaced key stops working',
   'iam.service_client.row_version': 'a change counter',
   'platform.webhook_endpoint.url': 'can hold a token of the receiver; the host name is exported',
+  // M16-11b: the sender's own state, which a restore or a move starts afresh (nothing old is sent)
+  'adresult.setting.slow_until': 'the pace of sending',
+  'adresult.setting.next_send_at': 'the pace of sending',
+  'adresult.setting.last_accepted_at': 'sending health',
+  'adresult.ad_result.turn': 'a counter that fences the answer of one send',
+  'adresult.ad_result.next_attempt_at': 'the pace of sending (a loaded record never sends again)',
+  'adresult.ad_result.lease_until': 'the lease of a send in progress',
+  'adresult.ad_result.request_id':
+    "the platform's id of a request in progress (a loaded record never asks again)",
   'platform.webhook_endpoint.state_changed_at': 'delivery health',
   'platform.webhook_endpoint.consecutive_failures': 'delivery health',
   'platform.webhook_endpoint.failing_since': 'delivery health',

@@ -76,10 +76,25 @@ export async function visitShownTo(
   reader: { grants: Grants; permissions: PermissionCatalogue; locationId: string },
 ): Promise<Visit> {
   if (!visit.first?.values.length && !visit.latest?.values.length) return visit;
+  const shut = await shutUrlNames(tx, reader);
+  if (shut.size === 0) return visit;
+  const keep = (t: VisitTouch | null) => t && { ...t, values: t.values.filter((v) => !shut.has(v.name)) };
+  return { first: keep(visit.first), latest: keep(visit.latest) };
+}
+
+/**
+ * The URL names whose values this reader may not see, by the rule of `visitShownTo`: a mapping of the name points to a
+ * field the reader may not read (at `locationId`; left out: tenant-wide). M16-08c lists the paths of the editor with it, so
+ * the list and the values never disagree.
+ */
+export async function shutUrlNames(
+  tx: TenantTx,
+  reader: { grants: Grants; permissions: PermissionCatalogue; locationId?: string },
+): Promise<ReadonlySet<string>> {
   const maps = await tx.db.selectFrom('inquiry.url_value_map').select(['url_name', 'field_id']).execute();
-  if (maps.length === 0) return visit;
+  if (maps.length === 0) return new Set();
   const catalogue = await catalogueWithPurgedFor(tx, reader.permissions, 'inquiry');
-  const shut = new Set(
+  return new Set(
     maps
       .filter(
         (m) =>
@@ -91,10 +106,26 @@ export async function visitShownTo(
       )
       .map((m) => m.url_name),
   );
-  if (shut.size === 0) return visit;
-  const keep = (t: VisitTouch | null) => t && { ...t, values: t.values.filter((v) => !shut.has(v.name)) };
-  return { first: keep(visit.first), latest: keep(visit.latest) };
 }
 
 /** The one rule for the URL values a later task sends on (M16-08c): the latest touch, or the only one there is. */
 export const latestOrOnly = (v: Visit): VisitTouch | null => v.latest ?? v.first;
+
+/**
+ * ONE kept URL value of a Lead's visit, as THE rule reads it (M16-08c paths; M16-08b part 2 conditions use the same one):
+ * `latest` = the latest touch, or the only one there is (never mixed value by value: a latest touch without the name gives
+ * nothing); `first` = the first touch, no fallback. Byte for byte as stored, or null: no such touch or value, a click name,
+ * or a value this reader may not see (`visitShownTo`). Read in the caller's transaction; nothing is logged.
+ */
+export async function visitValue(
+  tx: TenantTx,
+  inquiryId: string,
+  name: string,
+  which: 'latest' | 'first',
+  reader: { grants: Grants; permissions: PermissionCatalogue; locationId: string },
+): Promise<string | null> {
+  if (CLICK_NAMES.has(name)) return null;
+  const visit = await visitShownTo(tx, await readVisit(tx, inquiryId), reader);
+  const touch = which === 'first' ? visit.first : latestOrOnly(visit);
+  return touch?.values.find((v) => v.name === name)?.value ?? null;
+}

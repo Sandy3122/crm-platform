@@ -42,6 +42,9 @@ const HOUR_MS = 3_600_000;
 /** M16-04: database reads of one website's tracking settings, and page views from one source address, per minute. */
 export const WEBSITE_PER_MINUTE = 6000;
 export const WEBSITE_PER_SOURCE_PER_MINUTE = 120;
+/** M16-06: taps on a website's WhatsApp button from one source, and taps of one website stored, per minute. */
+export const WHATSAPP_TAPS_PER_SOURCE_PER_MINUTE = 20;
+export const WHATSAPP_TAPS_STORED_PER_MINUTE = 600;
 /** M16-05: refused deliveries to incoming webhooks per minute: from one address, and from one address to one source. */
 export const LEAD_SOURCE_UNPROVEN_PER_ADDRESS = 120;
 export const LEAD_SOURCE_UNPROVEN_PER_SOURCE_ADDRESS = 30;
@@ -278,6 +281,28 @@ export class RateLimiter {
    */
   websiteSource(websiteId: string, source: string): void {
     this.#take([[`website:${websiteId}:${sourceKey(source)}`, WEBSITE_PER_SOURCE_PER_MINUTE]]);
+  }
+
+  /**
+   * One tap on a website's WhatsApp button from one source (M16-06; PADR-101), IPv6 by /64. Checked after the key and the
+   * origin; buckets of their own, so a flood of taps never touches the settings route, the forms or sign-in.
+   */
+  whatsappTapSource(websiteId: string, source: string): void {
+    this.#take([[`wa_tap:${websiteId}:${sourceKey(source)}`, WHATSAPP_TAPS_PER_SOURCE_PER_MINUTE]]);
+  }
+
+  /**
+   * Whether one more tap of this website may be stored now (M16-06): 600 a minute per website, whatever the source. Never a
+   * refusal of the visitor (the route answers the same 204 and stores nothing). Pinned: new sources cannot evict it.
+   */
+  whatsappTapStore(websiteId: string): boolean {
+    try {
+      this.#take([[`wa_tap:${websiteId}`, WHATSAPP_TAPS_STORED_PER_MINUTE, true]]);
+      return true;
+    } catch (e) {
+      if (e instanceof ProblemError) return false;
+      throw e;
+    }
   }
 
   /**

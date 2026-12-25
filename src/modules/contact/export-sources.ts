@@ -74,6 +74,22 @@ export const contactExportSources: readonly ExportSource[] = [
     where: sql<boolean>`(t.contact_id is null or ${live('contact_id')})`,
   }),
   tableSource({
+    // M16-11a: a person's "yes" or "no" to sharing results with ad platforms, only while the person is live
+    entity: 'ad_sharing_choices',
+    table: 'contact.ad_sharing',
+    columns: [
+      'id',
+      'contact_id',
+      'choice',
+      'source',
+      'evidence_ref',
+      'recorded_by',
+      'recorded_at',
+      'confirmed',
+    ],
+    where: live('contact_id'),
+  }),
+  tableSource({
     entity: 'tag_definitions',
     table: 'contact.tag_definition',
     columns: ['id', 'code', 'label', 'retired', 'created_at', 'updated_at'],
@@ -246,6 +262,13 @@ export const contactRestoreSinks: readonly RestoreSink[] = [
     ],
     clearOnMove: ['recorded_by'],
     feed: 'consent',
+  }),
+  // M16-11a: no feed entry (no change-feed type for it); a "no" given after the export comes across a move with the opt-outs
+  tableSink(src('ad_sharing_choices'), {
+    stage: 3,
+    erasedRefs: ['id', 'contact_id'],
+    requires: [{ column: 'contact_id', table: CONTACT }],
+    clearOnMove: ['recorded_by'],
   }),
   tableSink(src('contact_tags'), {
     stage: 3,

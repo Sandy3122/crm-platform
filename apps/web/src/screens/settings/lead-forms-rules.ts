@@ -101,8 +101,48 @@ export const CONTACT_FIELDS = ['full_name', 'first_name', 'last_name', 'phone', 
 export type ContactField = (typeof CONTACT_FIELDS)[number];
 export const CHANNELS = ['whatsapp', 'sms', 'email'] as const;
 export type Channel = (typeof CHANNELS)[number];
-export type MapKind = 'contact' | 'inquiry_field' | 'location' | 'consent' | 'ignore';
+export type MapKind = 'contact' | 'inquiry_field' | 'location' | 'consent' | 'ignore' | 'visit';
+/** What a hosted form's question can be mapped to. An incoming webhook also has `visit` (SOURCE_KINDS). */
 export const KINDS: readonly MapKind[] = ['contact', 'inquiry_field', 'location', 'consent', 'ignore'];
+export const SOURCE_KINDS: readonly MapKind[] = [...KINDS, 'visit'];
+
+/** A part of the lead's visit an incoming webhook can fill (M16-05); a URL value or a click id names itself. */
+export const VISIT_PARTS = ['value', 'click_id', 'page', 'referrer', 'visitor_id', 'clicked_at'] as const;
+export type VisitPart = (typeof VISIT_PARTS)[number];
+export type Touch = 'first' | 'latest';
+/** Parts that keep the first or the latest touch. */
+export const hasTouch = (part: VisitPart): boolean =>
+  part === 'value' || part === 'page' || part === 'referrer';
+/** The click ids the server holds apart (click-ids.ts): never a URL value. */
+export const CLICK_ID_NAMES = [
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'fbclid',
+  'fbc',
+  'fbp',
+  'ctwa_clid',
+  'msclkid',
+  'ttclid',
+  'twclid',
+  'li_fat_id',
+  'dclid',
+  'yclid',
+  'srsltid',
+  'epik',
+  'sccid',
+  'irclickid',
+  'rdt_cid',
+] as const;
+const URL_VALUE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+export type UrlNameCheck = 'ok' | 'required' | 'format' | 'click_id';
+/** The name of a URL value as the server holds it: lower case, up to 64, and never a click id. */
+export function checkUrlValueName(name: string): UrlNameCheck {
+  const n = name.trim();
+  if (n === '') return 'required';
+  if (!URL_VALUE_NAME.test(n)) return 'format';
+  return (CLICK_ID_NAMES as readonly string[]).includes(n) ? 'click_id' : 'ok';
+}
 
 /** Answer-to-value pairs typed one to a line as `answer = value`; a line with no `=` is reported by its number. */
 export function parsePairs(text: string): { pairs: Record<string, string>; badLine: number | null } {
@@ -122,16 +162,43 @@ export function parsePairs(text: string): { pairs: Record<string, string>; badLi
   return { pairs, badLine };
 }
 
+const attribute = (v: string) =>
+  v
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/'/g, '&#39;');
+
 /**
- * The snippet a clinic pastes on its own page. Text only: the page shows it in a code block and never runs it.
+ * The one line a web developer puts on every page of the website (docs/runbooks/website-tracking.md, section 1). The
+ * address is the CRM's own; the key is public (it sits in the page source).
+ */
+export function scriptTag(origin: string, websiteKey: string): string {
+  return `<script async src="${origin}/t/v1.js" data-website="${attribute(websiteKey)}" referrerpolicy="no-referrer"></script>`;
+}
+
+/**
+ * The snippet a business pastes on its own page. Text only: the page shows it in a code block and never runs it.
  * Its body is our own contract (hosted-submission.ts): `fields` are string arrays (a repeated name keeps every answer),
  * consent boxes (marked `data-consent`) go in `consents` as true or false and never in `fields`; every other tick box is
  * an answer and stays in `fields` (a group of boxes with one name keeps every ticked value), `submission_id` and `elapsed_ms` are always sent,
  * and `website` is the honeypot, always empty for a person.
+ * The visit (M16-04) is optional, see docs/runbooks/website-tracking.md: the form asks the tracking script for it inside a `try`,
+ * and sends it only when there is one, so a missing, blocked or broken script leaves the body exactly as it was. With a website key the code starts with
+ * the script line for every page of the website; without one (the person may not read the websites, or none was chosen) it has no script line.
  */
-export function embedSnippet(formKey: string, origin: string): string {
-  const url = `${origin}/v1/public/forms/${encodeURIComponent(formKey)}/submissions`;
-  return `<form id="clinic-form">
+export function embedSnippet(formKey: string, origin: string, websiteKey?: string): string {
+  // the address sits in a single-quoted string below: encodeURIComponent leaves an apostrophe as it is
+  const url = `${origin}/v1/public/forms/${encodeURIComponent(formKey).replace(/'/g, '%27')}/submissions`;
+  const script =
+    websiteKey === undefined
+      ? ''
+      : `<!-- Put this line on every page of your website, not only on the page with the form. The first page's
+     campaign values are lost if it is missing there. -->
+${scriptTag(origin, websiteKey)}
+`;
+  return `${script}<form id="lead-form">
   <label>Full name <input name="full_name" required></label>
   <label>Phone <input name="phone" type="tel" required></label>
   <!-- A consent box: mark it data-consent; its name is the key you map as consent. Other tick boxes are answers.
@@ -143,7 +210,7 @@ export function embedSnippet(formKey: string, origin: string): string {
 </form>
 <script>
 (function () {
-  var form = document.getElementById('clinic-form');
+  var form = document.getElementById('lead-form');
   var shownAt = Date.now();
   var submissionId = crypto.randomUUID();
   form.addEventListener('submit', function (event) {
@@ -158,16 +225,23 @@ export function embedSnippet(formKey: string, origin: string): string {
       if (key === '${HONEYPOT}' || key in consents) return;
       (fields[key] = fields[key] || []).push(String(value));
     });
+    var body = {
+      submission_id: submissionId,
+      elapsed_ms: Date.now() - shownAt,
+      ${HONEYPOT}: form.elements.${HONEYPOT}.value,
+      fields: fields,
+      consents: consents
+    };
+    try {
+      // Optional: the visit from the CRM tracking script, if it is on this page (see the website tracking guide).
+      // The form is sent the same without it.
+      var visit = window.crmTracking.getVisit();
+      if (visit) body.visit = visit;
+    } catch (e) {}
     fetch('${url}', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        submission_id: submissionId,
-        elapsed_ms: Date.now() - shownAt,
-        ${HONEYPOT}: form.elements.${HONEYPOT}.value,
-        fields: fields,
-        consents: consents
-      })
+      body: JSON.stringify(body)
     }).then(function (response) {
       if (response.ok) {
         // Show your own thank-you message here.

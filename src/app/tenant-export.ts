@@ -3,6 +3,7 @@
 // module's table by itself; the composition root hands it every module's sources, sinks and rebuilds (the same pattern
 // as the field-index backfill).
 // The API registers the kinds (POST /v1/exports enqueues the export), the worker registers the same kinds to run them.
+import { adResultExportSources, adResultRestoreSinks } from '../modules/adresult/index.ts';
 import {
   COMPANY_SEARCH_REBUILD_KIND,
   companyExportSources,
@@ -101,6 +102,8 @@ export const EXPORT_SOURCES: readonly ExportSource[] = [
   ...conversationExportSources,
   ...integrationExportSources,
   ...moneyExportSources,
+  // M16-11b (format 14)
+  ...adResultExportSources,
 ];
 
 /**
@@ -122,6 +125,7 @@ export const RESTORE_SINKS: readonly RestoreSink[] = [
   ...conversationRestoreSinks,
   ...integrationRestoreSinks,
   ...moneyRestoreSinks,
+  ...adResultRestoreSinks,
 ];
 
 /**

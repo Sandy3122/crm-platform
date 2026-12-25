@@ -142,9 +142,8 @@ test.describe('the key and the embed code', () => {
     expect(code).toContain('crypto.randomUUID()');
     expect(code).toContain('elapsed_ms');
     expect(code).toMatch(/name="website"[\s\S]*autocomplete="off"[\s\S]*tabindex="-1"[\s\S]*aria-hidden="true"/);
-    await expect(dialog.locator('[data-embed-waiting]')).toContainText('not switched on yet');
     // text only: the snippet is never put into the page
-    await expect(page.locator('form#clinic-form')).toHaveCount(0);
+    await expect(page.locator('form#lead-form')).toHaveCount(0);
     await expect(page.locator('input[name="website"]')).toHaveCount(0);
   });
 
@@ -157,7 +156,7 @@ test.describe('the key and the embed code', () => {
     await expect(dialog.getByRole('status').first()).toHaveText('Copied');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('TESTKEY_FORM_1_ABCDEFGHIJKLMNOP');
     await dialog.getByRole('button', { name: 'Copy code' }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('<form id="clinic-form"');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('<form id="lead-form"');
   });
 
   test('says when copying is not possible instead of failing silently', async ({ browser }) => {
@@ -420,13 +419,13 @@ test.describe('review fixes', () => {
     expect(await on.getAttribute('class')).not.toMatch(/success|warning/);
   });
 
-  test('says once that the code must be copied again, and never promises it will work unchanged', async ({ browser }) => {
+  test('the code sheet does not say the code is not switched on yet, and never promises it will work unchanged', async ({ browser }) => {
     const page = await visit(browser, world());
     expect(await page.locator('main').innerText()).not.toMatch(/with no change|once that is enabled/i);
     await page.locator('li[data-form-id]').getByRole('button', { name: /Key and embed code/ }).click();
     const text = await page.getByRole('dialog').innerText();
-    expect(text).toContain('Copy the code again once it is switched on');
-    expect(text.match(/again/g)?.length).toBe(1);
+    // the route is on: the sheet no longer asks the person to copy the code again later
+    expect(text).not.toMatch(/switched on|again/i);
     expect(text).not.toMatch(/no change/i);
   });
 
