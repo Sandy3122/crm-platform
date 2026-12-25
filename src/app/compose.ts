@@ -69,6 +69,7 @@ import {
 } from '../modules/integration/index.ts';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modules/scheduling/index.ts';
 import {
+  adminAlertTasks,
   engineNoticeTasks,
   registerTaskAutomation,
   registerTaskKinds,
@@ -352,7 +353,14 @@ export function composeRuntime(
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
-  registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
+  registerInquiryKinds(registry, {
+    clock,
+    reporting,
+    bus,
+    inactivity,
+    // M16-08c: a business with no room for "Working source" is told so (the worker does the same)
+    notifyAdmins: adminAlertTasks({ clock, registry }),
+  });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
   registerContactGuards(automation);
   // M6-22: the first real triggers, so a published workflow can run on a deployed copy, not only in tests
