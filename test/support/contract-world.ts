@@ -29,6 +29,7 @@ import { DEMO_MARKETS, seedAllDemos } from '../../tools/dev/seed.ts';
 import { makeSession, withSession } from './api.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { testKeys } from './identity.ts';
+import { addSource as addLeadSource } from './lead-source.ts';
 import { postToken, registerClient, tokenForm } from './service-client.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON
@@ -553,6 +554,22 @@ async function fill(
     form_key: `synthetic-form-${n}`,
     allowed_origins: ['https://clinic.example.com'],
   });
+  // M16-05c: one incoming webhook per clinic, with a test it kept (so its last-test answers), and one stuck delivery of it
+  const leadSource = (
+    await addLeadSource(root, tenantId, location, {
+      tag: `contract${n}`,
+      status: 'paused',
+      over: { test_fields: [{ path: 'contact.phone', type: 'text' }], test_at: now },
+    })
+  ).id;
+  const webhookEntry = await insert('inbound.inbox', {
+    lead_source_id: leadSource,
+    system: 'lead_webhook',
+    vendor_event_id: `contract-webhook-${n}`,
+    event_type: 'lead',
+    source: 'webhook',
+    received_at: new Date(now.getTime() - 3_600_000),
+  });
 
   await insert('inbound.inbox', {
     route_id: pageRoute,
@@ -703,6 +720,8 @@ async function fill(
       ['/v1/integrations/whatsapp/connections/', { id: whatsapp }],
       ['/v1/integrations/whatsapp/requests/', { id: waRequest }],
       ['/v1/integrations/hosted-forms/', { id: form }],
+      ['/v1/integrations/lead-sources/', { id: leadSource }],
+      ['/v1/integrations/lead-attention/', { id: webhookEntry, inbox_id: webhookEntry }],
       ['/v1/integrations/lead-ads/routes/', { id: pageRoute, formId: '2310001' }],
       ['/v1/integrations/lead-ads/pages/', { id: page }],
       ['/v1/integrations/lead-ads/pages/requests/', { id: pageRequest }],
