@@ -71,7 +71,7 @@ The first free migration number is 000090.
 | M16-09 | Campaign report | Done 2026-12-25 (the numbers; the report on the Reports page, the "Qualified" switch on stages and the website visit on the lead page) |
 | M16-10 | Exit of Part A | To do |
 | M16-17 | Repair: texts in the finished web app showed raw codes instead of counts and names | Done 2026-12-25 |
-| M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server: staff, forms and webhooks can record it) done 2026-12-25; part 2 (the panel on the customer's page) to do |
+| M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server) done 2026-12-25; part 2 (the section on the customer's page and the choice in the form map) built 2026-12-26, waiting for the review |
 | M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |
 | M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
 | M16-12a, 12b | The sending engine and its screens (off by default) | To do |
