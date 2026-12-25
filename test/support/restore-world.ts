@@ -382,6 +382,17 @@ export function restoreWorlds(
       `insert into contact.contact_tag (tenant_id, contact_id, tag_id, added_at, added_by_origin) values ($1, $2, $3, $4, 'user')`,
       [s.contactIds[0], tag, at],
     );
+    // M16-11a (format 13): a person's "yes" or "no" to sharing results with ad platforms. Three records, so a load can stop inside a
+    // second batch (restore-stopped.test.ts); one typed by a member
+    for (const [who, choice, minutes, by] of [
+      [0, 'yes', 3, null],
+      [0, 'no', 2, s.membershipId],
+      [1, 'yes', 1, null],
+    ] as const)
+      await q(
+        `insert into contact.ad_sharing (tenant_id, id, contact_id, choice, source, recorded_by, recorded_at) values ($1, $2, $3, $4, 'staff', $5, $6)`,
+        [uuidv7(), s.contactIds[who], choice, by, new Date(at.getTime() - minutes * 60_000)],
+      );
     await q(
       `insert into contact.relationship (tenant_id, from_contact_id, to_contact_id, type, created_at, updated_at) values ($1, $2, $3, 'spouse_of', $4, $4)`,
       [s.contactIds[0], s.contactIds[1], at],

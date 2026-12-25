@@ -13,6 +13,9 @@
 //     kept raw in `unmapped` for later re-mapping, and no option is created by itself (`05c` 67).
 //   * A consent checkbox is evidence only when it is checked AND the tenant mapped it as opt-in evidence (`05c` 83), and
 //     it covers exactly ONE contact point: the submitted phone (WhatsApp, SMS) or e-mail. No point, no consent.
+//   * M16-11a: a box mapped as `ad_sharing` is the person's "yes" or "no" to sharing results with ad platforms. Only a ticked
+//     box counts (an unticked one records nothing), it needs no phone or e-mail, and a ticked "no" wins over a ticked "yes".
+//     A message consent box is never a "yes" to sharing.
 //   * The Location comes from a mapped answer, else the connection's default; a mapped clinic question answered with a
 //     value the map does not know, or left blank, gives no Location (listed for staff), never the default, so a lead is
 //     not placed in the wrong clinic.
@@ -72,11 +75,17 @@ export interface ConsentTarget {
   readonly purpose: 'marketing';
 }
 
+/** M16-11a: a ticked box is the person's "yes" or "no" to sharing their results with ad platforms. */
+export interface AdSharingTarget {
+  readonly kind: 'ad_sharing';
+  readonly choice: 'yes' | 'no';
+}
+
 export interface FormMap {
   /** by the form's field key (build it with `Object.create(null)` or from a Map: a key may be `__proto__`) */
   readonly fields: Readonly<Record<string, FieldTarget>>;
   /** by the checkbox key; a checkbox not named here is never consent */
-  readonly consents: Readonly<Record<string, ConsentTarget | { readonly kind: 'ignore' }>>;
+  readonly consents: Readonly<Record<string, ConsentTarget | AdSharingTarget | { readonly kind: 'ignore' }>>;
   /** the connection's or hosted form's default Location, used when the form asks no mapped Location question */
   readonly defaultLocationId: string | null;
 }
@@ -127,6 +136,8 @@ export interface FormIntake {
     readonly purpose: 'marketing';
     readonly contactPoint: 'phone' | 'email';
   }[];
+  /** M16-11a: a ticked box mapped as `ad_sharing`; absent when none was ticked */
+  readonly adSharing?: 'yes' | 'no';
   readonly unmapped: readonly UnmappedAnswer[];
 }
 
@@ -241,6 +252,7 @@ export function applyFormMap(
   }
 
   const consents: FormIntake['consents'][number][] = [];
+  let adSharing: 'yes' | 'no' | undefined;
   const seenBoxes = new Set<string>();
   for (const c of checkboxes as readonly unknown[] as readonly (FormCheckbox | null | undefined)[]) {
     if (!c || typeof c.key !== 'string' || c.key === '') continue;
@@ -255,6 +267,11 @@ export function applyFormMap(
         values: [checked ? 'checked' : 'unchecked'],
         reason: 'checkbox_no_mapping',
       });
+      continue;
+    }
+    if (target.kind === 'ad_sharing') {
+      // a "no" wins over a "yes" ticked on the same form
+      if (checked && adSharing !== 'no') adSharing = target.choice;
       continue;
     }
     if (target.kind !== 'consent' || !checked) continue;
@@ -284,6 +301,7 @@ export function applyFormMap(
     locationId,
     locationFrom,
     consents,
+    ...(adSharing ? { adSharing } : {}),
     unmapped,
   };
 }
