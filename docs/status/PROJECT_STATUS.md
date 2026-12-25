@@ -59,7 +59,7 @@ The first free migration number is 000090.
 | M16-03b | The settings for URL values and source rules | Part 1 of 2 (the settings routes, the visit of a lead) done 2026-12-24; part 2 (values without a mapping, older leads) to do. No role can open them before M16-07 |
 | M16-04 | The tracking script and our forms | Done 2026-12-24 (#309 and part 2). The website list, where a business copies its script line, comes with M16-07 |
 | M16-05 | One incoming webhook for any website or tool | Done 2026-12-25 (the storage, receiving leads, the settings and the list of stuck leads). Its screen comes with M16-07; until then only through the API |
-| M16-06 | WhatsApp: the ad click is joined to the lead | Part 1 of 3 (storage, deletion after 90 days) done 2026-12-25; part 2 (a message with the code of the button gets its click and campaign, and so does the lead) done 2026-12-25; part 3 (the button on the website, linking a chat to a lead) to do |
+| M16-06 | WhatsApp: the ad click is joined to the lead | Done 2026-12-25 (the button on the website adds a short code; a message with it gets its click and campaign, and so does the lead; staff can link a chat to a lead; click ids deleted after 90 days). A test on real phones belongs to going live |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
 | M16-07 | Screens for tracking and webhooks | To do |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
