@@ -178,13 +178,13 @@ export function buildRuntime(clock: Clock, log?: BoundLogger): Runtime {
   // The engine is built before the modules register anything, so its notice sink is late-bound: the composition
   // root (API and worker alike) puts the Task module's admin-alert sink in here. Unset, a notice is still audited
   // and logged; it just reaches nobody, which is what M6-08 and M6-09 recorded as their open half.
-  const notices: Runtime['notices'] = {};
+  // `log` is an operator tool's own (it has no worker that sets it later); the engine writes through `notices.log` only
+  const notices: Runtime['notices'] = log ? { log } : {};
   const workflow = createWorkflowEngine({
     clock,
     registry,
     bus,
     automation,
-    ...(log ? { log } : {}),
     // the tenant's plan from platform.tenant_plan (PADR-097, M11-02), read inside the run's own transaction
     planFor: limitsIn,
     notify: async (tx, notice) => {
