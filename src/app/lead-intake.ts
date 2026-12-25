@@ -332,7 +332,8 @@ export function createLeadIntake(deps: {
       // M16-11a: a ticked box of the person's "yes" or "no" to sharing results with ad platforms (no contact point needed). A
       // late form's "no" counts from now, its "yes" from when it was sent (ad-sharing.ts). Whoever knows a phone or an e-mail can
       // send a form: its "yes" never overturns a known person's "no" (checked under the lock of the write). It is kept UNCONFIRMED
-      // with the person, once per delivery (source and evidence), for staff to see; staff confirm it by recording a "yes".
+      // with the person, once per delivery (source and evidence), for staff to see; staff confirm it by recording a "yes". A choice
+      // the person's newest counted record already says is not written again (repeated deliveries cannot fill the history).
       if (intake.adSharing)
         await recordAdSharing(c, {
           contactId,

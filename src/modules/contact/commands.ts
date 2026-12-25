@@ -601,16 +601,24 @@ async function keepOptOutAsNo(c: ContactCtx, contactId: string, contactPointId: 
     .executeTakeFirst();
   if (!point) return;
   const channels = (Object.keys(CHANNEL_KIND) as Channel[]).filter((ch) => CHANNEL_KIND[ch] === point.kind);
-  for (const channel of channels)
-    if ((await effectiveConsent(c.tx, contactPointId, channel, 'marketing')) === 'opt_out') {
-      await appendAdSharing(c, {
-        contactId,
-        choice: 'no',
-        source: 'point_removed',
-        evidenceRef: contactPointId,
-      });
-      return;
-    }
+  // Only this person's own voice and the number's own (no person, as a STOP); never another person who shares the number.
+  const r = await sql<{ kind: 'opt_in' | 'opt_out' }>`
+    select kind from (
+      select distinct on (co.channel, co.contact_id) co.kind
+        from contact.consent co
+       where co.contact_point_id = ${contactPointId} and co.channel = any(${channels}::text[]) and co.purpose = 'marketing'
+         and (co.contact_id = ${contactId} or co.contact_id is null)
+       order by co.channel, co.contact_id, co.recorded_at desc, co.kind desc, co.id desc
+    ) newest
+   where kind = 'opt_out'
+   limit 1`.execute(c.tx.db);
+  if (r.rows.length > 0)
+    await appendAdSharing(c, {
+      contactId,
+      choice: 'no',
+      source: 'point_removed',
+      evidenceRef: contactPointId,
+    });
 }
 
 /** The Contact's points. `displayCountry` decides how a phone is written (default: the Location's phone country). */

@@ -52,6 +52,8 @@ export interface AdSharingRecord {
   confirmed: boolean;
 }
 
+/** the source of a "no" kept from an opt-out when a phone or e-mail leaves the person (commands.ts) */
+const POINT_REMOVED = 'point_removed';
 const SOURCE = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const EVIDENCE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const CHANNELS_OF: Record<'phone' | 'email', Channel[]> = {
@@ -67,16 +69,16 @@ const bad = (field: string, code: string): never => {
 async function newestOwn(
   tx: TenantTx,
   contactId: string,
-): Promise<{ choice: AdSharingChoice; recordedAt: Date } | undefined> {
+): Promise<{ choice: AdSharingChoice; source: string; recordedAt: Date } | undefined> {
   const r = await countedChoices(tx)
-    .select(['choice', 'recorded_at'])
+    .select(['choice', 'source', 'recorded_at'])
     .where('contact_id', '=', contactId)
     .orderBy('recorded_at', 'desc')
     .orderBy('choice', 'asc') // 'no' < 'yes'
     .orderBy('id', 'desc')
     .limit(1)
     .executeTakeFirst();
-  return r ? { choice: r.choice, recordedAt: new Date(r.recorded_at) } : undefined;
+  return r ? { choice: r.choice, source: r.source, recordedAt: new Date(r.recorded_at) } : undefined;
 }
 
 /** The answer with its reason (the rules at the top). For the routes and the screen; everything else uses `adSharingState`. */
@@ -85,7 +87,9 @@ export async function adSharingStatus(tx: TenantTx, contactId: string): Promise<
   if (!contact || contact.status !== 'active') return { state: 'no', reason: 'not_active' };
   if (await activeHold(tx, 'contact', contactId)) return { state: 'no', reason: 'held' };
   const own = await newestOwn(tx, contactId);
-  if (own?.choice === 'no') return { state: 'no', reason: 'own_choice' };
+  // a "no" kept from an opt-out on a phone or e-mail that left the person (commands.ts) is an opt-out, not the person's word
+  if (own?.choice === 'no')
+    return { state: 'no', reason: own.source === POINT_REMOVED ? 'marketing_opt_out' : 'own_choice' };
 
   // 3. an opt-out in force on a linked phone or e-mail, on any channel, by any voice on it
   const linked = await sql<{ id: string; kind: 'phone' | 'email' }>`
@@ -165,7 +169,8 @@ export interface RecordAdSharingInput {
   /**
    * A "yes" from someone who only had to know a phone or an e-mail (a form, a lead, a webhook): while the person's answer is `no`,
    * for any reason, it is kept UNCONFIRMED (it never counts, staff see it and confirm it by recording a "yes"), once per delivery
-   * (source and evidence). Checked under the lock of the write.
+   * (source and evidence). And a choice the person's newest counted record already says is not written again, so repeated
+   * deliveries cannot fill the history (staff's own records are always written). Checked under the lock of the write.
    */
   notOverANo?: boolean;
 }
@@ -173,7 +178,7 @@ export interface RecordAdSharingInput {
 /**
  * Appends a choice. The person must be active: a share lock on the Contact until commit, so an erasure or a merge (which lock it
  * exclusively) waits for this write and a choice is never written for a person being erased or merged away. `confirmed` false:
- * a "yes" with `notOverANo` kept unconfirmed; `id` null: such a "yes" of the same delivery was kept already.
+ * a "yes" with `notOverANo` kept unconfirmed; `id` null: nothing written (a repeat, see `notOverANo`).
  */
 export async function recordAdSharing(
   c: ContactCtx,
@@ -189,6 +194,10 @@ export async function recordAdSharing(
     // the same lock as the write: no other choice can be written between this answer and the record
     await lockAdSharing(c.tx, i.contactId);
     confirmed = (await adSharingState(c.tx, i.contactId)) !== 'no';
+  }
+  if (confirmed && i.notOverANo) {
+    await lockAdSharing(c.tx, i.contactId);
+    if ((await newestOwn(c.tx, i.contactId))?.choice === i.choice) return { id: null, confirmed };
   }
   const id = await appendAdSharing(c, {
     contactId: i.contactId,
