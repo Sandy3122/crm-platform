@@ -2,8 +2,17 @@
 
 What has changed for partners, newest first. A change of wording is not listed.
 
+## 2026-12-25
+
+- New guide: [Sending leads to an incoming webhook](incoming-webhook.md). Any website builder, form tool or booking tool can send a lead to the address of a business's incoming webhook, with no token: proven by a signature in the Standard Webhooks format or by the secret in a header. It covers the answers (503 with `Retry-After` is never a wrong secret), repeats, the test header `X-Webhook-Test` and a new secret.
+
 ## 2026-12-24
 
+- New: `GET /v1/reports/campaigns` counts leads, qualified, booked, visited and customers of the leads created in a period, per option of one choice field the business maps URL values to (campaign, source, medium), with more rows: `not_mapped`, `no_value` and, for a caller who may not see Contacts on hold, `held`. `GET /v1/reports/campaigns/groups` lists the fields it accepts. Both need `reports.view`.
+- `POST /v1/inquiry-stages` and `PATCH /v1/inquiry-stages/{id}` take an optional `counts_as_qualified`: the stage counts as qualified in the campaign report. No stage is marked until the business marks one. `GET /v1/reports/campaigns/qualified-stages` lists the marked stages. Changing a mark also changes past numbers of the campaign report.
+- New: `GET /v1/inquiries/{id}/visit` reads the website visit that came with an Inquiry: the first and the latest touch, each with its page, its referring site and the URL values the business keeps (the schema `InquiryVisit`). It never shows a click id or a visitor id.
+- `POST /v1/form-submissions` takes an optional `visit` (the schemas `FormVisit` and `FormVisitTouch`, used by `FormSubmission`): the visit that led to the form, as the tracking script's `getVisit()` gives it. It is an extra: a broken or too large visit is left out and never makes a 400. The body may be 16 KiB larger for it; without it the limit stays 48 KiB. An answer named like a click id (for example a hidden `gclid` field) is taken as part of the visit; it stays an answer too only when the business has mapped that field.
+- A run of an automation (the run list `/v1/workflows/{id}/runs` and one run) names its Setup in `setup_id`: an automation runs Setup by Setup, one run each. Null for a run made before Setups existed: it belongs to the first Setup.
 - `GET /v1/bookings` with a `location_id` may send `new_bookings_held` (always `true` when it is there): new bookings from that Location's outside system may be missing here. Check that system before you offer a time.
 
 ## 2026-12-23

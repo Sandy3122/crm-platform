@@ -190,6 +190,13 @@ tags:
       system and the Scheduling and Bookings routes refuse changes there with 422 `field_owned_by_external_system`.
       Another tenant's connection, Location, visit type or service, an unknown id and a malformed id answer the same
       404.
+  - name: Tracking
+    description: >
+      What the business keeps of a website visit: its websites (each with a public key for the script on its pages),
+      the URL values kept with a lead, the names leads brought that the business has not chosen, the mappings of a URL
+      value to an option of a choice field and the source rules. Every route needs `tracking.manage` tenant-wide
+      (reading the websites also `integrations.view`). Another tenant's record, an unknown id and a malformed id answer
+      the same 404. A warning is returned with the saved record and never stops a save. A click id is never shown.
   - name: Workflows
     description: >
       Tenant automations: a draft is written and edited freely, a publish makes an immutable version the
@@ -586,6 +593,32 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-action-fields:
+    get:
+      operationId: listWorkflowActionFields
+      tags: [Workflows]
+      summary: The fields a "set a field" step may name, for this viewer
+      description: >
+        Needs `workflows.view`. Tenant data, never cached: the tenant's custom fields an automation may set (active, of
+        the normal class, owned by no other system, not a reference), each only when this viewer can read it. Name,
+        phone, e-mail, consent, first source and notes are no custom fields and are never listed; nor are sensitive and
+        health fields. Never a value of a record. `paths` lists the values of a lead a step may copy; it is empty for now.
+      parameters:
+        - name: entity_type
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '200':
+          description: The fields an automation step may set
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowActionFields' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/workflows:
     get:
       operationId: listWorkflows
@@ -624,7 +657,10 @@ paths:
         free text and never personal data. The one exception is a value typed into a condition on ordinary text (up to
         200 characters, a list up to 50): one that looks like an e-mail address or a phone number is 400
         `value_personal`, one on a field that does not take it (missing, sensitive, health, not text) is 400
-        `value_not_allowed`. A name already used in the tenant is 400 (`errors[].code` `duplicate`).
+        `value_not_allowed`. The value of a "set a field" step must fit its field and its rules, else 400
+        `value_not_allowed`: on a text field it must not look like an e-mail address or a phone number; on a number field
+        a whole part of 9 or more digits counts as a phone number (an amount such as 1500000 is fine).
+        A name already used in the tenant is 400 (`errors[].code` `duplicate`).
         Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard
         message is named - and are refused with 400 `errors[].code` `name_reserved`.
       parameters:
@@ -672,6 +708,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Workflow' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/warnings:
+    get:
+      operationId: listWorkflowWarnings
+      tags: [Workflows]
+      summary: What the editor should mention about the steps of a workflow
+      description: >
+        Needs `workflows.view`. About the draft when there is one, else the published version. A warning never stops a
+        publish: it names a step, the param it is about and a code (for example `unique_field` when "set a field" names
+        a unique field). Codes only, never a value of a record. Tenant data, never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The warnings, possibly none
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowStepWarnings' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -2419,6 +2480,35 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiries/{id}/visit:
+    get:
+      operationId: getInquiryVisit
+      tags: [Inquiries]
+      summary: The website visit of an Inquiry
+      description: >
+        Needs `inquiries.view` in the Inquiry's Location; another tenant's id, an unknown id, a malformed id, an
+        Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the
+        same 404, and a holder's read is audited. The first and the latest touch of the visit that came with the
+        Inquiry, each `null` when there was none: when it was, the page and the referring site (cleaned: no query,
+        no fragment) and the URL values the business keeps, with their labels. A value is left out when a mapping of
+        its URL name points to a field the caller may not read at the Inquiry's Location (also an archived or purged
+        one, by its right). Never a click id, a visitor id or a lead id of another platform. Not cached (`no-store`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The visit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InquiryVisit' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/contacts/{id}/inquiries:
     get:
       operationId: listContactInquiries
@@ -3982,6 +4072,9 @@ paths:
                 position: { type: integer, minimum: 0, maximum: 10000 }
                 is_initial: { type: boolean }
                 is_inactivity_target: { type: boolean }
+                counts_as_qualified:
+                  type: boolean
+                  description: The stage counts as qualified in `GET /v1/reports/campaigns` (default false). Read the marked stages with `GET /v1/reports/campaigns/qualified-stages`.
       responses:
         '201':
           description: The new stage's id and version.
@@ -4029,6 +4122,12 @@ paths:
                 position: { type: integer, minimum: 0, maximum: 10000 }
                 is_initial: { type: boolean }
                 is_inactivity_target: { type: boolean }
+                counts_as_qualified:
+                  type: boolean
+                  description: >
+                    The stage counts as qualified in `GET /v1/reports/campaigns`. A lead that is or ever was in such a stage
+                    counts, so changing the mark also changes past numbers. A retired stage keeps its mark. Read the marked
+                    stages with `GET /v1/reports/campaigns/qualified-stages`.
                 retired: { type: boolean }
                 category: { type: string, description: "Never changeable: 422 stage_category_immutable." }
       responses:
@@ -8720,7 +8819,8 @@ paths:
         chain depth. Ids, codes and counts only: no record, person or message text. It is read live from the published
         run-fact view, so `data_as_of` is the moment of the read; at most 1000 groups are returned and `truncated` says
         when there were more (later months are the ones cut). Run facts are kept for 13 months: `retained_from` is the first
-        month kept, and earlier months are pruned.
+        month kept, and earlier months are pruned. Runs are counted per Setup: an automation with several Setups has one
+        run for each Setup that started, so one event can count more than once.
       parameters:
         - name: from
           in: query
@@ -9007,6 +9107,109 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/reports/campaigns/groups:
+    get:
+      operationId: listCampaignReportGroups
+      tags: [Reports]
+      summary: The fields the campaign report can group by
+      description: >
+        Needs `reports.view` (403 without it anywhere). The fields the campaign report accepts, and no others: the choice
+        fields of the leads that are filterable, have at least one mapping of a URL value (campaign, source, medium or any
+        other name the business keeps), are of normal classification and have no field permission of their own. An archived
+        field stays in the list. `url_names` are the names of the URL values mapped to the field: settings, never what a
+        visitor sent. Only one option of a choice field can be set on a lead, so each lead falls in one group.
+      responses:
+        '200':
+          description: The fields, by label.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CampaignReportGroups' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/campaigns/qualified-stages:
+    get:
+      operationId: listCampaignQualifiedStages
+      tags: [Reports]
+      summary: The stages that count as qualified
+      description: >
+        Needs `inquiries.view` or `inquiry_settings.manage`, as the stage list (403 without either). The stages marked
+        `counts_as_qualified` (set with `POST /v1/inquiry-stages` and `PATCH /v1/inquiry-stages/{id}`), retired ones
+        included, as a retired stage keeps its mark. Empty while no stage is marked. Only the business's own stages.
+      responses:
+        '200':
+          description: The marked stages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CampaignQualifiedStages' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/reports/campaigns:
+    get:
+      operationId: getCampaignReport
+      tags: [Reports]
+      summary: Leads, qualified, booked, visited and customers per campaign, source or medium
+      description: >
+        Needs `reports.view`; with it for some Locations only, the report covers those (403 without it anywhere). Counts the
+        leads CREATED in the months `from` to `to` (first-of-month dates, months in each Location's time zone, at most 36
+        months), each lead once however often it changed stage, grouped by the option of ONE choice field (`field_id`,
+        see `GET /v1/reports/campaigns/groups`). A lead belongs to the Location of its first booking, else its own, exactly
+        as in `GET /v1/reports/funnel`, so `total.leads` equals the leads of the funnel report for the same months and
+        Locations. Leads of a Contact on hold are counted in `total` too, as in the funnel report; only counts leave the
+        server.
+        `location_id` narrows it to one Location: a Location outside the caller's scope, of another tenant or unknown is
+        404, all alike. The five numbers: `leads`; `qualified`, the leads that are or ever were in a stage marked
+        `counts_as_qualified` (see `GET /v1/reports/campaigns/qualified-stages`; `qualified_marked` is false while no stage
+        is marked; changing the mark also changes past numbers); `booked` and `visited`, the leads booked or seen at any time since; `customers`, the leads won now (a
+        reopened lead no longer counts). Each number counts on its own, so `booked` can be higher than `qualified`. Rows:
+        one per option of the field in its order, 0 when it brought no lead (`kind` `option`; a retired option only when it
+        has leads, under its own label), then `not_mapped` (no option, but a value for one of the URL names mapped to the
+        field) and `no_value` (neither; an erased person's leads are here), always both. Then `held`: the leads of Contacts
+        on hold that the caller may not see (no `retention_hold.view` at the Contact's Location), with all five numbers,
+        never under an option, `not_mapped` or `no_value`. The `held` row is there, 0 or more, for every caller without
+        `retention_hold.view` for the whole tenant. A caller who may see a held lead finds it under its option, and the read
+        then writes one audit entry (`inquiry.held_breakdown_read`) with the field id and the number of such leads only.
+        The rows add up to `total`. A field that `GET /v1/reports/campaigns/groups` does not list answers `omitted: true`
+        with zero counts, exactly as a field that does not exist or belongs to another tenant. A field whose index is being
+        rebuilt is 400 `index_building`, never wrong numbers. Read live under a 10 s limit, one live report per person at a time
+        (shared with `GET /v1/reports/breakdown/inquiries`; a second one at once is 429); a read stopped at the limit is
+        503 `database_unavailable` with Retry-After. `data_as_of` is the moment of the read. Carries an `ETag`;
+        `If-None-Match` answers 304 while the answer is unchanged; it differs per caller's permissions and Locations, so a
+        caller with `retention_hold.view` and one without never share it. Never a click id, visitor id, page or URL value.
+      parameters:
+        - name: field_id
+          in: query
+          required: true
+          schema: { type: string, maxLength: 200 }
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, minLength: 10, maxLength: 10 }
+        - name: location_id
+          in: query
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: The counts, or `omitted`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CampaignReport' }
+        '304':
+          description: The caller's `If-None-Match` still matches, so nothing changed and there is no body.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
@@ -10307,6 +10510,506 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-attention/webhook-leads:
+    get:
+      operationId: listWebhookLeadsNeedingAttention
+      tags: [Integrations]
+      summary: Webhook leads that need attention
+      description: >
+        Needs `integrations.view`. Deliveries of an incoming webhook that have not become a Contact and a Lead 15 minutes or
+        more after they arrived, by the same rules as `GET /v1/integrations/lead-attention` (which lists Meta leads and website
+        submissions): `needs_action` (processing gave up; `reason` says why, for example `lead_not_identified` or
+        `payload_unreadable`, or `repeat_with_other_content`: the same id as an earlier delivery with other content, kept for a
+        person to decide), `waiting`, `in_progress` or `unknown`. The ones that need action first, then the oldest. At most 100
+        entries; `total` counts them all, and the two lists together make the count of the staff queues. `kept_until` says when
+        the kept delivery is deleted (30 days after it came), null once it is gone. Ids, codes and times only: never content.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookLeadAttentionList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-attention/{id}:
+    get:
+      operationId: getWebhookLeadNeedingAttention
+      tags: [Integrations]
+      summary: One webhook lead that needs attention, with what it holds
+      description: >
+        Needs `integrations.view`. One entry of `GET /v1/integrations/lead-attention/webhook-leads` with what the kept delivery
+        holds, read now through the source's field map as it is now, so staff can repair the map and try again: each field
+        path with its type, its mapping and, without one, what the platform does by itself (`automatic`). `values` are shown
+        only to a caller who also holds `contacts.view` (`values_shown`); without it the field names stay. A value that may
+        hold a click id is never shown. A field name that looks like a phone number (7 to 15 digits) or an e-mail address is
+        left out and counted in `hidden_fields`. `body` is `kept`, `unreadable` (kept, but it cannot be read: no fields) or
+        `deleted` (deleted at day 30: nothing is left to try again). Another tenant's entry, a Meta lead or a website
+        submission, a lead made or dismissed, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `inbox_id` of the list.
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookLeadDetail' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-attention/{id}/retry:
+    post:
+      operationId: retryWebhookLead
+      tags: [Integrations]
+      summary: Try a webhook lead again
+      description: >
+        Needs `integrations.manage`. The kept delivery is processed once more, with the source's field map as it is now (also
+        when the source was paused or removed since: it was proven before). Pressed twice, it is processed once: `result` is
+        `queued`, or `already_queued` while a try waits or runs, or `already_done` when it became a lead or was dismissed in
+        the meantime. A delivery deleted at day 30 cannot be tried again: 400 with the errors[] code `body_deleted` (dismiss
+        it). Another tenant's entry, an entry that is not a webhook lead, an unknown id and a malformed id answer the same
+        404. Audited as `lead_webhook.retried`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `inbox_id` of the list.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: What was done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookLeadAction' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-attention/{id}/dismiss:
+    post:
+      operationId: dismissWebhookLead
+      tags: [Integrations]
+      summary: Dismiss a webhook lead
+      description: >
+        Needs `integrations.manage`. The entry leaves the list and makes no lead; its kept delivery is deleted now (it would be
+        deleted at day 30 anyway). `result` is `dismissed`, or `already_done` when it became a lead or was dismissed in the
+        meantime. Same 404 as the retry. Audited as `lead_webhook.dismissed`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The `inbox_id` of the list.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: What was done.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookLeadAction' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-sources:
+    get:
+      operationId: listLeadSources
+      tags: [Integrations]
+      summary: Incoming webhooks (lead sources)
+      description: >
+        Needs `integrations.view`. The business's incoming webhooks, oldest first; removed ones are not listed. Each has its
+        public id (the last part of its address), its secrets without their values, its health and its `warnings`.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSourceList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createLeadSource
+      tags: [Integrations]
+      summary: Add an incoming webhook
+      description: >
+        Needs `integrations.manage`. A new source starts `testing`: its deliveries make no lead and keep the field names for
+        mapping. Its address is `/v1/public/lead-sources/{public_id}`. Its first secret is in `secret` of this answer only
+        (`Cache-Control: no-store`); a repeat of the request with the same Idempotency-Key answers `secret: null`, and no other
+        answer ever shows it. At most 100 sources a business (400, errors[] code `limit_reached`); a Location that is not one
+        of the business's is 400 with the errors[] code `unknown_location`. Audited as `lead_source.created`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadSourceCreate' }
+      responses:
+        '201':
+          description: Added.
+          headers:
+            ETag: { schema: { type: string } }
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSourceWithSecret' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-sources/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getLeadSource
+      tags: [Integrations]
+      summary: One incoming webhook
+      description: >
+        Needs `integrations.view`. Another tenant's source, a removed one, an unknown id and a malformed id answer the same
+        404. The ETag is the source's `version`.
+      responses:
+        '200':
+          description: The source.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSource' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateLeadSource
+      tags: [Integrations]
+      summary: Change, switch on or pause an incoming webhook
+      description: >
+        Needs `integrations.manage` and `If-Match` (428 without, 412 `precondition_failed` when stale). Fields left out stay as
+        they are. `status`: `active` switches it on (its deliveries become leads), `paused` refuses deliveries (403 to the
+        sender, nothing stored), `testing` keeps the field names of deliveries and makes no lead. A choice that may surprise
+        is saved and named in `warnings`, never refused. Audited as `lead_source.changed`.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: The source's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadSourceChange' }
+      responses:
+        '200':
+          description: The source after the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSource' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeLeadSource
+      tags: [Integrations]
+      summary: Remove an incoming webhook
+      description: >
+        Needs `integrations.manage` and `If-Match`. Every secret stops now and is removed from the secret store shortly after;
+        its address answers like an unknown one. Its map and its history stay. Audited as `lead_source.removed`.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: The source's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: Removed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-sources/{id}/rotate-secret:
+    post:
+      operationId: rotateLeadSourceSecret
+      tags: [Integrations]
+      summary: Make a new secret for an incoming webhook
+      description: >
+        Needs `integrations.manage` and `If-Match`. The new secret works at once and is in `secret` of this answer only
+        (`Cache-Control: no-store`; a repeat with the same Idempotency-Key answers null). The one it replaces works 24 hours
+        more, so the tool can be changed without losing a lead. While a replaced secret still works, another is refused
+        with 409 `key_overlap_active` (stop the old one first). Audited as `lead_source.key_rotated`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The source's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The source with its new secret.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSourceWithSecret' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-sources/{id}/previous-secret/revoke:
+    post:
+      operationId: revokeLeadSourcePreviousSecret
+      tags: [Integrations]
+      summary: Stop the replaced secret of an incoming webhook now
+      description: >
+        Needs `integrations.manage` and `If-Match`. For a secret that leaked: the replaced one stops at once, not after its 24
+        hours. Without a replaced secret nothing changes. Audited as `lead_source.overlap_ended`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The source's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The source.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSource' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-sources/{id}/last-test:
+    get:
+      operationId: getLeadSourceLastTest
+      tags: [Integrations]
+      summary: The last test of an incoming webhook, read through its field map
+      description: >
+        Needs `integrations.view`. Each field path of the last test delivery with its type, its mapping and, without one,
+        what the platform does with it by itself (`automatic`: `contact` for a standard name, phone or e-mail key, `visit`
+        for a URL value such as `utm_source` or a click id). `values` are shown only to a caller who also holds
+        `contacts.view`, only until the map is saved and at most 24 hours (`values_shown`); a value that may hold a click id
+        is never shown. A field name that looks like a phone number (7 to 15 digits) or an e-mail address is not kept and not
+        shown: `hidden_fields` counts them, and such a path can be typed by hand in the map. `received_at` is null before
+        the first test.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSourceTest' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-sources/{id}/field-map:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getLeadSourceFieldMap
+      tags: [Integrations]
+      summary: The field map of an incoming webhook
+      description: >
+        Needs `integrations.view`. Every mapping of a field path, with the source's `warnings`. The ETag is the source's
+        `version`.
+      responses:
+        '200':
+          description: OK.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSourceFieldMap' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: setLeadSourceFieldMap
+      tags: [Integrations]
+      summary: Save the whole field map of an incoming webhook
+      description: >
+        Needs `integrations.manage` and `If-Match`. The map is replaced: a path not named loses its mapping. Targets as for a
+        hosted form's map, plus `visit` `{part, name?, touch?}`: `part` is `value` (a URL value by `name`), `click_id` (by
+        `name`), `page`, `referrer`, `visitor_id` or `clicked_at`; `touch` is `first` (default) or `latest` for a value, a
+        page or a referrer. A mapped page address also gives the URL values and click ids in its query. A Location or an
+        Inquiry field that is not the business's, or one an integration may not fill, is 400. Saving ends the values of the
+        last test; its field names stay. Answers the saved map with its `warnings`. Audited as `lead_source.map_saved`.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: The source's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeadSourceFieldMapSet' }
+      responses:
+        '200':
+          description: The saved map.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSourceFieldMap' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-sources/{id}/unmapped-answers:
+    get:
+      operationId: listLeadSourceUnmappedAnswers
+      tags: [Integrations]
+      summary: Unmapped answers of an incoming webhook
+      description: >
+        Needs `integrations.view`. Values no map covered, counted by path and reason (`form_id` is the source's id).
+        `samples` are shown only to a caller who also holds `contacts.view`. A path whose name looks like a phone number or an
+        e-mail address is never listed. A click id or an address with a query is never kept here.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnmappedAnswerList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/lead-sources/{id}/retry-failed:
+    post:
+      operationId: retryLeadSourceFailedLeads
+      tags: [Integrations]
+      summary: Try every stuck lead of an incoming webhook again
+      description: >
+        Needs `integrations.manage`. After a repair of the map: every delivery of the source that did not become a lead and
+        still has its content is processed once more (at most 100 a call; a delivery kept because of the same id with other
+        content waits for a person's own choice and is not included). `queued` counts them.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: How many were queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadSourceRetried' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/integrations/lead-ads/routes/{id}/questions:
     get:
       operationId: listLeadFormQuestions
@@ -10478,7 +11181,11 @@ paths:
         404. One entry per form and `submission_id`: a resubmission stores nothing and answers the same 202. The same
         Idempotency-Key with another body answers 422 `idempotency_key_reused`. A submission with no phone and no
         e-mail under the form's map answers 400 errors[] `fields`/`not_identified`. The entry becomes a Contact and an
-        Inquiry (source `website`) asynchronously.
+        Inquiry (source `website`) asynchronously. An optional `visit` (what the tracking script's `getVisit()` gave the
+        page) is an extra: a broken or too large visit is left out, never a 400, and the body may be 16 KiB larger for it
+        (without the visit it keeps its 48 KiB). Only the URL names and click ids the business keeps are stored with the
+        lead; an answer named like a click id (for example a hidden `gclid` field) goes into the visit, and stays
+        among the answers only when the business has mapped that field.
       security:
         - bearerToken: []
       parameters:
@@ -10523,7 +11230,9 @@ paths:
         filled honeypot (`website`) or a fill time under 3 seconds is accepted and dropped: it answers exactly like an
         accepted submission. One entry per form and `submission_id`: a resubmission stores nothing and answers the same
         202. A submission with no phone and no e-mail under the form's map answers 400 errors[] `fields`/`not_identified`.
-        The entry becomes a Contact and an Inquiry (source `website`) asynchronously.
+        The entry becomes a Contact and an Inquiry (source `website`) asynchronously. An optional `visit` (the tracking
+        script's record) is an extra: a broken or too large visit is left out, never a 400, and the body may be 16 KiB
+        larger for it (without the visit it keeps its 64 KiB).
       security: []
       parameters:
         - name: Origin
@@ -10571,6 +11280,125 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/public/websites/{key}/tracking:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: The website's public key (from the code for every page of the website).
+        schema: { type: string, maxLength: 100 }
+    get:
+      operationId: getWebsiteTracking
+      tags: [Integrations]
+      summary: The tracking script's settings for a website (public, no token)
+      description: >
+        Called by the tracking script in the visitor's browser; no token, no session and no cookie. The key and the page's
+        `Origin` are the only credentials, and the business comes from the key's website. An unknown key, a paused
+        website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all
+        answer the same 404 with no CORS headers. An allowed origin gets `Access-Control-Allow-Origin` equal to that
+        origin (never `*`) and `Vary: Origin`. The answer may be kept by the browser for 10 minutes
+        (`Cache-Control: private, max-age=600`). Limits: per source address before the key is read, then per website and
+        per source and website (429 with Retry-After). The request carries nothing about the visitor, and nothing about
+        one is stored.
+      security: []
+      parameters:
+        - name: Origin
+          in: header
+          required: true
+          description: The page's origin; must equal one of the website's allowed origins exactly.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The names to keep and whether to wait for the visitor's consent.
+          headers:
+            Access-Control-Allow-Origin: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebsiteTracking' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/public/lead-sources/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The lead source's public id (32 characters, from its settings). It only selects the source; the secret proves the sender.
+        schema: { type: string, maxLength: 100 }
+    post:
+      operationId: deliverToLeadSource
+      tags: [Integrations]
+      summary: Send a lead from any website or tool to an incoming webhook (public, no token)
+      description: >
+        For a business's own website builder, form tool or booking tool, from its server: no token and no session, and no
+        CORS headers (the secret must never be in a browser page). The sender proves itself with the source's secret in one of
+        two ways: the secret in `X-Webhook-Secret` or `Authorization: Bearer`, or a Standard Webhooks v1 signature over the
+        exact bytes (`webhook-id`, `webhook-timestamp` at most 5 minutes away, `webhook-signature`). When a signature header is
+        sent it must be valid; there is no fallback to a header secret. A secret is never accepted in the address. After a new
+        secret is made the previous one works 24 hours more, unless it is stopped. Any content type: JSON (also sent as text),
+        form data and multipart form data are read, and the bytes are kept as they came; at most 64 KiB (more is 400). A no
+        proof, a wrong secret, an unknown or removed source and a source without a working secret all answer the same 401.
+        A proven delivery to a paused source answers 403 `paused` and stores nothing. A business that is being moved, or a
+        secret store that does not answer, answers 503 with Retry-After. Limits: the source's own limit for proven
+        deliveries, and limits per address for deliveries that fail their proof (429 with Retry-After). A delivery is stored
+        and answered 202 at once; it becomes a Contact and a Lead asynchronously, through the source's field map. The same
+        delivery twice (by the source's id field, the `webhook-id` or the same body within 24 hours) makes one lead. A source
+        that is testing, or a delivery with `X-Webhook-Test: true`, keeps the field names for mapping and makes no lead.
+      security: []
+      parameters:
+        - name: X-Webhook-Secret
+          in: header
+          required: false
+          description: The source's secret, for a tool that cannot sign.
+          schema: { type: string, maxLength: 200 }
+        - name: X-Webhook-Test
+          in: header
+          required: false
+          description: '`true`: a test, kept for mapping only (no lead).'
+          schema: { type: string }
+        - name: webhook-id
+          in: header
+          required: false
+          schema: { type: string, maxLength: 255 }
+        - name: webhook-timestamp
+          in: header
+          required: false
+          description: Seconds since 1970; at most 5 minutes from the server's time.
+          schema: { type: string }
+        - name: webhook-signature
+          in: header
+          required: false
+          description: '`v1,` and the base64 HMAC-SHA256 of `webhook-id.webhook-timestamp.body`; several are separated by a space.'
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          '*/*':
+            schema: { type: string, format: binary, maxLength: 65536 }
+      responses:
+        '202':
+          description: Accepted (stored, a repeat of a delivery already stored, or a test).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicFormAccepted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403':
+          description: A proven delivery to a paused source; nothing is stored.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/LeadSourcePaused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503':
+          description: The business is being moved, the secret store does not answer, or the route is busy for a moment; try again after Retry-After seconds.
+          headers:
+            Retry-After:
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/contacts/{id}/contact-time:
     get:
       operationId: getContactTimePreference
@@ -11014,6 +11842,516 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/websites:
+    get:
+      operationId: listTrackingWebsites
+      tags: [Tracking]
+      summary: The websites
+      description: >
+        Needs `tracking.manage` or `integrations.view`, tenant-wide (the person who copies the form code needs the
+        public key). Every website of the business, oldest first.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWebsiteList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTrackingWebsite
+      tags: [Tracking]
+      summary: Add a website
+      description: >
+        Needs `tracking.manage` tenant-wide (403 before the body is read). The server makes the public key. Each
+        allowed origin is `https://host[:port]` exactly (http only for localhost), at most 20; a refused setting answers
+        400 with an errors[] entry naming the field.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingWebsiteCreate' }
+      responses:
+        '201':
+          description: Created. Read the website for its key.
+          headers:
+            Location:
+              description: The website's address.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/websites/{id}:
+    get:
+      operationId: getTrackingWebsite
+      tags: [Tracking]
+      summary: One website
+      description: >
+        Needs `tracking.manage` or `integrations.view`, tenant-wide. The version is the strong ETag. Another tenant's
+        website, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWebsite' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateTrackingWebsite
+      tags: [Tracking]
+      summary: Change a website (JSON Merge Patch)
+      description: >
+        Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). What is not sent stays as it
+        is. The key never changes (a new key is a new website). Another tenant's website, an unknown id and a malformed
+        id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingWebsitePatch' }
+      responses:
+        '200':
+          description: The website's id and new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/url-values:
+    get:
+      operationId: listTrackingUrlValues
+      tags: [Tracking]
+      summary: The URL values kept with a lead
+      description: >
+        Needs `tracking.manage` tenant-wide. Every URL name of the business, kept and ignored, by name; a standard name
+        the business never changed shows as kept. `click_id: true` marks a click id: its value is private and never
+        shown anywhere. `warnings` are codes only and never stop anything.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingUrlValueList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTrackingUrlValue
+      tags: [Tracking]
+      summary: Keep or ignore a URL name
+      description: >
+        Needs `tracking.manage` tenant-wide. `fbc`, `fbp` and `ctwa_clid` are refused (400, code `reserved_click_id`);
+        a name the business already has answers 400 with the code `taken`. The click ids of other platforms (such as
+        `msclkid`) may be kept: they are stored apart and never shown. A name that usually carries a person is saved
+        with the warning `personal_name`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingUrlValueCreate' }
+      responses:
+        '201':
+          description: Saved, with its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingUrlValueWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/url-values/{name}:
+    patch:
+      operationId: updateTrackingUrlValue
+      tags: [Tracking]
+      summary: Start saving or ignore a URL name, or change its label (JSON Merge Patch)
+      description: >
+        Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A URL name is never deleted.
+        A name the business does not have answers 404.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingUrlValuePatch' }
+      responses:
+        '200':
+          description: Saved, with its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingUrlValueWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/names-seen:
+    get:
+      operationId: listTrackingNamesSeen
+      tags: [Tracking]
+      summary: URL names leads brought that the business has not chosen
+      description: >
+        Needs `tracking.manage` tenant-wide. The latest first, at most 100: the name and when it was first and last
+        seen. Never a value.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingNameSeenList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/value-maps:
+    get:
+      operationId: listTrackingValueMaps
+      tags: [Tracking]
+      summary: The mappings of a URL value to an option of a choice field
+      description: >
+        Needs `tracking.manage` tenant-wide. By position: the first match per field wins; `position` is the rank among
+        the mappings the caller sees. A mapping whose field carries a right the caller lacks (also an archived or purged
+        field, by the right it had) is left out. A mapping whose field is archived or purged, or whose option is retired,
+        is listed with the warning `field_archived` or `option_archived`, so it can be changed or deleted.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingValueMapList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTrackingValueMap
+      tags: [Tracking]
+      summary: Map a URL value to an option
+      description: >
+        Needs `tracking.manage` tenant-wide. The field is an active, filterable choice field of the Inquiry with no
+        special right. It goes last. An ignored URL name or a pattern that looks personal is saved with a warning.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingValueMapCreate' }
+      responses:
+        '201':
+          description: Saved, with its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/value-maps/order:
+    put:
+      operationId: orderTrackingValueMaps
+      tags: [Tracking]
+      summary: Put the mappings in order
+      description: >
+        Needs `tracking.manage` tenant-wide. `ids` are every mapping the caller sees, in the new order; a mapping the
+        caller may not see keeps its place. An id that is not one of them answers 404.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingOrder' }
+      responses:
+        '200':
+          description: The new positions and versions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingOrdered' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/value-maps/{id}:
+    patch:
+      operationId: updateTrackingValueMap
+      tags: [Tracking]
+      summary: Change a mapping (JSON Merge Patch)
+      description: >
+        Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A new `url_name` makes a new
+        mapping at the same place, with a new id: the answer gives it. A mapping whose field is archived can be moved to
+        another field. Another tenant's mapping, a mapping whose field carries a right the caller lacks, an unknown id
+        and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingValueMapPatch' }
+      responses:
+        '200':
+          description: The mapping's id (new when the URL name changed), version and warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteTrackingValueMap
+      tags: [Tracking]
+      summary: Delete a mapping
+      description: >
+        Needs `tracking.manage` tenant-wide. Leads already stored keep their values; a mapping whose field is archived
+        can be deleted too. Another tenant's mapping, a mapping whose field carries a right the caller lacks, an unknown
+        id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/source-rules:
+    get:
+      operationId: listTrackingSourceRules
+      tags: [Tracking]
+      summary: The source rules
+      description: >
+        Needs `tracking.manage` tenant-wide. By position: the first matching rule gives a website lead its source
+        category when it is created (never a Meta form lead's, never an older lead's); `position` is the rank. The
+        starting rules are there from the first read, with the ids they keep.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingSourceRuleList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTrackingSourceRule
+      tags: [Tracking]
+      summary: Add a source rule
+      description: >
+        Needs `tracking.manage` tenant-wide. It goes last. `pattern` is `null` exactly when `match` is `present`; a rule
+        on a click id may only ask whether it is there (`present`). An ignored URL name or a pattern that looks
+        personal is saved with a warning.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingSourceRuleCreate' }
+      responses:
+        '201':
+          description: Saved, with its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/source-rules/order:
+    put:
+      operationId: orderTrackingSourceRules
+      tags: [Tracking]
+      summary: Put the source rules in order
+      description: >
+        Needs `tracking.manage` tenant-wide. `ids` are every rule of the business, in the new order; an id that is not
+        one of them answers 404.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingOrder' }
+      responses:
+        '200':
+          description: The new positions and versions.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingOrdered' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/source-rules/{id}:
+    patch:
+      operationId: updateTrackingSourceRule
+      tags: [Tracking]
+      summary: Change a source rule (JSON Merge Patch)
+      description: >
+        Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A new `url_name` makes a new
+        rule at the same place, with a new id: the answer gives it. Another tenant's rule, an unknown id and a
+        malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingSourceRulePatch' }
+      responses:
+        '200':
+          description: The rule's id (new when the URL name changed), version and warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingWritten' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteTrackingSourceRule
+      tags: [Tracking]
+      summary: Delete a source rule
+      description: >
+        Needs `tracking.manage` tenant-wide. A starting rule may be deleted too; it never comes back by itself. Another
+        tenant's rule, an unknown id and a malformed id answer the same 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -11082,6 +12420,265 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    InquiryVisit:
+      type: object
+      required: [first, latest]
+      additionalProperties: false
+      description: >
+        The visit that came with an Inquiry. Never a click id, a visitor id or a lead id of another platform.
+      properties:
+        first:
+          oneOf:
+            - $ref: '#/components/schemas/InquiryVisitTouch'
+            - type: 'null'
+        latest:
+          oneOf:
+            - $ref: '#/components/schemas/InquiryVisitTouch'
+            - type: 'null'
+    InquiryVisitTouch:
+      type: object
+      required: [at, page, referrer, values]
+      additionalProperties: false
+      properties:
+        at: { type: string, format: date-time }
+        page: { type: [string, 'null'], description: 'The page, without its query and fragment.' }
+        referrer: { type: [string, 'null'], description: 'The referring site, without its query and fragment.' }
+        values:
+          type: array
+          items:
+            type: object
+            required: [name, label, value]
+            additionalProperties: false
+            properties:
+              name: { type: string }
+              label: { type: [string, 'null'] }
+              value: { type: string }
+    TrackingWarning:
+      type: string
+      description: >
+        A warning never stops a save. `personal_name`: the URL name usually carries a person. `looks_personal`: the
+        pattern looks like an e-mail address or a long number. `value_ignored`: the URL name is ignored, so the rule
+        or mapping does nothing until it is kept again. Only in the list of mappings: `field_archived`, the field is
+        archived or purged, and `option_archived`, the option is retired or gone; the mapping does nothing until it is
+        changed to another field or option, or deleted.
+      enum: [personal_name, looks_personal, value_ignored, field_archived, option_archived]
+    TrackingWritten:
+      type: object
+      required: [id, version, warnings]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingWebsite:
+      type: object
+      required: [id, name, public_key, allowed_origins, consent_mode, status, last_seen_at, version, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        public_key: { type: string, description: 'Made by the server; public: the script on the pages names it.' }
+        allowed_origins: { type: array, items: { type: string } }
+        consent_mode: { type: string, enum: [immediate, wait] }
+        status: { type: string, enum: [active, paused] }
+        last_seen_at: { type: [string, 'null'], format: date-time }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TrackingWebsiteList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingWebsite' } }
+    TrackingWebsiteCreate:
+      type: object
+      required: [name, allowed_origins]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, examples: ['Main website'] }
+        allowed_origins:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 200, examples: ['https://www.example.com'] }
+        consent_mode: { type: string, enum: [immediate, wait], default: immediate }
+    TrackingWebsitePatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, examples: ['Main website'] }
+        allowed_origins:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 200, examples: ['https://www.example.com'] }
+        consent_mode: { type: string, enum: [immediate, wait] }
+        status: { type: string, enum: [active, paused] }
+    TrackingUrlValue:
+      type: object
+      required: [name, label, state, standard, click_id, version, warnings]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        label: { type: [string, 'null'] }
+        state: { type: string, enum: [kept, ignored] }
+        standard: { type: boolean }
+        click_id: { type: boolean, description: 'A click id: its value is private and never shown.' }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingUrlValueList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingUrlValue' } }
+    TrackingUrlValueCreate:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_audience'] }
+        label: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        state: { type: string, enum: [kept, ignored], default: kept }
+    TrackingUrlValuePatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        label: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        state: { type: string, enum: [kept, ignored] }
+    TrackingUrlValueWritten:
+      type: object
+      required: [name, version, warnings]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingNameSeen:
+      type: object
+      required: [name, first_seen_at, last_seen_at]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    TrackingNameSeenList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingNameSeen' } }
+    TrackingValueMap:
+      type: object
+      required: [id, url_name, field_id, option_id, match, pattern, case_sensitive, position, version, warnings]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        url_name: { type: string }
+        field_id: { type: string, format: uuid }
+        option_id: { type: string }
+        match: { type: string, enum: [exact, starts_with] }
+        pattern: { type: string }
+        case_sensitive: { type: boolean }
+        position: { type: integer }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingValueMapList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingValueMap' } }
+    TrackingValueMapCreate:
+      type: object
+      required: [url_name, field_id, option_id, match, pattern]
+      additionalProperties: false
+      properties:
+        url_name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_campaign'] }
+        field_id: { type: string, maxLength: 200 }
+        option_id: { type: string, maxLength: 200 }
+        match: { type: string, enum: [exact, starts_with] }
+        pattern: { type: string, minLength: 1, maxLength: 500, examples: ['spring_offer'] }
+        case_sensitive: { type: boolean, default: false }
+    TrackingValueMapPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        url_name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_campaign'] }
+        field_id: { type: string, maxLength: 200 }
+        option_id: { type: string, maxLength: 200 }
+        match: { type: string, enum: [exact, starts_with] }
+        pattern: { type: string, minLength: 1, maxLength: 500, examples: ['spring_offer'] }
+        case_sensitive: { type: boolean }
+    TrackingSourceRule:
+      type: object
+      required: [id, url_name, match, pattern, case_sensitive, category, position, standard, version, warnings]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        url_name: { type: string }
+        match: { type: string, enum: [present, exact, starts_with] }
+        pattern: { type: [string, 'null'] }
+        case_sensitive: { type: boolean }
+        category: { $ref: '#/components/schemas/TrackingSourceCategory' }
+        position: { type: integer }
+        standard: { type: boolean, description: 'A starting rule the business got with its account.' }
+        version: { type: integer }
+        warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+    TrackingSourceCategory:
+      type: string
+      enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other]
+    TrackingSourceRuleList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/TrackingSourceRule' } }
+    TrackingSourceRuleCreate:
+      type: object
+      required: [url_name, match, category]
+      additionalProperties: false
+      properties:
+        url_name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_source'] }
+        match: { type: string, enum: [present, exact, starts_with] }
+        pattern: { type: [string, 'null'], minLength: 1, maxLength: 500 }
+        case_sensitive: { type: boolean, default: false }
+        category: { $ref: '#/components/schemas/TrackingSourceCategory' }
+    TrackingSourceRulePatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        url_name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', examples: ['utm_source'] }
+        match: { type: string, enum: [present, exact, starts_with] }
+        pattern: { type: [string, 'null'], minLength: 1, maxLength: 500 }
+        case_sensitive: { type: boolean }
+        category: { $ref: '#/components/schemas/TrackingSourceCategory' }
+    TrackingOrder:
+      type: object
+      required: [ids]
+      additionalProperties: false
+      properties:
+        ids: { type: array, maxItems: 500, items: { type: string, maxLength: 200 } }
+    TrackingOrdered:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, position, version]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              position: { type: integer }
+              version: { type: integer }
     SignInCodeRequest:
       type: object
       required: [email]
@@ -14084,6 +15681,84 @@ components:
         data:
           type: array
           items: { $ref: '#/components/schemas/FieldBreakdownValue' }
+    CampaignReportGroups:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [field_id, label, url_names]
+            additionalProperties: false
+            properties:
+              field_id: { type: string, format: uuid }
+              label: { type: string }
+              url_names:
+                type: array
+                items: { type: string }
+    CampaignQualifiedStages:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [stage_id]
+            additionalProperties: false
+            properties:
+              stage_id: { type: string, format: uuid }
+    CampaignReportCounts:
+      type: object
+      required: [leads, qualified, booked, visited, customers]
+      additionalProperties: false
+      properties:
+        leads: { type: integer, minimum: 0 }
+        qualified: { type: integer, minimum: 0 }
+        booked: { type: integer, minimum: 0 }
+        visited: { type: integer, minimum: 0 }
+        customers: { type: integer, minimum: 0 }
+    CampaignReportRow:
+      type: object
+      required: [kind, option_id, label, retired, leads, qualified, booked, visited, customers]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [option, not_mapped, no_value, held]
+          description: >
+            `option`: the leads with this option. `not_mapped`: no option, but a value for a URL name mapped to the field.
+            `no_value`: neither. `held`: leads of Contacts on hold the caller may not see, whatever their option.
+        option_id: { type: [string, 'null'], description: The option; null on the other rows. }
+        label: { type: [string, 'null'], description: The option's label as the business wrote it; null on the three other rows. }
+        retired: { type: boolean }
+        leads: { type: integer, minimum: 0 }
+        qualified: { type: integer, minimum: 0 }
+        booked: { type: integer, minimum: 0 }
+        visited: { type: integer, minimum: 0 }
+        customers: { type: integer, minimum: 0 }
+    CampaignReport:
+      type: object
+      required: [data_as_of, omitted, field, qualified_marked, total, data]
+      additionalProperties: false
+      properties:
+        data_as_of: { type: string, format: date-time }
+        omitted: { type: boolean }
+        field:
+          type: [object, 'null']
+          required: [id, label]
+          additionalProperties: false
+          properties:
+            id: { type: string, format: uuid }
+            label: { type: string }
+        qualified_marked: { type: boolean, description: False while no stage counts as qualified; `qualified` is then 0. }
+        total: { $ref: '#/components/schemas/CampaignReportCounts' }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/CampaignReportRow' }
     UniteCredentials:
       type: object
       required: [app_id, app_key]
@@ -14718,6 +16393,26 @@ components:
         run_counts:
           type: object
           additionalProperties: { type: integer }
+    WorkflowStepWarnings:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowStepWarning' }
+    WorkflowStepWarning:
+      type: object
+      required: [step_id, field, code]
+      additionalProperties: false
+      properties:
+        step_id: { type: string, description: 'The id of the step in the definition.' }
+        field:
+          type: string
+          description: >
+            The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may
+            read that field.
+        code: { type: string, description: 'A code, for example `unique_field`. Never a value.' }
     WorkflowPage:
       type: object
       required: [data, next_cursor]
@@ -14808,6 +16503,39 @@ components:
           description: >
             Present and true when runs of this automation were left out because their Setup holds a condition on a
             field or fact this viewer may not read. A yes only, never a number; such a run's own read answers 404.
+    WorkflowActionFields:
+      type: object
+      required: [fields, paths]
+      additionalProperties: false
+      properties:
+        fields:
+          type: array
+          items:
+            type: object
+            required: [id, entity_type, type, label, required, unique, options_from]
+            additionalProperties: false
+            properties:
+              id: { type: string, description: 'What a "set a field" step names (`<entity>.cf_<32 hex>`).' }
+              entity_type: { type: string }
+              type: { type: string, enum: [text, number, boolean, date, datetime, choice] }
+              label: { type: string }
+              required: { type: boolean }
+              unique: { type: boolean }
+              options_from:
+                type: [string, 'null']
+                description: For a choice, `field_definition` (its options are the field's own). Null otherwise.
+        paths:
+          type: array
+          description: The values of a lead a step may copy into a field. Empty for now.
+          items:
+            type: object
+            required: [path, label, group, type]
+            additionalProperties: false
+            properties:
+              path: { type: string }
+              label: { type: string }
+              group: { type: string }
+              type: { type: string }
     WorkflowConditionFields:
       type: object
       required: [condition_fields, condition_limits]
@@ -15084,6 +16812,194 @@ components:
       properties:
         data: { type: array, items: { $ref: '#/components/schemas/LeadAttention' } }
         total: { type: integer, minimum: 0 }
+    WebhookLeadAttention:
+      type: object
+      required: [inbox_id, lead_source_id, received_at, status, reason, next_try_at, kept_until]
+      additionalProperties: false
+      properties:
+        inbox_id: { type: string, format: uuid }
+        lead_source_id: { type: [string, 'null'], format: uuid, description: 'The incoming webhook it came through.' }
+        received_at: { type: string, format: date-time }
+        status: { type: string, enum: [needs_action, waiting, in_progress, unknown] }
+        reason: { type: [string, 'null'], description: 'Why it is here: the processing error code, or `repeat_with_other_content`.' }
+        next_try_at: { type: [string, 'null'], format: date-time }
+        kept_until: { type: [string, 'null'], format: date-time, description: 'When the kept delivery is deleted; null once it is gone.' }
+    WebhookLeadAttentionList:
+      type: object
+      required: [data, total]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/WebhookLeadAttention' } }
+        total: { type: integer, minimum: 0 }
+    WebhookLeadDetail:
+      type: object
+      required: [inbox_id, lead_source_id, received_at, status, reason, next_try_at, kept_until, body, values_shown, hidden_fields, fields]
+      additionalProperties: false
+      properties:
+        inbox_id: { type: string, format: uuid }
+        lead_source_id: { type: [string, 'null'], format: uuid }
+        received_at: { type: string, format: date-time }
+        status: { type: string, enum: [needs_action, waiting, in_progress, unknown] }
+        reason: { type: [string, 'null'] }
+        next_try_at: { type: [string, 'null'], format: date-time }
+        kept_until: { type: [string, 'null'], format: date-time }
+        body: { type: string, enum: [kept, unreadable, deleted] }
+        values_shown: { type: boolean }
+        hidden_fields: { type: integer, minimum: 0 }
+        fields: { type: array, items: { $ref: '#/components/schemas/LeadSourceTestField' } }
+    WebhookLeadAction:
+      type: object
+      required: [inbox_id, result]
+      additionalProperties: false
+      properties:
+        inbox_id: { type: string, format: uuid }
+        result: { type: string, enum: [queued, already_queued, already_done, dismissed] }
+    LeadSourceSecret:
+      type: object
+      description: A secret of the source, without its value.
+      required: [id, created_at, expires_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, 'null'], format: date-time, description: 'Null: the current secret. Else a replaced one, which works until then.' }
+    LeadSource:
+      type: object
+      required: [id, name, public_id, location_id, source_category, status, id_path, rate_limit_per_minute, secrets, tests_received, last_test_at, last_received_at, last_refused_at, last_refused_code, warnings, version, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        public_id: { type: string, description: 'The last part of the address `/v1/public/lead-sources/{public_id}`. It only selects the source; the secret proves the sender.' }
+        location_id: { type: string, format: uuid, description: 'The Location of its leads, unless the map gives one.' }
+        source_category: { type: string, enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other] }
+        status: { type: string, enum: [testing, active, paused] }
+        id_path: { type: [string, 'null'], description: 'The path of the field that names a lead in the tool; the same value twice is one lead.' }
+        rate_limit_per_minute: { type: integer, minimum: 1, maximum: 6000 }
+        secrets: { type: array, items: { $ref: '#/components/schemas/LeadSourceSecret' } }
+        tests_received: { type: integer, minimum: 0, description: 'Deliveries kept as a test.' }
+        last_test_at: { type: [string, 'null'], format: date-time }
+        last_received_at: { type: [string, 'null'], format: date-time, description: 'The last proven delivery, to the minute.' }
+        last_refused_at: { type: [string, 'null'], format: date-time }
+        last_refused_code:
+          type: [string, 'null']
+          description: >
+            Why the last delivery was refused: `wrong_secret` (a delivery with a wrong secret came; anyone who knows the address can
+            cause it, so it is not a fault of the tool), `paused` (a proven delivery came while paused) or `too_large`.
+        warnings:
+          type: array
+          items: { type: string }
+          description: >
+            Choices that may surprise, never a refusal: `no_contact_field` (no path is mapped to a phone or an e-mail and the
+            last test had no standard key for one), `id_field_is_contact` (the id field is a phone or an e-mail: two leads of one
+            person count as one), `id_field_not_in_test` (the last test had no such path), `no_test_received` (switched on
+            without a test). More may come.
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    LeadSourceList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/LeadSource' } }
+    LeadSourceWithSecret:
+      type: object
+      required: [source, secret]
+      additionalProperties: false
+      properties:
+        source: { $ref: '#/components/schemas/LeadSource' }
+        secret:
+          type: [string, 'null']
+          description: The new secret, in this answer only. Null in a repeat of the request (same Idempotency-Key).
+    LeadSourceCreate:
+      type: object
+      required: [name, location_id]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        location_id: { type: string }
+        source_category: { type: string, enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other], description: 'Default `website`.' }
+        id_path: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        rate_limit_per_minute: { type: integer, minimum: 1, maximum: 6000, description: 'Default 600.' }
+    LeadSourceChange:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        location_id: { type: string }
+        source_category: { type: string, enum: [meta_ads, whatsapp_ad, google_ads, website, referral, walk_in, phone, organic_social, other] }
+        id_path: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        rate_limit_per_minute: { type: integer, minimum: 1, maximum: 6000 }
+        status: { type: string, enum: [testing, active, paused] }
+    LeadSourceMapping:
+      type: object
+      required: [path, kind, target, updated_at]
+      additionalProperties: false
+      properties:
+        path: { type: string, description: 'The field path, as the last test shows it (for example `contact.phone` or `answers[name=email].value`).' }
+        kind: { type: string, enum: [contact, inquiry_field, location, consent, ignore, visit] }
+        target: { type: object, description: 'By kind, as in FormFieldMap; visit `{part, name?, touch?}`.' }
+        updated_at: { type: string, format: date-time }
+    LeadSourceFieldMap:
+      type: object
+      required: [version, data, warnings]
+      additionalProperties: false
+      properties:
+        version: { type: integer, description: "The source's version." }
+        data: { type: array, items: { $ref: '#/components/schemas/LeadSourceMapping' } }
+        warnings: { type: array, items: { type: string }, description: 'As in LeadSource.' }
+    LeadSourceFieldMapSet:
+      type: object
+      required: [mappings]
+      additionalProperties: false
+      properties:
+        mappings:
+          type: array
+          maxItems: 300
+          items:
+            type: object
+            required: [path, kind]
+            additionalProperties: false
+            properties:
+              path: { type: string, minLength: 1, maxLength: 200 }
+              kind: { type: string, enum: [contact, inquiry_field, location, consent, ignore, visit] }
+              target: { type: object, description: 'As in LeadSourceMapping; omitted means an empty object.' }
+    LeadSourceTestField:
+      type: object
+      required: [path, type, values, mapping, automatic]
+      additionalProperties: false
+      properties:
+        path: { type: string }
+        type: { type: string, enum: [text, number, boolean, 'null', list] }
+        values: { type: [array, 'null'], items: { type: string }, description: 'Null when not shown.' }
+        mapping:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [kind, target]
+              additionalProperties: false
+              properties:
+                kind: { type: string, enum: [contact, inquiry_field, location, consent, ignore, visit] }
+                target: { type: object }
+        automatic: { type: [string, 'null'], enum: [contact, visit, null] }
+    LeadSourceTest:
+      type: object
+      required: [received_at, tests_received, values_shown, hidden_fields, fields]
+      additionalProperties: false
+      properties:
+        received_at: { type: [string, 'null'], format: date-time }
+        tests_received: { type: integer, minimum: 0 }
+        values_shown: { type: boolean }
+        hidden_fields: { type: integer, minimum: 0, description: 'Field names left out because they look like a phone number or an e-mail address.' }
+        fields: { type: array, items: { $ref: '#/components/schemas/LeadSourceTestField' } }
+    LeadSourceRetried:
+      type: object
+      required: [queued]
+      additionalProperties: false
+      properties:
+        queued: { type: integer, minimum: 0 }
     FormSubmission:
       type: object
       required: [form_key, submission_id, fields]
@@ -15102,6 +17018,7 @@ components:
           type: object
           description: Checkbox key to whether it was ticked. Consent is recorded only for a box mapped as opt-in.
           additionalProperties: { type: boolean }
+        visit: { $ref: '#/components/schemas/FormVisit' }
     PublicFormSubmission:
       type: object
       required: [submission_id, elapsed_ms, fields]
@@ -15120,12 +17037,60 @@ components:
           type: object
           description: Checkbox key to whether it was ticked (at most 20). Consent is recorded only for a box mapped as opt-in.
           additionalProperties: { type: boolean }
+        visit: { $ref: '#/components/schemas/FormVisit' }
+    FormVisitTouch:
+      type: object
+      description: One visit of the website. Addresses are kept without query, fragment, user and password.
+      properties:
+        at: { type: string, format: date-time }
+        page: { type: string, maxLength: 8192 }
+        referrer: { type: string, maxLength: 8192 }
+        values:
+          type: object
+          description: URL value name (lower case) to its value; at most 50, 500 characters each.
+          additionalProperties: { type: string, maxLength: 500 }
+    FormVisit:
+      type: object
+      description: >
+        Optional. The visit that led to the form, as the tracking script's `getVisit()` gives it. An extra: what breaks a
+        rule is left out, never refused, and a visit over 8 KiB is left out whole. Only the names the business keeps are
+        stored with the lead. Public input that anybody can invent: it may change a marketing label, never access.
+      properties:
+        visitor_id: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+        first: { $ref: '#/components/schemas/FormVisitTouch' }
+        latest: { $ref: '#/components/schemas/FormVisitTouch' }
+        click_ids:
+          type: object
+          description: Click id name to its value, exactly as it came; at most 20.
+          additionalProperties: { type: string, maxLength: 500 }
+        clicked_at: { type: string, format: date-time }
+    WebsiteTracking:
+      type: object
+      required: [consent, values, clicks]
+      additionalProperties: false
+      properties:
+        consent:
+          type: string
+          enum: [immediate, wait]
+          description: '`wait`: the script stores nothing before the page says the visitor consented.'
+        values: { type: array, items: { type: string }, description: The URL value names the business keeps. }
+        clicks: { type: array, items: { type: string }, description: The click id names the business keeps. }
     PublicFormAccepted:
       type: object
       required: [status]
       additionalProperties: false
       properties:
         status: { type: string, enum: [accepted] }
+    LeadSourcePaused:
+      type: object
+      description: The answer of the incoming webhook to a proven delivery while its source is paused.
+      required: [type, title, status, code]
+      additionalProperties: false
+      properties:
+        type: { type: string, const: 'about:blank' }
+        title: { type: string }
+        status: { type: integer, const: 403 }
+        code: { type: string, const: paused }
     FormSubmissionAccepted:
       type: object
       required: [submission_id, status]

@@ -33,7 +33,7 @@ import {
   slotTakenAmong,
   startReminderRun,
 } from '../automation/reminders.ts';
-import { singleSetupSteps } from '../automation/setups.ts';
+import { OLD_FORM_SETUP_ID, setupsOf, singleSetupSteps } from '../automation/setups.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
@@ -891,6 +891,7 @@ export async function armBackfill(
       const run = await startReminderRun(c.tx, deps, {
         workflowId: state.workflowId,
         version: workflow.version,
+        setupId: setupsOf(workflow.definition)[0]?.id ?? OLD_FORM_SETUP_ID, // one Setup (`singleSetupSteps` above)
         bookingId: b.bookingId,
         triggerId: b.triggerId,
         waitIndex: reminder.waitIndex,

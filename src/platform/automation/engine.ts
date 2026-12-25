@@ -81,6 +81,15 @@ export const SETUP_NOT_MATCHED = 'setup_not_matched';
 export const SETUPS_NOT_STARTED = 'automation.setups_not_started';
 export const SETUP_NOT_FOUND = 'setup_not_found';
 export const HAND_ON_FAILED = 'hand_on_failed';
+/**
+ * Step lines and end reasons of a reminder whose time passed while the business was closed (reminders.ts sets them). On a
+ * run of the pass they also mark a reminder of a LATER Setup that had not started yet: its run passes that step (M16-08a2).
+ */
+export const REMINDER_TIME_PASSED = 'reminder_time_passed';
+export const REMINDER_PASSED_AT_OPENING = 'reminder_passed_at_opening';
+const PASSED_CODES: readonly string[] = [REMINDER_TIME_PASSED, REMINDER_PASSED_AT_OPENING];
+/** The trigger the run's version starts from is not registered in this process (an operator tool built without it). */
+export const TRIGGER_NOT_KNOWN = 'trigger_not_known';
 /** How often the run of a Setup is tried again when the one in its way is gone by the time it is looked up. */
 const SETUP_START_TRIES = 3;
 /** Reason code of a run whose active definition cannot be read at all. */
@@ -206,6 +215,10 @@ export interface ActionRequest {
   run: {
     id: string;
     workflowId: string;
+    /** M16-08c: the version the run is pinned to (a stage set by an automation records it with the reason) */
+    workflowVersion: number;
+    /** M16-08c: the event that started the run: what an action's own event is caused by */
+    triggerEventId: string;
     entityType: string;
     entityId: string;
     chainDepth: number;
@@ -389,8 +402,33 @@ const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const NUMBER = /^[0-9]{1,6}$/;
 /** A language tag as the provider writes it (`en`, `ar`, `en_US`); allowed only for the `language` param. */
 const LANGUAGE = /^[a-z]{2,3}(_[A-Z]{2})?$/;
-/** An id (never text): allowed only for the `role_id` param. */
+/** An id (never text): allowed only for the params that name a record by id (`ID_PARAMS`). */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The params that name a record by its id: a role, a tag, and (M16-08c) a person, a stage, a lost reason, a Location. */
+const ID_PARAMS: readonly string[] = [
+  'role_id',
+  'tag_id',
+  'membership_id',
+  'stage_id',
+  'lost_reason_id',
+  'location_id',
+];
+/**
+ * M16-08c: the one param that may hold a TYPED value: `value` of `change_field`, 1 to 200 characters, no control character.
+ * Whether it fits the field (and, for text, that it does not look like a phone number or an e-mail) needs the field, so the
+ * action's own draft and publish checks judge it (`checkDraft`, `checkParamsLive`).
+ */
+const TYPED_PARAM = { action: 'change_field', key: 'value' } as const;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+// the shape only (a value of spaces, a look-alike, a word for a number: the action's draft check answers `value_not_allowed`)
+const typedParamOk = (v: string): boolean => v.length > 0 && [...v].length <= 200 && !CONTROL_CHARS.test(v);
+/** M16-08c: how soon a step whose record was held by an erasure or a merge is tried again (`'busy'`). */
+const BUSY_RETRY_MS = 5_000;
+/** M16-08c: how long a step may stay busy before it fails into the normal retry and its alert. */
+const BUSY_LIMIT_MS = 10 * 60_000;
+/** The run-history line of a busy step; its time is when the step was first found busy. */
+const BUSY_CODE = 'held_record_busy';
 /** A step's own `drop_after`: at least a minute, at most the longest wait (a year). */
 const MIN_STEP_DROP_MS = 60_000;
 const MAX_STEP_DROP_MS = 365 * DAY;
@@ -515,8 +553,8 @@ export function validateDefinition(
             CODE.test(v) ||
             NUMBER.test(v) ||
             (k === 'language' && LANGUAGE.test(v)) ||
-            (k === 'role_id' && UUID.test(v)) ||
-            (k === 'tag_id' && UUID.test(v))
+            (ID_PARAMS.includes(k) && UUID.test(v)) ||
+            (s.action === TYPED_PARAM.action && k === TYPED_PARAM.key && typedParamOk(v))
           )
         )
           bad('steps.params', 'invalid');
@@ -1196,20 +1234,29 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     // that emits no event is invisible here), so it can miss some staleness but never skips a current event. The
     // compare is in SQL: the version is a bigint, and as text '10' < '9'. A `start` trigger is never skipped (its run
     // re-reads the record before every step), so a reminder survives consumer lag.
-    if (trigger?.onLateEvent === 'skip' && wfs.rows.length > 0) {
-      const late = await sql<{ late: boolean }>`
-        select exists (
-          select 1 from platform.business_event
-          where entity_type = ${ev.entity_type} and entity_id = ${ev.entity_id}
-            and entity_version > ${ev.entity_version}::bigint) as late`.execute(tx.db);
-      if (late.rows[0]?.late === true) {
-        deps.log?.info('automation.event_late', {
-          reason_code: 'late_event',
-          ref_id: ev.id,
-          count: wfs.rows.length,
-        });
-        return;
-      }
+    // M16-08c: which newer events count. A trigger with `lateBy: 'same_type'` ("lead stage changed") is late only behind a
+    // newer event of its own type, so "set the stage, then a field" loses no start. A field-changed automation with a
+    // filter is late only behind a newer change of the SAME field, read from the events' changed fields (never from the
+    // record version): before, a change of another field dropped its start without a trace.
+    const skipsLate = trigger?.onLateEvent === 'skip' && wfs.rows.length > 0;
+    const newerEvent = async (o: { sameType: boolean; field?: string }): Promise<boolean> =>
+      (
+        await sql<{ late: boolean }>`
+          select exists (
+            select 1 from platform.business_event
+            where entity_type = ${ev.entity_type} and entity_id = ${ev.entity_id}
+              and entity_version > ${ev.entity_version}::bigint
+              and (${!o.sameType} or type = ${ev.type})
+              and (${o.field === undefined} or data->'changedFields' @> ${JSON.stringify([o.field ?? ''])}::jsonb)
+          ) as late`.execute(tx.db)
+      ).rows[0]?.late === true;
+    const byField = ev.type.endsWith('.field_changed');
+    const lateLog = (count: number) =>
+      deps.log?.info('automation.event_late', { reason_code: 'late_event', ref_id: ev.id, count });
+    const late = skipsLate ? await newerEvent({ sameType: trigger?.lateBy === 'same_type' }) : false;
+    if (late && !(byField && wfs.rows.some((wf) => wf.definition.triggerFilter !== undefined))) {
+      lateLog(wfs.rows.length);
+      return;
     }
     // M9-02: the fields this update changed (a field-changed event only); none for any other event
     const changed = Array.isArray(ev.data?.changedFields) ? (ev.data.changedFields as unknown[]) : [];
@@ -1227,6 +1274,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // run row at all (not exited, not blocked): for this workflow nothing happened.
       const only = wf.definition.triggerFilter?.changedField;
       if (only !== undefined && !changed.includes(only)) continue;
+      // M16-08c: the late rule per automation (see above): a filtered one by its own field, the others as the event
+      if (skipsLate && byField && only !== undefined) {
+        // a newer change of the same field is a newer event: no newer event at all, nothing to ask
+        if (late && (await newerEvent({ sameType: true, field: only }))) {
+          lateLog(1);
+          continue;
+        }
+      } else if (late) {
+        lateLog(1);
+        continue;
+      }
       // The origin rule: an automation-made event starts only workflows published as chained. By design, no record.
       if (ev.origin === 'automation' && !wf.allow_chained) continue;
       // The depth limit is different: a workflow that WOULD have run is stopped, so the stop is on the run history
@@ -1316,6 +1374,23 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       dedupeKey: `run:${runId}`,
     });
 
+  /**
+   * The steps an opening passed for this run's Setup before the run began (reminders.ts `passOverdueReminders` marks them
+   * on an earlier run of the same pass, by step id): step id -> the mark's code and time.
+   */
+  const passedInPass = async (tx: TenantTx, run: RunRow): Promise<Map<string, { code: string; at: Date }>> =>
+    new Map(
+      (
+        await sql<{ step_id: string; code: string; at: Date }>`
+          select distinct on (s.step_id) s.step_id, s.outcome_code as code, s.created_at as at
+            from platform.workflow_run_step s join platform.workflow_run r on r.id = s.run_id
+           where r.workflow_id = ${run.workflow_id} and r.entity_type = ${run.entity_type}
+             and r.entity_id = ${run.entity_id} and r.trigger_event_id = ${run.trigger_event_id} and r.id <> ${run.id}
+             and s.outcome_code = any(${[...PASSED_CODES]}::text[])
+           order by s.step_id, s.created_at`.execute(tx.db)
+      ).rows.map((x) => [x.step_id, { code: x.code, at: new Date(x.at) }]),
+    );
+
   /** The pass of this run goes no further: no later Setup is started by it. */
   const endPass = async (tx: TenantTx, runId: string): Promise<void> => {
     await sql`update platform.workflow_run set next_setup_id = null
@@ -1369,9 +1444,10 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     setup: Setup<Step>,
     now: Date,
   ): Promise<{ id: string; next: string | null } | null> {
-    const expiry =
-      automation.triggers().find((t) => t.eventType === p.triggerEvent)?.expiry.dropAfterMs ?? DAY;
-    const deadline = new Date(p.createdAt.getTime() + expiry + p.grace);
+    // never a guessed window: a run whose deadline is not the trigger's own would drop a later Setup's step in silence
+    const trigger = automation.triggers().find((t) => t.eventType === p.triggerEvent);
+    if (!trigger) throw new Error(TRIGGER_NOT_KNOWN);
+    const deadline = new Date(p.createdAt.getTime() + trigger.expiry.dropAfterMs + p.grace);
     let current: Setup<Step> | null = setup;
     let tries = 0;
     while (current !== null) {
@@ -1472,6 +1548,11 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       await setupsNotStarted(tx, run, taken, SETUP_NOT_FOUND, now);
       return null;
     }
+    if (!automation.triggers().some((t) => t.eventType === pinned.trigger_event)) {
+      // a process without the trigger (or a trigger retired since the run began): said, never started on a guessed deadline
+      await setupsNotStarted(tx, run, taken, TRIGGER_NOT_KNOWN, now);
+      return null;
+    }
     const grace = graceOf(pinned.definition, run.origin, pinned.trigger_event);
     const createdAt = new Date(run.created_at);
     const started = await startSetup(
@@ -1541,7 +1622,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
    */
   type TickOutcome =
     | { status: 'done'; passEnds?: true }
-    | { status: 'reschedule'; notBefore: Date }
+    /** `keepsPlace` (M16-08c, a busy record): the run did not reach a wait of its own, so nothing is handed on */
+    | { status: 'reschedule'; notBefore: Date; keepsPlace?: true }
     | { status: 'dead'; errorCode: string };
   const DONE: TickOutcome = { status: 'done' };
   const PASS_ENDS: TickOutcome = { status: 'done', passEnds: true };
@@ -1609,6 +1691,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     if (setup === null) return { status: 'dead' as const, errorCode: 'definition_not_runnable' };
     const steps = setup.steps;
     let anchor = run.anchor_value ? new Date(run.anchor_value) : null;
+    // M16-08a2: reminders of this Setup passed at an opening before its run began (only a later Setup can have them)
+    const passed = setupsOf(wf.definition)[0]?.id === setup.id ? new Map() : await passedInPass(tx, run);
 
     if (run.grace_pending) {
       // PADR-046: the external system's cancel was held; a rebooking in the meantime means nobody cancelled
@@ -1703,6 +1787,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     }
     for (let i = run.step_index; i < steps.length; i++) {
       const step = steps[i] as Step;
+      const mark = passed.get(step.id);
+      // only for the time it was made for: the step became due (by the visit as it is now) before the mark was made. A visit
+      // moved later since then has a new time ahead, and its reminder goes then
+      if (mark && dueAt.getTime() <= mark.at.getTime()) {
+        // its time passed while the business was closed and it was named then: never sent late, the run goes on after it
+        await recordStep(tx, run.id, step.id, mark.code, mark.at);
+        await sql`update platform.workflow_run set step_index = ${i + 1}, anchor_value = null, updated_at = ${now}
+                  where id = ${run.id}`.execute(tx.db);
+        anchor = null;
+        continue;
+      }
       if (step.type === 'wait_anchor') {
         // an anchor with no value or one that cannot be read (a date field cleared, archived or unreadable; a
         // visit nobody attended) blocks the run with its reason: never counted from now, never fired early
@@ -2048,6 +2143,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           run: {
             id: run.id,
             workflowId: wf.id,
+            workflowVersion: run.workflow_version,
+            triggerEventId: run.trigger_event_id,
             entityType: run.entity_type,
             entityId: run.entity_id,
             chainDepth: run.chain_depth,
@@ -2072,6 +2169,36 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         });
         // the step did not act (a template that cannot be used, a consent that is missing): the run ends with the
         // action's code; nothing is logged as done and nothing counts against the allowance
+        // M16-08c: the record is held by an erasure or a merge: nothing was written. The step keeps its PLACE (no later
+        // Setup starts before it: a later Setup sees the changes made above it) and is looked at again in a few seconds.
+        // Busy for longer than BUSY_LIMIT_MS: it fails like any error, so the normal retry, the dead letter and its
+        // alert take over (and the last attempt hands on); nothing waits for ever in silence.
+        // The time counts from the FIRST busy line of this run and step: a step that is reached again much later and is busy
+        // again goes straight to the normal retry.
+        if (outcome === 'busy') {
+          await recordStep(tx, run.id, step.id, BUSY_CODE);
+          const since = (
+            await sql<{ at: Date }>`select created_at as at from platform.workflow_run_step
+              where run_id = ${run.id} and step_id = ${step.id} and outcome_code = ${BUSY_CODE}`.execute(
+              tx.db,
+            )
+          ).rows[0]?.at;
+          if (since && now.getTime() - new Date(since).getTime() >= BUSY_LIMIT_MS)
+            throw new Error('automation_record_busy');
+          return {
+            status: 'reschedule' as const,
+            notBefore: new Date(now.getTime() + BUSY_RETRY_MS),
+            keepsPlace: true as const,
+          };
+        }
+        // M16-08c: a target that is gone (a retired stage, a person who left) blocks the Setup, as an unreadable condition
+        // does: one notice a day per automation and reason, and the next Setup goes on (the timer hands on)
+        if (typeof outcome === 'object' && outcome !== null && 'blocked' in outcome) {
+          if (!CODE.test(outcome.blocked))
+            throw new Error(`action ${step.action} returned a result that is not a code`);
+          await blockRun(tx, run, wf.id, step.id, outcome.blocked, i, now);
+          return DONE;
+        }
         if (typeof outcome === 'object' && outcome !== null) {
           const skipped = 'skipped' in outcome;
           const code = skipped ? outcome.skipped : outcome.stopped;
@@ -2176,13 +2303,18 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               }>`select state from platform.workflow_run where id = ${run.id}`.execute(tx.db)
             ).rows[0];
             if (outcome.status === 'done' && outcome.passEnds) await endPass(tx, run.id);
-            else if (outcome.status === 'reschedule' || (after !== undefined && after.state !== 'waiting'))
+            else if (
+              (outcome.status === 'reschedule' && !outcome.keepsPlace) ||
+              (after !== undefined && after.state !== 'waiting')
+            )
               await handOn(tx, run, now);
           }
           if (outcome.status === 'done') {
             await ctx.completeIn(tx);
             return { status: 'done' as const };
           }
+          if (outcome.status === 'reschedule')
+            return { status: 'reschedule' as const, notBefore: outcome.notBefore };
           return outcome;
         });
       } catch (e) {
