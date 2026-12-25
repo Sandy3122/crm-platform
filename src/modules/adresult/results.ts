@@ -8,7 +8,12 @@
 import type { TenantTx } from '../../platform/db/index.ts';
 import { sql } from '../../platform/db/index.ts';
 import { isUuid } from '../../platform/ids.ts';
-import { inquiryResultSeed, lockInquiryShared } from '../inquiry/index.ts';
+import {
+  type InquiryResultFacts,
+  inquiryResultFacts,
+  inquiryResultSeed,
+  lockInquiryShared,
+} from '../inquiry/index.ts';
 import { eventIdOrReason } from './event-id.ts';
 import {
   AD_RESULT_REOPENABLE,
@@ -120,6 +125,35 @@ export type NewAdResult = {
   occurredAt: Date;
 } & ({ state: 'waiting'; nextAttemptAt: Date } | { state: 'not_sent'; reason: AdResultReason });
 
+/**
+ * Which stage entries (by position in `stageEntries`, oldest first, by time and then id) may open a row that ended `corrected`: the
+ * entries of the event that come AFTER the last move out of it up to the moment the row ended. Compared by position, not by time
+ * alone, so a real win in the same millisecond as the move back still counts, and the mistaken win before it never does; a real win
+ * 300 ms before the sender noticed the mistake (the staff's command read the clock first) is after the move back and opens it.
+ * When no move out is found: the entries after the moment the row ended. Visit events (booked, attended) have no such limit: their
+ * moments come only from what is true now (an attended seat, a seat still held), so this answers null for them.
+ */
+export function reopenEntries(
+  facts: Pick<InquiryResultFacts, 'stageEntries'>,
+  rule: { event: AdRuleEvent; stageId?: string | null },
+  endedAt: Date,
+): number[] | null {
+  if (rule.event !== 'won' && rule.event !== 'stage_entered') return null;
+  const inEvent = (e: { toStageId: string; outcome: string }): boolean =>
+    rule.event === 'won' ? e.outcome === 'won' : e.toStageId === rule.stageId;
+  let seen = false;
+  let undone = -1;
+  facts.stageEntries.forEach((e, i) => {
+    if (inEvent(e)) seen = true;
+    else if (seen && e.changedAt <= endedAt) undone = i;
+  });
+  const out: number[] = [];
+  facts.stageEntries.forEach((e, i) => {
+    if (inEvent(e) && (undone >= 0 ? i > undone : e.changedAt > endedAt)) out.push(i);
+  });
+  return out;
+}
+
 export interface PutAdResultOutcome {
   id: string;
   /** `channel_changed`: a waiting row never tried took the newer channel and the rule that names it; its times stay */
@@ -176,7 +210,7 @@ export async function putAdResult(tx: TenantTx, now: Date, r: NewAdResult): Prom
   if (made) return { id: made.id, outcome: 'created', state: want.state, reason: want.reason };
   const cur = await tx.db
     .selectFrom('adresult.ad_result')
-    .select(['id', 'state', 'reason', 'channel', 'first_attempt_at'])
+    .select(['id', 'state', 'reason', 'channel', 'first_attempt_at', 'finished_at'])
     .where('inquiry_id', '=', r.inquiryId)
     .where('platform', '=', r.platform)
     .where('target', '=', r.target)
@@ -194,6 +228,22 @@ export async function putAdResult(tx: TenantTx, now: Date, r: NewAdResult): Prom
     cur.state === 'not_sent' &&
     (AD_RESULT_REOPENABLE as readonly string[]).includes(cur.reason ?? '');
   if (reopens) {
+    // a decision made before the row ended brings nothing back: only a moment after the undoing move may open a corrected row
+    if (cur.reason === 'corrected' && cur.finished_at !== null) {
+      const facts = await inquiryResultFacts(tx, r.inquiryId);
+      const allowed = facts
+        ? reopenEntries(facts, { event: r.event, stageId: r.stageId ?? null }, new Date(cur.finished_at))
+        : [];
+      // visit events: null, no limit here (the check before sending reads what is true now); stage events: only a later entry
+      if (
+        allowed !== null &&
+        r.occurredAt <= new Date(cur.finished_at) &&
+        !allowed.some((i) => facts?.stageEntries[i]?.changedAt.getTime() === r.occurredAt.getTime())
+      )
+        return kept;
+    }
+    // the same ending again changes nothing
+    if (want.state === 'not_sent' && cur.reason === want.reason) return kept;
     await tx.db
       .updateTable('adresult.ad_result')
       .set({
@@ -247,29 +297,31 @@ export async function adResultsOfInquiry(tx: TenantTx, inquiryId: string): Promi
 }
 
 /**
- * A record as a restore or a move loads it (plan 6): nothing old is ever sent from it. Waiting ends `not_sent` / `restored`;
- * sending or checking ends `unknown` / `restored` (it may have reached the platform); a correction that was due is `failed`. The
+ * A record as a restore or a move loads it (plan 6): nothing old is ever sent from it. Waiting and never tried ends `not_sent` /
+ * `restored`; waiting after a try, sending or checking ends `unknown` / `restored` (it may have reached the platform); a correction that was due is `failed`. The
  * pace and the lease are not exported. Final rows load as they were: they protect against a second send.
  */
 export function asRestored(row: Record<string, unknown>, now: Date): Record<string, unknown> {
   const out: Record<string, unknown> = { ...row, lease_until: null, next_attempt_at: null };
-  if (row.state === 'waiting')
+  // a waiting record that was tried before may have reached the platform once: unknown, never "not sent"
+  const tried = Number(row.attempts ?? 0) > 0;
+  if (row.state === 'waiting' && !tried)
     Object.assign(out, { state: 'not_sent', reason: 'restored', finished_at: now });
-  else if (row.state === 'sending' || row.state === 'checking')
+  else if (row.state === 'waiting' || row.state === 'sending' || row.state === 'checking')
     Object.assign(out, { state: 'unknown', reason: 'restored', finished_at: now });
   if (row.correction === 'due') out.correction = 'failed';
   return out;
 }
 
 /**
- * A restore into a business that still holds records (a restore in place): its open records end like the loaded ones (waiting:
- * `not_sent` / `restored`; sending or checking: `unknown` / `restored`), and a correction that was due is `failed`, so nothing from
+ * A restore into a business that still holds records (a restore in place): its open records end like the loaded ones (waiting and
+ * never tried: `not_sent` / `restored`; waiting after a try, sending or checking: `unknown` / `restored`), and a correction that was due is `failed`, so nothing from
  * before the restore is sent. Finished records stay. Safe to repeat. Answers how many records ended.
  */
 export async function endOpenAfterRestore(tx: TenantTx, now: Date): Promise<number> {
   const r = await sql<{ id: string }>`
     update adresult.ad_result
-       set state = case when state = 'waiting' then 'not_sent' else 'unknown' end,
+       set state = case when state = 'waiting' and attempts = 0 then 'not_sent' else 'unknown' end,
            reason = 'restored', finished_at = ${now}, lease_until = null, next_attempt_at = null
      where state in ('waiting', 'sending', 'checking')
     returning id`.execute(tx.db);

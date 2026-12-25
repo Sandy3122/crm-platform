@@ -28,8 +28,9 @@ import {
   useLeadFormsWrite,
   useUnmapped,
 } from './lead-forms-data';
-import { MapForm, targetSummary } from './lead-forms-map-form';
+import { MapForm } from './lead-forms-map-form';
 import { fixableByMapping } from './lead-forms-rules';
+import { targetSummary } from './lead-forms-target';
 import { formName, isolate, LIST_PATH, listWords, mapActionWords, reasonWords } from './lead-forms-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';

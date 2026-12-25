@@ -67,6 +67,14 @@ export interface ChoiceKind<R extends ChoiceRow> {
   extraColumns?: ColumnDef<R>[];
   /** the same extras as one line for the phone's card (below `md` the table becomes a list of cards) */
   cardDetail?: (row: R) => ReactNode;
+  /**
+   * How much room the table needs before it replaces the cards: `compact` (a list of up to five columns) from a list
+   * 42rem wide, `wide` (many columns) from 56rem. The list's own width decides, not the window, so a list that fits
+   * stays a table beside the Settings menu and one that does not becomes cards.
+   */
+  tableFrom?: 'compact' | 'wide';
+  /** one sentence under the table, for what a column does (the stages' "Qualified" switch) */
+  note?: ReactNode;
   fetch: () => Promise<R[]>;
   create: (body: ChoiceBody, headers: WriteHeaders) => Promise<ApiResult<Written>>;
   update: (row: R, body: ChoiceBody, headers: WriteHeaders) => Promise<ApiResult<Written>>;
@@ -161,54 +169,60 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
           />
         }
       >
-        {/* from `md` up a table; below it a list of cards, so Rename and Retire are never off-screen to the right */}
-        <div className="hidden md:block">
-          <DataTable
+        <div className="@container">
+          {/* a table when the list is wide enough for its columns, else a list of cards, so Rename and Retire are never off-screen to the right */}
+          <div className={kind.tableFrom === 'wide' ? 'hidden @4xl:block' : 'hidden @2xl:block'}>
+            <DataTable
+              aria-label={kind.title}
+              columns={columns}
+              data={rows}
+              getRowId={(r) => r.id}
+              pagination={{
+                pageIndex: 0,
+                pageSize: Math.max(rows.length, 1),
+                total: rows.length,
+                onPageChange: () => {},
+              }}
+              showPagination={false}
+              maxBodyHeight="65svh"
+            />
+          </div>
+          <ul
             aria-label={kind.title}
-            columns={columns}
-            data={rows}
-            getRowId={(r) => r.id}
-            pagination={{
-              pageIndex: 0,
-              pageSize: Math.max(rows.length, 1),
-              total: rows.length,
-              onPageChange: () => {},
-            }}
-            showPagination={false}
-            maxBodyHeight="65svh"
-          />
-        </div>
-        <ul aria-label={kind.title} className="flex flex-col gap-3 md:hidden">
-          {rows.map((row) => (
-            <li
-              key={row.id}
-              className="flex flex-col gap-2 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <span className="min-w-0 break-words font-medium text-[var(--color-ink)]">{row.label}</span>
-                {row.retired_at ? (
-                  <Badge variant="secondary">{t('settings.choice.retired', 'Retired')}</Badge>
-                ) : (
-                  <Badge variant="success">{t('status.active', 'Active')}</Badge>
-                )}
-              </div>
-              <code className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{row.key}</code>
-              {kind.cardDetail ? <div className="flex flex-wrap gap-1">{kind.cardDetail(row)}</div> : null}
-              {row.retired_at ? null : (
-                <div className="flex items-start justify-end gap-1">
-                  <RenameButton row={row} onPress={() => setEditingId(row.id)} />
-                  <RetireButton kind={kind} row={row} />
+            className={`flex flex-col gap-3 ${kind.tableFrom === 'wide' ? '@4xl:hidden' : '@2xl:hidden'}`}
+          >
+            {rows.map((row) => (
+              <li
+                key={row.id}
+                className="flex flex-col gap-2 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 break-words font-medium text-[var(--color-ink)]">{row.label}</span>
+                  {row.retired_at ? (
+                    <Badge variant="secondary">{t('settings.choice.retired', 'Retired')}</Badge>
+                  ) : (
+                    <Badge variant="success">{t('status.active', 'Active')}</Badge>
+                  )}
                 </div>
-              )}
-            </li>
-          ))}
-        </ul>
+                <code className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{row.key}</code>
+                {kind.cardDetail ? <div className="flex flex-wrap gap-1">{kind.cardDetail(row)}</div> : null}
+                {row.retired_at ? null : (
+                  <div className="flex items-start justify-end gap-1">
+                    <RenameButton row={row} onPress={() => setEditingId(row.id)} />
+                    <RetireButton kind={kind} row={row} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
         <p className={`${QUIET} mt-3`}>
           {t(
             'settings.choice.retireHelp',
             'Retiring keeps an item on the records that already use it, but it can no longer be picked.',
           )}
         </p>
+        {kind.note}
       </RecordList>
       <FormSheet
         open={creating}
@@ -277,6 +291,15 @@ function RetireButton<R extends ChoiceRow>({ kind, row }: { kind: ChoiceKind<R>;
     recordId: row.id,
     etag: etagOfVersion(row.version),
     place: () => null,
+    refreshOnConflict: true,
+    messageFor: (error) =>
+      error.status === 412
+        ? t(
+            'settings.choice.retire.changed',
+            'Someone else changed this {thing}. It now shows the latest version; press Retire again if you still want it.',
+            { thing: kind.thing },
+          )
+        : null,
     send: (body, h) => kind.update(row, body, h),
   });
   return (

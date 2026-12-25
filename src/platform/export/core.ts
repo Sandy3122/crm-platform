@@ -47,8 +47,10 @@ export const EXPORT_FORMAT = 'crm-tenant-export';
  * 12 (M16-06a): the visit joined to a conversation, and new columns of the WhatsApp ad click (an older export loads them empty).
  * 13 (M16-11a): a person's "yes" or "no" to sharing results with ad platforms (an older export holds none).
  * 14 (M16-11b): the ad-result settings, Location switches, rules and send records (an older export holds none).
+ * 15 (M16 C0): the connections to Meta and Google without their tokens, and the setting `send_website_leads` (an older export
+ *    holds neither).
  */
-export const EXPORT_FORMAT_VERSION = 14;
+export const EXPORT_FORMAT_VERSION = 15;
 /** what a restore reads (every format so far); it reports the entity types an older export does not hold */
 export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = Array.from(
   { length: EXPORT_FORMAT_VERSION },

@@ -12,6 +12,7 @@ import { useWrite, type WriteHeaders } from '@/records/write';
 type S = components['schemas'];
 export type HostedForm = S['HostedForm'];
 export type FieldMap = S['FormFieldMap'];
+export type FieldMapSet = S['FormFieldMapSet'];
 export type Unmapped = S['UnmappedAnswer'];
 export type CustomField = S['CustomFieldDefinition'];
 
