@@ -702,7 +702,7 @@ Isolation cases: the new tables in the A1 catalogue test; rules naming another t
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-12a Sending, retry and alerts
-Status: in progress 2026-12-24 (Claude Code; part 1, the port and the simulator, on branch `m16-12a1-port-simulator`; part 2, the sender, goes on the same branch after M16-11b) · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
+Status: in progress 2026-12-26 (Claude Code; part 1, the port and the simulator, done; part 2a, the sender, on branch `m16-12a2-sender`; part 2b follows) · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
 Steps: (1) one sender port with a simulator; one work kind with pool, priority, order, expiry, pause, retry, lease, timeout and dead-letter owner; (2) fixed provider hosts only, as the lead ads adapter does; (3) no database lock during a call; (4) limits per
 business, so one business cannot use up the shared quota; (5) alerts: access expired, platform blocked, nothing accepted for a day.
 - [ ] A timeout is retried with the same event id, and the simulator counts one event.
@@ -713,10 +713,11 @@ Part 1 built 2026-12-24 (`src/platform/adresults`; tests: `test/adresults-port.t
 For part 2: an id that is not in its platform's form is `invalid_message`; that row alone ends as `no_click_id`, the sender goes on. The limit of 240 requests a minute per process is only a constant so far.
 Port changes of plan 12b-14 section 3.1, also in part 1: the answer `later` (too new; same event id, send again at its time), an optional closed code on `access_expired` (`expired`, `no_permission`, `not_found`), the channel derived from the id kind (`channelOf`: `ctwaClid` is `whatsapp`), the times for asking a taken result (`nextCheckAt`: 30 min, then 1, 2, 4, 8, 16 and 24 h, at most 7) and a contract case for Meta lead ids of 17 digits and more. Part 2 builds the engine side:
 - Health per channel: `setting.health` counts for `main` only; the WhatsApp connection has its own health, and while it is not ok its rows wait and use no attempt.
-- Row states: `later` takes the row back to `waiting` with the same event id until `retryAt`; `taken` from a check asks again at `nextCheckAt` and ends `unknown` (`no_answer`) after the 7th; without access a `checking` row stays until reconnect, at most 45 days.
+- Row states: `later` takes the row back to `waiting` with the same event id until `retryAt`; `taken` from a check asks again at `nextCheckAt` and ends `unknown` (`no_answer`) after the 7th; without access a `checking` row waits until reconnect (no fixed limit; corrected 2026-12-26, the old "at most 45 days" is gone); after the reconnect it is asked again, or ends `unknown` (`no_answer`) when its questions are over; a Disconnect ends it `unknown`.
 - Google's daily limit pauses every business in this process until the reset (midnight Pacific time), not only one.
 Isolation cases: the connection of one tenant is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
+Part 2a built 2026-12-26 (no migration; outline `.local/m16-plans/m16-12a2-outline.md` with its two top blocks): the work kind `ad_results.send` (pool c, at most half of pool c per process through `WorkerPoolOptions.kindGroup`; the claim query is unchanged), one sender per business and platform (`src/modules/adresult/sender.ts`): T1 picks one row and makes it `sending` (`turn.ts`), T2 reads it again right before the request, the call runs with no transaction open, T3 records the answer fenced by the turn (`outcome.ts`). One lock order: the setting row, the connection rows, the result rows. The answers `busy` say whether the platform may have taken the request (`taken: no | maybe`); an attempt the platform did not count is given back and leaves `first_attempt_at` empty, so a later win can still open the row. Alerts to the business for expired access and a blocked account (once a day per connection); faults of our own to operations (codes only). Outside production only the simulator is wired; production has no sender, rows wait. Part 2b: sending by hashes only, `daily_limit`, the "nothing accepted for a day" notice, the stop tool.
 
 ## M16-12b Ad results: connection, rules and log screens
 Status: todo · Depends on: M16-12a, decision 5 · Migration: no · Decisions: PADR-070, 101

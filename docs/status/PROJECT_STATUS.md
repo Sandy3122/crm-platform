@@ -73,7 +73,7 @@ The first free migration number is 000090.
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server: staff, forms and webhooks can record it) done 2026-12-25; part 2 (the panel on the customer's page) to do |
 | M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |
 | M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
-| M16-12a, 12b | The sending engine and its screens (off by default) | To do |
+| M16-12a, 12b | The sending engine and its screens (off by default) | 12a part 2a built 2026-12-26: the sender, on the simulator only; part 2b and 12b to do |
 | M16-13a to 13c | Results to Meta | To do |
 | M16-14a to 14c | Results to Google | To do |
 | M16-15 | Exit of M16 | To do |
