@@ -503,8 +503,11 @@ describe('criterion 2: no secret leaves the tenant in an export', () => {
       expect(s.columns, `${s.entity}: its columns are not listed`).toBeDefined();
       return (s.columns ?? []).filter((c) => sounds.test(c)).map((c) => `${s.entity}.${c}`);
     });
-    // of an appointment as Unite gave it, keyed of a phone number, and of a workflow's own text: none opens anything
+    // of an appointment as Unite gave it, keyed of a phone number, and of a workflow's own text: none opens anything.
+    // The two ad_result_settings columns are on/off switches ("send the phone as a hash"), not a hash or a secret.
     expect(found.sort()).toEqual([
+      'ad_result_settings.send_email_hash',
+      'ad_result_settings.send_phone_hash',
       'booking_external_links.fingerprint',
       'message_attempts.recipient_hash',
       'workflow_versions.content_hash',

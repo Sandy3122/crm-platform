@@ -131,6 +131,14 @@ const attribute = (v: string) =>
     .replace(/'/g, '&#39;');
 
 /**
+ * The one line a web developer puts on every page of the website (docs/runbooks/website-tracking.md, section 1). The
+ * address is the CRM's own; the key is public (it sits in the page source).
+ */
+export function scriptTag(origin: string, websiteKey: string): string {
+  return `<script async src="${origin}/t/v1.js" data-website="${attribute(websiteKey)}" referrerpolicy="no-referrer"></script>`;
+}
+
+/**
  * The snippet a business pastes on its own page. Text only: the page shows it in a code block and never runs it.
  * Its body is our own contract (hosted-submission.ts): `fields` are string arrays (a repeated name keeps every answer),
  * consent boxes (marked `data-consent`) go in `consents` as true or false and never in `fields`; every other tick box is
@@ -138,7 +146,7 @@ const attribute = (v: string) =>
  * and `website` is the honeypot, always empty for a person.
  * The visit (M16-04) is optional, see docs/runbooks/website-tracking.md: the form asks the tracking script for it inside a `try`,
  * and sends it only when there is one, so a missing, blocked or broken script leaves the body exactly as it was. With a website key the code starts with
- * the script line for every page of the website; without one (the staff app cannot list websites yet) it has no script line.
+ * the script line for every page of the website; without one (the person may not read the websites, or none was chosen) it has no script line.
  */
 export function embedSnippet(formKey: string, origin: string, websiteKey?: string): string {
   // the address sits in a single-quoted string below: encodeURIComponent leaves an apostrophe as it is
@@ -148,7 +156,7 @@ export function embedSnippet(formKey: string, origin: string, websiteKey?: strin
       ? ''
       : `<!-- Put this line on every page of your website, not only on the page with the form. The first page's
      campaign values are lost if it is missing there. -->
-<script async src="${origin}/t/v1.js" data-website="${attribute(websiteKey)}" referrerpolicy="no-referrer"></script>
+${scriptTag(origin, websiteKey)}
 `;
   return `${script}<form id="lead-form">
   <label>Full name <input name="full_name" required></label>

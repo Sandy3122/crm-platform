@@ -8,8 +8,8 @@
 //                                                                                          -> `kept over HTTP`
 //   a "field changed" automation with a filter on one field, made over HTTP and edited once, does not start when another field
 //     changes and starts when the filtered one does                                          -> `kept over HTTP`
-//   an unknown key at the top of the definition or inside `triggerFilter` is 400 and saves nothing; so is `setups` (it opens
-//     with M16-08d)                                                                          -> `refused over HTTP`
+//   an unknown key at the top of the definition or inside `triggerFilter` is 400 and saves nothing  -> `refused over HTTP`
+//   (`setups` was refused here until M16-08d B1; it is saved over HTTP since, and test/workflow-builder-api.test.ts holds its cases)
 //
 // NOT covered: the words of the refusal; the contract (`api/openapi.yaml`) text for these keys (the contract test).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -161,7 +161,7 @@ describe('a definition with triggerFilter, syncGraceMs and emits is kept over HT
   });
 });
 
-describe('an unknown key, and `setups` for now, are refused with 400 and nothing is saved', () => {
+describe('an unknown key is refused with 400 and nothing is saved', () => {
   it('POST: each bad definition answers 400, and the business has no new workflow; the control with the same body minus the fault is accepted', async () => {
     const w = await world(lab, 'http-refuse-post');
     const cookie = await cookieOf(w);
@@ -174,7 +174,6 @@ describe('an unknown key, and `setups` for now, are refused with 400 and nothing
       ['an unknown key at the top', { steps: s, bogus_key: 1 }],
       ['an unknown key at the top, camel case', { steps: s, triggerFilters: filter }],
       ['an unknown key inside triggerFilter', { steps: s, triggerFilter: { ...filter, extra: 'x' } }],
-      ['setups', { setups: [{ id: 'setup_1', title: '', mode: 'none', conditions: [], steps: s }] }],
     ];
     const before = await countOf(w);
     for (const [name, definition] of bad) {
@@ -221,7 +220,6 @@ describe('an unknown key, and `setups` for now, are refused with 400 and nothing
     const bad: [string, Json][] = [
       ['an unknown key at the top', { ...good, bogus_key: 1 }],
       ['an unknown key inside triggerFilter', { ...good, triggerFilter: { ...filter, extra: 'x' } }],
-      ['setups', { setups: [{ id: 'setup_1', title: '', mode: 'none', conditions: [], steps: s }] }],
     ];
     for (const [name, definition] of bad) {
       const res = await send(cookie, 'PUT', `/v1/workflows/${id}/draft`, {

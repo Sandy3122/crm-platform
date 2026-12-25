@@ -239,7 +239,8 @@ Each screen has: loading, empty, error with "Try again", no right to view (403),
    reason. No name, phone, click id or lead id of a platform.
 9. **Report: campaigns.** Leads, qualified, booked, visited, customers per campaign, source or medium, with "data as of".
 
-Reasons a result was not sent: `no_click_id`, `opted_out`, `switched_off`, `too_old`, `before_live`, `erased`, `restored`, `imported`, `platform_blocked`, `corrected`, `automation_stage`.
+Reasons a result was not sent: `no_click_id`, `opted_out`, `switched_off`, `too_old`, `before_live`, `erased`, `restored`, `imported`, `platform_blocked`, `corrected`, `automation_stage`,
+`no_answer` (a request without an answer that may not be repeated) and `no_result_key` (a lead from before result seeds); a refusal is `platform_refused` with the platform's code (M16-11b).
 
 ## Rules for every task
 
@@ -426,14 +427,14 @@ Part 05c built 2026-12-25 (no migration; tests: `test/lead-source-settings-api.t
 For the screen (M16-07): the queue of stuck leads links to the list of Meta and form leads only, so show both lists; the secret once with a copy button; "a delivery with a wrong secret came"; the number of hidden field names with a box to type a path.
 
 ## M16-06 WhatsApp: join the click to the lead
-Status: in progress (Claude Code; part 1 of 3, storage and deletions, done 2026-12-25 on branch `m16-06a-chat-click-storage`; part 2, the route and the join, done 2026-12-25 on branch `m16-06b-chat-join`; part 3, the button in the script and "link to a lead", to do) · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
+Status: done 2026-12-25 (Claude Code; in three parts on branches `m16-06a-chat-click-storage`, `m16-06b-chat-join` and `m16-06-whatsapp-button`; a test on a real iPhone and Android phone and with a real Gallabox ad click belongs to going live) · Depends on: M16-04 · Migration: **yes** · Decisions: PADR-052, 081, 101
 Steps: (1) linking a chat to a lead copies the chat's ad data and click id to the lead only into empty places, and never changes the first source; (2) the script's WhatsApp button makes a
 short code when it is tapped and puts it in the message; only then is the visit stored, for 7 days (the browser makes the code: amendment 7); (3) an incoming message with a valid code
 joins that visit to the chat, once; (4) unused codes are deleted; (5) the chat's own copy of the WhatsApp click id is deleted 90 days after the click as well (found in M16-02; PADR-101 point 9).
 - [x] A lead linked to an ad chat has its click id; a lead with its own first touch keeps it.
-- [ ] A tapped button joins UTM values to the chat; without the code the chat works as before.
+- [x] A tapped button joins UTM values to the chat; without the code the chat works as before.
 - [x] A used, expired, invented or other business's code joins nothing and is not told to the sender.
-- [ ] If the code cannot be made, the button still opens WhatsApp.
+- [x] If the code cannot be made, the button still opens WhatsApp.
 Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stays unproven until a real click.
 Part 1 built 2026-12-25 (migration 000090; export format 12; tests: `test/chat-click-*.test.ts`, `test/proofs/a1-m16-chat-click.test.ts`; migration-reviewer and isolation-auditor, findings repaired). Step 5 is done: click ids of a chat, of the
 sender's first message and of a joined visit go 90 days after the message was sent; an erasure empties the ad data of the chat at once. Nothing makes or takes a code yet.
@@ -441,6 +442,10 @@ Conditions for part 2 (from the reviews): the time of a click is copied from its
 `conversation_identifier`, never the sender's first referral. Follow-up for the close of M16: the 90-day deletions wait while a business is leaving (leads and chats alike).
 Part 2 built 2026-12-25 (no migration; amendment 7 to PADR-101; `POST /v1/public/websites/{key}/whatsapp-taps`; tests: `test/whatsapp-tap-*.test.ts`; isolation-auditor "after fixes": linking filled a lead for people who may only view it, and three
 small ones, all repaired). A visit joined by a code is proven on the server; the box about the button closes with part 3. Known: the limits per minute count in each API process; joins are seen in log lines, there is no counter.
+Part 3 built 2026-12-25 (no migration, no new route): any WhatsApp link marked `data-crm-whatsapp` carries a short code in the opened address only; the page's link gets its own address back at once; a refusal forgets the code; the link is never
+stopped or delayed (tests: `apps/web/src/tracking-whatsapp.test.ts`, `test/whatsapp-button.test.ts`; guide: `docs/runbooks/website-tracking.md`). Staff can link a conversation to an open lead (`apps/web/tests/inbox-link-lead.spec.ts`). ui-reviewer
+(12 points) and isolation-auditor (two rounds, "safe to merge"), all repaired. The script is about 4 kB compressed without its comments. Known: "Link to a lead" is also shown to people who may not change conversations (they get "not permitted");
+a link cannot be removed again, only moved; Firefox, Safari and real phones are not tried yet.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-07a Side menu: work areas come out of Settings
@@ -473,12 +478,15 @@ Known: the whole browser suite runs at the milestone close; here only the change
 Reviewers: ui-reviewer.
 
 ## M16-07 Screens for tracking and webhooks
-Status: todo · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; pages Websites and URL values, and the website question of the form code, done 2026-12-25 on branch `m16-07-websites`; Meaning of values, incoming webhooks, the campaign report and the lead page to do) · Depends on: M16-07a, M16-03b to M16-06, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; raise the size limit in `apps/web/package.json` to 600 kB (decision 5) unless M12-25c has done it; the lead page shows source, medium, campaign, term and content.
 - [ ] A business manager sets up a website, a value, a mapping and a webhook with no developer.
 - [ ] A secret is shown once and never again.
 - [ ] No URL value, visitor id or key is in a page title, our address bar or browser storage of the staff app.
 - [ ] The JavaScript stays in its limit.
+Part 1 built 2026-12-25: side menu "Ads" with Websites (state, code line, consent line, pause) and URL values (save, stop, label, new names seen). ui-reviewer: 14 points, all repaired. JavaScript 583.6 of 600 kB; the plan had expected about 7 kB for
+three Ads pages, the first two took 14. The browser is not told which rights a person has, so the menu entry shows for everybody and the page says when it is not permitted.
+
 Link to add (M16-09 review, 2026-12-25): the page "Meaning of values" adds both links to itself when it is built: from the campaign report (the empty state "A grouping appears here once a URL value has a meaning." and the row "Not matched yet") and from the lead page. The campaign report has no link to it until then.
 Reviewers: ui-reviewer, isolation-auditor.
 
@@ -584,7 +592,7 @@ For the screens: words for the notice `inquiry.working_source_field_limit`.
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
-Status: todo · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; the screen itself to do) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
@@ -595,7 +603,11 @@ Steps: screen 5 with all its states; the box "Assign lead field" with Field name
 - [ ] With this editor in place the publish gate for several Setups opens (part 3 of M16-08a2).
 - [ ] A mistake is shown at its row.
 - [ ] The JavaScript stays in its limit.
-Reviewers: ui-reviewer.
+Part 1 built 2026-12-25 (no migration; tests: `test/workflow-builder-api.test.ts`, `workflow-builder-repairs-api`, `workflow-choices-api`): drafts with Setups can be saved and read; a check that names every mistake with its Setup and row and
+saves nothing; rename; pick lists with only what the person may read. A draft has a version: of two people saving it, the second is told. A draft with Setups cannot be saved without its version, so an old browser tab never replaces it. Publishing several
+Setups stays closed. The isolation-auditor found lost saves when somebody else published in between; repaired. Staff have no name in the data: a person in a pick list is shown by e-mail to those who may manage the team, by id to others; the screen has to
+solve that. The present editor sends no version yet and is replaced by this screen.
+Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
 Status: todo · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
@@ -648,7 +660,7 @@ The boxes close when M16-11b and M16-12a send by this answer. Release the worker
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-11b Rules and the send record
-Status: todo · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101
+Status: in progress 2026-12-25 (Claude Code; part 1 of 2, the storage, the rules and the record, on branch `m16-11b-rules-and-record`; part 2: events fill the record) · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101
 Steps: (1) rules per business, platform and Location: event, stage, waiting time, value, data switches, mode; (2) `ad_result`: one row per lead, platform and target (the Meta event name, or the Google conversion action), unique in the database, with a place for Google's `request_id`; (3) its event id is a hash of the lead's result seed, the platform
 and that target, so it is the same again after a restore or a move; (4) a consumer of the existing business events writes the row and its work item in one transaction; (5) at sending time everything is read again: mode, opt-out, erasure, age, correction; a stage set by an automation counts only when the business switched that on (decision 12);
 (6) going live stores the moment, nothing older is sent, and a restore or move clears it.
@@ -658,7 +670,9 @@ and that target, so it is the same again after a restore or a move; (4) a consum
 - [ ] After a restore to before a send, the same event gets the same event id, and the simulator counts one.
 - [ ] After an opt-out nothing is sent; when the opt-out cannot be read nothing is sent either; every lead that is not sent has a reason.
 - [ ] Restore, move and import create no result; waiting results come back as `restored`; after a move only the new business can send.
-- [ ] An erased person's waiting results stop, and the ids are gone from the record.
+- [x] An erased person's waiting results stop, and the ids are gone from the record. (`test/ad-result-erasure.test.ts`, also with a writer at the same moment)
+Part 1 built 2026-12-25 (migration 000092, export format 14; tests: `test/ad-result-*.test.ts`, `test/proofs/a1-m16-ad-result.test.ts`): settings per platform, a switch per Location, rules, and the record with one row per lead, platform and target. Proven for the storage: one row with several writers at once and after a rule was removed and added again; held results end as `restored` after a restore or a move; a rule on another business's stage, Location or field is refused. Nothing reads events and nothing is sent yet.
+For part 2 (audit): one lead per transaction, or lock several leads in the order of their ids. For 12a to 14b: `refused` only when the platform did not count this very row; a test never reaches a place that counts.
 Isolation cases: the new tables in the A1 catalogue test; rules naming another tenant's stage or Location.
 Reviewers: migration-reviewer, isolation-auditor.
 

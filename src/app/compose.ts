@@ -1,6 +1,7 @@
 // Composition of the API: the one place that joins the platform and the feature modules (the platform never imports
 // a module). `main.ts` starts it; tests and the dev seed call the same functions, so what they run is what the API runs.
 
+import { adResultErasureHook } from '../modules/adresult/index.ts';
 import {
   companyErasureHook,
   companyMergeMover,
@@ -593,7 +594,12 @@ export function composeApi(deps: {
   // the tenant's closed list of Contact tags and the tags on one Contact (M6-10, PADR-086)
   registerContactTagRoutes(server.app, server.pipeline, { clock, registry, bus });
   // the workflow API (M6-15): the builder UI and a server-side client read and publish workflows through it
-  registerWorkflowRoutes(server.app, server.pipeline, { clock, registry, automation });
+  registerWorkflowRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    automation,
+    ...(config.identity ? { identityKeys: config.identity } : {}),
+  });
   // the notification types and their cutover controls (M6-12): protected system workflows, changed only here
   registerNotificationRoutes(server.app, server.pipeline, { clock, registry });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
@@ -758,6 +764,8 @@ export function composeApi(deps: {
     hooks: [
       companyErasureHook,
       inquiryErasureHook,
+      // M16-11b: after the Inquiry module's part (it deletes the result seeds); waiting results stop, their ids go
+      adResultErasureHook,
       taskErasureHook,
       conversationErasureHook,
       dealErasureHook,
