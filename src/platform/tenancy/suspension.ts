@@ -28,6 +28,22 @@ export async function tenantStandingIn(tx: TenantTx): Promise<TenantStanding> {
 }
 
 /**
+ * M16-11b part 2: whether the transaction's own tenant may send results to an ad platform now (active, not in maintenance, not
+ * moved out), and its last restore or move in (nothing that happened before it is sent). A missing row reads as not open.
+ */
+export async function tenantOpenIn(tx: TenantTx): Promise<{ open: boolean; lastRestoreAt: Date | null }> {
+  const row = await tx.db
+    .selectFrom('platform.tenant')
+    .select(['state', 'mode', 'moved_out_at', 'last_restore_at'])
+    .where('id', '=', tx.tenantId)
+    .executeTakeFirst();
+  return {
+    open: row?.state === 'active' && row.mode === 'normal' && row.moved_out_at === null,
+    lastRestoreAt: row?.last_restore_at ? new Date(row.last_restore_at) : null,
+  };
+}
+
+/**
  * What the 30-day clearing of raw messages may do in the transaction's own tenant (M12-07):
  *   normal       active or suspended, not in maintenance: it runs
  *   maintenance  ordinary maintenance: it waits, and catches up afterwards

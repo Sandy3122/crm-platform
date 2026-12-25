@@ -8,6 +8,8 @@ export type {
   AdminNoticeFacts,
   AdminNoticeKind,
   AdminNoticeMail,
+  AdResultNoticeFacts,
+  AdResultNoticeKind,
   InviteMail,
   LifecycleNoticeFacts,
   LifecycleNoticeKind,

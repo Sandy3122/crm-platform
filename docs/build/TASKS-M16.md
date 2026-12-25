@@ -707,18 +707,19 @@ The boxes close when M16-11b and M16-12a send by this answer. Release the worker
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-11b Rules and the send record
-Status: in progress 2026-12-25 (Claude Code; part 1 of 2, the storage, the rules and the record, on branch `m16-11b-rules-and-record`; part 2: events fill the record) · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101
+Status: done 2026-12-25 (Claude Code; part 1, the storage, the rules and the record; part 2, events fill the record, on branch `m16-11b-events-to-record`; both audited; the open boxes need the sender and close with M16-12a) · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101
 Steps: (1) rules per business, platform and Location: event, stage, waiting time, value, data switches, mode; (2) `ad_result`: one row per lead, platform and target (the Meta event name, or the Google conversion action), unique in the database, with a place for Google's `request_id`; (3) its event id is a hash of the lead's result seed, the platform
 and that target, so it is the same again after a restore or a move; (4) a consumer of the existing business events writes the row and its work item in one transaction; (5) at sending time everything is read again: mode, opt-out, erasure, age, correction; a stage set by an automation counts only when the business switched that on (decision 12);
 (6) going live stores the moment, nothing older is sent, and a restore or move clears it.
-- [ ] Two businesses with other stage names both work with no code change.
-- [ ] The same event twice, or two workers at once, give one row and one send.
-- [ ] Two rules with the same target, or a rule removed and added again, send once for a lead.
+- [x] Two businesses with other stage names both work with no code change. (`test/ad-result-consumer.test.ts`)
+- [ ] The same event twice, or two workers at once, give one row and one send. (One row: `test/ad-result-consumer.test.ts`; one send closes with M16-12a.)
+- [ ] Two rules with the same target, or a rule removed and added again, send once for a lead. (One row, and the check before sending finds the rule by its target: `test/ad-result-checks.test.ts`; the send closes with M16-12a.)
 - [ ] After a restore to before a send, the same event gets the same event id, and the simulator counts one.
-- [ ] After an opt-out nothing is sent; when the opt-out cannot be read nothing is sent either; every lead that is not sent has a reason.
-- [ ] Restore, move and import create no result; waiting results come back as `restored`; after a move only the new business can send.
+- [ ] After an opt-out nothing is sent; when the opt-out cannot be read nothing is sent either; every lead that is not sent has a reason. (Decided before sending: `test/ad-result-checks.test.ts`; closes when the sender of M16-12a uses it.)
+- [ ] Restore, move and import create no result; waiting results come back as `restored`; after a move only the new business can send. (No row from those origins, `imported` for an imported lead, `restored` before the last restore, `hold` for a moved-out business: `test/ad-result-consumer.test.ts`, `test/ad-result-checks.test.ts`; the send closes with M16-12a.)
 - [x] An erased person's waiting results stop, and the ids are gone from the record. (`test/ad-result-erasure.test.ts`, also with a writer at the same moment)
 Part 1 built 2026-12-25 (migration 000092, export format 14; tests: `test/ad-result-*.test.ts`, `test/proofs/a1-m16-ad-result.test.ts`): settings per platform, a switch per Location, rules, and the record with one row per lead, platform and target. Proven for the storage: one row with several writers at once and after a rule was removed and added again; held results end as `restored` after a restore or a move; a rule on another business's stage, Location or field is refused. Nothing reads events and nothing is sent yet.
+Part 2 built 2026-12-25 (no migration): `src/modules/adresult/consumer.ts` (kind `ad_results.event`, subscribed to the lead and visit events and to `inquiry.click_ids_filled`), `checks.ts` (everything read again before sending, in the order of plan 4.5), `notice.ts` (kind `ad_results.notice`; the hourly check tells about a rule that is on but names a retired stage or a removed value field); the read-only facts of a lead (`inquiry/result-facts.ts`) and of its visits (`platform/booking/visits.ts`). Nothing is sent: that is M16-12a. Audited in three rounds; a visit that the other system takes back and puts right again counts, with its real time.
 For part 2 (audit): one lead per transaction, or lock several leads in the order of their ids. For 12a to 14b: `refused` only when the platform did not count this very row; a test never reaches a place that counts.
 Isolation cases: the new tables in the A1 catalogue test; rules naming another tenant's stage or Location.
 Reviewers: migration-reviewer, isolation-auditor.
