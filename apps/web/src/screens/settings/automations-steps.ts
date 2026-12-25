@@ -6,13 +6,15 @@
 //   * A definition carries CODES, numbers and ids, never free text and never personal data (PADR-051 `05d`; the
 //     server refuses anything else). So every control here picks from a list or takes a number.
 //   * A step this version of the screen does not understand is KEPT AS IT IS (`raw`), shown as such and written back
-//     unchanged. A newer automation is never silently emptied by an older screen.
+//     unchanged. A newer automation is never silently emptied by an older screen. "Does not understand" means any
+//     key, value type or action kind this screen has no control for: such a step is kept whole, never half read.
 import { i18n } from '@lingui/core';
 import { codeLabel } from '@/lib/code-label';
 import { listWords } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
 import { bookingWord } from './attention-words';
+import { actionWord } from './automations-words';
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -54,6 +56,8 @@ export interface ActionStep {
   guards: string[];
   params: Record<string, string>;
   dropAfterMs?: number;
+  /** `guards` or `params` were stored empty (`[]`, `{}`): written back empty, so the stored step stays as it was. */
+  keepEmpty?: ('guards' | 'params')[];
 }
 export type ConditionStep =
   | { id: string; type: 'condition'; kind: 'business_hours'; when: 'open' | 'closed' }
@@ -75,6 +79,39 @@ export interface RawStep {
 export type EditorStep = WaitStep | ActionStep | ConditionStep | RawStep;
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * The actions this screen has controls for. Any other action (a number or yes/no setting, "set a field", "move to a
+ * stage", "set the Location", "give it to a named person", whatever comes next) is a `raw` step: shown by its name,
+ * moved or removed here, changed in the editor that knows it (M16-08d).
+ */
+export const EDITABLE_ACTIONS: readonly string[] = [
+  'send_message',
+  'create_task',
+  'notify_staff',
+  'assign',
+  'tag_or_list',
+  'exit',
+];
+/**
+ * The settings each of those actions takes in this screen. A step with another setting (the same action, but a named
+ * person for `assign`, say) is kept whole, because the controls here would show it as something it is not.
+ */
+const PARAM_KEYS: Record<string, (key: string) => boolean> = {
+  send_message: (k) =>
+    ['template', 'language', 'category', 'recipients', 'reply_buttons'].includes(k) || k.startsWith('var_'),
+  create_task: (k) => ['type_code', 'due_in_hours', 'due_in_working_days'].includes(k),
+  notify_staff: (k) => k === 'notice',
+  assign: (k) => k === 'role_id',
+  tag_or_list: (k) => k === 'tag_id' || k === 'op',
+  exit: () => false,
+};
+const WAIT_KEYS: readonly string[] = ['id', 'type', 'anchor', 'offsetMs'];
+const ACTION_KEYS: readonly string[] = ['id', 'type', 'action', 'guards', 'params', 'dropAfterMs'];
+const hasOnly = (raw: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(raw).every((k) => keys.includes(k));
 
 /** The comparisons this screen can hold: those from before M16-08b. The server knows more; any other one stays `raw`. */
 const KNOWN_OPERATORS: readonly string[] = ['eq', 'neq', 'gte', 'lte', 'is_set', 'is_empty'];
@@ -89,25 +126,43 @@ const onlyKnownKeys = (raw: Record<string, unknown>, kind: string): boolean =>
 
 /** One step of a stored definition, as the editor holds it. Anything unexpected becomes a `raw` step. */
 export function readStep(raw: Record<string, unknown>, index: number): EditorStep {
-  const id = str(raw.id) ?? `step_${index + 1}`;
-  if (raw.type === 'wait_anchor' && typeof raw.offsetMs === 'number') {
+  const kept: EditorStep = { id: str(raw.id) ?? `step_${index + 1}`, type: 'raw', raw };
+  const id = str(raw.id);
+  if (id === undefined) return kept;
+  if (
+    raw.type === 'wait_anchor' &&
+    hasOnly(raw, WAIT_KEYS) &&
+    typeof raw.offsetMs === 'number' &&
+    str(raw.anchor) !== undefined
+  ) {
     return { id, type: 'wait_anchor', anchor: str(raw.anchor) ?? ANCHOR, offsetMs: raw.offsetMs };
   }
-  if (raw.type === 'action' && str(raw.action) !== undefined) {
-    const params: Record<string, string> = {};
-    for (const [k, v] of Object.entries((raw.params ?? {}) as Record<string, unknown>)) {
-      if (typeof v === 'string') params[k] = v;
-    }
-    const guards = Array.isArray(raw.guards)
-      ? raw.guards.filter((g): g is string => typeof g === 'string')
-      : [];
+  if (
+    raw.type === 'action' &&
+    EDITABLE_ACTIONS.includes(str(raw.action) ?? '') &&
+    hasOnly(raw, ACTION_KEYS) &&
+    (raw.guards === undefined ||
+      (Array.isArray(raw.guards) && raw.guards.every((g) => typeof g === 'string'))) &&
+    (raw.params === undefined ||
+      (isRecord(raw.params) &&
+        Object.entries(raw.params).every(
+          ([k, v]) => typeof v === 'string' && PARAM_KEYS[str(raw.action) ?? '']?.(k) === true,
+        ))) &&
+    (raw.dropAfterMs === undefined || typeof raw.dropAfterMs === 'number')
+  ) {
+    const guards = (raw.guards ?? []) as string[];
+    const params = { ...((raw.params ?? {}) as Record<string, string>) };
+    const keepEmpty: ('guards' | 'params')[] = [];
+    if (Array.isArray(raw.guards) && guards.length === 0) keepEmpty.push('guards');
+    if (isRecord(raw.params) && Object.keys(params).length === 0) keepEmpty.push('params');
     return {
       id,
       type: 'action',
       action: str(raw.action) ?? '',
-      guards,
+      guards: [...guards],
       params,
       ...(typeof raw.dropAfterMs === 'number' ? { dropAfterMs: raw.dropAfterMs } : {}),
+      ...(keepEmpty.length > 0 ? { keepEmpty } : {}),
     };
   }
   // a condition with a key, a comparison or a kind this screen does not know is kept whole: reading it into the
@@ -116,8 +171,8 @@ export function readStep(raw: Record<string, unknown>, index: number): EditorSte
     if (raw.kind === 'business_hours' && (raw.when === 'open' || raw.when === 'closed')) {
       return { id, type: 'condition', kind: 'business_hours', when: raw.when };
     }
-    if (raw.kind === 'contact_tag' && str(raw.tag) !== undefined) {
-      return { id, type: 'condition', kind: 'contact_tag', tag: str(raw.tag) ?? '', has: raw.has !== false };
+    if (raw.kind === 'contact_tag' && str(raw.tag) !== undefined && typeof raw.has === 'boolean') {
+      return { id, type: 'condition', kind: 'contact_tag', tag: str(raw.tag) ?? '', has: raw.has };
     }
     if (
       raw.kind === 'field' &&
@@ -138,7 +193,7 @@ export function readStep(raw: Record<string, unknown>, index: number): EditorSte
       };
     }
   }
-  return { id, type: 'raw', raw };
+  return kept;
 }
 
 export function readSteps(definition: { steps: Record<string, unknown>[] } | null | undefined): EditorStep[] {
@@ -160,6 +215,36 @@ export function withSteps(
   return { ...stored, steps: writeSteps(steps) };
 }
 
+/** What the saved automation looks like to the editor: the draft if there is one, else the live version. */
+interface StoredWorkflow {
+  trigger_event: string;
+  allow_chained: boolean;
+  definition?: object | null;
+  draft?:
+    | ({ trigger_event: string; allow_chained?: boolean; definition: object } & Record<string, unknown>)
+    | null;
+}
+
+/**
+ * The body of "save the draft": the draft as it is stored with only the steps replaced. Every other key of the
+ * automation (its start, its conditions, anything a newer version added) goes back as it came.
+ */
+export function draftBody(workflow: StoredWorkflow, steps: EditorStep[]) {
+  const stored = workflow.draft?.definition ?? workflow.definition;
+  return {
+    ...workflow.draft,
+    trigger_event: workflow.draft?.trigger_event ?? workflow.trigger_event,
+    allow_chained: workflow.draft?.allow_chained ?? workflow.allow_chained,
+    definition: withSteps(stored, steps),
+  };
+}
+
+/** The action a step does, also for a step this screen only keeps: for the permissions and for its name. */
+export function actionKindOf(step: EditorStep): string | undefined {
+  if (step.type === 'action') return step.action;
+  return step.type === 'raw' && step.raw.type === 'action' ? str(step.raw.action) : undefined;
+}
+
 /** Back to what the API stores. A `raw` step goes back byte for byte; nothing is added to any step. */
 export function writeStep(step: EditorStep): Record<string, unknown> {
   if (step.type === 'raw') return step.raw;
@@ -171,8 +256,10 @@ export function writeStep(step: EditorStep): Record<string, unknown> {
       id: step.id,
       type: 'action',
       action: step.action,
-      ...(step.guards.length > 0 ? { guards: step.guards } : {}),
-      ...(Object.keys(step.params).length > 0 ? { params: step.params } : {}),
+      ...(step.guards.length > 0 || step.keepEmpty?.includes('guards') ? { guards: step.guards } : {}),
+      ...(Object.keys(step.params).length > 0 || step.keepEmpty?.includes('params')
+        ? { params: step.params }
+        : {}),
       ...(step.dropAfterMs !== undefined ? { dropAfterMs: step.dropAfterMs } : {}),
     };
   }
@@ -504,12 +591,7 @@ export interface SummaryNames {
 
 /** One step as a sentence. Codes become words; nothing here can show a name of a person or any message text. */
 export function stepSummary(step: EditorStep, names: SummaryNames): string {
-  if (step.type === 'raw') {
-    return t(
-      'automations.summary.raw',
-      'A step this screen cannot show yet. It is kept exactly as it is and still runs.',
-    );
-  }
+  if (step.type === 'raw') return rawName(step);
   if (step.type === 'wait_anchor') return waitWords(step);
   if (step.type === 'condition') {
     if (step.kind === 'business_hours') {
@@ -531,6 +613,20 @@ export function stepSummary(step: EditorStep, names: SummaryNames): string {
     );
   }
   return actionSummary(step, names);
+}
+
+/** What a kept step is, by its name: "Set a field", "A condition", "A step of the kind branch". Never a value. */
+function rawName(step: RawStep): string {
+  const action = actionKindOf(step);
+  if (action !== undefined) return actionWord(action);
+  const type = str(step.raw.type);
+  if (type === 'condition') {
+    return t('automations.summary.rawCondition', 'A condition this screen cannot show');
+  }
+  if (type === 'wait_anchor' || type === 'wait') return t('automations.summary.rawWait', 'A wait');
+  return type !== undefined
+    ? t('automations.summary.rawKind', 'A step of the kind "{kind}"', { kind: codeLabel(type) })
+    : t('automations.summary.raw', 'A step this screen cannot show yet');
 }
 
 function actionSummary(step: ActionStep, names: SummaryNames): string {

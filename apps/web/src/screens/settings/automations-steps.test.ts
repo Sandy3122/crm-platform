@@ -5,7 +5,9 @@
 // is kept exactly as it came, so an older screen can never empty a newer automation when somebody presses Save.
 import { describe, expect, it } from 'vitest';
 import {
+  actionKindOf,
   definitionErrorWords,
+  draftBody,
   durationWords,
   guardWords,
   hasSetups,
@@ -101,6 +103,115 @@ describe('reading and writing a definition', () => {
     expect(readSteps(undefined)).toEqual([]);
     expect(readSteps(definition(undefined))).toEqual([]);
     expect(readSteps(definition('not a list'))).toEqual([]);
+  });
+});
+
+describe('what the screen does not know comes back unchanged', () => {
+  const unknownParts: Record<string, unknown>[] = [
+    // a number and a yes/no value in the settings of a step
+    { id: 'n', type: 'action', action: 'create_task', params: { type_code: 'follow_up', due_in_hours: 24 } },
+    { id: 'y', type: 'action', action: 'notify_staff', params: { notice: 'new_enquiry', urgent: true } },
+    // a key of the step itself, a guard that is not a word, settings that are not a list of words
+    { id: 'k', type: 'action', action: 'exit', branch: 'b', note: { deep: [1, null] } },
+    { id: 'g', type: 'action', action: 'create_task', guards: [{ code: 'x' }], params: {} },
+    { id: 'p', type: 'action', action: 'assign', params: ['a'] },
+    { id: 'd', type: 'action', action: 'exit', dropAfterMs: null },
+    // the actions of M16-08c part 1 and an action nobody knows
+    {
+      id: 'f',
+      type: 'action',
+      action: 'change_field',
+      params: { field: 'lead.cf_1', value: 12, path: '{{lead.utm_params.gclid}}' },
+    },
+    { id: 's', type: 'action', action: 'change_stage', params: { stage_id: 's1', lost_reason: 'r1' } },
+    { id: 'l', type: 'action', action: 'change_location', params: { location_id: 'l1' } },
+    {
+      id: 'a',
+      type: 'action',
+      action: 'assign',
+      params: { membership_id: 'm1' },
+      guards: ['booking_active'],
+    },
+    { id: 'z', type: 'action', action: 'from_the_future', params: { x: 1 } },
+    // a wait with another key or no anchor, a step with no id
+    { id: 'w1', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: 5, jitter: 2 },
+    { id: 'w2', type: 'wait_anchor', offsetMs: 5 },
+    { type: 'action', action: 'exit' },
+    { id: 'c', type: 'condition', kind: 'contact_tag', tag: 'tag-1' },
+  ];
+
+  it('keeps each of those steps whole, and says its name', () => {
+    const steps = readSteps(definition(unknownParts));
+    expect(steps.map((s) => `${s.id}:${s.type}`)).toEqual(
+      unknownParts.map((p, i) => `${p.id ?? `step_${i + 1}`}:raw`),
+    );
+    expect(writeSteps(steps)).toEqual(unknownParts);
+    const named = (i: number) => stepLine(steps[i] as never, NAMES);
+    expect(named(6)).toBe('Set a field');
+    expect(named(7)).toBe('Move it to another stage');
+    expect(named(10)).toBe('from the future');
+    expect(actionKindOf(steps[6] as never)).toBe('change_field');
+    expect(actionKindOf(steps[11] as never)).toBeUndefined();
+  });
+
+  it('still reads the steps of today as steps a person can change, empty lists and all', () => {
+    const today = [
+      WAIT,
+      TASK,
+      { id: 'e', type: 'action', action: 'exit', guards: [], params: {} },
+      { id: 'x', type: 'action', action: 'exit' },
+    ];
+    const read = readSteps(definition(today));
+    expect(read.map((s) => s.type)).toEqual(['wait_anchor', 'action', 'action', 'action']);
+    expect(writeSteps(read)).toEqual(today);
+  });
+
+  it('an edit of one known step leaves every other step and every key of the automation as it was', () => {
+    const stored = {
+      steps: [WAIT, TASK, ...unknownParts],
+      triggerFilter: { field: 'stage', op: 'eq', value: 's1' },
+      conditions: [{ kind: 'x', n: 1, ok: true }],
+      future: { a: [1, 2] },
+    };
+    const read = readSteps(stored);
+    const wait = read[0];
+    if (wait?.type !== 'wait_anchor') throw new Error('the first step is the wait');
+    // change the known wait, move the last step to the front, remove the second
+    const edited = removeStep(
+      moveStep(replaceStep(read, 0, { ...wait, offsetMs: 0 }), read.length - 1, 1 - read.length),
+      2,
+    );
+    const body = draftBody(
+      {
+        trigger_event: 'inquiry.created',
+        allow_chained: true,
+        draft: { trigger_event: 'inquiry.created', allow_chained: true, definition: stored, other: 'kept' },
+      },
+      edited,
+    );
+    const definitionBack = body.definition as Record<string, unknown>;
+    expect(body).toMatchObject({ trigger_event: 'inquiry.created', allow_chained: true, other: 'kept' });
+    expect(definitionBack.triggerFilter).toEqual(stored.triggerFilter);
+    expect(definitionBack.conditions).toEqual(stored.conditions);
+    expect(definitionBack.future).toEqual(stored.future);
+    const steps = definitionBack.steps as Record<string, unknown>[];
+    expect(steps).toHaveLength(stored.steps.length - 1);
+    expect(steps[1]).toEqual({ ...WAIT, offsetMs: 0 });
+    // every step it did not touch is equal to the stored one
+    for (const original of unknownParts) {
+      if (original === unknownParts[unknownParts.length - 1]) continue;
+      expect(steps).toContainEqual(original);
+    }
+    expect(steps[0]).toEqual(unknownParts[unknownParts.length - 1]);
+  });
+
+  it('with no draft, the live version is the base and nothing is added', () => {
+    const live = { steps: [WAIT], triggerFilter: { a: 1 } };
+    const body = draftBody(
+      { trigger_event: 'x.y', allow_chained: false, definition: live, draft: null },
+      readSteps(live),
+    );
+    expect(body).toEqual({ trigger_event: 'x.y', allow_chained: false, definition: live });
   });
 });
 

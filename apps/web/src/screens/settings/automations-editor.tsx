@@ -41,8 +41,11 @@ import {
 import {
   type ActionStep,
   APPROVED_VARIABLE_FIELDS,
+  actionKindOf,
   DAY_MS,
   definitionErrorWords,
+  draftBody,
+  EDITABLE_ACTIONS,
   type EditorStep,
   guardWords,
   HOUR_MS,
@@ -64,7 +67,6 @@ import {
   TASK_TYPES,
   taskTypeWords,
   variableWords,
-  withSteps,
   writeSteps,
 } from './automations-steps';
 import { actionWord } from './automations-words';
@@ -490,7 +492,7 @@ function StepCard({
         <p className={QUIET}>
           {t(
             'automations.edit.rawStep',
-            'This screen cannot show this step yet. It is kept exactly as it is and still runs; it cannot be changed here.',
+            'This step cannot be changed here. It is kept exactly as it is and still runs. You can move it or remove it.',
           )}
         </p>
       ) : step.type === 'wait_anchor' ? (
@@ -512,7 +514,9 @@ function StepCard({
             name={`${step.id}.action`}
             label={t('automations.edit.action', 'What this step does')}
             value={step.action}
-            options={[...new Set(actions.map((a) => a.kind))].map((k) => ({ id: k, label: actionWord(k) }))}
+            options={[...new Set(actions.map((a) => a.kind))]
+              .filter((k) => EDITABLE_ACTIONS.includes(k))
+              .map((k) => ({ id: k, label: actionWord(k) }))}
             onChange={(v) =>
               // another action takes other parameters: the old ones would be refused, so they go
               onChange({ ...step, action: v, params: {} })
@@ -553,9 +557,11 @@ function StepCard({
 export function permissionsNeeded(steps: readonly EditorStep[], catalogue: Catalogue | undefined): string[] {
   const needed = new Set<string>();
   for (const step of steps) {
-    if (step.type !== 'action') continue;
+    // a step this screen only keeps still runs, so the rights it needs count too
+    const kind = actionKindOf(step);
+    if (kind === undefined) continue;
     for (const a of catalogue?.actions ?? []) {
-      if (a.kind === step.action) for (const p of a.permissions) needed.add(p);
+      if (a.kind === kind) for (const p of a.permissions) needed.add(p);
     }
   }
   return [...needed].sort();
@@ -706,7 +712,8 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
   const inSetups = hasSetups(stored);
   const shown = editing ? steps : draft;
   const max = catalogue.data?.caps?.max_steps ?? 20;
-  const firstAction = catalogue.data?.actions[0]?.kind ?? 'create_task';
+  const firstAction =
+    catalogue.data?.actions.find((a) => EDITABLE_ACTIONS.includes(a.kind))?.kind ?? 'create_task';
 
   const start = () => {
     setSteps(draft);
@@ -786,18 +793,12 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
             <Button
               isPending={save.pending}
               onPress={() =>
-                void save
-                  .submit({
-                    trigger_event: workflow.draft?.trigger_event ?? workflow.trigger_event,
-                    allow_chained: workflow.draft?.allow_chained ?? workflow.allow_chained,
-                    definition: withSteps(stored, steps),
-                  })
-                  .then((done) => {
-                    if (done) {
-                      setEditing(false);
-                      toast(t('automations.steps.saved', 'Draft saved'));
-                    }
-                  })
+                void save.submit(draftBody(workflow, steps)).then((done) => {
+                  if (done) {
+                    setEditing(false);
+                    toast(t('automations.steps.saved', 'Draft saved'));
+                  }
+                })
               }
             >
               {t('automations.steps.save', 'Save draft')}
