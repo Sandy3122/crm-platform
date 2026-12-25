@@ -29,6 +29,7 @@ import {
 import {
   conversationErasureHook,
   conversationMergeMover,
+  registerConversationKinds,
   registerConversationPermissions,
   registerConversationRoutes,
   unresolvedIdentityQueue,
@@ -94,6 +95,7 @@ import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { registerRawMessagePurge } from '../platform/inbound/raw-purge.ts';
+import { registerWhatsAppTapPurge } from '../platform/inbound/tap-purge.ts';
 import {
   createSweepStart,
   notConnectedResolver,
@@ -320,6 +322,10 @@ export function composeRuntime(
   registerHostedAnswersPurge(registry, { clock, db });
   // M12-21: the 30-day clearing of raw WhatsApp messages; the worker arms and runs it, with the real alert
   registerRawMessagePurge(registry, { clock });
+  // M16-06: unused WhatsApp codes go 7 days after the tap, a thread's click ids 90 days after the click; the worker arms and
+  // runs both, with the real alert
+  registerWhatsAppTapPurge(registry, { clock });
+  registerConversationKinds(registry, { clock });
   // M12-10: the feed keeps entries for 30 days; the worker arms and runs the purge, with the real alert
   registerFeedPurge(registry, { clock });
   // M12-16: the usage counts of service clients are kept for 90 days; the worker arms and runs the purge
