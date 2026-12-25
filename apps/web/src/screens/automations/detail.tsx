@@ -7,13 +7,15 @@
 //
 // Designed states: loading, not found (404: the automation is gone or belongs to someone else), not permitted (403),
 // error with a retry, empty run history, and a banner when the safety limit paused it.
-import { Archive, ArrowLeft, Pause, Play } from 'lucide-react';
-import { type Ref, useState } from 'react';
-import { Link } from 'react-router';
+
+import { Archive, MoreHorizontal, Pause, Play } from 'lucide-react';
+import { lazy, type Ref, Suspense, useState } from 'react';
+import { api, unwrap } from '@/api/client';
 import { RecordSection } from '@/components/patterns/record-page';
 import { LoadingState } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/ui/icon';
 import { Select, SelectItem } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
@@ -23,10 +25,12 @@ import { LoadMoreFooter } from '@/records/load-more-table';
 import { useLocations } from '@/records/lookups';
 import { RecordList, RecordProblem } from '@/records/record-states';
 import { t } from '@/records/t';
+import { SettingsPage } from '../settings/frame';
+import { OpenRecord, recordTypeWord } from '../settings/record-open';
+import { Fact } from '../settings/unite-parts';
 import {
   alsoKeys,
   archiveWorkflow,
-  LIST_PATH,
   pauseWorkflow,
   resumeWorkflow,
   useAutomationWrite,
@@ -36,8 +40,8 @@ import {
   useWorkflow,
   type Workflow,
   type WorkflowRun,
-} from './automations-data';
-import { StepsSection } from './automations-editor';
+} from './data';
+import { RefreshFailed } from './refresh-failed';
 import {
   outcomeWord,
   runLine,
@@ -46,10 +50,10 @@ import {
   statusTone,
   statusWord,
   triggerWord,
-} from './automations-words';
-import { SettingsPage } from './frame';
-import { OpenRecord, recordTypeWord } from './record-open';
-import { Fact } from './unite-parts';
+} from './run-words';
+
+/** The builder is read only when an automation is opened: it is the largest screen. */
+const Builder = lazy(() => import('./builder.tsx'));
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const ROW =
@@ -61,22 +65,27 @@ const RUN_STATES = ['waiting', 'completed', 'exited', 'dropped', 'blocked'] as c
 /** The purpose line while the automation itself is still being read (the frame always carries one). */
 const LOADING_LINE = () => t('automations.loading', 'Reading this automation.');
 
-function BackToList() {
-  return (
-    <Link
-      to={LIST_PATH}
-      className="inline-flex w-fit items-center gap-1.5 rounded-[var(--radius-control)] text-[length:var(--text-sm)] text-[var(--color-muted)] outline-none hover:text-[var(--color-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
-    >
-      <Icon icon={ArrowLeft} name="ArrowLeft" className="size-4" />
-      {t('automations.back', 'Back to the list')}
-    </Link>
-  );
-}
-
 /* ---- turn on, pause, resume, archive ---- */
 
 function StateButtons({ workflow }: { workflow: Workflow }) {
   const [archiving, setArchiving] = useState(false);
+  // "Turn back on" switches on the version that is live now, which may not be the one that was live when it was paused
+  const [resuming, setResuming] = useState<{ version: number } | null>(null);
+  const [reading, setReading] = useState(false);
+  const askResume = async () => {
+    setReading(true);
+    try {
+      const fresh = await unwrap(
+        await api().GET('/v1/workflows/{id}', { params: { path: { id: workflow.id } } }),
+      );
+      setResuming({ version: fresh.version });
+    } catch {
+      // not read: the version on the page is what is said
+      setResuming({ version: workflow.version });
+    } finally {
+      setReading(false);
+    }
+  };
   const also = alsoKeys(workflow.id);
   const pause = useAutomationWrite({ call: pauseWorkflow(workflow.id), also });
   const resume = useAutomationWrite({ call: resumeWorkflow(workflow.id), also });
@@ -91,15 +100,7 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {canResume ? (
-          <Button
-            variant="outline"
-            isPending={resume.pending}
-            onPress={() =>
-              void resume.submit({}).then((done) => {
-                if (done) toast(t('automations.resume.done', 'Automation turned back on'));
-              })
-            }
-          >
+          <Button variant="outline" isPending={reading} onPress={() => void askResume()}>
             <Icon icon={Play} name="Play" className="size-4" />
             {t('automations.resume', 'Turn back on')}
           </Button>
@@ -119,10 +120,17 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
           </Button>
         ) : null}
         {canArchive ? (
-          <Button variant="outline" onPress={() => setArchiving(true)}>
-            <Icon icon={Archive} name="Archive" className="size-4" />
-            {t('automations.archive', 'Archive')}
-          </Button>
+          <DropdownMenu>
+            <Button variant="outline" aria-label={t('automations.more', 'More actions')}>
+              <Icon icon={MoreHorizontal} name="MoreHorizontal" className="size-4" />
+            </Button>
+            <DropdownMenuContent placement="bottom end">
+              <DropdownMenuItem destructive onAction={() => setArchiving(true)}>
+                <Icon icon={Archive} name="Archive" className="size-4" />
+                {t('automations.archive', 'Archive')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : null}
       </div>
       {message ? (
@@ -130,6 +138,25 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
           {message}
         </p>
       ) : null}
+      <ConfirmDialog
+        open={resuming !== null}
+        onClose={() => setResuming(null)}
+        title={t('automations.resume.title', 'Turn this automation back on?')}
+        description={t('automations.resume.description', 'Version {version} runs again.', {
+          version: resuming?.version ?? workflow.version,
+        })}
+        confirmLabel={t('automations.resume.confirm', 'Turn back on')}
+        pendingLabel={t('automations.resume.pending', 'Turning on')}
+        write={resume}
+        onConfirm={() =>
+          void resume.submit({}).then((done) => {
+            if (done) {
+              setResuming(null);
+              toast(t('automations.resume.done', 'Automation turned back on'));
+            }
+          })
+        }
+      />
       <ConfirmDialog
         open={archiving}
         onClose={() => setArchiving(false)}
@@ -353,20 +380,43 @@ export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<H
   if (workflow.status === 'pending') {
     return (
       <SettingsPage title={t('automations.title', 'Automations')} description={LOADING_LINE()}>
-        <BackToList />
         <LoadingState variant="record" />
       </SettingsPage>
     );
   }
-  if (workflow.status === 'error') {
+  // a failed later read (after a save or a pause) keeps the page: only a first read that failed is an error page
+  if (workflow.data === undefined && workflow.status === 'error') {
     return (
       <SettingsPage title={t('automations.title', 'Automations')} description={LOADING_LINE()}>
-        <BackToList />
         <RecordProblem error={workflow.error} onRetry={() => void workflow.refetch()} />
       </SettingsPage>
     );
   }
   const w = workflow.data;
+  if (!w) return null;
+  // a standard message of the platform is changed on its own page: here it is only read
+  if (w.system_type === null) {
+    return (
+      <Suspense
+        fallback={
+          <SettingsPage title={w.name} description={LOADING_LINE()} headingRef={headingRef}>
+            <LoadingState variant="record" />
+          </SettingsPage>
+        }
+      >
+        <Builder
+          workflow={w}
+          headingRef={headingRef}
+          stateActions={<StateButtons workflow={w} />}
+          workflowReadFailed={workflow.status === 'error'}
+          onRetryWorkflow={() => void workflow.refetch()}
+        >
+          <Versions id={id} trigger={w.trigger_event} />
+          <Runs id={id} />
+        </Builder>
+      </Suspense>
+    );
+  }
   return (
     <SettingsPage
       title={w.name}
@@ -374,44 +424,25 @@ export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<H
       headingRef={headingRef}
       actions={<StateButtons workflow={w} />}
     >
-      <BackToList />
+      {workflow.status === 'error' ? <RefreshFailed onRetry={() => void workflow.refetch()} /> : null}
       <RecordSection title={t('automations.facts.title', 'How it works')}>
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-4">
           <Fact label={t('automations.facts.state', 'State')}>
             <Badge variant={statusTone(w.status)}>{statusWord(w.status)}</Badge>
           </Fact>
           <Fact label={t('automations.facts.trigger', 'What starts it')}>{triggerWord(w.trigger_event)}</Fact>
-          {w.status === 'active' ? null : (
-            <Fact label={t('automations.facts.version', 'Version the runs follow')}>
-              {w.version === 0 ? t('automations.version.none', 'Never published') : String(w.version)}
-            </Fact>
-          )}
-          <Fact label={t('automations.facts.created', 'Added')}>{formatDateTime(w.created_at, place)}</Fact>
-          <Fact label={t('automations.facts.chained', 'Started by another automation')}>
-            {w.allow_chained
-              ? t('automations.facts.chained.yes', 'Allowed')
-              : t('automations.facts.chained.no', 'Not allowed')}
+          <Fact label={t('automations.facts.version', 'Version the runs follow')}>
+            {w.version === 0 ? t('automations.version.none', 'Never published') : String(w.version)}
           </Fact>
-          {w.has_draft ? (
-            <Fact label={t('automations.facts.draft', 'Unpublished changes')}>
-              {w.draft_updated_at
-                ? t('automations.facts.draft.saved', 'Saved {when}', {
-                    when: formatDateTime(w.draft_updated_at, place),
-                  })
-                : t('automations.facts.draft.yes', 'Yes')}
-            </Fact>
-          ) : null}
+          <Fact label={t('automations.facts.created', 'Added')}>{formatDateTime(w.created_at, place)}</Fact>
         </dl>
-        {w.system_type !== null ? (
-          <p className={`mt-3 ${QUIET}`}>
-            {t(
-              'automations.facts.system',
-              'This is one of the standard messages the platform owns. Its steps and its state are changed on the Standard messages page, not here, so a reminder cannot be edited into something else by accident.',
-            )}
-          </p>
-        ) : null}
+        <p className={`mt-3 ${QUIET}`}>
+          {t(
+            'automations.facts.system',
+            'This is one of the standard messages the platform owns. Its steps and its state are changed on the Standard messages page, not here, so a reminder cannot be edited into something else by accident.',
+          )}
+        </p>
       </RecordSection>
-      <StepsSection workflow={w} />
       <Versions id={id} trigger={w.trigger_event} />
       <Runs id={id} />
     </SettingsPage>

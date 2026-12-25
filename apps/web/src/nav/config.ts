@@ -195,12 +195,16 @@ export const NAV: NavItem[] = [
     path: 'automations',
     section: 'main',
     children: [
-      page(
-        'automations-workflows',
-        'workflows',
-        m('nav.automationsWorkflows', 'All automations'),
-        'workflows.view',
-      ),
+      {
+        ...page(
+          'automations-workflows',
+          'workflows',
+          m('nav.automationsWorkflows', 'All automations'),
+          'workflows.view',
+        ),
+        // with one automation open the crumb "All automations" is the link back to the list
+        inPlace: 'workflow',
+      },
       page(
         'automations-notifications',
         'standard-messages',
