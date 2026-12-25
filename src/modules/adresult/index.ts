@@ -46,6 +46,7 @@ export {
   reserveAdConnection,
   setAdConnectionHealth,
   storeAdConnectionToken,
+  turnAdConnection,
 } from './connections.ts';
 export {
   AD_RESULTS_CONSUMER,
@@ -120,6 +121,7 @@ export {
   type AdResultOpsCode,
   type AdResultSendDeps,
   adResultSenderKey,
+  adResultSendersIn,
   adResultSendKind,
   adResultWakeOf,
   ensureAdResultSenders,
