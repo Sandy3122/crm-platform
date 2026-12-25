@@ -29,7 +29,7 @@
 // database trigger that fails the completion of the tick, which comes last in the transaction).
 //
 // Assumptions the plan leaves open (said in the report): a run of the FIRST Setup written by the new code carries that Setup's
-// id (not null); a Setup's condition lines are named by the condition's id with `condition_true` / `condition_false` /
+// id (not null); a Setup's condition lines are named by the condition's id with `condition_true` / `condition_false` (`setup_condition_false` since M16-08d B4) /
 // `blocked_*`; the work item of a run whose Setup keeps failing is `dead` after 10 attempts.
 //
 // Races use separate connections and a held row lock, so both sides are certain to be inside at once; a few are repeated.
@@ -605,7 +605,7 @@ describe('conditions: judged once per Setup, before its first step; every one is
       expect(runs.s1).toMatchObject({ state: 'exited', reason: 'setup_not_matched' });
       expect(await done(wf, 'a1')).toBe(0);
       expect(runs.s1?.setup_checked_at).not.toBeNull();
-      expect(lines).toContain(c.seg ? 'c_flag:condition_false' : 'c_seg:condition_false');
+      expect(lines).toContain(c.seg ? 'c_flag:setup_condition_false' : 'c_seg:setup_condition_false');
     } else {
       expect(runs.s1).toMatchObject({ state: 'blocked', reason: 'blocked_unknown_field' });
       expect(await done(wf, 'a1')).toBe(0);
