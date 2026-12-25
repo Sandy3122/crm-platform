@@ -639,9 +639,10 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
 }
 
 /**
- * The identifier row of a new Lead: every Lead has one now, for its result seed (M16-02). The click ids of a visit and the
- * click time are written only here; afterwards they can only be emptied. With a click id (also the WhatsApp one) the click
- * time is the one told, else the moment the Lead is stored; without any click id none is kept.
+ * The identifier row of a new Lead: every Lead has one now, for its result seed (M16-02). With a click id (also the WhatsApp
+ * one) the click time is the one told, else the moment the Lead is stored; without any click id none is kept. M16-06: a
+ * WhatsApp click filled in later from a linked thread gets a time of its own (wa_clicked_at); afterwards an empty place may
+ * only be filled and a value emptied, never changed (the trigger of migration 000090).
  */
 async function writeIdentifiers(
   c: InquiryCtx,

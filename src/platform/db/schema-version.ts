@@ -79,7 +79,10 @@
 // which schema 85 does not have, so every export would fail (42P01) on 85.
 // M16-09: both move to 89. Every write of a stage uses inquiry.stage.counts_as_qualified and the campaign report reads
 // platform.rv_inquiry_qualified, which schema 88 does not have, so both would fail (42703, 42P01) on 88.
-export const SUPPORTED_SCHEMA = { min: 89, latest: 89 } as const;
+// M16-06a: both move to 90. The 90-day deletions and the export read conversation.conversation_identifier.clicked_at,
+// conversation.conversation_visit and inquiry.first_touch_identifier.wa_clicked_at, and a new thread with a WhatsApp click id
+// writes its clicked_at, which schema 89 does not have, so they would fail (42703, 42P01) on 89.
+export const SUPPORTED_SCHEMA = { min: 90, latest: 90 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

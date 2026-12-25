@@ -1,5 +1,5 @@
-// The Conversation module's entity types in the tenant export (M11-11, M12-04; PADR-030): threads, the messages on them and
-// the advert each one came from. The provider's message ids do not go out. Pictures and voice notes were never downloaded,
+// The Conversation module's entity types in the tenant export (M11-11, M12-04; PADR-030): threads, the messages on them,
+// the advert each one came from and the website visit joined to it (M16-06). The provider's message ids do not go out. Pictures and voice notes were never downloaded,
 // so there is no file to export: their message goes out without a text.
 import { sql } from '../../platform/db/index.ts';
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
@@ -42,7 +42,19 @@ export const conversationExportSources: readonly ExportSource[] = [
       'wa_source_url',
       'wa_headline',
       'raw_source_value',
+      // M16-06a (format 12): the click time, the ad id and the ad type; an older export loads them as null (the click id then
+      // ages from the thread's start)
+      'clicked_at',
+      'wa_ad_id',
+      'wa_ad_type',
     ],
+    key: [{ column: 'conversation_id', type: 'uuid' }],
+  }),
+  // M16-06a (format 12): the website visit joined to a thread, its click ids apart with their click time
+  tableSource({
+    entity: 'conversation_visits',
+    table: 'conversation.conversation_visit',
+    columns: ['conversation_id', 'visit', 'click_ids', 'clicked_at', 'joined_at'],
     key: [{ column: 'conversation_id', type: 'uuid' }],
   }),
   tableSource({
@@ -109,6 +121,15 @@ export const conversationRestoreSinks: readonly RestoreSink[] = [
     ...tableSink(src('conversation_identifiers'), {
       stage: 6,
       // never back onto a thread an erasure emptied
+      where: sql<boolean>`exists (select 1 from conversation.conversation p
+        where p.id = r.conversation_id and p.identity_state <> 'detached')`,
+    }),
+    owners: ownersByThread('conversation_id'),
+  },
+  {
+    // M16-06a: after the threads, never onto a thread an erasure emptied. Nothing is joined, filled on a Lead or sent
+    ...tableSink(src('conversation_visits'), {
+      stage: 6,
       where: sql<boolean>`exists (select 1 from conversation.conversation p
         where p.id = r.conversation_id and p.identity_state <> 'detached')`,
     }),

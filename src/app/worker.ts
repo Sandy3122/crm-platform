@@ -8,6 +8,11 @@ import {
   registerContactKinds,
 } from '../modules/contact/index.ts';
 import {
+  chatClickIdPurgeAlert,
+  ensureChatClickIdPurge,
+  registerConversationKinds,
+} from '../modules/conversation/index.ts';
+import {
   clickIdPurgeAlert,
   ensureClickIdPurge,
   ensureInactivitySweep,
@@ -52,6 +57,11 @@ import {
   registerRawMessagePurge,
 } from '../platform/inbound/raw-purge.ts';
 import { sweepAlert } from '../platform/inbound/sweep.ts';
+import {
+  ensureWhatsAppTapPurge,
+  registerWhatsAppTapPurge,
+  tapPurgeAlert,
+} from '../platform/inbound/tap-purge.ts';
 import {
   createSweepStart,
   notConnectedResolver,
@@ -226,6 +236,15 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerRawMessagePurge(runtime.registry, {
     clock,
     alert: rawPurgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  // M16-06: unused WhatsApp codes are deleted 7 days after the tap, a thread's click ids 90 days after the click
+  registerWhatsAppTapPurge(runtime.registry, {
+    clock,
+    alert: tapPurgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  registerConversationKinds(runtime.registry, {
+    clock,
+    clickIdAlert: chatClickIdPurgeAlert(rootLogger, new MetricsRegistry()),
   });
   // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
   // without the key: one that may be from before an erasure waits (M12-02f)
@@ -453,6 +472,33 @@ async function armClickIdPurge(
   }
 }
 
+/**
+ * M16-06: a thread's click ids 90 days past their click (once a day) and the unused WhatsApp codes past their 7 days (every
+ * hour) get their deletion. Never throws.
+ */
+async function armChatClickDeletions(
+  db: Database,
+  registry: WorkRegistry,
+  clock: Clock,
+  tenantId: string,
+  correlationId: string,
+  log: Logger,
+): Promise<void> {
+  const arms = [
+    ['conversation.click_id_purge_arm_failed', ensureChatClickIdPurge],
+    ['inbound.whatsapp_tap_purge_arm_failed', ensureWhatsAppTapPurge],
+  ] as const;
+  for (const [event, ensure] of arms)
+    try {
+      await db.withTenant(tenantId, (tx) => ensure(tx, registry, clock, correlationId));
+    } catch (e) {
+      const c = (e as { code?: unknown }).code;
+      log.with({ tenantId, correlationId }).warn(event, {
+        error_code: typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown',
+      });
+    }
+}
+
 export interface HourlySweeps {
   db: Database;
   registry: WorkRegistry;
@@ -526,6 +572,8 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       }
       // M16-02: a tenant with a click id 90 days past its click gets the deletion, once a day
       await armClickIdPurge(db, registry, clock, t.id, correlationId, baseLog);
+      // M16-06: and the thread's click ids, and the unused WhatsApp codes
+      await armChatClickDeletions(db, registry, clock, t.id, correlationId, baseLog);
       // M16-03a: a tenant made before M16 gets its starting URL values and source rules, once
       try {
         await db.withTenant(t.id, (tx) => ensureTrackingSetup(tx, registry, clock, correlationId));
@@ -614,6 +662,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       await armRawMessagePurge(db, registry, id, uuidv7(), baseLog);
       // M16-02: and the 90-day deletion of click ids
       await armClickIdPurge(db, registry, clock, id, uuidv7(), baseLog);
+      await armChatClickDeletions(db, registry, clock, id, uuidv7(), baseLog);
     }
     // M11-06 (PADR-097 point 6): once a day, the operator alert for the decision-due list: a count only (the ids come
     // from `npm run ops:decision-due`). Nothing changes any tenant's state; suspension stays the operator command.

@@ -423,12 +423,49 @@ describe('what the database itself refuses (each fails on purpose, each next to 
         sql`update conversation.message_stub set conversation_id = ${conv.id} where id = ${m.id}`,
       ],
       ['delete stub', sql`delete from conversation.message_stub where id = ${m.id}`],
+      // the columns outside the granted ones (M16-06a grants the click id, its time, the ad address, headline, ad id and type)
       [
-        'identifier update',
-        sql`update conversation.conversation_identifier set ctwa_clid = 'x' where ctwa_clid = 'ctwa-write-once'`,
+        'identifier meta lead id',
+        sql`update conversation.conversation_identifier set meta_lead_id = 'x' where ctwa_clid = 'ctwa-write-once'`,
+      ],
+      [
+        'identifier raw value',
+        sql`update conversation.conversation_identifier set raw_source_value = 'x' where ctwa_clid = 'ctwa-write-once'`,
+      ],
+      [
+        'identifier conversation id',
+        sql`update conversation.conversation_identifier set conversation_id = ${conv.id} where ctwa_clid = 'ctwa-write-once'`,
       ],
     ];
     for (const [name, stmt] of refused) expect(await pgCode(q(A, stmt)), name).toBe('42501');
+    // M16-06a: the click id may be emptied or filled, never changed to another value: the trigger refuses (23514), not the grant
+    expect(
+      await pgCode(
+        q(
+          A,
+          sql`update conversation.conversation_identifier set ctwa_clid = 'x' where ctwa_clid = 'ctwa-write-once'`,
+        ),
+      ),
+      'identifier update to another value',
+    ).toBe('23514');
+    expect(
+      await pgCode(
+        q(
+          A,
+          sql`update conversation.conversation_identifier set wa_headline = 'x' where ctwa_clid = 'ctwa-write-once'`,
+        ),
+      ),
+      'an empty place is filled',
+    ).toBe('ok');
+    expect(
+      await pgCode(
+        q(
+          A,
+          sql`update conversation.conversation_identifier set wa_headline = 'y' where ctwa_clid = 'ctwa-write-once'`,
+        ),
+      ),
+      'a filled place is not changed',
+    ).toBe('23514');
     expect((await stubs(A, conv.id)).map((s) => s.direction)).toEqual(['inbound']);
   });
 
