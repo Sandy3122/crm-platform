@@ -3956,3 +3956,47 @@ None needed.
 
 ### Sources (read 2026-12-25)
 Section 36; migration 000090; `src/platform/inbound/process.ts`, `whatsapp-taps.ts`; `src/modules/conversation/visit.ts`; `src/modules/inquiry/chat-fill.ts`; `docs/build/TASKS-M16.md` (M16-06).
+
+## 45. Amendment 8 to PADR-101: whose word counts when results are shared with ad platforms (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It fills in point 6 of PADR-101 (section 36): results are sent for everyone except people who opted out.
+
+### Decision
+1. A person's "yes" or "no" to sharing results is a record of its own, only ever added to. It comes from staff, a ticked box in a form or a Meta lead, or an incoming webhook. Without a record the person may be shared.
+2. The newest record decides; at the same moment "no" wins. An opt-out from marketing messages on any channel counts as "no" here too; an opt-in to messages is never a "yes".
+3. A "yes" from a form, a Meta lead or a webhook never beats a "no". It stays with the person as unconfirmed, does not count, and staff confirm it by recording a "yes".
+4. A "yes" from such a source counts for an existing person who never answered.
+5. A form's "no" counts from its arrival, its "yes" from when it was sent.
+6. When a phone or e-mail with an opt-out leaves a person, the person keeps a "no" of their own. The opt-out of another person who shares the number does not count for that.
+7. A choice a form repeats is not stored again; one unconfirmed "yes" waits per source.
+8. A merge keeps the "no" of either person. A move into another business carries the newest choice of everybody, also of merged people.
+
+### Problem/Context
+Point 6 of PADR-101 did not say what happens when two answers disagree. A form only proves that somebody knows a phone number or an e-mail, not that it is that person.
+
+### Alternatives
+1. The newest answer always wins, whoever sent it: a stranger could undo a customer's "no" with one form.
+2. Every "yes" of an existing person waits for staff (advice of the security review for point 4): safest, but a returning customer who ticks the box is the usual case, and most of these would wait for ever.
+3. **Chosen:** as above.
+
+### Reason
+A "no" is never lost, and the usual "yes" works without extra work for staff.
+
+### Trade-offs
+A customer who changes their mind from "no" to "yes" in a form needs a member of staff to confirm it.
+
+### Risks
+Somebody who knows a customer's phone can tick "yes" for a customer who never answered (point 4). That customer may be shared anyway; the effect is that Google is told "granted" instead of nothing.
+
+### Operational Impact
+Migration 000091. Release the workers before the API. Going back to a program below schema 91 loses the mapping of the box and stops recording choices; see `docs/runbooks/deploy-release.md`.
+
+### Security/Scalability Impact
+The table is isolated per tenant and append-only for the application; an erasure deletes the person's rows. No text and no contact data in it, in logs or in audit.
+
+### Future Migration Path
+None needed. If the owner prefers the stricter rule for point 4, it is one condition in `src/modules/contact/ad-sharing.ts`; existing records stay.
+
+### Sources (read 2026-12-25)
+Section 36, point 6; migration 000091; `src/modules/contact/ad-sharing.ts`, `ad-sharing-store.ts`; `docs/build/TASKS-M16.md` (M16-11a).

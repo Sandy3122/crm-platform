@@ -637,7 +637,7 @@ as opted out here too; (4) a "yes" is kept because Google asks for it; (5) merge
 - [ ] An opt-out is read at once, also for a result that already waits; a merge keeps the opt-out.
 Isolation cases: the new table in the A1 catalogue test; another tenant's person.
 Part 1 built 2026-12-25 (migration 000091; export format 13; `src/modules/contact/ad-sharing.ts`; `GET` and `POST /v1/contacts/{id}/ad-sharing`; tests: `test/ad-sharing-*.test.ts`, `test/proofs/a1-m16-ad-sharing.test.ts`). `adSharingState` is the one answer M16-11b uses.
-Decided on the way (they go into the amendment to PADR-101 with M16-11b): a "yes" from a form, Meta lead or webhook never beats a "no", because anybody who knows a phone number can send one; it waits on the person, unconfirmed, until staff record a "yes".
+Decided on the way (amendment 8 to PADR-101, `05f` section 45): a "yes" from a form, Meta lead or webhook never beats a "no", because anybody who knows a phone number can send one; it waits on the person, unconfirmed, until staff record a "yes".
 When a number with a STOP leaves a person, the person keeps a "no" of their own. A form's "no" counts from its arrival, its "yes" from when it was sent. After a move the newest choice of everybody comes across, also of merged people.
 The boxes close when M16-11b and M16-12a send by this answer. Release the workers before the API; going back below schema 91: `docs/runbooks/deploy-release.md`.
 Reviewers: migration-reviewer, isolation-auditor.
