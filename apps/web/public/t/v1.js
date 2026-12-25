@@ -1,13 +1,12 @@
-/*! CRM tracking script, version 1 (M16-04, M16-06). Plain JavaScript, no dependency, no build step. Guide: docs/runbooks/website-tracking.md
+/*! CRM tracking script, version 1 (M16-04, M16-06). Plain JavaScript, no dependency. Guide: docs/runbooks/website-tracking.md
  * On every page: <script async src="https://CRM-ADDRESS/t/v1.js" data-website="WEBSITE-KEY" referrerpolicy="no-referrer"></script>
- * Rules (a change to one is a new file, v2.js): never breaks, delays or blocks the page or a link (try blocks, asynchronous
- * requests, getVisit() answers from memory); its requests go to its own origin with no cookie and no Referer; in "wait" mode
- * nothing is stored before crmTracking.consent(true); settings missing: store nothing, getVisit() gives this page's utm_
- * values only; only kept names, never an empty value; addresses without query or fragment; first visit kept, latest replaced;
- * not used 90 days after the last page view, 13 months after the first visit; click ids 90 days after the click; no cookie set.
- * WhatsApp: only <a data-crm-whatsapp> links (and crmTracking.whatsapp(url)) to wa.me, api.whatsapp.com, web.whatsapp.com or
- * whatsapp:. On a tap the address gets "Ref: XXXXX-XXXXX" as the last text line and code and visit are sent in the background;
- * with no settings, consent, visit, secure random or fetch the link opens unchanged. The link never waits for us.
+ * Rules (a change to one is a new file, v2.js): never breaks, delays or blocks the page or a link; requests go to our own origin
+ * with no cookie and no Referer; "wait" mode stores nothing before crmTracking.consent(true); no settings: nothing stored; only
+ * kept names, never an empty value; first visit kept, latest replaced; not used 90 days after the last page view, 13 months after
+ * the first visit; click ids 90 days after the click.
+ * WhatsApp: on a click or middle click of <a data-crm-whatsapp> (or crmTracking.whatsapp(url)) to wa.me, api.whatsapp.com,
+ * web.whatsapp.com or whatsapp:, the opened address gets "Ref: XXXXX-XXXXX" as the last text line and code and visit are sent in
+ * the background; the page's link gets its own address back right after the event. Any fault: the link opens unchanged.
  */
 (function (win, doc) {
   'use strict';
@@ -34,6 +33,8 @@
   var done = false;
   var tapCode = '';
   var tapSent = false;
+  var tapAt = 0;
+  var touched = [];
 
   function has(o, k) {
     return Object.prototype.hasOwnProperty.call(o, k);
@@ -236,11 +237,14 @@
   /** the full visit; null without settings or without consent. The one place that decides. */
   function stored() {
     if (stopped || !mode || !done || (mode === 'wait' && !consent)) return null;
+    // a page left open for days: the limits are checked now, not only when the page loaded
+    var now = Date.now();
+    if (now - rec.s > 90 * DAY || now - rec.f.t > 395 * DAY) return null;
     var out = {};
     if (saved) out.visitor_id = rec.id;
     out.first = touchOut(rec.f);
     out.latest = touchOut(rec.l);
-    var c = rec.c ? keep(rec.c, clicks, 20) : null;
+    var c = rec.c && now - rec.ca <= 90 * DAY ? keep(rec.c, clicks, 20) : null;
     if (c) {
       meta(c);
       out.click_ids = c;
@@ -262,8 +266,20 @@
     var b = new Uint8Array(10);
     var c = '';
     win.crypto.getRandomValues(b);
-    for (var i = 0; i < 10; i++) c += a.charAt(b[i] & 31);
+    // ten equal bytes cannot come from a working random source: no code
+    for (var i = 1; i < 10 && b[i] === b[0]; i++);
+    if (i === 10) throw new Error('no random');
+    for (i = 0; i < 10; i++) c += a.charAt(b[i] & 31);
     return c.slice(0, 5) + '-' + c.slice(5);
+  }
+
+  /** the decoded, lower-cased name of one query part ('' when it cannot be decoded) */
+  function named(part) {
+    try {
+      return decodeURIComponent(part.split('=')[0].replace(/\+/g, ' ')).toLowerCase();
+    } catch (e) {
+      return '';
+    }
   }
 
   /** a WhatsApp address with 'Ref: code' as the last line of its text, the rest as written; '' for any other address */
@@ -278,14 +294,19 @@
     var ref = encodeURIComponent('Ref: ' + code);
     if (q < 0) return rest + '?text=' + ref + hash;
     var parts = rest.slice(q + 1) ? rest.slice(q + 1).split('&') : [];
-    var found = false;
+    var at = -1;
+    var odd = false;
     for (var i = 0; i < parts.length; i++) {
       if (parts[i].slice(0, 5) === 'text=') {
-        parts[i] += (parts[i].length > 5 ? '%0A' : '') + ref;
-        found = true;
+        if (at < 0) at = i;
+      } else if (named(parts[i]) === 'text') {
+        odd = true;
       }
     }
-    if (!found) parts.push('text=' + ref);
+    // "te%78t=" or "TEXT=" with no plain "text=": the receiver may read that one, so the link stays as written
+    if (at < 0 && odd) return '';
+    if (at < 0) parts.push('text=' + ref);
+    else parts[at] += (parts[at].length > 5 ? '%0A' : '') + ref;
     return rest.slice(0, q + 1) + parts.join('&') + hash;
   }
 
@@ -293,31 +314,61 @@
   function tap(href) {
     var v = stored();
     if (!v || !key || !base) return '';
+    // a page left open for days: a code older than a day is replaced by a new one, sent again
+    if (tapCode && Date.now() - tapAt > DAY) {
+      tapCode = '';
+      tapSent = false;
+    }
     var code = tapCode || makeCode();
     var out = addRef(href, code);
     if (!out) return '';
     if (!tapSent) {
-      fetch(base + '/v1/public/websites/' + encodeURIComponent(key) + '/whatsapp-taps', {
-        method: 'POST',
-        body: JSON.stringify({ code: code, visit: v }),
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-        mode: 'cors',
-        keepalive: true
-      }).catch(function () {});
+      // marked as sent before the call: a page whose fetch gives no promise back must not send again at every tap
       tapSent = true;
+      tapCode = code;
+      tapAt = Date.now();
+      try {
+        var p = fetch(base + '/v1/public/websites/' + encodeURIComponent(key) + '/whatsapp-taps', {
+          method: 'POST',
+          body: JSON.stringify({ code: code, visit: v }),
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          mode: 'cors',
+          keepalive: true
+        });
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      } catch (e) {
+        /* the code stays in the link; the server will not know it */
+      }
     }
-    tapCode = code;
     return out;
   }
 
-  /** a tap on a marked link: the address gets the code before the browser follows it */
+  /** the page's own address back on a link we changed, unless the page changed it again meanwhile */
+  function undo(item) {
+    var i = touched.indexOf(item);
+    if (i > -1) touched.splice(i, 1);
+    try {
+      if (item.a.getAttribute('href') === item.out) item.a.setAttribute('href', item.was);
+    } catch (e) {}
+  }
+
+  /** a click on a marked link: the address gets the code before the browser follows it, and is given back right after */
   function onTap(e) {
     try {
+      // the browser also sends "auxclick" for a right click (button 2): that is no tap
+      if (e.button > 1) return;
       var a = e.target && e.target.closest && e.target.closest('a[data-crm-whatsapp]');
       if (!a || (tapCode && a.href.indexOf(encodeURIComponent('Ref: ' + tapCode)) > -1)) return;
-      var out = tap(a.href);
-      if (out) a.href = out;
+      var was = a.getAttribute('href');
+      var out = was !== null && tap(a.href);
+      if (!out) return;
+      var item = { a: a, was: was, out: out };
+      touched.push(item);
+      a.setAttribute('href', out);
+      setTimeout(function () {
+        undo(item);
+      }, 0);
     } catch (x) {}
   }
 
@@ -335,6 +386,11 @@
     } else if (yes === false) {
       consent = false;
       stopped = true;
+      // the code and what was sent are forgotten, and any link still carrying a code gets its own address back
+      tapCode = '';
+      tapSent = false;
+      tapAt = 0;
+      touched.slice().forEach(undo);
       done = false;
       rec = null;
       saved = false;
@@ -403,7 +459,8 @@
         } catch (e) {}
       }
     };
-    ['click', 'auxclick', 'contextmenu'].forEach(function (n) {
+    // not "contextmenu", and "auxclick" of the right button is skipped in onTap: a right click changes nothing and sends nothing
+    ['click', 'auxclick'].forEach(function (n) {
       doc.addEventListener(n, onTap, true);
     });
     if (win.crmTrackingConsent === true) consent = true;

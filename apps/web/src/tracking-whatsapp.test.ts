@@ -3,7 +3,7 @@
 // whatever goes wrong, the link opens as it was. Made-up numbers, addresses and values only. The server's side (the route, the
 // join) is tested against the real script in test/whatsapp-button.test.ts.
 import { describe, expect, it } from 'vitest';
-import { IMMEDIATE, ORIGIN, open, SERVER, Site, WAIT } from './tracking-harness';
+import { DAY, IMMEDIATE, ORIGIN, open, SERVER, Site, settle, WAIT } from './tracking-harness';
 
 const PAGE = 'https://shop.example/landing?utm_source=google&utm_medium=cpc&gclid=G1AbC&secret=zzz';
 const LINK = 'https://wa.me/971500000000?text=Hello%20there&utm=keep#frag';
@@ -74,12 +74,20 @@ describe('a tap on a marked link', () => {
     expect(textOf(b.press(LINK)).code).not.toBe(textOf(a.press(LINK)).code);
   });
 
-  it('also sees a middle click and the context menu (open in a new tab), and never stops a click', async () => {
-    for (const type of ['auxclick', 'contextmenu']) {
-      const p = await open(new Site(), PAGE);
-      expect(textOf(p.press(LINK, { type })).code).toMatch(CODE);
-      expect(p.stopped()).toBe(0);
-    }
+  it('also sees a middle click, and never stops a click', async () => {
+    const p = await open(new Site(), PAGE);
+    expect(textOf(p.press(LINK, { type: 'auxclick' })).code).toMatch(CODE);
+    expect(p.stopped()).toBe(0);
+  });
+
+  it('a right click changes nothing and sends nothing: "copy link address" gives the clean address', async () => {
+    const p = await open(new Site(), PAGE);
+    const a = p.link(LINK);
+    expect(p.press(a, { type: 'contextmenu' })).toBe(LINK);
+    // Chromium also sends "auxclick" for the right button (button 2)
+    expect(p.press(a, { type: 'auxclick', button: 2 })).toBe(LINK);
+    expect(a.writes).toEqual([]);
+    expect(p.taps()).toHaveLength(0);
   });
 
   it('leaves other links alone: unmarked, other hosts, other schemes, strange addresses', async () => {
@@ -105,12 +113,16 @@ describe('a tap on a marked link', () => {
 });
 
 describe('whatever goes wrong, the link opens as before, without a code', () => {
-  it('no secure random source, or a fetch that refuses at once: no code and no request', async () => {
+  it('no secure random source: no code and no request; a fetch that refuses at once: one try, never again per tap', async () => {
     const noRandom = await open(new Site(), PAGE, { noCrypto: true });
     expect(noRandom.press(LINK)).toBe(LINK);
     expect(noRandom.taps()).toHaveLength(0);
     const refusing = await open(new Site(), PAGE, { tapFetch: 'throws' });
-    expect(refusing.press(LINK)).toBe(LINK);
+    // a request that cannot even be made: the code is in the message (it joins nothing), the page is not touched, no retry per tap
+    const code = textOf(refusing.press(LINK)).code;
+    expect(code).toMatch(CODE);
+    expect(textOf(refusing.press(LINK)).code).toBe(code);
+    expect(refusing.taps()).toHaveLength(1);
     expect(refusing.stopped()).toBe(0);
   });
 
@@ -173,5 +185,134 @@ describe('crmTracking.whatsapp(url) for the business’s own button', () => {
     expect(late.tracking.whatsapp('https://wa.me/971500000000')).toBe('https://wa.me/971500000000');
     const noRandom = await open(new Site(), PAGE, { noCrypto: true });
     expect(noRandom.tracking.whatsapp('https://wa.me/971500000000')).toBe('https://wa.me/971500000000');
+  });
+});
+
+describe('the code stays in the opened address only', () => {
+  it('the link on the page has its own address back right after the event, every time', async () => {
+    const p = await open(new Site(), PAGE);
+    const a = p.link(LINK);
+    const opened = p.press(a); // what the browser follows
+    expect(textOf(opened).code).toMatch(CODE);
+    expect(a.href).toBe(opened); // still the same moment: the browser reads it after the listeners
+    await settle(); // the timer of the script
+    expect(a.href).toBe(LINK); // "copy link address" and "open in a new tab" now see the clean address
+    const again = p.press(a, { type: 'auxclick' });
+    expect(textOf(again).code).toBe(textOf(opened).code); // the same code, sent once
+    await settle();
+    expect(a.href).toBe(LINK);
+    expect(p.taps()).toHaveLength(1);
+  });
+
+  it('an address the page itself changed in between is left as the page made it', async () => {
+    const p = await open(new Site(), PAGE);
+    const a = p.link(LINK);
+    p.press(a);
+    a.setAttribute('href', 'https://wa.me/971500000099?text=Other');
+    await settle();
+    expect(a.href).toBe('https://wa.me/971500000099?text=Other');
+  });
+
+  it('a link without an address is left alone', async () => {
+    const p = await open(new Site(), PAGE);
+    const a = p.link(null);
+    expect(p.press(a)).toBe('');
+    expect(a.writes).toEqual([]);
+    expect(p.taps()).toHaveLength(0);
+  });
+
+  it('refusing consent forgets code and sent, gives a link its address back, and a new consent makes a new code', async () => {
+    const p = await open(new Site(), PAGE);
+    const a = p.link(LINK);
+    const first = textOf(p.press(a)).code;
+    p.tracking.consent(false); // before the timer ran
+    expect(a.href).toBe(LINK);
+    expect(p.press(LINK)).toBe(LINK); // nothing is made while refused
+    expect(p.taps()).toHaveLength(1);
+    p.tracking.consent(true);
+    const second = textOf(p.press(LINK)).code;
+    expect(second).toMatch(CODE);
+    expect(second).not.toBe(first);
+    expect(p.taps()).toHaveLength(2);
+    expect(JSON.parse(String(p.taps()[1]?.init.body)).code).toBe(second);
+  });
+});
+
+describe('a page that stays open, and odd pages', () => {
+  it('a fetch that gives no promise back sends once and keeps the code', async () => {
+    const p = await open(new Site(), PAGE, { tapFetch: 'nopromise' });
+    const first = textOf(p.press(LINK)).code;
+    expect(first).toMatch(CODE);
+    expect(textOf(p.press('https://wa.me/971500000001')).code).toBe(first);
+    expect(p.taps()).toHaveLength(1);
+  });
+
+  it('a code older than a day is replaced by a new one, sent again', async () => {
+    const site = new Site();
+    const p = await open(site, PAGE);
+    const first = textOf(p.press(LINK)).code;
+    site.now += DAY - 1000;
+    expect(textOf(p.press(LINK)).code).toBe(first);
+    site.now += 2000;
+    const next = textOf(p.press(LINK)).code;
+    expect(next).toMatch(CODE);
+    expect(next).not.toBe(first);
+    expect(p.taps()).toHaveLength(2);
+  });
+
+  it('the limits are checked when the visit is taken, not only when the page loaded', async () => {
+    const site = new Site();
+    const p = await open(site, PAGE);
+    expect(p.visit()?.click_ids).toEqual({ gclid: 'G1AbC' });
+    site.now += 91 * DAY; // the page was left open
+    expect(p.visit()).toBeNull();
+    expect(p.press(LINK)).toBe(LINK);
+    expect(p.taps()).toHaveLength(0);
+    // click ids: 90 days after the click, though the visit is still used
+    const s2 = new Site();
+    await open(s2, PAGE);
+    s2.now += 60 * DAY;
+    const q = await open(s2, 'https://shop.example/later?utm_source=mail');
+    s2.now += 40 * DAY; // 100 days after the click, 40 after the last page view
+    expect(q.visit()?.click_ids).toBeUndefined();
+    expect(q.visit()?.first?.values).toEqual({ utm_source: 'google', utm_medium: 'cpc' });
+    // the first visit: 13 months, with page views often enough to keep the record
+    const s3 = new Site();
+    await open(s3, PAGE);
+    for (let i = 0; i < 4; i++) {
+      s3.now += 80 * DAY;
+      await open(s3, 'https://shop.example/again');
+    }
+    const last = await open(s3, 'https://shop.example/last');
+    expect(last.visit()?.first).toBeTruthy(); // 320 days
+    s3.now += 80 * DAY; // 400 days after the first visit
+    expect(last.visit()).toBeNull();
+  });
+
+  it('a name written another way (te%78t, TEXT) with no plain text= leaves the link as written', async () => {
+    const p = await open(new Site(), PAGE);
+    for (const href of [
+      'https://wa.me/971500000000?te%78t=Hi',
+      'https://wa.me/971500000000?TEXT=Hi',
+      'https://wa.me/971500000000?phone=1&Text=Hi',
+    ])
+      expect(p.press(href)).toBe(href);
+    expect(p.taps()).toHaveLength(0);
+  });
+
+  it('the line goes to the first text= only', async () => {
+    const p = await open(new Site(), PAGE);
+    const out = p.press('https://wa.me/971500000000?text=A&x=1&text=B');
+    const code = textOf(out).code;
+    expect(out).toBe(`https://wa.me/971500000000?text=A%0ARef%3A%20${code}&x=1&text=B`);
+    const mixed = p.press('https://wa.me/971500000000?TEXT=Z&text=A');
+    expect(mixed).toContain(`text=A%0ARef%3A%20${code}`);
+    expect(mixed).toContain('TEXT=Z&');
+  });
+
+  it('ten equal random bytes make no code: the link opens as it was', async () => {
+    const p = await open(new Site(), PAGE, { flatRandom: true });
+    expect(p.press(LINK)).toBe(LINK);
+    expect(p.taps()).toHaveLength(0);
   });
 });

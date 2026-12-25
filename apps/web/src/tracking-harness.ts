@@ -74,10 +74,41 @@ export interface Page {
   taps(): { url: string; init: Record<string, unknown> }[];
   /** how many times the script stopped a click (it must never) */
   stopped(): number;
-  /** a person presses a link (an <a data-crm-whatsapp> by default): the address it has afterwards */
-  press(href: string, opts?: { marked?: boolean; type?: string }): string;
+  /** a person presses a link (an <a data-crm-whatsapp> by default): the address the browser opens, read after the page's
+   *  listeners ran (a link made with `link()` can be pressed again and read after the script's timer ran) */
+  press(href: string | Link, opts?: { marked?: boolean; type?: string; button?: number }): string;
+  /** a link on the page, as the script sees it */
+  link(href: string | null): Link;
   /** the stored record, parsed */
   record(): Record<string, unknown> | undefined;
+}
+
+export interface Link {
+  href: string;
+  getAttribute(n: string): string | null;
+  setAttribute(n: string, v: string): void;
+  closest(sel: string): Link | null;
+  /** how the script changed the link, in order */
+  writes: string[];
+}
+
+function makeLink(href: string | null): Link {
+  let attr = href;
+  const a: Link = {
+    get href() {
+      return attr ?? '';
+    },
+    getAttribute: (n) => (n === 'href' ? attr : null),
+    setAttribute: (n, v) => {
+      if (n === 'href') {
+        attr = v;
+        a.writes.push(v);
+      }
+    },
+    closest: (sel) => (sel === 'a[data-crm-whatsapp]' ? a : null),
+    writes: [],
+  };
+  return a;
 }
 
 export const settle = () => new Promise<void>((r) => setTimeout(r, 0));
@@ -97,7 +128,9 @@ export async function open(
     /** the browser has no secure random source */
     noCrypto?: boolean;
     /** what a request to the tap route does instead of answering 204 */
-    tapFetch?: 'throws' | 'down' | 'hang';
+    tapFetch?: 'throws' | 'down' | 'hang' | 'nopromise';
+    /** a random source that gives ten equal bytes (a broken one) */
+    flatRandom?: boolean;
   } = {},
 ): Promise<Page> {
   const sent: Page['sent'] = [];
@@ -128,7 +161,11 @@ export async function open(
     },
   };
   const win = (opts.win ?? {}) as Page['win'] & Record<string, unknown>;
-  win.crypto = opts.noCrypto ? undefined : globalThis.crypto;
+  win.crypto = opts.noCrypto
+    ? undefined
+    : opts.flatRandom
+      ? { getRandomValues: (b: Uint8Array) => b.fill(7) }
+      : globalThis.crypto;
   win.btoa = globalThis.btoa;
   Object.defineProperty(win, 'localStorage', {
     configurable: true,
@@ -161,6 +198,7 @@ export async function open(
   const fakeFetch = (u: string, init: Record<string, unknown>) => {
     sent.push({ url: u, init });
     if (u.endsWith('/whatsapp-taps')) {
+      if (opts.tapFetch === 'nopromise') return undefined; // a page's fetch wrapper that gives nothing back
       if (opts.tapFetch === 'throws') throw new TypeError('fetch is not allowed');
       if (opts.tapFetch === 'down') return Promise.reject(new TypeError('network'));
       if (opts.tapFetch === 'hang') return new Promise(() => {});
@@ -185,13 +223,16 @@ export async function open(
     },
     visit: () => (win.crmTracking as Tracking).getVisit(),
     taps: () => sent.filter((r) => r.url.endsWith('/whatsapp-taps')),
-    press: (href, o = {}) => {
+    link: (href) => makeLink(href),
+    press: (target, o = {}) => {
       // as a browser: the click goes to the link, whose address is read after the page's listeners ran
-      const a = {
-        href,
-        closest: (sel: string) => (sel === 'a[data-crm-whatsapp]' && o.marked !== false ? a : null),
+      const a = typeof target === 'string' ? makeLink(target) : target;
+      const e = {
+        target: o.marked === false ? { closest: () => null } : a,
+        button: o.button ?? (o.type === 'auxclick' ? 1 : 0),
+        preventDefault: () => stopped++,
+        stopPropagation: () => stopped++,
       };
-      const e = { target: a, preventDefault: () => stopped++, stopPropagation: () => stopped++ };
       for (const fn of listeners[o.type ?? 'click'] ?? []) fn(e);
       return a.href;
     },
