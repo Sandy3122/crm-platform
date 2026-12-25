@@ -217,7 +217,7 @@ const asStamp = (v: Date | string | null): Date | null => (v === null ? null : n
  */
 export async function renameWorkflow(
   tx: TenantTx,
-  deps: Pick<LifecycleDeps, 'access'>,
+  deps: Pick<LifecycleDeps, 'access' | 'actor' | 'correlationId'>,
   workflowId: string,
   input: { name: string; expectedEtag: string },
 ): Promise<{ etag: string }> {
@@ -243,6 +243,8 @@ export async function renameWorkflow(
       .returning(['name', 'draft_updated_at'])
       .executeTakeFirst();
     if (!written) throw new ProblemError('precondition_failed');
+    // that it was renamed and by whom; the names themselves stay out (ids and codes only)
+    await auditWorkflow(tx, deps, 'workflow.renamed', workflowId, {});
     return {
       etag: workflowEtagOf({ name: written.name, draftUpdatedAt: asStamp(written.draft_updated_at) }),
     };

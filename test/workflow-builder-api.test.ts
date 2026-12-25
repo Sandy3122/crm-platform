@@ -777,6 +777,15 @@ describe('rename: PATCH /v1/workflows/{id}', () => {
     expect(r.status, r.text).toBe(204);
     const after = (await detail(cookie, id)).body;
     expect(after.name).toBe(fresh);
+    expect(
+      (
+        await w.q<{ data: unknown }>(
+          `select data from platform.audit_log where tenant_id = $1 and entity_id = $2 and action = 'workflow.renamed'`,
+          [id],
+        )
+      ).map((x) => x.data),
+      'who renamed it and when is kept, the names are not',
+    ).toEqual([{}]);
     for (const k of [
       'version',
       'status',

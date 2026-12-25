@@ -436,10 +436,15 @@ export function registerWorkflowRoutes(
         if (expectedEtag === undefined) throw new ProblemError('precondition_required');
         if (!isUuid(req.params.id)) throw new ProblemError('not_found');
         etag = (
-          await renameWorkflow(p.tx, { access: p.access }, req.params.id, {
-            name: req.body.name,
-            expectedEtag,
-          })
+          await renameWorkflow(
+            p.tx,
+            { access: p.access, actor: actorOf(p), correlationId: req.id },
+            req.params.id,
+            {
+              name: req.body.name,
+              expectedEtag,
+            },
+          )
         ).etag;
         return { status: 204, body: null };
       });
