@@ -10,6 +10,7 @@ import {
   useLocation,
 } from 'react-router';
 import { routes as activityRoutes } from '../screens/activity/routes';
+import { routes as adsRoutes } from '../screens/ads/routes';
 import { routes as calendarRoutes } from '../screens/calendar/routes';
 import { routes as companyRoutes } from '../screens/company/routes';
 import { routes as contactRoutes } from '../screens/contact/routes';
@@ -49,6 +50,7 @@ export const SCREENS: Record<string, Lazy> = {
   ...calendarRoutes,
   ...conversationRoutes,
   ...reportRoutes,
+  ...adsRoutes,
   ...settingsRoutes,
   ...movedRoutes,
   ...integrationRoutes,

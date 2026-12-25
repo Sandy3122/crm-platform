@@ -61,7 +61,7 @@ The first free migration number is 000090.
 | M16-05 | One incoming webhook for any website or tool | Done 2026-12-25 (the storage, receiving leads, the settings and the list of stuck leads). Its screen comes with M16-07; until then only through the API |
 | M16-06 | WhatsApp: the ad click is joined to the lead | Done 2026-12-25 (the button on the website adds a short code; a message with it gets its click and campaign, and so does the lead; staff can link a chat to a lead; click ids deleted after 90 days). A test on real phones belongs to going live |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
-| M16-07 | Screens for tracking and webhooks | To do |
+| M16-07 | Screens for tracking and webhooks | Websites and URL values done 2026-12-25 (side menu "Ads"); Meaning of values, incoming webhooks and the campaign report to do |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing) comes with M16-08d |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
