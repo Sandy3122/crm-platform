@@ -190,7 +190,8 @@ export interface RecordFactsPort {
   liveOptions: (tx: TenantTx, factId: string, ids: readonly string[]) => Promise<ReadonlySet<string>>;
   /**
    * M16-08d: the choices of a choice fact that has a list (`optionsFrom`), for the builder's pickers: this tenant's own
-   * list, retired ones marked. A person is named by id only (`label` null: staff have no name of their own to show).
+   * list, retired ones marked. A person is named by id only (`label` null: staff have no name of their own; the route adds the sign-in e-mail for a
+   * caller who may manage members).
    * Without it, the list is not offered.
    */
   choices?: (tx: TenantTx, factId: string) => Promise<readonly FactChoice[]>;

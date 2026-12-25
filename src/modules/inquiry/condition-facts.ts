@@ -137,8 +137,8 @@ async function liveIds(tx: TenantTx, factId: string, ids: readonly string[]): Pr
 
 /**
  * The choices of a fact with a list (M16-08d), for the builder's pickers: the tenant's stages, lost reasons and sources
- * (retired ones marked), its Locations, and its active staff by id only (staff have no name of their own; the sign-in
- * e-mail is not handed to everyone who builds automations). In the order the business sees them elsewhere.
+ * (retired ones marked), its Locations, and its active staff by id only (staff have no name of their own; the route adds
+ * the sign-in e-mail for a caller who may manage members). In the order the business sees them elsewhere.
  */
 async function choicesOf(tx: TenantTx, factId: string): Promise<readonly FactChoice[]> {
   const listed = (rows: { id: string; label: string; retired_at: Date | string | null }[]) =>

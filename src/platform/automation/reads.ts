@@ -479,7 +479,8 @@ export interface WorkflowChoices {
  *    one rule every picker shares): a field with a right of its own only for a caller who holds it.
  * `list` and `field` narrow it. A list or field that is not there, or not of an automation's record type, is
  * `unknown` (404); a list whose fact the caller may not read is `forbidden` (403); a field the caller may not read is
- * `unknown`, so the answer never says it is there. Never a value of a record; a person by id only.
+ * `unknown`, so the answer never says it is there. Never a value of a record; a person by id only
+ * (the route adds the sign-in e-mail for a caller who holds `members.manage`).
  */
 export async function workflowChoicesFor(
   tx: TenantTx,
