@@ -601,7 +601,7 @@ For the screens: words for the notice `inquiry.working_source_field_limit`.
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
-Status: in progress (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; the screen itself to do) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; part 2, the screen, done and reviewed 2026-12-25 on `m16-08d-builder-model`; open: turning on several Setups (B4), trying it (B5), examples, "used by" and the warnings for retired stages (B6)) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
@@ -616,6 +616,9 @@ Part 1 built 2026-12-25 (no migration; tests: `test/workflow-builder-api.test.ts
 saves nothing; rename; pick lists with only what the person may read. A draft has a version: of two people saving it, the second is told. A draft with Setups cannot be saved without its version, so an old browser tab never replaces it. Publishing several
 Setups stays closed. The isolation-auditor found lost saves when somebody else published in between; repaired. Staff have no name in the data: a person in a pick list is shown by e-mail to those who may manage the team, by id to others; the screen has to
 solve that. The present editor sends no version yet and is replaced by this screen.
+Screen built 2026-12-25 (`apps/web/src/screens/automations/`, builder-page and parts): one page for every Setup with tabs, rows, the sentence that sums up each Setup, the check and its mistakes at the row, every save and publish with its version (`If-Match`; the version is taken from the answer only), a leave guard, the old editor removed.
+Second round: a later read that fails never takes the page (nor its unsaved work) away; "keep my work" sends over the newest version; text that cannot be read is kept by name (row and field) and blocks the save; a 401 with unsaved work ends on sign-in; values are written in the zone of the business.
+Browser tests: 18 in `tests/settings-automation-builder.spec.ts` (above the usual 10 per screen, on purpose): the builder is the biggest screen of the product and each test stands for one way a person could lose typed work or save over someone else's (stale save, keep my work, rename and pause, a failed re-read, a 401 with unsaved work, text that cannot be read, a publish that is refused as stale).
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
@@ -626,6 +629,26 @@ source, repeated lead.
 - [ ] The history names the Setup and the condition that failed, without values.
 Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
+
+## M16-08f Messages in lead automations
+Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2 to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
+
+Found on 2026-12-25: `send_message` was for bookings only "until M16-08", and no task held it. Plan checked by plan-approver.
+
+Rules:
+- An **answer** goes out at once: start "new lead", within 24 hours of the person's request, a template Meta classes as transactional. Every other automatic message about a lead is marketing and needs the person's yes.
+- A STOP ends every automatic message that is not about a booking. Booking messages stay as they are.
+- At most one automatic message an hour per automation and number and 10 a day per number, also when no chat exists yet. A reminder is never refused because of lead messages.
+- A template takes the first name and the Location's name, nothing else. A name that is not known becomes a neutral word.
+- When a message cannot go, staff get one Task on the lead and the next steps go on.
+
+Parts: F1 the limit by number and STOP; F2 the action for leads; F3 the screen; F4 the example "Answer a new lead"; F5 contacts, marketing only. F2 is never merged before F1.
+
+- [ ] A stranger's number typed into a form many times gets one message an hour at most.
+- [ ] A number that said STOP gets no answer; staff get a Task.
+- [ ] A new lead gets one message; the same event twice, a merge, an import and a restore give no second one.
+- [ ] A booking reminder is sent exactly as before.
+- [ ] A message that fails later makes a Task that names the lead.
 
 ## M16-09 Campaign report
 Status: done 2026-12-25 (Claude Code; part 1, the server, on branch `m16-09-campaign-report`; part 2, the screen, on branch `m16-09-campaign-report-screen`; ui-reviewer: all medium points repaired) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
@@ -689,11 +712,11 @@ Steps: (1) rules per business, platform and Location: event, stage, waiting time
 and that target, so it is the same again after a restore or a move; (4) a consumer of the existing business events writes the row and its work item in one transaction; (5) at sending time everything is read again: mode, opt-out, erasure, age, correction; a stage set by an automation counts only when the business switched that on (decision 12);
 (6) going live stores the moment, nothing older is sent, and a restore or move clears it.
 - [x] Two businesses with other stage names both work with no code change. (`test/ad-result-consumer.test.ts`)
-- [ ] The same event twice, or two workers at once, give one row and one send. (One row: `test/ad-result-consumer.test.ts`; one send closes with M16-12a.)
-- [ ] Two rules with the same target, or a rule removed and added again, send once for a lead. (One row, and the check before sending finds the rule by its target: `test/ad-result-checks.test.ts`; the send closes with M16-12a.)
+- [x] The same event twice, or two workers at once, give one row and one send. (One row: `test/ad-result-consumer.test.ts`; one send: `test/ad-send-once.test.ts`)
+- [x] Two rules with the same target, or a rule removed and added again, send once for a lead. (`test/ad-result-checks.test.ts`, `test/ad-send-edges.test.ts`)
 - [ ] After a restore to before a send, the same event gets the same event id, and the simulator counts one.
-- [ ] After an opt-out nothing is sent; when the opt-out cannot be read nothing is sent either; every lead that is not sent has a reason. (Decided before sending: `test/ad-result-checks.test.ts`; closes when the sender of M16-12a uses it.)
-- [ ] Restore, move and import create no result; waiting results come back as `restored`; after a move only the new business can send. (No row from those origins, `imported` for an imported lead, `restored` before the last restore, `hold` for a moved-out business: `test/ad-result-consumer.test.ts`, `test/ad-result-checks.test.ts`; the send closes with M16-12a.)
+- [x] After an opt-out nothing is sent; when the opt-out cannot be read nothing is sent either; every lead that is not sent has a reason. (`test/ad-result-checks.test.ts`, `test/ad-send-stops.test.ts`)
+- [x] Restore, move and import create no result; waiting results come back as `restored`; after a move only the new business can send. (No row from those origins, `imported` for an imported lead, `restored` before the last restore, `hold` for a moved-out business: `test/ad-result-consumer.test.ts`, `test/ad-result-checks.test.ts`; the send closes with M16-12a.)
 - [x] An erased person's waiting results stop, and the ids are gone from the record. (`test/ad-result-erasure.test.ts`, also with a writer at the same moment)
 Part 1 built 2026-12-25 (migration 000092, export format 14; tests: `test/ad-result-*.test.ts`, `test/proofs/a1-m16-ad-result.test.ts`): settings per platform, a switch per Location, rules, and the record with one row per lead, platform and target. Proven for the storage: one row with several writers at once and after a rule was removed and added again; held results end as `restored` after a restore or a move; a rule on another business's stage, Location or field is refused. Nothing reads events and nothing is sent yet.
 Part 2 built 2026-12-25 (no migration): `src/modules/adresult/consumer.ts` (kind `ad_results.event`, subscribed to the lead and visit events and to `inquiry.click_ids_filled`), `checks.ts` (everything read again before sending, in the order of plan 4.5), `notice.ts` (kind `ad_results.notice`; the hourly check tells about a rule that is on but names a retired stage or a removed value field); the read-only facts of a lead (`inquiry/result-facts.ts`) and of its visits (`platform/booking/visits.ts`). Nothing is sent: that is M16-12a. Audited in three rounds; a visit that the other system takes back and puts right again counts, with its real time.
@@ -705,9 +728,9 @@ Reviewers: migration-reviewer, isolation-auditor.
 Status: in progress 2026-12-26 (Claude Code; part 1, the port and the simulator, done; part 2a, the sender, on branch `m16-12a2-sender`; part 2b follows) · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
 Steps: (1) one sender port with a simulator; one work kind with pool, priority, order, expiry, pause, retry, lease, timeout and dead-letter owner; (2) fixed provider hosts only, as the lead ads adapter does; (3) no database lock during a call; (4) limits per
 business, so one business cannot use up the shared quota; (5) alerts: access expired, platform blocked, nothing accepted for a day.
-- [ ] A timeout is retried with the same event id, and the simulator counts one event.
-- [ ] A refusal is final and has a reason; expired access holds results until reconnect or until they are too old.
-- [ ] Test mode never calls a live dataset or account.
+- [x] A timeout is retried with the same event id, and the simulator counts one event. (`test/ad-send-once.test.ts`)
+- [x] A refusal is final and has a reason; expired access holds results until reconnect or until they are too old. (`test/ad-send-once.test.ts`, `test/ad-send-answers.test.ts`)
+- [x] Test mode never calls a live dataset or account. (Against the simulator: `test/ad-send-stops.test.ts`; the real adapters prove it again in M16-13a and M16-14a.)
 - [ ] No personal data or token is in logs, metrics or audit.
 Part 1 built 2026-12-24 (`src/platform/adresults`; tests: `test/adresults-port.test.ts`, 60, with the contract the real adapters will pass). Limits are set per kind of id, because Meta removes repeats for a lead id but not for a WhatsApp click.
 For part 2: an id that is not in its platform's form is `invalid_message`; that row alone ends as `no_click_id`, the sender goes on. The limit of 240 requests a minute per process is only a constant so far.

@@ -113,7 +113,8 @@ export function expectWrite(
   const key = sent.headers['idempotency-key'] ?? '';
   expect(key, 'Idempotency-Key is a UUID').toMatch(UUID_V);
   expect(sent.headers['x-csrf-token']).toBe(SESSION.csrf_token);
-  if (want.method === 'PATCH') expect(sent.headers['if-match']).toBe(want.ifMatch);
+  // a PATCH always carries the version it read; another write only when the test says it must (a publish of the builder)
+  if (want.method === 'PATCH' || want.ifMatch !== undefined) expect(sent.headers['if-match']).toBe(want.ifMatch);
   else expect(sent.headers['if-match'], `a ${want.method} sends no If-Match`).toBeUndefined();
   if ('body' in want) {
     expect(sent.headers['content-type']).toContain('application/json');

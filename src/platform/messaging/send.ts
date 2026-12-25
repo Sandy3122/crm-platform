@@ -64,7 +64,14 @@ import { sql, type TenantTx, type Updateable } from '../db/index.ts';
 import type { MessageAttemptStatus, MessageAttemptTable } from '../db/schema.ts';
 import { ProblemError } from '../http/problems.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { canSendTemplate, getConversation, getTemplate, isWindowOpen, saidStop } from '../inbound/index.ts';
+import {
+  canSendTemplate,
+  getConversation,
+  getTemplate,
+  isWindowOpen,
+  saidStop,
+  saidStopAnywhere,
+} from '../inbound/index.ts';
 import { tryLockSender } from '../inbound/raw-messages.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
 import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
@@ -147,6 +154,18 @@ export interface OutboundSend {
    * conversation per hour. A staff reply and any other send by a person leave it out and are never capped.
    */
   readonly automationWorkflowId?: string;
+  /**
+   * M16-08f (F1): does this AUTOMATED send say that it is about a booking? Only `true`, together with `bookingId`, keeps
+   * the booking rules above (PADR-088: capped per conversation, a transactional one exempt from the hourly rule, a STOP
+   * stops marketing only). Anything else is the strict rule for an automated send without a booking, whatever its
+   * category: counted by the recipient's hashed number on the send records, also when no chat exists, at most one an
+   * hour per workflow and number and 10 a day per number over every automated send; and a STOP on the number stops it,
+   * checked when it is requested and again right before the call. Leaving it out can never win the exemption: an
+   * automated send that names a booking without saying `true`, or says `true` without a booking, is a programming error
+   * (`SendError`), so the stored row (workflow and booking) always tells the run time which rule holds. Without
+   * `automationWorkflowId` it must be left out.
+   */
+  readonly aboutBooking?: boolean;
 }
 
 /** What the outbox keeps for one attempt; the store is the caller's (src/app keeps it in a tenant table). */
@@ -275,7 +294,18 @@ export interface SendPath {
     tx: TenantTx,
     req: Pick<
       OutboundSend,
-      'category' | 'locationId' | 'senderKey' | 'to' | 'contactId' | 'contactPointId' | 'content'
+      | 'category'
+      | 'locationId'
+      | 'senderKey'
+      | 'to'
+      | 'contactId'
+      | 'contactPointId'
+      | 'content'
+      // M16-08f: an automated guard names its workflow (and `aboutBooking`, `bookingId`): then a STOP is checked as
+      // `requestSend` checks it. Without them the guard asks as today (a STOP stops marketing only)
+      | 'automationWorkflowId'
+      | 'aboutBooking'
+      | 'bookingId'
     >,
   ): Promise<{ ok: true } | { ok: false; code: SendRefusal }>;
   applyDeliveryStatus(
@@ -407,6 +437,12 @@ async function check(
     contactPointId: string | undefined;
     contactId: string | undefined;
     content: OutboundContent;
+    /**
+     * M16-08f: an automated send without a booking. A STOP on the number then stops it whatever its category (the one
+     * opt-out reading, `saidStop`; a read that fails throws, so nothing is sent and the request or the item is tried
+     * again).
+     */
+    stopForAll: boolean;
   },
 ): Promise<CheckResult> {
   if (!validRecipient(a.to) || a.senderKey !== keyOfRecipient(a.to))
@@ -435,8 +471,13 @@ async function check(
         : named
           ? 'none'
           : null;
-  // a STOP (the Conversation's opt-out flag) stops marketing at once; it does not stop reminders or replies
-  if (consentCategory === 'marketing' && (await saidStop(tx, a.connectionId, a.senderKey)))
+  // a STOP (the Conversation's opt-out flag) stops marketing at once; it does not stop reminders or replies. An automated
+  // message that is not about a booking (M16-08f) is stopped by a STOP to ANY number of the business (`saidStopAnywhere`):
+  // an answer to a lead is not a visit the person booked, and the person said they want no more automatic messages.
+  // Marketing and booking messages keep the per-connection reading, as before.
+  if (a.stopForAll) {
+    if (await saidStopAnywhere(tx, a.senderKey)) return { ok: false, code: 'opted_out' };
+  } else if (consentCategory === 'marketing' && (await saidStop(tx, a.connectionId, a.senderKey)))
     return { ok: false, code: 'opted_out' };
   if (consentCategory !== null) {
     const allowed = await deps.consent.canSend(tx, {
@@ -549,6 +590,11 @@ async function conversationCapHit(
   // bot-loop `05e` §12.1 point 2 was written for. PADR-088 exempts a TRANSACTIONAL send and nothing else, so a reply
   // keeps the tighter rule. No automated caller sends `reply` today; the rule is here before one does.
   const hourly = a.marketing || a.category === 'reply';
+  // M16-08f: only automated sends ABOUT A BOOKING (`booking_id is not null`) count here, so lead and other automated
+  // messages in the same chat can never push a reminder out; they have their own count by number (`numberCapHit`), which
+  // counts booking messages too. Today every automated send is about a booking (the send_message action is bookings
+  // only, and `automatedRule` refuses an automated send that names a booking without saying so), so what this counts
+  // today is exactly what it counted before.
   const r = await sql<{ hour: number; day: number }>`
     select
       count(*) filter (where workflow_id = ${a.workflowId}
@@ -557,6 +603,7 @@ async function conversationCapHit(
     from inbound.message_attempt
     where wa_conversation_id = ${a.conversationId}
       and workflow_id is not null
+      and booking_id is not null
       and status <> 'failed'
       and created_at > ${new Date(a.now.getTime() - DAY_MS)}`.execute(tx.db);
   const hour = r.rows[0]?.hour ?? 0;
@@ -564,6 +611,56 @@ async function conversationCapHit(
   if (hourly && hour >= AUTOMATION_CAPS.perConversationPerHourPerWorkflow) return 'automation_cap_hour';
   if (day >= AUTOMATION_CAPS.perConversationPerDay) return 'automation_cap_day';
   return null;
+}
+
+/**
+ * The caps of an automated send WITHOUT a booking (M16-08f F1, the amendment to PADR-088 and `05e` §12.1 point 2): by
+ * the recipient's keyed hash on the send records, so a number that never wrote to us (no chat yet, a number typed into
+ * a form) is counted too. At most one an hour per workflow and number, also for a transactional answer (an outsider
+ * makes a lead, so PADR-088's reason for the exemption does not hold), and 10 a day per number over EVERY automated
+ * send, booking messages included: the daily number is what reaches one phone, and the person feels every message.
+ * Booking messages are never refused by this count (they keep `conversationCapHit`); they only use up the day's room
+ * for the messages that are not about a visit. Row level security keeps the count inside this business. Soft like the
+ * conversation cap: two requests in the same instant can both pass. Index: `message_attempt (tenant_id,
+ * recipient_hash, created_at) include (workflow_id, status) where workflow_id is not null`.
+ */
+async function numberCapHit(
+  tx: TenantTx,
+  a: { recipientHash: string; workflowId: string; now: Date },
+): Promise<ConversationFlagCode | null> {
+  const r = await sql<{ hour: number; day: number }>`
+    select
+      count(*) filter (where workflow_id = ${a.workflowId}
+        and created_at > ${new Date(a.now.getTime() - HOUR_MS)})::int as hour,
+      count(*)::int as day
+    from inbound.message_attempt
+    where recipient_hash = ${a.recipientHash}
+      and workflow_id is not null
+      and status <> 'failed'
+      and created_at > ${new Date(a.now.getTime() - DAY_MS)}`.execute(tx.db);
+  if ((r.rows[0]?.hour ?? 0) >= AUTOMATION_CAPS.perNumberPerHourPerWorkflow) return 'automation_cap_hour';
+  if ((r.rows[0]?.day ?? 0) >= AUTOMATION_CAPS.perNumberPerDay) return 'automation_cap_day';
+  return null;
+}
+
+/** Which rule an automated send is under; undefined: not automated (a person's send, the holding reply). */
+function automatedRule(req: {
+  automationWorkflowId?: string;
+  aboutBooking?: boolean;
+  bookingId?: string;
+}): 'booking' | 'strict' | undefined {
+  if (req.automationWorkflowId === undefined) {
+    if (req.aboutBooking !== undefined) throw new SendError('about_booking_without_automation');
+    return undefined;
+  }
+  if (req.aboutBooking === true) {
+    if (req.bookingId === undefined) throw new SendError('about_booking_without_booking');
+    return 'booking';
+  }
+  // named a booking but did not say the send is about it: never the exemption by accident, and never a row that would
+  // read as a booking send at run time
+  if (req.bookingId !== undefined) throw new SendError('about_booking_unstated');
+  return 'strict';
 }
 
 /**
@@ -601,9 +698,13 @@ export function createSendPath(deps: SendDeps): SendPath {
         contactPointId: req.contactPointId,
         contactId: req.contactId,
         content: req.content,
+        stopForAll: automatedRule(req) === 'strict',
       });
       return checked.ok ? { ok: true } : { ok: false, code: checked.code };
     },
+    // M16-08f (F1), for the tests: the new option is `OutboundSend.aboutBooking`. Only `aboutBooking: true` with a
+    // `bookingId` keeps the booking rules; an automated send (`automationWorkflowId`) that leaves it out is under the
+    // strict rule (caps by the hashed number also without a chat, a STOP stops every category, at request and run time).
     async requestSend(tx, req) {
       if (!['reply', 'transactional', 'deferrable'].includes(req.category))
         throw new SendError('bad_category');
@@ -617,6 +718,9 @@ export function createSendPath(deps: SendDeps): SendPath {
         throw new SendError('bad_connection_id');
       if (req.automationWorkflowId !== undefined && !isUuid(req.automationWorkflowId))
         throw new SendError('bad_workflow_id');
+      if (req.aboutBooking !== undefined && typeof req.aboutBooking !== 'boolean')
+        throw new SendError('bad_about_booking');
+      const rule = automatedRule(req);
       if (!validContent(req.content)) throw new SendError('bad_content');
       if (!validRecipient(req.to)) throw new SendError('bad_recipient');
       const key = req.idempotencyKey;
@@ -642,6 +746,15 @@ export function createSendPath(deps: SendDeps): SendPath {
         const existing = await attemptByKey(tx, key);
         if (existing !== undefined) return { ok: true, attemptId: existing, duplicate: true };
       }
+
+      // M16-08f (the audit): the booking an automated send says it is about must be one of this business, read in this
+      // transaction (RLS), or a made-up id would win the booking exemption. Another business's Booking reads as missing.
+      // Checked when the send is requested only: Bookings are not deleted (an erasure clears their texts, the row stays),
+      // and at run time a step's send is judged as before, by `stepStillValid` (the engine's guards read the Booking and
+      // a missing one is an error: the item fails and is retried, and once it is dead or past its drop time the sweep
+      // ends the attempt `expired`, with the staff Task of a transactional one)
+      if (rule === 'booking' && (await bookingStartOf(tx, req.bookingId as string)) === undefined)
+        throw new SendError('unknown_booking');
 
       // the connection: from the Location only, through the caller's transaction (RLS); never a fallback
       const connectionId = isUuid(req.locationId)
@@ -676,37 +789,62 @@ export function createSendPath(deps: SendDeps): SendPath {
         contactPointId: req.contactPointId,
         contactId: req.contactId,
         content: req.content,
+        stopForAll: rule === 'strict',
       });
       if (!checked.ok) return refuse(checked.code);
 
       // An automated send is capped per conversation (`05e` §12.1 point 2, M6-07). Checked here, after the content
       // and consent checks and before any row is written, so a dropped send leaves no attempt behind and cannot
-      // count itself. A send with no conversation yet (the first template to a new number) is never capped: there is
-      // nothing to loop with.
-      if (req.automationWorkflowId !== undefined && checked.conversationId !== null) {
-        const hit = await conversationCapHit(tx, {
-          conversationId: checked.conversationId,
-          workflowId: req.automationWorkflowId,
-          now,
-          // the effective category, never the caller's label (see `Checked.effectiveMarketing`)
-          marketing: checked.effectiveMarketing,
-          category: req.category,
-        });
-        if (hit !== null) {
-          await flagConversation(tx, checked.conversationId, hit, now);
-          // always logged, even when the caller passed no correlation id (then one is made for this request, as the
-          // no-connection alert does): the log line is the only history a dropped send leaves behind.
-          deps.logger
-            .with({
-              tenantId: tx.tenantId,
-              correlationId:
-                req.correlationId !== undefined && isUuid(req.correlationId)
-                  ? req.correlationId
-                  : uuidv7(now.getTime()),
-            })
-            .warn('messaging.automation_cap', { reason_code: hit, ref_id: req.automationWorkflowId });
-          return refuse('conversation_cap');
-        }
+      // count itself. A booking send with no conversation yet (the first template to a new number) is never capped:
+      // there is nothing to loop with. An automated send WITHOUT a booking (M16-08f) is counted by the hashed number
+      // instead, with or without a conversation (`numberCapHit`).
+      const hashOfRecipient = recipientHash(req.to, recipientKeyOf(deps));
+      const hit =
+        req.automationWorkflowId === undefined
+          ? null
+          : rule === 'strict'
+            ? await numberCapHit(tx, {
+                recipientHash: hashOfRecipient,
+                workflowId: req.automationWorkflowId,
+                now,
+              })
+            : checked.conversationId !== null
+              ? await conversationCapHit(tx, {
+                  conversationId: checked.conversationId,
+                  workflowId: req.automationWorkflowId,
+                  now,
+                  // the effective category, never the caller's label (see `Checked.effectiveMarketing`)
+                  marketing: checked.effectiveMarketing,
+                  category: req.category,
+                })
+              : null;
+      if (hit !== null) {
+        // the staff flag is on the conversation; a number without a chat has none to flag, and the refusal and the
+        // log line below are its record (the workflow's run history shows `conversation_cap`)
+        if (checked.conversationId !== null) await flagConversation(tx, checked.conversationId, hit, now);
+        // always logged, even when the caller passed no correlation id (then one is made for this request, as the
+        // no-connection alert does): the log line is the only history a dropped send leaves behind.
+        deps.logger
+          .with({
+            tenantId: tx.tenantId,
+            correlationId:
+              req.correlationId !== undefined && isUuid(req.correlationId)
+                ? req.correlationId
+                : uuidv7(now.getTime()),
+          })
+          // fixed codes and the workflow's id only, never the number or its hash. A booking send's line is as it always
+          // was; one without a booking (counted by number) also says whether a conversation was flagged for staff
+          .warn('messaging.automation_cap', {
+            reason_code: hit,
+            ref_id: req.automationWorkflowId,
+            ...(rule === 'strict'
+              ? {
+                  outcome:
+                    checked.conversationId !== null ? 'by_number:flagged' : 'by_number:no_conversation',
+                }
+              : {}),
+          });
+        return refuse('conversation_cap');
       }
 
       // when: reply and transactional now (never deferred); deferrable after the caller's time and the contact's
@@ -740,7 +878,7 @@ export function createSendPath(deps: SendDeps): SendPath {
           // per-conversation caps of the next automated send are counted from exactly these two columns.
           workflow_id: req.automationWorkflowId ?? null,
           wa_conversation_id: checked.conversationId,
-          recipient_hash: recipientHash(req.to, recipientKeyOf(deps)),
+          recipient_hash: hashOfRecipient,
           idempotency_key: key ?? null,
           drop_after: dropAfter,
           created_at: now,
@@ -997,6 +1135,20 @@ async function recipientErased(tx: TenantTx, attemptId: string): Promise<boolean
 }
 
 /**
+ * The send path's one read of a Booking: its start, or undefined when this business has no such Booking (row level
+ * security: another business's Booking reads exactly like one that does not exist). The booking component exports no read
+ * by id, so this stays the one read here, for `appointmentPassed` and for the check of `aboutBooking` (M16-08f).
+ */
+async function bookingStartOf(tx: TenantTx, bookingId: string): Promise<Date | undefined> {
+  const b = await tx.db
+    .selectFrom('platform.booking')
+    .select('starts_at')
+    .where('id', '=', bookingId)
+    .executeTakeFirst();
+  return b ? new Date(b.starts_at) : undefined;
+}
+
+/**
  * Was this send asked for before its appointment started, and has the appointment started now? `requestedAt` is the
  * attempt's own `created_at`, written once at the request: it never moves when the work item is retried or rescheduled.
  * Read under RLS in the item's tenant; a booking that cannot be read is left to the other checks (never a guess here).
@@ -1007,13 +1159,9 @@ async function appointmentPassed(
   requestedAt: Date,
   now: Date,
 ): Promise<boolean> {
-  const b = await tx.db
-    .selectFrom('platform.booking')
-    .select('starts_at')
-    .where('id', '=', bookingId)
-    .executeTakeFirst();
-  if (!b) return false;
-  const startsAt = new Date(b.starts_at).getTime();
+  const start = await bookingStartOf(tx, bookingId);
+  if (!start) return false;
+  const startsAt = start.getTime();
   return requestedAt.getTime() < startsAt && startsAt <= now.getTime();
 }
 
@@ -1087,6 +1235,7 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
         'connection_id',
         'location_id',
         'booking_id',
+        'workflow_id',
         'idempotency_key',
         'created_at',
         'error_code',
@@ -1234,6 +1383,9 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
       contactPointId: payload.contactPointId,
       contactId: payload.contactId,
       content: payload.content,
+      // M16-08f: the row tells which rule holds (`automatedRule` refuses an automated send that names a booking without
+      // saying it is about it): automated and without a booking, a STOP stops it right before the call too
+      stopForAll: a.workflow_id !== null && a.booking_id === null,
     });
     if (!checked.ok) return fail(checked.code);
     // PADR-098 point 2, the run-time half: while the tenant is suspended a marketing send never goes, whatever the

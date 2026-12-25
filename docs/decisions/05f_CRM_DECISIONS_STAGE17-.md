@@ -4041,3 +4041,105 @@ A pool of its own for the ad platforms when a measurement asks for it: a change 
 
 ### Sources (read 2026-12-25)
 Section 36, points 5 and 6; section 45; PADR-049 (`05d:7-42`); plan of M16-11 and M16-12a, section 11 (`.local/m16-plans/m16-11-12a-plan.md`); `src/modules/adresult/`; migration 000092; `docs/build/TASKS-M16.md` (M16-11b).
+
+## 47. Amendment to PADR-035, PADR-088 and `05e` §12.1 point 2: messages an automation sends that are not about a booking (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list (`docs/status/STAGE17.md`, item 149): it changes who may be messaged and how often. Points 1 to 4 hold for the send path since M16-08f part F1; the message actions of points 5 to 7 come with the later parts.
+
+### Decision
+1. **PADR-035, what is transactional.** "Transactional" also covers the first answer to a person who has just asked the
+   business something: an automation that starts with "new lead", with a template whose effective category is transactional,
+   sent within 24 hours of the person's request (counted from when the person sent the form, not from when the lead was stored).
+   Every later or other automated message about a lead or a customer (a chase, a stage or field change, a contact) is
+   deferrable and needs a recorded marketing yes. The template's own category must still agree; a step never relabels a
+   marketing template.
+2. **PADR-088 and `05e` §12.1 point 2, the caps.** The exemption from the hourly rule holds for messages about a booking only.
+   An automated message WITHOUT a booking is capped per NUMBER, not per conversation: counted by the recipient's keyed hash on
+   the platform's own send records, also when no chat exists yet (a number typed into a form has none), whatever its category:
+   - at most one an hour per automation and number, a transactional answer included;
+   - at most 10 a day per number over every automated message to it. Booking messages count towards these 10 (the person
+     feels every message that reaches the phone) but are never refused by this count: they keep their own rule, per
+     conversation, as PADR-088 has it, with one change: the conversation count of a booking message counts only automated
+     messages about a booking, so lead and other automated messages in the same chat can never push a reminder out.
+     Today every automated message is about a booking, so that count is the same as before.
+   An attempt that failed does not count; `outcome_unknown` does. The count is soft: two requests in the same instant can both
+   pass. Another business's messages never count (the count is read under row level security). A refused message leaves no
+   attempt, a log line with fixed codes only, and, when a chat exists, the conversation's staff flag.
+3. **STOP.** A STOP holds for every number of the business: a STOP sent to any of the business's WhatsApp numbers stops every
+   automated message that is not about a booking, answers included, from all of its numbers, checked when the message is
+   requested and again right before the provider is called. A failed reading sends nothing and is tried again. It is the simple
+   form: any opted-out conversation of the number stops it. The platform keeps when a STOP came but not when a START came, so a
+   START lifts the STOP only on the number it was sent to; a person who said STOP to two numbers says START to both. While a
+   business is suspended its holding reply does not answer a STOP, nor anyone who said STOP. Marketing and booking messages
+   stay as they are (a STOP on that number stops their marketing only).
+4. **The booking must be real.** A message that says it is about a booking keeps the booking rules only when that booking is
+   one of this business, read in the same transaction when the message is requested; a made-up or another business's
+   booking is refused as a programming error. Bookings are not deleted, and at run time a message is judged as before.
+5. **Message actions for leads, and later for customers (contacts).** An automation about a lead may send a message through
+   the one send path, under points 1 to 3; one about a customer later, marketing only. When such an answer cannot be sent
+   (no number, no connection, a refusal), staff get one Task on the lead and the other steps of the Setup go on.
+6. **A name that is not known** is filled with a neutral word per language from the locale component, with a warning in the
+   builder; the message is not refused for it.
+7. **A message queued while a merge proposal is open** is held and tried again, never dropped, for every record type, bookings
+   included (the step-still-valid check answers `held` when only the merge guard fails).
+
+**Release order:** F2 (the message action for leads) goes out workers first, then the API (05f, amendment 6 to PADR-101):
+a worker that does not know the new rules must never run a message an API with them has queued.
+
+**Not changed:** the approved fields for messages (`05d` 132), the hold, the template category, the preferred contact time, one
+send path, every rule for messages about a booking (PADR-088 as accepted), and that a person's own send is never capped.
+("STOP and opt-out" is no longer on this list: point 3 changes it.)
+
+### Problem / Context
+Businesses want to answer a new lead at once. The accepted texts name booking messages only: PADR-035 calls "booking
+confirmation, cancellation, change" transactional, and PADR-088 exempts a transactional message from the hourly rule because a
+visit belongs to the business and cannot be driven round by an outside bot. A lead is made by an outsider: anyone can type a
+stranger's number into a form. The cap of `05e` §12.1 point 2 counts per conversation, and a chat row exists only after the
+person wrote to us, so a first message to a number from a form was never counted at all (`send.ts`: "a send with no
+conversation yet is never capped"). Forms have limits per minute, but those do not protect one number.
+
+### Alternatives
+- Marketing only for every lead message: most new leads (no recorded yes) would get no answer at all.
+- Transactional for every lead message with a utility template: chases without consent, which PADR-035 names as the risk
+  ("marketing labelled transactional to bypass consent").
+- No cap by number, only per conversation: a form could be used to flood a person who never wrote to the business.
+- Booking messages not counted towards the 10 a day: a person with many visits would get every reminder AND up to 10 other
+  automatic messages a day.
+- Booking messages refused by the count by number too: a reminder could be lost to lead messages (declined, as in the plan's
+  open decision 6).
+- The conversation count of a booking message counting every automated message, as before: ten lead messages in a chat would
+  stop that day's reminders (declined).
+
+### Reason
+The answer is what the person asked for; everything else needs a yes. The count follows the phone, because the phone is what an
+outsider can name, and the person feels every message that reaches it.
+
+### Trade-offs
+- A second real request within the hour (a family sharing one number) gets no second automatic answer; the lead and its Task
+  are there for staff.
+- A person with many visits on one day uses up the day's room with reminders: their enquiry that day gets no automatic answer,
+  staff answer it from the Task. The reminders themselves always go.
+- A STOP now also ends answers to a new request from that number; staff see the lead and its Task.
+
+### Risks
+- Meta may class the answer template as marketing; then it needs consent and is not sent without it.
+- WhatsApp's own policy asks for an opt-in, so the form should say that the business may answer by WhatsApp.
+- The count is soft (no lock): two requests at the same moment can both pass, one message over the cap at most per race.
+
+### Operational Impact
+More Tasks where a Location has no WhatsApp number or the cap is reached. One more log line code
+(`messaging.automation_cap` with `outcome` `by_number:...`). One new index on `inbound.message_attempt`, built concurrently.
+
+### Security / Scalability Impact
+The number is compared as a keyed hash only, never stored or logged in the clear. The business-wide STOP read uses the
+existing unique index of the conversations (PostgreSQL 18 skips over the business's few connections); no new index. One new partial index
+`(tenant_id, recipient_hash, created_at) include (workflow_id, status) where workflow_id is not null`; the count reads at most
+one day of one number's automated messages.
+
+### Future Migration Path
+Service messages for other starts (an order is ready, a form other than a lead) can be allowed later by the same rule: a named
+start, a transactional template, a short window. A hard count (a lock per number) only if the soft count is seen to be passed.
+
+### Sources
+`05c` PADR-035 and PADR-048; `05e` §12.1 point 2; 05f sections 22 (PADR-088) and 36; `docs/knowledge/claude/14` lines 239-240;
+`src/platform/messaging/send.ts` (`numberCapHit`, `automatedRule`, `check`), `src/app/workflow-messaging.ts`; the M16-08f plan.

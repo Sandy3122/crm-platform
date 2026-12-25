@@ -319,9 +319,9 @@ export function OmittedFieldGuard<T>({
 /* Banner shell                                                        */
 /* ------------------------------------------------------------------ */
 
-type Tone = 'warning' | 'danger' | 'info';
+export type Tone = 'warning' | 'danger' | 'info';
 
-function Banner({
+export function Banner({
   tone,
   icon,
   iconName,

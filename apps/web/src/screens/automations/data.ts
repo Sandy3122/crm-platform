@@ -1,28 +1,42 @@
-// What the Automations screens read and write (M6-16, M6-17). Every read is a TanStack Query under a key that starts
-// with `automations` and holds IDS and whole numbers only - never a workflow name, never the id of a person's record
-// in a way that could be read as personal data. The cache is in memory and clearClientState() empties it with the rest
-// (api/clear.ts), so nothing new needs registering.
+// What the Automations screens read and write (M6-16, M6-17, M16-08d). Every read is a TanStack Query under a key that
+// starts with `automations` and holds IDS and whole numbers only - never a workflow name, never the id of a person's
+// record in a way that could be read as personal data. The cache is in memory and clearClientState() empties it with the
+// rest (api/clear.ts), so nothing new needs registering.
 //
-// Writes: create a draft, save a draft, publish, pause, resume, archive. None of them takes If-Match (the contract has
-// no version header on these routes); each submit carries one Idempotency-Key, so a double click is one change.
+// Writes: a draft save and a rename carry the version the screen read (`If-Match`, the ETag of the draft read); a stale
+// one is 412 and a missing one on a draft made of Setups is 428. Publish carries the same version (412 when another save
+// came first); pause, resume and archive carry none.
+// Each submit carries one Idempotency-Key (kept only for an identical re-send after an unknown outcome, write-rules.ts).
 import { useQuery } from '@tanstack/react-query';
-import { api, unwrap } from '@/api/client';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { api, etagOf, unwrap } from '@/api/client';
 import { type ApiError, isForbidden } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { useCursorList } from '@/records/hooks';
 import { t } from '@/records/t';
 import { useWrite, type WriteHeaders } from '@/records/write';
+import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
 
 type S = components['schemas'];
 export type WorkflowSummary = S['WorkflowSummary'];
 export type Workflow = S['Workflow'];
-export type WorkflowDraft = S['WorkflowDraft'];
+export type DraftView = S['WorkflowDraftView'];
+export type DraftInput = S['WorkflowDraftInput'];
+export type WorkflowCheck = S['WorkflowCheck'];
+export type Choices = S['WorkflowChoices'];
+export type ConditionFields = S['WorkflowConditionFields'];
+export type ActionFields = S['WorkflowActionFields'];
 export type WorkflowVersion = S['WorkflowVersion'];
 export type WorkflowRun = S['WorkflowRun'];
 export type Catalogue = S['WorkflowCatalogue'];
-export type Definition = S['WorkflowDefinition'];
 
 export const ROOT = 'automations';
+/**
+ * The draft being edited has its own root, outside `automations`: a write that makes the `automations` keys stale (a rename, a
+ * pause, the publish) must never read the draft again under a page that holds unsaved work. Only the builder reads it again, when
+ * the person asks for the newest version.
+ */
+export const DRAFT_ROOT = 'automation-draft';
 export const LIST_PATH = '/automations/workflows';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -99,6 +113,60 @@ export function useCatalogue(enabled = true) {
     enabled,
     staleTime: Number.POSITIVE_INFINITY,
     queryFn: async () => unwrap(await api().GET('/v1/workflow-catalogue')),
+  });
+}
+
+/**
+ * The draft to edit and the version it was read at. It is read once and kept as it is: a re-read on a window focus would
+ * not change what the person is typing (the builder holds its own copy), and a copy of a business's own words does not
+ * stay in memory once the page is left (`gcTime: 0`).
+ */
+export function useDraft(id: string | null) {
+  return useQuery({
+    queryKey: [DRAFT_ROOT, id ?? ''],
+    enabled: id !== null,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: async () => {
+      const result = await api().GET('/v1/workflows/{id}/draft', { params: { path: { id: id ?? '' } } });
+      const view = await unwrap(result);
+      return { view, etag: etagOf(result.response) };
+    },
+  });
+}
+
+/** The fields and facts a condition may name, the same for every visit of a session. */
+export function useConditionFields(enabled = true) {
+  return useQuery({
+    queryKey: [ROOT, 'condition-fields'],
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: async () => unwrap(await api().GET('/v1/workflow-condition-fields')),
+  });
+}
+
+/** The fields a "change a field" step may set, and the values of a lead it may copy. */
+export function useActionFields(enabled = true) {
+  return useQuery({
+    queryKey: [ROOT, 'action-fields'],
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: async () => unwrap(await api().GET('/v1/workflow-action-fields')),
+  });
+}
+
+/** The choices of every list a condition or an action may name, and the limits of an automation made of Setups. */
+export function useChoices(enabled = true) {
+  return useQuery({
+    queryKey: [ROOT, 'choices'],
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => unwrap(await api().GET('/v1/workflow-choices')),
   });
 }
 
@@ -197,14 +265,21 @@ export function useAutomationWrite<B extends object, W>(opts: {
 
 const key = (h: WriteHeaders) => ({ 'Idempotency-Key': h.idempotencyKey });
 
-export const createDraft = (body: S['WorkflowDraftCreate'], h: WriteHeaders) =>
-  api().POST('/v1/workflows', { params: { header: key(h) }, body });
-
-export const saveDraft = (id: string) => (body: WorkflowDraft, h: WriteHeaders) =>
-  api().PUT('/v1/workflows/{id}/draft', { params: { path: { id }, header: key(h) }, body });
-
-export const publishWorkflow = (id: string) => (body: { cancel_in_flight: boolean }, h: WriteHeaders) =>
-  api().POST('/v1/workflows/{id}/publish', { params: { path: { id }, header: key(h) }, body });
+/** Publishes the draft. `ifMatch` is the version of the draft the person is looking at: another save in between is a 412. */
+export async function publishWorkflow(
+  id: string,
+  body: { cancel_in_flight: boolean },
+  key: string,
+  ifMatch: string | null,
+) {
+  const result = await api().POST('/v1/workflows/{id}/publish', {
+    params: { path: { id }, header: { 'Idempotency-Key': key, ...(ifMatch ? { 'If-Match': ifMatch } : {}) } },
+    body,
+  });
+  const value = await unwrap(result);
+  // the version of the draft the publish left: the page keeps it and never reads it again
+  return { value, etag: etagOf(result.response) };
+}
 
 export const pauseWorkflow = (id: string) => (_: Record<string, never>, h: WriteHeaders) =>
   api().POST('/v1/workflows/{id}/pause', { params: { path: { id }, header: key(h) } });
@@ -222,3 +297,83 @@ export const alsoKeys = (id: string): readonly (readonly unknown[])[] => [
   [ROOT, 'versions', id],
   [ROOT, 'runs', id],
 ];
+
+/* ---- the builder's own writes ---- */
+
+type Sent<R> = { ok: true; value: R } | { ok: false; error: unknown };
+
+/**
+ * One keyed write at a time. The builder handles every refusal itself (a 412 keeps the typed work, a 400 is placed at its
+ * row), so this only keeps the one Idempotency-Key rule and a second press while one runs does nothing.
+ */
+export function useKeyedSend() {
+  const keys = useMemo(() => createKeyKeeper(), []);
+  const busy = useRef(false);
+  const [pending, setPending] = useState(false);
+  const send = useCallback(
+    async <R>(body: unknown, call: (key: string) => Promise<R>): Promise<Sent<R> | null> => {
+      if (busy.current) return null;
+      busy.current = true;
+      setPending(true);
+      try {
+        const key = keys.begin(body);
+        try {
+          const value = await call(key);
+          keys.settle('known');
+          return { ok: true, value };
+        } catch (error) {
+          keys.settle(isUnknownOutcome(error) ? 'unknown' : 'known');
+          return { ok: false, error };
+        }
+      } finally {
+        busy.current = false;
+        setPending(false);
+      }
+    },
+    [keys],
+  );
+  return { send, pending };
+}
+
+/**
+ * The version of the draft as the server has it now, read straight from the API. It is not written to the query cache, so
+ * reading it never changes what a page that holds unsaved work was built from.
+ */
+export async function readDraftEtag(id: string): Promise<string | null> {
+  const result = await api().GET('/v1/workflows/{id}/draft', { params: { path: { id } } });
+  await unwrap(result);
+  return etagOf(result.response);
+}
+
+/** Saves the draft with the version it was read at. Without a version only an older-form draft is replaced (else 428). */
+export async function putDraft(id: string, body: DraftInput, key: string, ifMatch: string | null) {
+  const result = await api().PUT('/v1/workflows/{id}/draft', {
+    params: { path: { id }, header: { 'Idempotency-Key': key, ...(ifMatch ? { 'If-Match': ifMatch } : {}) } },
+    body,
+  });
+  await unwrap(result);
+  return { etag: etagOf(result.response) };
+}
+
+/** A new name, with the version the page was read at (always required). */
+export async function renameWorkflow(id: string, name: string, key: string, ifMatch: string) {
+  const result = await api().PATCH('/v1/workflows/{id}', {
+    params: { path: { id }, header: { 'Idempotency-Key': key, 'If-Match': ifMatch } },
+    body: { name },
+  });
+  await unwrap(result);
+  return { etag: etagOf(result.response) };
+}
+
+/** Checks a definition that need not be saved yet. It writes nothing. `workflowId` leaves that automation out of the loop check. */
+export async function checkDefinition(workflowId: string | null, body: DraftInput, key: string) {
+  return unwrap(
+    await api().POST('/v1/workflow-checks', {
+      params: {
+        query: workflowId ? { workflow_id: workflowId } : {},
+        header: { 'Idempotency-Key': key },
+      },
+      body,
+    }),
+  );
+}
