@@ -590,7 +590,7 @@ For the screens: words for the notice `inquiry.working_source_field_limit`.
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
-Status: built, waits for review (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; the screen built 2026-12-25 on `m16-08d-builder-model`; two review rounds repaired, the third review is open) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; part 2, the screen, done and reviewed 2026-12-25 on `m16-08d-builder-model`; open: turning on several Setups (B4), trying it (B5), examples, "used by" and the warnings for retired stages (B6)) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
@@ -618,6 +618,26 @@ source, repeated lead.
 - [ ] The history names the Setup and the condition that failed, without values.
 Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
+
+## M16-08f Messages in lead automations
+Status: in progress 2026-12-25 (Claude Code) · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
+
+Found on 2026-12-25: `send_message` was for bookings only "until M16-08", and no task held it. Plan checked by plan-approver.
+
+Rules:
+- An **answer** goes out at once: start "new lead", within 24 hours of the person's request, a template Meta classes as transactional. Every other automatic message about a lead is marketing and needs the person's yes.
+- A STOP ends every automatic message that is not about a booking. Booking messages stay as they are.
+- At most one automatic message an hour per automation and number and 10 a day per number, also when no chat exists yet. A reminder is never refused because of lead messages.
+- A template takes the first name and the Location's name, nothing else. A name that is not known becomes a neutral word.
+- When a message cannot go, staff get one Task on the lead and the next steps go on.
+
+Parts: F1 the limit by number and STOP; F2 the action for leads; F3 the screen; F4 the example "Answer a new lead"; F5 contacts, marketing only. F2 is never merged before F1.
+
+- [ ] A stranger's number typed into a form many times gets one message an hour at most.
+- [ ] A number that said STOP gets no answer; staff get a Task.
+- [ ] A new lead gets one message; the same event twice, a merge, an import and a restore give no second one.
+- [ ] A booking reminder is sent exactly as before.
+- [ ] A message that fails later makes a Task that names the lead.
 
 ## M16-09 Campaign report
 Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-09-campaign-report`; the screen comes with M16-07) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
