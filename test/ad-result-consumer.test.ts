@@ -618,7 +618,7 @@ describe('a mistake is corrected, a real result is kept, a tried row never opens
         setting,
         location: { changedAt: loc.changedAt },
         lastRestoreAt: null,
-        reopenAfter: null,
+        reopenEntries: null,
       }) as NewAdResult;
     });
     expect(stale.occurredAt.getTime()).toBe(first.occurred_at.getTime());
@@ -637,6 +637,36 @@ describe('a mistake is corrected, a real result is kept, a tried row never opens
       state: 'waiting',
       occurred_at: real.occurredAt,
     });
+  });
+
+  it('a real win with exactly the changed_at of the move back opens the corrected row (R1b of the audit); the mistaken win before it does not', async () => {
+    const w = await business(r, 'r1b');
+    await live(w);
+    await rule(r, w, { event: 'won', target: 'Purchase', waitMinutes: 60 });
+    clock.advance(MINUTE);
+    const l = await newLead(r, w);
+    await move(r, w, l.id, 'won');
+    await drain(r);
+    const first = (await results(r, l.id))[0] as ResultRow;
+    clock.advance(10 * MINUTE);
+    await move(r, w, l.id, 'contacted');
+    const backAt = clock.now();
+    await drain(r);
+    clock.advance(HOUR);
+    await asTenant(r, w, (tx) => endOpenResult(tx, clock.now(), first.id, 'corrected'));
+    clock.advance(1000);
+    await move(r, w, l.id, 'won');
+    await root.query(
+      `update inquiry.stage_change set changed_at = $2
+        where id = (select id from inquiry.stage_change where inquiry_id = $1 order by changed_at desc, id desc limit 1)`,
+      [l.id, backAt],
+    );
+    await drain(r);
+    const row = (await results(r, l.id))[0] as ResultRow;
+    expect(row).toMatchObject({ id: first.id, state: 'waiting', reason: null });
+    expect(row.occurred_at.getTime(), 'the real win, in the millisecond of the move back').toBe(
+      backAt.getTime(),
+    );
   });
 
   it('won, moved back and won again inside the waiting time: still one row, kept as it was, and it goes when read before sending', async () => {
@@ -740,6 +770,157 @@ describe('a mistake is corrected, a real result is kept, a tried row never opens
       await drain(r);
       expect((await results(r, l.id))[0], reason).toMatchObject({ id, state: 'waiting', reason: null });
     }
+  });
+});
+
+describe('a visit that the EMR corrects and corrects back (R7 of the audit)', () => {
+  const seatStatus = (seat: string, status: string, attendedAt: Date | null) =>
+    root.query('update platform.booking_attendee set status = $2, attended_at = $3 where id = $1', [
+      seat,
+      status,
+      attendedAt,
+    ]);
+  const endNow = (w: World, id: string) =>
+    asTenant(r, w, async (tx) => {
+      expect(await checkBeforeSending(tx, clock.now(), id)).toEqual({ kind: 'end', reason: 'corrected' });
+      expect(await endOpenResult(tx, clock.now(), id, 'corrected')).toBe(true);
+    });
+
+  it('attended, then no_show (the row ends corrected), then attended again by the sync, dated by the visit start before the row ended: the same row is waiting again', async () => {
+    const w = await business(r, 'r7');
+    await live(w);
+    await rule(r, w, { event: 'visit_attended', target: 'Visit', waitMinutes: 60 });
+    clock.advance(30 * MINUTE);
+    const l = await newLead(r, w);
+    const start = new Date(clock.now().getTime() - 5 * MINUTE);
+    const seat = await visit(r, w, l.contactId, start, true);
+    await link(r, w, l.id, seat);
+    await drain(r);
+    const first = (await results(r, l.id))[0] as ResultRow;
+    expect(first.state).toBe('waiting');
+    await seatStatus(seat, 'no_show', null);
+    clock.advance(2 * HOUR);
+    await endNow(w, first.id);
+    // a new event while it is no_show: nothing opens
+    await publish(r, w, 'inquiry.linked', l.id);
+    await drain(r);
+    expect((await results(r, l.id))[0]).toMatchObject({
+      id: first.id,
+      state: 'not_sent',
+      reason: 'corrected',
+    });
+    clock.advance(HOUR);
+    await seatStatus(seat, 'attended', start);
+    await publish(r, w, 'inquiry.linked', l.id);
+    await drain(r);
+    const row = (await results(r, l.id))[0] as ResultRow;
+    expect(row).toMatchObject({ id: first.id, state: 'waiting', reason: null });
+    expect(row.occurred_at.getTime(), 'the time of the visit').toBe(start.getTime());
+    // and it is true now: it goes
+    clock.advance(2 * HOUR);
+    expect((await asTenant(r, w, (tx) => checkBeforeSending(tx, clock.now(), row.id))).kind).toBe('go');
+  });
+
+  it('a booked visit whose seat is cancelled (the row ends corrected) and booked again: the same row is waiting again; a seat that stays cancelled opens nothing', async () => {
+    const w = await business(r, 'rebook');
+    await live(w);
+    await rule(r, w, { event: 'visit_booked', target: 'Booked', waitMinutes: 60 });
+    clock.advance(MINUTE);
+    const l = await newLead(r, w);
+    const seat = await visit(r, w, l.contactId, new Date(clock.now().getTime() + 2 * HOUR), false);
+    await link(r, w, l.id, seat);
+    await drain(r);
+    const first = (await results(r, l.id))[0] as ResultRow;
+    expect(first.state).toBe('waiting');
+    await seatStatus(seat, 'cancelled', null);
+    clock.advance(MINUTE);
+    await endNow(w, first.id);
+    clock.advance(MINUTE);
+    await publish(r, w, 'inquiry.linked', l.id);
+    await drain(r);
+    expect((await results(r, l.id))[0], 'still cancelled: nothing opens').toMatchObject({
+      id: first.id,
+      state: 'not_sent',
+      reason: 'corrected',
+    });
+    await seatStatus(seat, 'booked', null);
+    clock.advance(MINUTE);
+    await publish(r, w, 'inquiry.linked', l.id);
+    await drain(r);
+    expect((await results(r, l.id))[0]).toMatchObject({ id: first.id, state: 'waiting', reason: null });
+    clock.advance(2 * HOUR);
+    expect((await asTenant(r, w, (tx) => checkBeforeSending(tx, clock.now(), first.id))).kind).toBe('go');
+    // a lead linked to a seat that is cancelled from the start gets no row at all
+    const other = await newLead(r, w);
+    const gone = await visit(r, w, other.contactId, new Date(clock.now().getTime() + HOUR), false);
+    await seatStatus(gone, 'cancelled', null);
+    await link(r, w, other.id, gone);
+    await drain(r);
+    expect(await results(r, other.id)).toEqual([]);
+  });
+
+  it('a row that was already tried stays closed however the visit changes', async () => {
+    const w = await business(r, 'r7tried');
+    await live(w);
+    await rule(r, w, { event: 'visit_attended', target: 'Visit', waitMinutes: 0 });
+    clock.advance(30 * MINUTE);
+    const l = await newLead(r, w);
+    const start = new Date(clock.now().getTime() - 5 * MINUTE);
+    const seat = await visit(r, w, l.contactId, start, true);
+    await link(r, w, l.id, seat);
+    await drain(r);
+    await root.query(
+      `update adresult.ad_result set state = 'not_sent', reason = 'corrected', finished_at = $2, next_attempt_at = null,
+              attempts = 1, first_attempt_at = $2 where inquiry_id = $1`,
+      [l.id, clock.now()],
+    );
+    const before = await results(r, l.id);
+    clock.advance(HOUR);
+    await seatStatus(seat, 'no_show', null);
+    await seatStatus(seat, 'attended', start);
+    await publish(r, w, 'inquiry.linked', l.id);
+    await drain(r);
+    expect(await results(r, l.id)).toEqual(before);
+  });
+
+  it('a decision made while the seat was attended and written after the EMR set it no_show brings the row back, and the check before sending ends it corrected before anything is sent', async () => {
+    const w = await business(r, 'latevisit');
+    await live(w);
+    await rule(r, w, { event: 'visit_attended', target: 'Visit', waitMinutes: 60 });
+    clock.advance(30 * MINUTE);
+    const l = await newLead(r, w);
+    const start = new Date(clock.now().getTime() - 5 * MINUTE);
+    const seat = await visit(r, w, l.contactId, start, true);
+    await link(r, w, l.id, seat);
+    await drain(r);
+    const first = (await results(r, l.id))[0] as ResultRow;
+    // the late decision: read while the seat was attended
+    const stale = await asTenant(r, w, async (tx) => {
+      const facts = await inquiryResultFacts(tx, l.id);
+      const setting = await getAdResultSetting(tx, 'meta');
+      const loc = await adResultLocationOn(tx, 'meta', (facts as { locationId: string }).locationId);
+      const [ru] = await rulesInForce(tx, { platform: 'meta' });
+      return decideAdResult({
+        now: clock.now(),
+        facts: facts as never,
+        visits: [{ attendeeId: seat, active: true, attended: true, attendedAt: start }],
+        rule: ru as never,
+        setting,
+        location: { changedAt: loc.changedAt },
+        lastRestoreAt: null,
+        reopenEntries: null,
+      }) as NewAdResult;
+    });
+    await seatStatus(seat, 'no_show', null);
+    clock.advance(2 * HOUR);
+    await endNow(w, first.id);
+    const put = await asTenant(r, w, (tx) => putAdResult(tx, clock.now(), stale));
+    expect(put.outcome, 'by design the row opens: a visit event has no threshold').toBe('reopened');
+    // but it is not true now: the check ends it before anything is sent
+    expect(await asTenant(r, w, (tx) => checkBeforeSending(tx, clock.now(), first.id))).toEqual({
+      kind: 'end',
+      reason: 'corrected',
+    });
   });
 });
 

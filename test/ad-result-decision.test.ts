@@ -8,8 +8,8 @@ import {
   type AdResultSetting,
   type AdRule,
   decideAdResult,
+  reopenEntries,
   startOf,
-  undoneAt,
 } from '../src/modules/adresult/index.ts';
 import type { InquiryResultFacts } from '../src/modules/inquiry/index.ts';
 
@@ -194,12 +194,31 @@ describe('which row a rule asks for', () => {
       ],
     });
     expect(
-      decideAdResult(input({ facts: linked, rule: rule({ event: 'visit_booked', waitMinutes: 0 }) })),
+      decideAdResult(
+        input({
+          facts: linked,
+          visits: [
+            { attendeeId: 'a', active: true, attended: false, attendedAt: null },
+            { attendeeId: 'b', active: true, attended: false, attendedAt: null },
+          ],
+          rule: rule({ event: 'visit_booked', waitMinutes: 0 }),
+        }),
+      ),
     ).toMatchObject({
       occurredAt: at(70),
     });
+    // only a seat that is still held counts: the first seat was cancelled, so the booked visit is the second
+    const heldB = [
+      { attendeeId: 'a', active: false, attended: false, attendedAt: null },
+      { attendeeId: 'b', active: true, attended: false, attendedAt: null },
+    ];
+    const booked = (visits: typeof heldB) =>
+      decideAdResult(input({ facts: linked, visits, rule: rule({ event: 'visit_booked', waitMinutes: 0 }) }));
+    expect(booked(heldB)).toMatchObject({ occurredAt: at(90) });
+    expect(booked(heldB.map((x) => ({ ...x, active: false })))).toBeNull();
     const v = (attendeeId: string, attendedAt: Date | null) => ({
       attendeeId,
+      active: true,
       attended: attendedAt !== null,
       attendedAt,
     });
@@ -294,13 +313,13 @@ describe('a row that ended corrected opens again only for what happened after it
     ] as never,
   });
   it('the real win after the correction is the moment; the mistaken one is not used again', () => {
-    expect(decideAdResult(input({ facts: mistake, now: at(910), reopenAfter: at(400) }))).toMatchObject({
+    expect(decideAdResult(input({ facts: mistake, now: at(910), reopenEntries: [3] }))).toMatchObject({
       state: 'waiting',
       occurredAt: at(900),
       nextAttemptAt: at(960),
     });
     // nothing since the correction: nothing to write
-    expect(decideAdResult(input({ facts: facts(), reopenAfter: at(400) }))).toBeNull();
+    expect(decideAdResult(input({ facts: facts(), reopenEntries: [] }))).toBeNull();
     // without a correction the first win is the moment (the row is kept as it is)
     expect(decideAdResult(input({ facts: mistake, now: at(910) }))).toMatchObject({ occurredAt: at(100) });
   });
@@ -343,46 +362,59 @@ describe('a lead with nothing to send it by', () => {
   });
 });
 
-describe('the moment a corrected result was undone', () => {
+describe('which entries may open a corrected result', () => {
   const won = (...e: ReturnType<typeof entry>[]) => ({
     stageEntries: [entry('new', 'open', 'created', 10), ...e] as never,
   });
-  it('won: the last move out of a win up to the end; a win after it (also 300 ms before the end) is after it, the mistaken one is not', () => {
+  it('won: the entries after the last move out of a win up to the end (position 0 is the first stage); also one 300 ms before the end', () => {
     const f = won(
       entry('won', 'won', 'user', 100),
       entry('contacted', 'open', 'user', 150),
       entry('won', 'won', 'user', 999),
     );
-    const ended = at(1000);
-    expect(undoneAt(f, { event: 'won' }, ended)).toEqual(at(150));
-    // a move after the end is not looked at
-    expect(
-      undoneAt(
-        won(entry('won', 'won', 'user', 100), entry('contacted', 'open', 'user', 1500)),
-        { event: 'won' },
-        ended,
-      ),
-    ).toEqual(ended);
-    // never in the event: nothing to undo, the end itself
-    expect(undoneAt(won(entry('contacted', 'open', 'user', 50)), { event: 'won' }, ended)).toEqual(ended);
-    // visits have no move: the end
-    expect(undoneAt(f, { event: 'visit_booked' }, ended)).toEqual(ended);
+    expect(reopenEntries(f, { event: 'won' }, at(1000))).toEqual([3]);
+    const late = won(entry('won', 'won', 'user', 100), entry('contacted', 'open', 'user', 1500));
+    expect(reopenEntries(late, { event: 'won' }, at(1000))).toEqual([]);
+    expect(reopenEntries(won(entry('contacted', 'open', 'user', 50)), { event: 'won' }, at(1000))).toEqual(
+      [],
+    );
   });
-  it('a stage rule: the move out of its stage; a decision with the real entry after it opens, the old entry does not', () => {
+  it('the same millisecond: a real win with the changed_at of the move back is after it by position (R1b), the mistaken one is not', () => {
+    const f = won(
+      entry('won', 'won', 'user', 100),
+      entry('contacted', 'open', 'user', 150),
+      entry('won', 'won', 'user', 150),
+    );
+    expect(reopenEntries(f, { event: 'won' }, at(1000))).toEqual([3]);
+    const d = decideAdResult(input({ facts: facts(f as never), now: at(1000), reopenEntries: [3] }));
+    expect(d).toMatchObject({ state: 'waiting', occurredAt: at(150) });
+  });
+  it('visit events have no limit (null): their moments come only from what is true now', () => {
+    const f = won(entry('won', 'won', 'user', 100));
+    expect(reopenEntries(f, { event: 'visit_booked' }, at(1000))).toBeNull();
+    expect(reopenEntries(f, { event: 'visit_attended' }, at(1000))).toBeNull();
+  });
+  it('a stage rule: the move out of its stage; the real entry after it opens, the old entry does not', () => {
     const f = won(
       entry('booked', 'open', 'user', 100),
       entry('contacted', 'open', 'user', 200),
       entry('booked', 'open', 'user', 700),
     );
-    expect(undoneAt(f, { event: 'stage_entered', stageId: 'booked' }, at(800))).toEqual(at(200));
+    const rl = { event: 'stage_entered' as const, stageId: 'booked' };
+    expect(reopenEntries(f, rl, at(800))).toEqual([3]);
     const d = decideAdResult(
       input({
         facts: facts(f as never),
-        rule: rule({ event: 'stage_entered', stageId: 'booked', waitMinutes: 0 }),
+        rule: rule({ ...rl, waitMinutes: 0 }),
         now: at(800),
-        reopenAfter: at(200),
+        reopenEntries: [3],
       }),
     );
     expect(d).toMatchObject({ state: 'waiting', occurredAt: at(700) });
+    expect(
+      decideAdResult(
+        input({ facts: facts(f as never), rule: rule({ ...rl }), now: at(800), reopenEntries: [] }),
+      ),
+    ).toBeNull();
   });
 });
