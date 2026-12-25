@@ -6400,7 +6400,7 @@ export interface paths {
         put?: never;
         /**
          * Send a refused result again
-         * @description Needs `ad_results.manage` for the whole business. Only a result the platform refused, still young enough, from after the business's last restore or move in and after the platform's last go-live, with the platform live and a working connection for its way (400, errors[] `state` with `not_refused`, `too_old`, `restored`, `not_live`, `before_live` or `not_connected`, otherwise; an erased person's row is `not_refused`). The same row and event id: the platform counts it at most once. Pressed again while it waits, the row is left unchanged. The answer carries nothing a right shapes (a repeat of the same Idempotency-Key replays it); read the row again through `GET /v1/ad-results`. Audited as `ad_result.send_again`.
+         * @description Needs `ad_results.manage` for the whole business. Only a result the platform refused, still young enough, from after the business's last restore or move in and after the platform's last go-live, with the platform live and a working connection for its way (400, errors[] `state` with `not_refused`, `too_old`, `restored`, `not_live`, `before_live`, `switched_off` (its rule or Location) or `not_connected`, otherwise; an erased person's row is `not_refused`). The same row and event id: the platform counts it at most once. Pressed again while it waits, the row is left unchanged. The answer carries nothing a right shapes (a repeat of the same Idempotency-Key replays it); read the row again through `GET /v1/ad-results`. Audited as `ad_result.send_again`.
          */
         post: operations["sendAdResultAgain"];
         delete?: never;
@@ -6657,7 +6657,7 @@ export interface components {
              * @description When the next try is due; only for a waiting result.
              */
             next_attempt_at: string | null;
-            /** @description It happened before the platform's last go-live (or the platform never went live); such a result is never sent. */
+            /** @description The platform is live now and this happened before it went live; such a result is never sent. False while the platform is off or in test mode. */
             before_live: boolean;
             /**
              * Format: uuid
