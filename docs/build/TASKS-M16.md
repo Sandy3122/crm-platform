@@ -124,7 +124,7 @@ The first answer changes PADR-051; the text is in PADR-101, accepted with the pl
 | 2 | Whose results may be sent | **Everyone who did not opt out** (the recommendation was: only people who agreed) |
 | 3 | How a business connects Meta | Paste the dataset id and an Events Manager token; Facebook login later |
 | 4 | How a business connects Google | **Both:** type the numbers first (M16-14a); lists to pick from once Google gives the wider access (M16-14c) |
-| 5 | Web app size limit of 560 kB | Raise to 600 kB |
+| 5 | Web app size limit of 560 kB | Raise to 600 kB; on 2026-12-25 raised again to **700 kB** for all JavaScript (the builder, the webhook settings and the ad-result screens did not fit); the limit for the first load stays 170 kB |
 | 6 | Order | **All of M16 right after M12**, then M13 and M15; M14 when wanted |
 | 7 | Visitors who never contact the business | Nothing on our server |
 | 8 | When tracking starts | **Always at once**; a business can still choose to wait for cookie consent |
@@ -489,6 +489,15 @@ three Ads pages, the first two took 14. The browser is not told which rights a p
 
 Link to add (M16-09 review, 2026-12-25): the page "Meaning of values" adds both links to itself when it is built: from the campaign report (the empty state "A grouping appears here once a URL value has a meaning." and the row "Not matched yet") and from the lead page. The campaign report has no link to it until then.
 Reviewers: ui-reviewer, isolation-auditor.
+
+**M16-07, incoming webhooks screen: done 2026-12-25 (Claude Code; branch `m16-07-webhook-settings`; ui-reviewer, security audit).** Page Integrations > Incoming webhooks and a tab "Leads not added yet" on Needs attention. The Websites and URL values part is on branch `m16-07-websites` with its own text. The task stays in progress until that part is merged.
+- [x] An incoming webhook is added, its secret is shown once with a copy button, and it is in no address, title or storage, and not on the page after Done or a reload. (`tests/incoming-webhooks.spec.ts`: "adds an incoming webhook…", "a new secret is shown once…", "a create that is answered again…")
+- [x] A wrong-secret delivery and the warnings are said in words and never block switching on; a stale page is told. (`tests/incoming-webhooks.spec.ts`: "a delivery with a wrong secret…")
+- [x] The fields of a test are matched to a contact field, a lead field, a Location, consent or the ad and website details; hidden names are counted and a name can be typed; a save goes against the map's own version and keeps another person's matching. (`tests/incoming-webhooks.spec.ts`: "matches fields…", `src/screens/integrations/incoming-rules.test.ts`)
+- [x] The leads that did not arrive are in one place with both lists; the time a delivery is kept, Dismiss (also when the content is deleted) and Try again are said in words. (`tests/incoming-webhooks.spec.ts`: "leads not added yet…", `tests/reports-more.spec.ts`: the queue link)
+- [x] A person who may not read is told in words (the list read). (`tests/incoming-webhooks.spec.ts`: "a person who may not look…")
+- [ ] A refused write by a person without `integrations.manage` is shown in words: not tested here (the server refuses; the screen shows the refusal like the other Integrations pages).
+Known: stuck Facebook and form leads can only be read here (the API has no retry or dismiss for them); at most 100 stuck deliveries are listed (the page says so); the address shown uses the app's own host (the deployment must set the API host if it differs); everybody sees the buttons and people without the right get "not permitted" (the browser has no list of rights). Size: this part alone adds 22.6 kB gzip (all JavaScript 591.91 of 600 kB on its own); with the Websites part the total must be checked before merge.
 
 ## The automation builder: rules for M16-08a1 to M16-08e
 

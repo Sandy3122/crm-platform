@@ -2,9 +2,9 @@
 // grouped under small headings. Only the queues the API returns are drawn: a queue the viewer may not open is absent
 // from the answer, so it is absent here (no zero, no "hidden" row), and a queue this version has no name for is left
 // out too. A count that is capped says "at least"; a queue that cannot be counted yet says so in muted words; nothing
-// is ever shown as 0 that was not counted. Only the four Unite sync queues have a list screen to open (the Needs
-// attention screen, on the tab that holds them): the others (leads that need attention, form answers, held
-// conversations, both failed-work queues and import review) have no link yet. Read live: "Data as of" is the read.
+// is ever shown as 0 that was not counted. The four Unite sync queues open the Needs attention screen, on the tab that
+// holds them, and the leads that need attention open the Needs attention page on its "Leads not added yet" tab with both lists (M16-07): the
+// others (form answers, held conversations, both failed-work queues and import review) have no link yet. Read live: "Data as of" is the read.
 import { ListChecks } from 'lucide-react';
 import { Link } from 'react-router';
 import { DashboardSection } from '@/components/patterns/dashboard-section';
