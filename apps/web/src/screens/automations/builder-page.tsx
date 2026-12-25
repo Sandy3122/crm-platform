@@ -110,11 +110,13 @@ export interface BuilderPageProps {
   /** the version of the draft as the server has it now (read straight from the API, without touching what is on the page) */
   readEtag: () => Promise<string | null>;
   /** read the draft again and start over from it: what is on the page is dropped */
-  reload: () => Promise<void>;
+  reload: () => Promise<boolean>;
   catalogue: Catalogue | undefined;
   /** a later read of a list failed: the page is kept and says so quietly */
   refreshFailed?: boolean;
   onRetryRefresh?: () => void;
+  /** the read of the draft is the one that failed: "Try again" goes through "Load the newest version" */
+  draftReadFailed?: boolean;
   /** the buttons for pause, resume and archive */
   stateActions: React.ReactNode;
   /** the draft as the model reads it: the one copy this page edits */
@@ -515,7 +517,13 @@ export function BuilderPage(props: BuilderPageProps) {
     setAsking(null);
     setLoading(true);
     try {
-      await props.reload();
+      if (!(await props.reload()))
+        setBarNote(
+          t(
+            'builder.loadFailed',
+            'The newest version could not be loaded. What is on this page is kept, and nothing is lost.',
+          ),
+        );
     } finally {
       setLoading(false);
     }
@@ -659,7 +667,17 @@ export function BuilderPage(props: BuilderPageProps) {
       }
     >
       {region}
-      {props.refreshFailed && props.onRetryRefresh ? <RefreshFailed onRetry={props.onRetryRefresh} /> : null}
+      {props.refreshFailed && props.onRetryRefresh ? (
+        <RefreshFailed
+          onRetry={() => {
+            props.onRetryRefresh?.();
+            if (props.draftReadFailed) {
+              if (unsaved) setAsking('load');
+              else void loadNewest();
+            }
+          }}
+        />
+      ) : null}
       {readOnly ? (
         <Notice state="read-only">
           {t('builder.readOnly.archived', 'This automation is archived, so nothing can be changed.')}

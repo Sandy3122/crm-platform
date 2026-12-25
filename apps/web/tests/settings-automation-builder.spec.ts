@@ -201,11 +201,25 @@ test.describe('the builder', () => {
     page,
   }) => {
     // every read of the draft after the first would answer another version with other content
+    // the newest draft is another record type, chained: nothing of it may reach a save of this page
     const a = setup({}, {}, undefined, [], {
-      view: draftView({ definition: { steps: [{ id: 'other', type: 'wait', durationMs: 120_000 }] } }),
+      view: draftView({
+        definition: { steps: [{ id: 'other', type: 'wait', durationMs: 120_000 }] },
+        trigger_event: 'inquiry.created',
+        allow_chained: true,
+      }),
       etag: '"9"',
     });
     await mockApi(page, a.mocks);
+    // the second read of the draft ("Load the newest version") fails
+    let draftReads = 0;
+    await page.route(/\/v1\/workflows\/[^/?]+\/draft$/, (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      draftReads += 1;
+      return draftReads === 2
+        ? route.fulfill({ status: 503, json: { status: 503, code: 'unavailable', title: 'x' } })
+        : route.fallback();
+    });
     // somebody saved the draft after this page was read: the first rename is refused as stale
     let refused = false;
     await page.route(/\/v1\/workflows\/[^/?]+$/, (route) => {
@@ -225,6 +239,18 @@ test.describe('the builder', () => {
     await expect(page.locator('[data-conflict="stale"]')).toBeVisible();
     await expect(page.getByRole('tab', { name: /Setup 2/ })).toBeVisible();
     expect(a.draft.sent).toHaveLength(0);
+    // "Load the newest version" asks, the read fails: the page, the work and the notice stay, and it says so
+    await page.locator('[data-conflict="stale"]').getByRole('button', { name: 'Load the newest version' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Load it' }).click();
+    await expect.poll(() => draftReads).toBe(2);
+    await expect(page.locator('[data-save-bar]')).toContainText('could not be loaded');
+    await expect(page.locator('[data-conflict="stale"]')).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Setup 2/ })).toBeVisible();
+    // "Try again" never reads the draft under the page: with the draft read failed it asks the same question
+    await page.locator('[data-refresh-failed]').getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+    await page.getByRole('alertdialog').getByRole('button', { name: /Cancel|Keep|Stay/ }).first().click();
+    expect(draftReads).toBe(2);
     await page.getByRole('button', { name: 'Rename' }).click();
     await expect(sheet.getByRole('textbox', { name: 'Name' })).toHaveValue('Renamed');
     await sheet.getByRole('button', { name: 'Rename' }).click();
@@ -239,6 +265,8 @@ test.describe('the builder', () => {
     await expect.poll(() => a.draft.sent.length).toBe(1);
     expect(a.draft.sent[0]?.headers['if-match']).toBe('"7"');
     expect(saved(a).setups).toHaveLength(2);
+    // what starts the automation and whether it may start others stay what this page was built from
+    expect(a.draft.sent[0]?.body).toMatchObject({ trigger_event: 'booking.created', allow_chained: false });
   });
 
   test('leaving with unsaved work asks first, and staying keeps it; the crumb is the way back', async ({ page }) => {

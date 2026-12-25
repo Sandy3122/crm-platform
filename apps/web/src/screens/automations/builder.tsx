@@ -8,7 +8,7 @@
 //
 // A person who may only view (the draft and the lists answer 403) gets the same Setups as plain sentences (read-only-view.tsx),
 // and always the versions and the runs below.
-import { type ReactNode, type Ref, useMemo, useState } from 'react';
+import { type ReactNode, type Ref, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api/errors';
 import { LoadingState } from '@/components/patterns/states';
 import { useLocations } from '@/records/lookups';
@@ -57,6 +57,24 @@ export default function Builder({
   const tags = useContactTagList();
   const roles = useRoles();
   const [generation, setGeneration] = useState(0);
+  // everything a save is built from (the content, the version, what starts it, whether it may start others) is taken from the
+  // draft ONCE, together, when the page is built, and only a new generation takes it again: a later read of the draft (a retry, a
+  // refetch) can never change one of them under the person's work
+  const base = useRef<{
+    generation: number;
+    doc: ReturnType<typeof readDefinition>;
+    trigger: string;
+    allowChained: boolean;
+    etag: string | null;
+  } | null>(null);
+  if (draft.data && (base.current === null || base.current.generation !== generation))
+    base.current = {
+      generation,
+      doc: readDefinition(draft.data.view.definition ?? null),
+      trigger: draft.data.view.trigger_event ?? workflow.trigger_event,
+      allowChained: draft.data.view.allow_chained ?? workflow.allow_chained,
+      etag: draft.data.etag ?? null,
+    };
   const zone = useLocations().placeFor(null).timeZone ?? null;
 
   const helpers = [conditions, actions, choices, catalogue];
@@ -67,7 +85,7 @@ export default function Builder({
   // the right to change automations is the right to read the draft and the lists the rows choose from: without it the page
   // shows what is stored, as text
   const noRight = [draft, ...helpers].some(forbidden);
-  const trigger = draft.data?.view.trigger_event ?? workflow.trigger_event;
+  const trigger = base.current?.trigger ?? workflow.trigger_event;
 
   const lookups: Lookups = useMemo(
     () => ({
@@ -150,7 +168,9 @@ export default function Builder({
       />,
     );
 
-  const read = readDefinition(draft.data?.view.definition ?? null);
+  const mounted = base.current;
+  if (!mounted) return frame(<LoadingState variant="record" />);
+  const read = mounted.doc;
   if (!read.ok)
     return frameWithSections(
       <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
@@ -168,21 +188,27 @@ export default function Builder({
       headingRef={headingRef}
       initialDoc={read.doc}
       trigger={trigger}
-      allowChained={draft.data?.view.allow_chained ?? workflow.allow_chained}
-      initialEtag={draft.data?.etag ?? null}
+      allowChained={mounted.allowChained}
+      initialEtag={mounted.etag}
       readOnlyReason={workflow.status === 'archived' ? 'archived' : null}
       lookups={lookups}
       readEtag={() => readDraftEtag(workflow.id)}
       reload={async () => {
-        // reads the draft again and builds the page from it: the one place unsaved work is given up, and only when asked
-        await draft.refetch();
+        // reads the draft again and builds the page from it: the one place unsaved work is given up, and only when asked and
+        // only when the read worked (a failed read keeps the page, the work and the notice)
+        const result = await draft.refetch();
+        if (result.isError || !result.data) return false;
         setGeneration((n) => n + 1);
+        return true;
       }}
       catalogue={catalogue.data}
       stateActions={stateActions}
       refreshFailed={refreshFailed}
+      // "Try again" reads the lists and the automation's own state only; the draft is never read under the page (that is
+      // "Load the newest version", which asks first when work is not saved)
+      draftReadFailed={draft.status === 'error'}
       onRetryRefresh={() => {
-        for (const q of [draft, ...helpers]) if (q.status === 'error') void q.refetch();
+        for (const q of helpers) if (q.status === 'error') void q.refetch();
         onRetryWorkflow?.();
       }}
     >
