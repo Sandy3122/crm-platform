@@ -183,6 +183,13 @@ async function switchedOn(
   };
 }
 
+/** The same check 4 for "Send again" (M16-12b): a press never opens a row whose rule, Location or platform is switched off. */
+export async function resultSwitchedOn(tx: TenantTx, resultId: string): Promise<boolean> {
+  const r = await getAdResult(tx, resultId);
+  const lead = r && (await inquiryResultFacts(tx, r.inquiryId));
+  return r && lead ? (await switchedOn(tx, r, lead.locationId)).on : false;
+}
+
 /** 6: the answer to sharing, or `unreadable`. */
 async function sharingOf(
   tx: TenantTx,

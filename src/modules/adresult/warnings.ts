@@ -23,7 +23,7 @@ export const AD_RESULT_WARNINGS = [
   // a switched-on rule's way has no connection to send over (main: results, or Meta's test connection in test mode)
   'no_connection_main',
   'no_connection_whatsapp',
-  // the platform is on but no rule is switched on: nothing is ever sent
+  // the platform is on but no rule is in force (switched on, and its stage and value field still there): nothing is ever sent
   'no_rule',
   'whatsapp_after_restore',
   'sending_not_available',
@@ -71,7 +71,7 @@ export function platformWarnings(
   // per way that a switched-on rule uses: with nowhere to send, its results wait and end too_old. A business with only WhatsApp
   // rules needs only the WhatsApp connection.
   if (s.mode !== 'off') {
-    const on = facts.rules.filter((r) => r.platform === platform && r.enabled);
+    const on = facts.rules.filter((r) => r.platform === platform && r.inForce);
     if (on.length === 0) out.push('no_rule');
     for (const channel of ['main', 'whatsapp'] as const satisfies readonly AdChannel[])
       if (

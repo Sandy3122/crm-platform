@@ -2,13 +2,13 @@
 // counts it at most once. Only what the platform refused (`platform_refused`) and is still young enough; never an accepted, tested,
 // unknown or not-sent one (those could count twice, and the table's guard refuses them too). The platform must be live and the way
 // of the row must have a working connection: otherwise the row would only wait and end too_old. And never a row the sender would end
-// at once (its own rules from checks.ts): from before the last restore or move in (`restored`) or before the last go-live
-// (`before_live`); the press would only wipe the platform's refusal code.
+// at once (its own rules from checks.ts): from before the last restore or move in (`restored`), before the last go-live
+// (`before_live`), or with its rule or its Location switched off (`switched_off`); the press would only wipe the platform's refusal code.
 import { audit } from '../../platform/audit/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
-import { AD_RESULT_LIMITS, beforeLive, beforeRestore } from './checks.ts';
+import { AD_RESULT_LIMITS, beforeLive, beforeRestore, resultSwitchedOn } from './checks.ts';
 import { activeAdConnection, purposeFor } from './connections.ts';
 import { getAdResultSetting } from './settings.ts';
 import { AD_RESULT_OPEN_STATES, type AdChannel, type AdPlatform, type AdResultCtx } from './types.ts';
@@ -41,6 +41,7 @@ export async function sendAdResultAgain(c: AdResultCtx, id: string): Promise<{ c
   const setting = await getAdResultSetting(c.tx, platform);
   if (setting.mode !== 'live') bad('not_live');
   if (beforeLive(occurredAt, setting.liveSince)) bad('before_live');
+  if (!(await resultSwitchedOn(c.tx, id))) bad('switched_off');
   const conn = await activeAdConnection(c.tx, platform, purposeFor(platform, r.channel as AdChannel, 'live'));
   if (conn?.connection.health !== 'ok') bad('not_connected');
   await c.tx.db
