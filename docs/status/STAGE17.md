@@ -811,6 +811,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-09 part 1 done 2026-12-24 (migration 000089):** the campaign report counts leads, qualified, booked, visited and customers per campaign, source or medium. Its screen comes with M16-07.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 **M16-07 part 1 done 2026-12-25:** the pages Ads, Websites and Ads, URL values; the form code asks which website the form is on, so the ad comes with the lead.
+**M16-07 part A3a done 2026-12-25:** the page Ads, Meaning of values: a business says what a URL value stands for (set a field to an option) and which source a website lead gets, in order. New route `GET /v1/tracking/fields`. Older leads and the count of values without a meaning are part A3b.
 
 ## Environment notes
 
