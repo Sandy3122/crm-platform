@@ -226,6 +226,7 @@ async function processGallabox(
     profileName: event.profileName,
     conversationId: row.conversationId,
     referral: event.referral,
+    sentAt,
     connectionId,
   });
   if (row.conversationId === null || thread.relink)
