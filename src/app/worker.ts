@@ -1,6 +1,7 @@
 // Process entry for the worker: runs the work-queue pools, stops cleanly on SIGTERM or SIGINT. Lives in src/app
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
 import { randomUUID } from 'node:crypto';
+import { ensureAdResultRuleNotices } from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
 import {
   ensureContactSearchCurrent,
@@ -18,10 +19,12 @@ import {
   ensureInactivitySweep,
   ensureInquirySearchCurrent,
   ensureTrackingSetup,
+  ensureWorkingSourceSetup,
   registerInquiryKinds,
 } from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
 import {
+  adminAlertTasks,
   engineNoticeTasks,
   ensureTaskOverdueSweep,
   registerTaskAutomation,
@@ -96,6 +99,7 @@ import {
   webhookKeySweepAlert,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
+import { registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
@@ -147,7 +151,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   const secrets = d.secrets;
   const runtime = buildRuntime(clock);
   // the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
-  runtime.inbound.port = createInboundIdentity({ clock, bus: runtime.bus });
+  runtime.inbound.port = createInboundIdentity({ clock, bus: runtime.bus, reporting: runtime.reporting });
   // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
   runtime.inbound.bookingReply = createBookingReplyWiring({
     clock,
@@ -280,6 +284,14 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
   });
+  // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same)
+  registerAdResults(runtime, {
+    clock,
+    catalogue: buildPermissionCatalogue(),
+    mailer: d.mailer,
+    keys: config.identity,
+    appOrigin: passkeySite(config.webauthn, config.production).origin,
+  });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
     // a dead backfill leaves its field's readers blocked: said on the tenant's line (ids and codes only)
@@ -386,6 +398,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     inactivity,
     // M16-02: the 90-day deletion of click ids says what it did (counts and ids only)
     clickIdAlert: clickIdPurgeAlert(rootLogger, new MetricsRegistry()),
+    // M16-08c: a business with no room for "Working source" is told so
+    notifyAdmins: adminAlertTasks({ clock, registry: runtime.registry }),
   });
   return runtime;
 }
@@ -582,6 +596,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .with({ tenantId: t.id, correlationId })
           .warn('inquiry.tracking_setup_arm_failed', { error_code: errorCode(e) });
       }
+      // M16-08c: a tenant made before gets the ready-made field "Working source", once
+      try {
+        await db.withTenant(t.id, (tx) => ensureWorkingSourceSetup(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('inquiry.working_source_arm_failed', { error_code: errorCode(e) });
+      }
       // M12-16: a tenant with usage counts older than 90 days gets their purge
       try {
         await db.withTenant(t.id, (tx) => ensureClientUsagePurge(tx, registry, clock, correlationId));
@@ -632,6 +654,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('webhook.purge_arm_failed', { error_code: errorCode(e) });
+      }
+      // M16-11b: an ad-result rule that is on but names a retired stage or a removed value field is told about, once per version
+      try {
+        await db.withTenant(t.id, (tx) => ensureAdResultRuleNotices(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('ad_results.rule_check_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

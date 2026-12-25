@@ -11,6 +11,8 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildPermissionCatalogue } from '../src/app/compose.ts';
+import { ensureRoleTemplates } from '../src/platform/policy/role-templates.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
 
@@ -140,5 +142,53 @@ describe('tools/ops/backfill-role-templates.ts', () => {
       expect(await roleNames(tn.tenantId)).toHaveLength(7);
       expect(await audits(tn.tenantId)).toHaveLength(1);
     }
+  });
+
+  // M16-07 (P0): the operator sees the new right per role in the dry run, and a Clinic admin topped up in M10-20 gets it too
+  it('names tracking.manage per role in the dry run, adds it with --yes, and says nothing about a second factor when roles.assign is not added', async () => {
+    const tn = await makeTenant(t.db, 'Backfill cli tracking');
+    await ensureRoleTemplates(t.db, { tenantId: tn.tenantId, catalogue: buildPermissionCatalogue() });
+    // a business whose Clinic admin already got the M10-20 rights, from before M16-07
+    await t.db.withTenant(tn.tenantId, (tx) =>
+      tx.db
+        .deleteFrom('iam.role_permission')
+        .where(
+          'role_id',
+          'in',
+          tx.db.selectFrom('iam.role').select('id').where('name', 'in', ['Clinic admin', 'Marketing']),
+        )
+        .where('permission', '=', 'tracking.manage')
+        .execute(),
+    );
+    const holding = () =>
+      t.db.withTenant(tn.tenantId, async (tx) =>
+        (
+          await tx.db
+            .selectFrom('iam.role_permission')
+            .innerJoin('iam.role', 'iam.role.id', 'iam.role_permission.role_id')
+            .select('iam.role.name')
+            .where('permission', '=', 'tracking.manage')
+            .execute()
+        )
+          .map((r) => r.name)
+          .sort(),
+      );
+    const base = ['--operator', 'ops.handle', '--ticket', 'OPS-1607'];
+
+    const dry = runTool(base);
+    expect(dry.code, dry.out).toBe(0);
+    for (const name of ['Clinic admin', 'Marketing'])
+      expect(dry.out).toContain(
+        `tenant ${tn.tenantId}: role "${name}": 0 people, 0 API keys would gain tracking.manage`,
+      );
+    expect(dry.out).not.toContain('second factor');
+    expect(await holding()).toEqual([]);
+
+    const real = runTool([...base, '--yes']);
+    expect(real.code, real.out).toBe(0);
+    expect(real.out).toContain(
+      `tenant ${tn.tenantId}: role "Clinic admin": 0 people, 0 API keys gained tracking.manage`,
+    );
+    expect(await holding()).toEqual(['Clinic admin', 'Marketing']);
   });
 });

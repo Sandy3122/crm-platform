@@ -10,14 +10,25 @@
 //     stage again after staff moved it on, and a repeated step writes once);
 //  4. write through the module's own command (`updateInquiry`, `moveStage`) inside a savepoint, with origin `automation`, the
 //     run's chain depth + 1 and the trigger event as the cause. A unique value another lead holds cannot break the run.
+// Part 2, paths: `from: 'path'` with `path: '{{lead....}}'` copies a value of the lead (lead-paths.ts in the Inquiry module),
+// read after the lock and checked against the list again at every run, with no grants: nothing found is `skipped:
+// no_value` and the field stays; a value that does not fit is `skipped: value_does_not_fit`, counted on the notice once a
+// day. An unknown path, one to a field with a special right and a misspelt one get the SAME warning (`path_unknown`), so no
+// one learns that a hidden field is there; publishing goes on. The look-alike check never runs on a copied value (`fbc`
+// holds digit chains), only on the path the author typed.
 // Results: `done`; `skipped` (the run goes on) for a value that does not fit, a duplicate, a closed lead, a filled field;
 // `blocked` (the Setup blocks, one notice a day, the next Setup goes on) for a target that is gone; `stopped: record_gone`
 // for a lead or Contact merged away or erased. Codes and ids only: no value goes to history, audit, logs or notices.
 import {
   type InquiryCtx,
   type InquiryRecord,
+  isPersonalUrlName,
+  type LeadPathType,
+  leadPathsFor,
   lockInquiryForChange,
   moveStage,
+  parseLeadPath,
+  readLeadPath,
   updateInquiry,
 } from '../modules/inquiry/index.ts';
 import { parseFieldRef } from '../platform/automation/conditions.ts';
@@ -38,6 +49,7 @@ import {
 } from '../platform/fields/index.ts';
 import { ProblemError } from '../platform/http/problems.ts';
 import { isUuid } from '../platform/ids.ts';
+import { looksPersonal } from '../platform/look-alike.ts';
 import { createAccess, Grants, type PermissionCatalogue } from '../platform/policy/index.ts';
 import type { Reporting } from '../platform/reporting/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
@@ -84,12 +96,16 @@ const only = (p: Readonly<Record<string, string>>, keys: readonly string[]): str
 export function checkFieldParams(p: Readonly<Record<string, string>>): string | null {
   const ref = p.field ? parseFieldRef(p.field) : null;
   if (ref?.entityType !== 'inquiry') return 'field_required';
-  // a path (`{{lead...}}`) comes with part 2; until then only a chosen or typed value
-  if (p.from !== undefined && p.from !== 'value')
-    return p.from === 'path' ? 'path_not_available' : 'from_invalid';
-  if (p.value === undefined) return 'value_required';
+  if (p.from !== undefined && p.from !== 'value' && p.from !== 'path') return 'from_invalid';
   if (p.if_filled !== undefined && p.if_filled !== 'replace' && p.if_filled !== 'keep')
     return 'if_filled_invalid';
+  if (p.from === 'path') {
+    if (p.path === undefined) return 'path_required';
+    // the whole value is ONE path: text around it, two paths together or a formula is refused (an unknown one only warns)
+    if (parseLeadPath(p.path) === null) return 'path_invalid';
+    return only(p, ['field', 'from', 'path', 'if_filled']);
+  }
+  if (p.value === undefined) return 'value_required';
   return only(p, ['field', 'from', 'value', 'if_filled']);
 }
 
@@ -159,6 +175,29 @@ function valueProblem(def: FieldDefinition, value: string | undefined): string |
   return null;
 }
 
+/** The paths this publisher may see (`leadPathsFor`), with their grants through the one permission point. */
+async function publisherPaths(tx: TenantTx, publisher: ActionPublisher) {
+  return leadPathsFor(tx, {
+    grants: await publisher.access.grants(),
+    permissions: publisher.access.catalogue,
+  });
+}
+
+/**
+ * A path the author typed that is NOT one of the paths this publisher may see, and that looks like a phone number or an
+ * e-mail, is refused (`value_personal`): it would be a person's data in a definition. Any other unknown path only warns.
+ */
+async function pathProblem(
+  tx: TenantTx,
+  params: Readonly<Record<string, string>>,
+  publisher: ActionPublisher,
+): Promise<string | null> {
+  const inner = parseLeadPath(params.path ?? '');
+  if (inner === null) return 'path_invalid';
+  if ((await publisherPaths(tx, publisher)).some((x) => x.path === `{{${inner}}}`)) return null;
+  return looksPersonal(inner) ? 'value_personal' : null;
+}
+
 async function checkFieldLive(
   tx: TenantTx,
   params: Readonly<Record<string, string>>,
@@ -166,6 +205,7 @@ async function checkFieldLive(
 ): Promise<string | null> {
   const def = await publishableTarget(tx, params, publisher);
   if (typeof def === 'string') return def;
+  if (params.from === 'path') return pathProblem(tx, params, publisher);
   // the same one answer as at draft time: the publish check never says more about a value than the draft check
   return valueProblem(def, params.value) === null ? null : 'value_not_allowed';
 }
@@ -181,10 +221,49 @@ async function checkFieldDraft(
   params: Readonly<Record<string, string>>,
   publisher: ActionPublisher,
 ): Promise<string | null> {
+  if (params.from === 'path') {
+    if (params.path === undefined) return null;
+    const def = await publishableTarget(tx, params, publisher);
+    if (typeof def === 'string') return def;
+    return pathProblem(tx, params, publisher);
+  }
   if (params.value === undefined) return null;
   const def = await publishableTarget(tx, params, publisher);
   if (typeof def === 'string') return def;
   return valueProblem(def, params.value) === null ? null : 'value_not_allowed';
+}
+
+/**
+ * Whether a value of this path type can NEVER fit this field (a warning at save, plan point 7): a yes/no or a date into a
+ * number, a date or a number into a yes/no or an instant ... Text may hold anything, so a text path or target never warns.
+ */
+function neverFits(target: FieldDefinition['type'], source: LeadPathType): boolean {
+  if (target === 'text' || target === 'choice' || source === 'text') return false;
+  if (target === source) return false;
+  if (target === 'boolean') return source !== 'number'; // 1 and 0 are yes and no
+  if (target === 'date') return source !== 'datetime'; // an instant is the day at the lead's Location
+  return true;
+}
+
+/** The warnings of a path at its row: codes only, the same words for unknown and not allowed. */
+async function pathWarnings(
+  tx: TenantTx,
+  def: FieldDefinition,
+  params: Readonly<Record<string, string>>,
+  publisher: ActionPublisher,
+): Promise<{ field: string; code: string }[]> {
+  const inner = parseLeadPath(params.path ?? '');
+  if (inner === null) return []; // refused by the shape check
+  const url = /^lead\.(?:first_)?utm_params\.(.+)$/.exec(inner);
+  // a name that usually carries a person is never listed and never read; said as such, it tells nothing hidden
+  if (url && isPersonalUrlName(url[1] as string)) return [{ field: 'path', code: 'path_personal' }];
+  const found = (await publisherPaths(tx, publisher)).find((x) => x.path === `{{${inner}}}`);
+  if (!found) return [{ field: 'path', code: 'path_unknown' }];
+  const out: { field: string; code: string }[] = [];
+  // a copied click id is an ordinary value of the business: the field keeps it after the click id's own 90 days
+  if (found.group === 'click_id') out.push({ field: 'path', code: 'path_click_id_kept' });
+  if (neverFits(def.type, found.type)) out.push({ field: 'path', code: 'path_never_fits' });
+  return out;
 }
 
 async function fieldWarnings(
@@ -196,7 +275,9 @@ async function fieldWarnings(
   if (typeof def === 'string') return [];
   // a unique field can be set; a second lead with the same value is skipped (`value_duplicate`), never broken. `field`
   // names the field the step sets (its catalogue id, already in the definition), only when this viewer may read it
-  return def.unique && params.field ? [{ field: params.field, code: 'unique_field' }] : [];
+  const out = def.unique && params.field ? [{ field: params.field, code: 'unique_field' }] : [];
+  if (params.from === 'path') out.push(...(await pathWarnings(tx, def, params, publisher)));
+  return out;
 }
 
 type Stage = { id: string; category: 'open' | 'won' | 'lost'; retired_at: Date | null };
@@ -348,7 +429,9 @@ async function publisherHolds(
 function setFieldAction(deps: WorkflowLeadDeps) {
   return async (tx: TenantTx, req: ActionRequest): Promise<ActionResult> => {
     const ref = req.params.field ? parseFieldRef(req.params.field) : null;
-    if (!ref || req.params.value === undefined) throw new Error('lead_field_bad_params'); // publish refused this
+    const byPath = req.params.from === 'path';
+    const input = byPath ? req.params.path : req.params.value;
+    if (!ref || input === undefined) throw new Error('lead_field_bad_params'); // publish refused this
     const c = automationInquiryCtx(tx, deps, req);
     const lead = await lockLead(c, req);
     if (lead === 'busy' || 'stopped' in lead) return lead;
@@ -359,14 +442,17 @@ function setFieldAction(deps: WorkflowLeadDeps) {
     if (def.permission !== null && !(await publisherHolds(tx, deps, req, def.permission)))
       return { blocked: LEAD_ACTION_CODES.blockedField };
     // a chosen option that was retired or removed is a target that is gone, like a retired stage (review Q)
-    if (def.type === 'choice' && !def.options.some((o) => o.id === req.params.value && !o.retired))
+    if (!byPath && def.type === 'choice' && !def.options.some((o) => o.id === input && !o.retired))
       return { blocked: LEAD_ACTION_CODES.blockedOption };
+    // a path is read now, after the lock, with no grants: only what the list holds at this moment gives a value
+    const value = byPath ? await readLeadPath(tx, lead, input, deps.permissions) : input;
+    if (value === null) return { skipped: LEAD_ACTION_CODES.noValue }; // the field stays as it was
     const location = await tx.db
       .selectFrom('platform.location')
       .select('time_zone')
       .where('id', '=', lead.locationId)
       .executeTakeFirst();
-    const fit = fitValue(def, req.params.value, location?.time_zone ?? 'UTC', 'value');
+    const fit = fitValue(def, value, location?.time_zone ?? 'UTC', byPath ? 'path' : 'value');
     if (!fit.ok) {
       await notFit(tx, deps, req);
       return { skipped: LEAD_ACTION_CODES.doesNotFit };
@@ -514,6 +600,12 @@ export function registerWorkflowLead(
       'a Location change records a change-feed entry and an audit row; the Inquiry module publishes no event for it',
     checkParams: checkLocationParams,
     checkParamsLive: checkLocationLive,
+  });
+  // the editor's list of paths, for the viewer (M16-08c part 2); the action reads a path itself, after the lock
+  automation.registerRecordPaths({
+    entityType: 'inquiry',
+    paths: async (tx, access) =>
+      leadPathsFor(tx, { grants: await access.grants(), permissions: access.catalogue }),
   });
   automation.registerActionImpl('change_field', setFieldAction(deps));
   automation.registerActionImpl('change_stage', setStageAction(deps));

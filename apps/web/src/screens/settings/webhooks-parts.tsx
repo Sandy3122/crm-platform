@@ -93,7 +93,22 @@ export function Note({
  * it says "Copied" or "Could not copy" for everyone. `label` names what is copied: several buttons that all say "Copy"
  * would be indistinguishable to a screen reader.
  */
-export function CopyValue({ value, label }: { value: string; label: string }) {
+export function CopyValue({
+  value,
+  label,
+  multiline = false,
+  autoFocus,
+  onCopied,
+}: {
+  value: string;
+  label: string;
+  /** the value has several lines: they are kept as lines */
+  multiline?: boolean;
+  /** focus goes to the Copy button when this appears (a secret shown once) */
+  autoFocus?: boolean;
+  /** called after the text reached the clipboard */
+  onCopied?: () => void;
+}) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -102,6 +117,7 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
     try {
       await navigator.clipboard.writeText(value);
       setState('copied');
+      onCopied?.();
     } catch {
       setState('failed');
     }
@@ -112,7 +128,7 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
       <div className="flex items-start gap-2">
         <code
           dir="ltr"
-          className="min-w-0 flex-1 select-all break-all rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] px-2.5 py-1.5 text-start text-[length:var(--text-sm)] text-[var(--color-ink)]"
+          className={`min-w-0 flex-1 select-all break-all ${multiline ? 'whitespace-pre-wrap' : ''} rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] px-2.5 py-1.5 text-start text-[length:var(--text-sm)] text-[var(--color-ink)]`}
         >
           {value}
         </code>
@@ -120,6 +136,7 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
           variant="outline"
           size="sm"
           onPress={() => void copy()}
+          {...(autoFocus ? { autoFocus: true } : {})}
           aria-label={t('settings.webhooks.copy.named', 'Copy {what}', { what: label })}
         >
           <Icon

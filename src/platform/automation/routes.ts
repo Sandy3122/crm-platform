@@ -10,16 +10,21 @@
 //    permission logic of its own; it would be a second enforcement point.
 //  * Another tenant's workflow, version or run is 404 (row level security finds nothing).
 //  * No personal data anywhere: a run says which RECORD it is about by id, and nothing about the person.
-//  * `Idempotency-Key` on every write, through `pipeline.runWrite`. The draft is a full replace with no `If-Match`:
-//    `workflow.version` numbers PUBLISHED versions and does not move when a draft changes, so an ETag on it would
-//    promise a staleness check it cannot make. A draft is one editor's workspace; publishing is the guarded step.
+//  * `Idempotency-Key` on every write, through `pipeline.runWrite`. The draft is a full replace. M16-08d (G4): the
+//    detail answers an ETag (`workflowEtagOf`: the name, the published `version` and the draft's stamp); a draft save
+//    that sends it as `If-Match` is 412 when another save, a rename or a publish came first, checked in the UPDATE
+//    itself. A save without it replaces a draft of the older form as before, but a stored draft with Setups only with
+//    it (428 otherwise, in the same UPDATE): the builder sends it on every save, an older screen or client does not.
+//    A rename (PATCH) needs it.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Pipeline, PipelineContext } from '../http/auth.ts';
 import { ProblemError } from '../http/problems.ts';
+import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
 import { isUuid } from '../ids.ts';
 import type { Actor } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
+import { checkDefinition } from './check.ts';
 import { MAX_STEPS, type WorkflowDefinition } from './engine.ts';
 import {
   archiveWorkflow,
@@ -27,12 +32,15 @@ import {
   editDraft,
   pauseWorkflow,
   publishDraft,
+  renameWorkflow,
   resumeWorkflow,
+  workflowEtagOf,
 } from './lifecycle.ts';
 import { AUTOMATION_CAPS } from './limits.ts';
 import { definitionWarnings } from './publish-check.ts';
 import {
   actionFieldsFor,
+  actionPathsFor,
   catalogueOf,
   conditionFieldsFor,
   getRun,
@@ -47,8 +55,10 @@ import {
   runCountsOfWorkflow,
   visibleRunsOf,
   type WorkflowStatus,
+  workflowChoicesFor,
 } from './reads.ts';
 import type { AutomationRegistry } from './registry.ts';
+import { SETUP_LIMITS } from './setups.ts';
 import { TYPED_VALUE_MAX, VALUES_MAX } from './typed-value.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -58,12 +68,51 @@ const RUN_STATES = ['waiting', 'completed', 'exited', 'dropped', 'blocked'] as c
 const MAX_NAME = 120;
 
 const stepSchema = { type: 'object', additionalProperties: true } as const;
+// `additionalProperties: false` would be silently stripped by Fastify's validator (removeAdditional): a draft with a filter
+// was saved without it. A schema that nothing matches refuses an unknown key with 400 instead (the repo's pattern).
+const NOTHING = { not: {} } as const;
+/**
+ * The keys a definition may carry over HTTP. Their values have no `type` here, so the validator never coerces them:
+ * `validateDefinition` (engine.ts, setups.ts) is the one place that judges them, with its own codes. Exactly one of
+ * `steps` (the older form) and `setups` (M16-08d) is required there; both are kept as sent.
+ */
 const definitionSchema = {
   type: 'object',
-  required: ['steps'],
-  additionalProperties: false,
-  properties: { steps: { type: 'array', items: stepSchema, maxItems: 20 } },
+  additionalProperties: NOTHING,
+  properties: {
+    steps: { type: 'array', items: stepSchema, maxItems: 20 },
+    syncGraceMs: {},
+    emits: {},
+    triggerFilter: {
+      type: 'object',
+      additionalProperties: NOTHING,
+      properties: { changedField: {} },
+    },
+    setups: {},
+  },
 } as const;
+
+/** The body of a draft save and of a check (M16-08d): a trigger, a definition and the chain switch. */
+const draftBodySchema = {
+  type: 'object',
+  required: ['trigger_event', 'definition'],
+  additionalProperties: false,
+  properties: {
+    trigger_event: { type: 'string', minLength: 1, maxLength: 80 },
+    definition: definitionSchema,
+    allow_chained: { type: 'boolean' },
+  },
+} as const;
+
+/** The version an editor sends back (`If-Match`), without its quotes; undefined when none was sent. */
+function ifMatchOf(req: FastifyRequest): string | undefined {
+  const raw = req.headers['if-match'];
+  if (raw === undefined || raw === '') return undefined;
+  const m = /^(?:W\/)?"([^"]*)"$/.exec(String(raw));
+  return m ? (m[1] as string) : String(raw);
+}
+
+const etagHeader = (etag: string) => `"${etag}"`;
 
 const summarySchema = {
   type: 'object',
@@ -192,6 +241,11 @@ export interface WorkflowRouteDeps {
   clock: Clock;
   registry: WorkRegistry;
   automation: AutomationRegistry;
+  /**
+   * M16-08d: reads the sign-in e-mail of staff, the label of a person in `/v1/workflow-choices` for a caller who holds
+   * `members.manage` (who reads the same on GET /v1/members). Without it every person's label is null.
+   */
+  identityKeys?: IdentityKeys;
 }
 
 const encode = (id: string) => Buffer.from(id).toString('base64url');
@@ -334,9 +388,11 @@ export function registerWorkflowRoutes(
     '/v1/workflows/:id',
     { schema: { response: { 200: detailSchema } } },
     async (req, reply) => {
+      let etag = '';
       const body = await pipeline.run(req, async (p) => {
         await readable(p);
         const w = await workflowOr404(p, req.params.id);
+        etag = workflowEtagOf(w);
         return {
           ...presentSummary(w),
           definition: w.definition ?? null,
@@ -348,10 +404,101 @@ export function registerWorkflowRoutes(
                   trigger_event: w.draft.triggerEvent,
                   allow_chained: w.draft.allowChained,
                 },
-          run_counts: await runCountsOfWorkflow(p.tx, w.id),
+          // only the runs this viewer may see are counted (the same rule as the run list)
+          run_counts: await runCountsOfWorkflow(
+            p.tx,
+            w.id,
+            await visibleRunsOf(p.tx, p.access, automation, w.id),
+          ),
         };
       });
-      return reply.header('cache-control', 'no-store').send(body);
+      return reply.header('cache-control', 'no-store').header('etag', etagHeader(etag)).send(body);
+    },
+  );
+
+  // M16-08d (G5): change an automation's name, with the checks of a new one. `If-Match` is the detail's ETag.
+  app.patch<{ Params: { id: string }; Body: { name: string } }>(
+    '/v1/workflows/:id',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['name'],
+          additionalProperties: false,
+          properties: { name: { type: 'string', minLength: 1, maxLength: MAX_NAME } },
+        },
+        response: { 204: { type: 'null' } },
+      },
+    },
+    async (req, reply) => {
+      let etag: string | undefined;
+      const r = await pipeline.runWrite(req, async (p) => {
+        const expectedEtag = ifMatchOf(req);
+        if (expectedEtag === undefined) throw new ProblemError('precondition_required');
+        if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+        etag = (
+          await renameWorkflow(
+            p.tx,
+            { access: p.access, actor: actorOf(p), correlationId: req.id },
+            req.params.id,
+            {
+              name: req.body.name,
+              expectedEtag,
+            },
+          )
+        ).etag;
+        return { status: 204, body: null };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      if (etag !== undefined) reply.header('etag', etagHeader(etag));
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  // M16-08d (G1): what the editor opens, in either form (`steps` or `setups`), with the version to send back. The draft
+  // when there is one, else the published definition. Its own route: the detail's contract knows only the older form.
+  app.get<{ Params: { id: string } }>(
+    '/v1/workflows/:id/draft',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['from', 'trigger_event', 'allow_chained', 'definition', 'updated_at'],
+            properties: {
+              from: { type: 'string' },
+              trigger_event: { type: 'string' },
+              allow_chained: { type: 'boolean' },
+              definition: { type: ['object', 'null'], additionalProperties: true },
+              updated_at: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      let etag = '';
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const w = await workflowOr404(p, req.params.id);
+        etag = workflowEtagOf(w);
+        if (w.draft !== null)
+          return {
+            from: 'draft',
+            trigger_event: w.draft.triggerEvent,
+            allow_chained: w.draft.allowChained,
+            definition: w.draft.definition,
+            updated_at: w.draftUpdatedAt?.toISOString() ?? null,
+          };
+        return {
+          from: w.definition === null ? 'none' : 'published',
+          trigger_event: w.triggerEvent,
+          allow_chained: w.allowChained,
+          definition: w.definition ?? null,
+          updated_at: null,
+        };
+      });
+      return reply.header('cache-control', 'no-store').header('etag', etagHeader(etag)).send(body);
     },
   );
 
@@ -397,32 +544,24 @@ export function registerWorkflowRoutes(
     Body: { trigger_event: string; definition: WorkflowDefinition; allow_chained?: boolean };
   }>(
     '/v1/workflows/:id/draft',
-    {
-      schema: {
-        body: {
-          type: 'object',
-          required: ['trigger_event', 'definition'],
-          additionalProperties: false,
-          properties: {
-            trigger_event: { type: 'string', minLength: 1, maxLength: 80 },
-            definition: definitionSchema,
-            allow_chained: { type: 'boolean' },
-          },
-        },
-        response: { 204: { type: 'null' } },
-      },
-    },
+    { schema: { body: draftBodySchema, response: { 204: { type: 'null' } } } },
     async (req, reply) => {
+      const expectedEtag = ifMatchOf(req);
+      let etag: string | undefined;
       const r = await pipeline.runWrite(req, async (p) => {
         if (!isUuid(req.params.id)) throw new ProblemError('not_found');
-        await editDraft(p.tx, { access: p.access, automation }, clock, req.params.id, {
+        const out = await editDraft(p.tx, { access: p.access, automation }, clock, req.params.id, {
           triggerEvent: req.body.trigger_event,
           definition: req.body.definition,
           ...(req.body.allow_chained === true ? { allowChained: true } : {}),
+          ...(expectedEtag !== undefined ? { expectedEtag } : {}),
         });
+        etag = out.etag;
         return { status: 204, body: null };
       });
       if (r.replayed) reply.header('idempotent-replayed', 'true');
+      // the new version, so the next save can send it; a replay has none (read the workflow again)
+      if (etag !== undefined) reply.header('etag', etagHeader(etag));
       return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
     },
   );
@@ -740,7 +879,7 @@ export function registerWorkflowRoutes(
     },
   );
 
-  // M16-08c: the custom fields a "set a field" step may name, for THIS viewer, and (from part 2) the paths. Tenant data (the
+  // M16-08c: the custom fields a "set a field" step may name, for THIS viewer, and the paths it may copy. Tenant data (the
   // tenant's own field labels and what this person may read): its own route, never cached. Never a value of a record.
   app.get<{ Querystring: { entity_type?: string } }>(
     '/v1/workflow-action-fields',
@@ -804,8 +943,181 @@ export function registerWorkflowRoutes(
             unique: f.unique,
             options_from: f.optionsFrom,
           })),
-          // the paths (`{{lead...}}`) come with M16-08c part 2
-          paths: [],
+          // M16-08c part 2: the values of a record a step may copy (`{{lead....}}`), as this viewer may see them; never a value
+          paths: (await actionPathsFor(p.tx, p.access, automation, req.query.entity_type)).map((x) => ({
+            path: x.path,
+            label: x.label,
+            group: x.group,
+            type: x.type,
+          })),
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  // M16-08d (G3): every mistake and warning of a definition that is not saved yet, each at its Setup and row. Writes
+  // nothing; a POST because the definition may hold typed values, which never go into an address.
+  const checkItemSchema = {
+    type: 'object',
+    required: ['setup_id', 'row_id', 'field', 'code'],
+    properties: {
+      setup_id: { type: ['string', 'null'] },
+      row_id: { type: ['string', 'null'] },
+      field: { type: 'string' },
+      code: { type: 'string' },
+    },
+  } as const;
+  app.post<{
+    Querystring: { workflow_id?: string };
+    Body: { trigger_event: string; definition: WorkflowDefinition; allow_chained?: boolean };
+  }>(
+    '/v1/workflow-checks',
+    {
+      schema: {
+        // the automation being edited, if it is saved already: the loop check leaves its live copy out, as its publish does
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { workflow_id: { type: 'string', format: 'uuid' } },
+        },
+        body: draftBodySchema,
+        response: {
+          200: {
+            type: 'object',
+            required: ['errors', 'publish_errors', 'warnings'],
+            properties: {
+              errors: { type: 'array', items: checkItemSchema },
+              publish_errors: { type: 'array', items: checkItemSchema },
+              warnings: { type: 'array', items: checkItemSchema },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        const body = await checkDefinition(
+          p.tx,
+          { access: p.access, automation },
+          {
+            triggerEvent: req.body.trigger_event,
+            definition: req.body.definition,
+            ...(req.body.allow_chained === true ? { allowChained: true } : {}),
+            ...(req.query.workflow_id !== undefined ? { workflowId: req.query.workflow_id } : {}),
+          },
+        );
+        return { status: 200, body };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  // M16-08d (G6, G8): the choices of the builder's pickers, for a person with the workflow rights who may not manage
+  // members or custom fields, and the limits of Setups. Tenant data (labels the tenant wrote): never cached. A person by
+  // id, and by sign-in e-mail only for a caller who holds `members.manage`.
+  const choiceSchema = {
+    type: 'object',
+    required: ['id', 'label', 'retired'],
+    properties: {
+      id: { type: 'string' },
+      label: { type: ['string', 'null'] },
+      retired: { type: 'boolean' },
+    },
+  } as const;
+  app.get<{ Querystring: { list?: string; field?: string } }>(
+    '/v1/workflow-choices',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            list: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' },
+            field: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}\\.cf_[0-9a-f]{32}$' },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['lists', 'fields', 'setup_limits'],
+            properties: {
+              setup_limits: {
+                type: 'object',
+                required: [
+                  'setups',
+                  'steps_per_setup',
+                  'steps_in_all',
+                  'conditions_per_setup',
+                  'title_chars',
+                ],
+                properties: {
+                  setups: { type: 'integer' },
+                  steps_per_setup: { type: 'integer' },
+                  steps_in_all: { type: 'integer' },
+                  conditions_per_setup: { type: 'integer' },
+                  title_chars: { type: 'integer' },
+                },
+              },
+              lists: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['list', 'choices'],
+                  properties: { list: { type: 'string' }, choices: { type: 'array', items: choiceSchema } },
+                },
+              },
+              fields: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['field', 'choices'],
+                  properties: { field: { type: 'string' }, choices: { type: 'array', items: choiceSchema } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await p.access.require('workflows.manage');
+        const out = await workflowChoicesFor(p.tx, p.access, automation, {
+          ...(req.query.list !== undefined ? { list: req.query.list } : {}),
+          ...(req.query.field !== undefined ? { field: req.query.field } : {}),
+        });
+        if (out === 'unknown') throw new ProblemError('not_found');
+        if (out === 'forbidden') throw new ProblemError('forbidden');
+        // a person is named by the sign-in e-mail only for a caller who may manage members (tenant-wide, the rule of
+        // GET /v1/members, which shows them the same); for everybody else by id only. Into this body only: never a log,
+        // an audit row or an error.
+        const people = out.lists.find((l) => l.list === 'memberships');
+        if (
+          people &&
+          people.choices.length > 0 &&
+          deps.identityKeys &&
+          (await p.access.can('members.manage'))
+        ) {
+          const emails = await staffSignInEmailsIn(
+            p.tx,
+            deps.identityKeys,
+            people.choices.map((c) => c.id),
+          );
+          people.choices = people.choices.map((c) => ({ ...c, label: emails.get(c.id) ?? null }));
+        }
+        // G8: the platform's limits of an automation made of Setups, the same for every tenant, so the builder states
+        // them instead of keeping a copy (the closed catalogue answer cannot take them without breaking its clients)
+        return {
+          ...out,
+          setup_limits: {
+            setups: SETUP_LIMITS.setups,
+            steps_per_setup: SETUP_LIMITS.stepsPerSetup,
+            steps_in_all: SETUP_LIMITS.stepsInAll,
+            conditions_per_setup: SETUP_LIMITS.conditionsPerSetup,
+            title_chars: SETUP_LIMITS.titleChars,
+          },
         };
       });
       return reply.header('cache-control', 'no-store').send(body);

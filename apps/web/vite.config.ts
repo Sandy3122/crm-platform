@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { resolve } from 'node:path';
+import { productionMessages } from './build/messages.ts';
 
 // react-aria ships the words of its own controls (Dismiss, Clear search, ...) in 34 languages and bundles all of them.
 // The app speaks the languages in lingui.config.ts only, and react-aria already falls back to English for one it has
@@ -23,6 +24,8 @@ const onlyOurAriaWords: Plugin = {
 export default defineConfig({
   plugins: [
     onlyOurAriaWords,
+    // production only: compiles every message at build time (the runtime has no ICU parser) and shortens the ids of t() calls
+    productionMessages(resolve(import.meta.dirname, 'src')),
     tailwindcss(),
     react(),
     // Static files only (PADR-070 §7): the precache is the build output; there is no runtime caching, so API
@@ -33,8 +36,10 @@ export default defineConfig({
       manifest: false,
       workbox: {
         globPatterns: ['**/*.{js,css,html,woff2,svg}'],
+        // the tracking script (public/t) is for other websites: this app never needs it offline
+        globIgnores: ['t/**'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/v1\//, /^\/livez$/, /^\/readyz$/],
+        navigateFallbackDenylist: [/^\/v1\//, /^\/t\//, /^\/livez$/, /^\/readyz$/],
         runtimeCaching: [],
         cleanupOutdatedCaches: true,
         sourcemap: false,

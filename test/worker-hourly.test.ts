@@ -24,6 +24,7 @@ const CHECKS = [
   TAP_PURGE,
   'inquiry.inactivity_arm_failed',
   'inquiry.tracking_setup_arm_failed', // M16-03a
+  'inquiry.working_source_arm_failed', // M16-08c
   'task.overdue_arm_failed',
   'usage.daily_notice_arm_failed',
   'billing.renewal_arm_failed',
@@ -35,6 +36,7 @@ const CHECKS = [
   'unite.quiet_check_failed',
   'webhook.senders_arm_failed',
   'webhook.purge_arm_failed',
+  'ad_results.rule_check_failed', // M16-11b
   'contact.search_rebuild_arm_failed',
   'company.search_rebuild_arm_failed',
   'inquiry.search_rebuild_arm_failed',

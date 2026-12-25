@@ -1,7 +1,10 @@
 // What the reminders step before a clinic opens again asks the Contact module (M12-02c; src/platform/restore/reminders.ts): who can
-// be reminded, and the opt-outs the old clinic of a move recorded after its export. Set-based: a clinic has thousands of visits.
+// be reminded, and the opt-outs the old clinic of a move recorded after its export (M16-11a: and its "no" to sharing results with
+// ad platforms). Set-based: a clinic has thousands of visits.
+import { audit } from '../../platform/audit/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
+import { COUNTED_CHOICES } from './ad-sharing-store.ts';
 import {
   type ContactCtx,
   effectiveConsents,
@@ -74,12 +77,21 @@ export async function reminderContacts(
 
 // a voice on a point, and whether it counts: as in `effectiveConsents`, but here the row itself is wanted, of every channel and purpose
 const VOICE = sql`coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid)`;
+// M16-11a: also a person merged away (the merge moved their links to the survivor): in the new clinic of a move that person may
+// still be a live record of their own, and the takeover there decides whether the row fits
 const COUNTS = sql`(co.contact_id is null or exists (
   select 1 from contact.contact_point_link l
     join contact.contact k on k.tenant_id = l.tenant_id and k.id = l.contact_id
-   where l.contact_point_id = co.contact_point_id and l.contact_id = co.contact_id and k.status = 'active'))`;
+   where l.contact_point_id = co.contact_point_id and l.contact_id = co.contact_id and k.status = 'active')
+  or exists (select 1 from contact.contact k where k.tenant_id = co.tenant_id and k.id = co.contact_id and k.status = 'merged'))`;
+/** rows per statement of the takeover: each goes into the database as one parameter */
+const BATCH = 500;
+const batches = <T>(rows: readonly T[]): T[][] =>
+  Array.from({ length: Math.ceil(rows.length / BATCH) }, (_, i) => rows.slice(i * BATCH, (i + 1) * BATCH));
 
-export interface StoredOptOut {
+/** An opt-out of messages on a phone or e-mail (contact.consent). */
+export interface StoredConsentOptOut {
+  record: 'consent';
   id: string;
   contactPointId: string;
   contactId: string | null;
@@ -89,9 +101,27 @@ export interface StoredOptOut {
   recordedAt: Date;
 }
 
-/** Every opt-out that is in force in the transaction's tenant, of every channel and purpose. */
+/**
+ * M16-11a: an active person's newest counted (confirmed) "yes" or "no" to sharing results with ad platforms (contact.ad_sharing); it names the person
+ * only. The newest record, whichever it is, so the person's answer comes across as the old business held it.
+ */
+export interface StoredAdSharingChoice {
+  record: 'ad_sharing';
+  id: string;
+  contactId: string;
+  choice: 'yes' | 'no';
+  source: string;
+  recordedAt: Date;
+}
+
+export type StoredOptOut = StoredConsentOptOut | StoredAdSharingChoice;
+
+/**
+ * Every opt-out that is in force in the transaction's tenant, of every channel and purpose, and every active person's newest
+ * record on sharing results with ad platforms (on equal times a "no" wins).
+ */
 export async function optOutsInForce(tx: TenantTx): Promise<StoredOptOut[]> {
-  const r = await sql<StoredOptOut & { kind: string }>`
+  const r = await sql<Omit<StoredConsentOptOut, 'record'> & { kind: string }>`
     select * from (
       select distinct on (co.contact_point_id, ${VOICE}, co.channel, co.purpose)
              co.id, co.contact_point_id as "contactPointId", co.contact_id as "contactId", co.channel, co.purpose, co.kind,
@@ -100,7 +130,28 @@ export async function optOutsInForce(tx: TenantTx): Promise<StoredOptOut[]> {
        where ${COUNTS}
        order by co.contact_point_id, ${VOICE}, co.channel, co.purpose, co.recorded_at desc, co.kind desc, co.id desc) newest
      where kind = 'opt_out'`.execute(tx.db);
-  return r.rows.map(({ kind: _, ...x }) => ({ ...x, recordedAt: new Date(x.recordedAt) }));
+  const choices = await sql<Omit<StoredAdSharingChoice, 'record'>>`
+    select distinct on (a.contact_id) a.id, a.contact_id as "contactId", a.choice, a.source, a.recorded_at as "recordedAt"
+      from ${COUNTED_CHOICES} a
+      join contact.contact k on k.tenant_id = a.tenant_id and k.id = a.contact_id
+     where k.status <> 'erased'
+     order by a.contact_id, a.recorded_at desc, a.choice asc, a.id desc`.execute(tx.db);
+  return [
+    ...r.rows.map(
+      ({ kind: _, ...x }): StoredOptOut => ({
+        ...x,
+        record: 'consent',
+        recordedAt: new Date(x.recordedAt),
+      }),
+    ),
+    ...choices.rows.map(
+      (x): StoredOptOut => ({
+        ...x,
+        record: 'ad_sharing',
+        recordedAt: new Date(x.recordedAt),
+      }),
+    ),
+  ];
 }
 
 /**
@@ -110,9 +161,27 @@ export async function optOutsInForce(tx: TenantTx): Promise<StoredOptOut[]> {
  */
 export async function takeOverOptOuts(
   c: ContactCtx,
-  rows: readonly StoredOptOut[],
+  all: readonly StoredOptOut[],
 ): Promise<{ copied: number; unmatched: string[] }> {
-  if (rows.length === 0) return { copied: 0, unmatched: [] };
+  const nos = await takeOverAdSharing(
+    c,
+    all.filter((r): r is StoredAdSharingChoice => r.record === 'ad_sharing'),
+  );
+  const rows = all.filter((r): r is StoredConsentOptOut => r.record !== 'ad_sharing');
+  let copied = nos.copied;
+  const unmatched: string[] = [];
+  for (const part of batches(rows)) {
+    const r = await takeOverConsents(c, part);
+    copied += r.copied;
+    unmatched.push(...r.unmatched);
+  }
+  return { copied, unmatched: [...unmatched, ...nos.unmatched] };
+}
+
+async function takeOverConsents(
+  c: ContactCtx,
+  rows: readonly StoredConsentOptOut[],
+): Promise<{ copied: number; unmatched: string[] }> {
   const state = await sql<{ id: string; present: boolean; fits: boolean }>`
     select r.id, exists (select 1 from contact.consent k where k.id = r.id) as present,
            case when r."contactId" is null
@@ -136,4 +205,54 @@ export async function takeOverOptOuts(
     await logWrite(c, 'consent.opt_out', 'consent', r.id, 1, 'created');
   }
   return { copied: fitting.length, unmatched: missing.filter((r) => !fitting.includes(r)).map((r) => r.id) };
+}
+
+/**
+ * M16-11a: the old clinic's newest choice of each person (active, or merged away after the export) on sharing results with ad platforms, with its id and its time, onto the
+ * same person here (a later choice recorded here still wins; a second run adds nothing). `copied` and `unmatched` count only a
+ * "no", as an opt-out: `unmatched` is a "no" whose person is not here, or not active (a "yes" of such a person is not taken). As
+ * for an opt-out, neither the evidence id nor the person who typed it comes along.
+ */
+async function takeOverAdSharing(
+  c: ContactCtx,
+  all: readonly StoredAdSharingChoice[],
+): Promise<{ copied: number; unmatched: string[] }> {
+  const out = { copied: 0, unmatched: [] as string[] };
+  for (const part of batches(all)) {
+    const r = await takeOverAdSharingBatch(c, part);
+    out.copied += r.copied;
+    out.unmatched.push(...r.unmatched);
+  }
+  return out;
+}
+
+async function takeOverAdSharingBatch(
+  c: ContactCtx,
+  rows: readonly StoredAdSharingChoice[],
+): Promise<{ copied: number; unmatched: string[] }> {
+  const state = await sql<{ id: string; present: boolean; fits: boolean }>`
+    select r.id, exists (select 1 from contact.ad_sharing a where a.id = r.id) as present,
+           exists (select 1 from contact.contact k where k.id = r."contactId" and k.status = 'active') as fits
+      from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as r(id uuid, "contactId" uuid)`.execute(
+    c.tx.db,
+  );
+  const by = new Map(state.rows.map((x) => [x.id, x]));
+  const missing = rows.filter((r) => by.get(r.id)?.present === false);
+  const fitting = missing.filter((r) => by.get(r.id)?.fits);
+  for (const r of fitting) {
+    await sql`
+      insert into contact.ad_sharing (id, contact_id, choice, source, recorded_at)
+      values (${r.id}, ${r.contactId}, ${r.choice}, ${r.source}, ${r.recordedAt})`.execute(c.tx.db);
+    await audit(c.tx, {
+      ...c.actor,
+      action: `contact.ad_sharing_${r.choice}`,
+      entityType: 'contact',
+      entityId: r.contactId,
+      data: { record_id: r.id, source: r.source },
+    });
+  }
+  return {
+    copied: fitting.filter((r) => r.choice === 'no').length,
+    unmatched: missing.filter((r) => r.choice === 'no' && !fitting.includes(r)).map((r) => r.id),
+  };
 }

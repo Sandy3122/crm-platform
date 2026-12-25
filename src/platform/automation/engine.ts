@@ -414,11 +414,12 @@ const ID_PARAMS: readonly string[] = [
   'location_id',
 ];
 /**
- * M16-08c: the one param that may hold a TYPED value: `value` of `change_field`, 1 to 200 characters, no control character.
- * Whether it fits the field (and, for text, that it does not look like a phone number or an e-mail) needs the field, so the
- * action's own draft and publish checks judge it (`checkDraft`, `checkParamsLive`).
+ * M16-08c: the params that may hold TYPED text: `value` of `change_field` and (part 2) its `path` (`{{lead....}}`), 1 to 200
+ * characters, no control character. Whether a value fits the field (and, for text, that it does not look like a phone
+ * number or an e-mail), and whether a path is one, needs the action, so its own checks judge it (`checkParams`,
+ * `checkDraft`, `checkParamsLive`).
  */
-const TYPED_PARAM = { action: 'change_field', key: 'value' } as const;
+const TYPED_PARAM = { action: 'change_field', keys: ['value', 'path'] as readonly string[] } as const;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 // the shape only (a value of spaces, a look-alike, a word for a number: the action's draft check answers `value_not_allowed`)
@@ -447,6 +448,13 @@ const runSetup = (definition: StoredDefinition, setupId: string | null): Setup<S
 const stepsOfRun = (definition: StoredDefinition, setupId: string | null): readonly Step[] =>
   runSetup(definition, setupId)?.steps ?? [];
 
+const badDefinition = (field: string, code: string): never => {
+  throw new ProblemError('bad_request', { errors: [{ field, code }] });
+};
+
+/** A step's id as `validateDefinition` wants it: a code (its being used once is judged with the whole definition). */
+export const isStepId = (id: unknown): id is string => typeof id === 'string' && CODE.test(id);
+
 /**
  * The definition is stored as jsonb, so every field is checked here: unknown keys are refused, and so is free text,
  * with one exception: a Setup's title (setups.ts), a name the business writes like the automation's own name, stored and
@@ -458,9 +466,30 @@ export function validateDefinition(
   triggerEvent: string,
   automation: AutomationRegistry,
 ): void {
-  const bad = (field: string, code: string): never => {
-    throw new ProblemError('bad_request', { errors: [{ field, code }] });
-  };
+  validateDefinitionFrame(d, triggerEvent, automation);
+  const ids = new Set<string>();
+  // every step and condition of every Setup is judged alike: a step in Setup 2 gets what a step of a straight one gets
+  for (const s of allStepsOf<Step>(d)) {
+    // a step of the older form that is not an object (`null`, a number) has no id: refused, not read as one (a 500)
+    const shaped: unknown = s;
+    if (typeof shaped !== 'object' || shaped === null || Array.isArray(shaped))
+      badDefinition('steps.id', 'invalid');
+    if (!isStepId(s.id) || ids.has(s.id)) badDefinition('steps.id', 'invalid');
+    ids.add(s.id);
+    validateStep(s, triggerEvent, automation);
+  }
+}
+
+/**
+ * The part of `validateDefinition` about the definition as a whole: the trigger, the form and its limits (setups.ts),
+ * `syncGraceMs`, `emits` and `triggerFilter`. Throws the same 400 with the first error.
+ */
+export function validateDefinitionFrame(
+  d: StoredDefinition,
+  triggerEvent: string,
+  automation: AutomationRegistry,
+): void {
+  const bad = badDefinition;
   if (!automation.triggers().some((t) => t.eventType === triggerEvent)) bad('trigger_event', 'unknown');
   if (typeof d !== 'object' || d === null || Array.isArray(d)) bad('definition', 'invalid');
   // the keys, the form (old `steps` or `setups`), the limits, the modes and the ids: setups.ts (M16-08a1)
@@ -490,91 +519,100 @@ export function validateDefinition(
     const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
     if (field?.entityType !== triggerEntity) bad('triggerFilter.changedField', 'wrong_entity');
   }
-  const ids = new Set<string>();
-  // every step and condition of every Setup is judged alike: a step in Setup 2 gets what a step of a straight one gets
-  for (const s of allStepsOf<Step>(d)) {
-    if (typeof s.id !== 'string' || !CODE.test(s.id) || ids.has(s.id)) bad('steps.id', 'invalid');
-    ids.add(s.id);
-    if (s.type === 'wait_anchor') {
-      const field =
-        typeof s.anchor === 'string' && !VISIT_ANCHORS.includes(s.anchor) ? parseFieldRef(s.anchor) : null;
-      if (typeof s.anchor !== 'string' || (!VISIT_ANCHORS.includes(s.anchor) && !field))
-        bad('steps.anchor', 'unknown');
-      // a date field of the trigger's own record (whether it is there, readable and a datetime needs the database:
-      // `assertAnchorsPublishable`); the attended time only of a visit
-      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
-      if (field && field.entityType !== triggerEntity) bad('steps.anchor', 'wrong_entity');
-      if (s.anchor === 'booking_attendee.attended_at' && triggerEntity !== 'booking')
-        bad('steps.anchor', 'wrong_entity');
-      if (!(Number.isInteger(s.offsetMs) && Math.abs(s.offsetMs) <= 365 * DAY))
-        bad('steps.offset_ms', 'invalid');
-    } else if (s.type === 'wait') {
-      if (!(Number.isInteger(s.durationMs) && s.durationMs >= MIN_WAIT_MS && s.durationMs <= MAX_WAIT_MS))
-        bad('steps.duration_ms', 'invalid');
-    } else if (s.type === 'wait_event') {
-      // same-record events only: a registered trigger event about the trigger's own record type, so the event's
-      // entity id IS the run's record (and a module surely emits it, or it could not be a trigger)
-      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
-      const waited = automation.triggers().find((x) => x.eventType === s.event);
-      if (typeof s.event !== 'string' || !waited || waited.entityType !== triggerEntity)
-        bad('steps.event', 'unknown');
-      if (!(Number.isInteger(s.timeoutMs) && s.timeoutMs >= MIN_WAIT_MS && s.timeoutMs <= MAX_WAIT_MS))
-        bad('steps.timeout_ms', 'invalid');
-      if (!WAIT_ON_TIMEOUT.includes(s.onTimeout)) bad('steps.on_timeout', 'invalid');
-    } else if (s.type === 'action') {
-      if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
-      // the catalogue is the registry: an action no module has registered cannot be used
-      if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
-      if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
-        bad('steps.guards', 'unknown');
-      // a guard that judges only some actions (a message guard needs the step's template) is refused elsewhere
-      if (
-        (s.guards ?? []).some((g) => {
-          const only = automation.guard(g)?.actions;
-          return only !== undefined && !only.includes(s.action);
-        })
+}
+
+/**
+ * One step or condition of `validateDefinition`, on its own (its id is judged with the whole definition): the same 400
+ * with the first error. Exported for the builder's check (check.ts), which judges every row apart.
+ */
+export function validateStep(s: Step, triggerEvent: string, automation: AutomationRegistry): void {
+  const bad = badDefinition;
+  if (s.type === 'wait_anchor') {
+    const field =
+      typeof s.anchor === 'string' && !VISIT_ANCHORS.includes(s.anchor) ? parseFieldRef(s.anchor) : null;
+    if (typeof s.anchor !== 'string' || (!VISIT_ANCHORS.includes(s.anchor) && !field))
+      bad('steps.anchor', 'unknown');
+    // a date field of the trigger's own record (whether it is there, readable and a datetime needs the database:
+    // `assertAnchorsPublishable`); the attended time only of a visit
+    const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+    if (field && field.entityType !== triggerEntity) bad('steps.anchor', 'wrong_entity');
+    if (s.anchor === 'booking_attendee.attended_at' && triggerEntity !== 'booking')
+      bad('steps.anchor', 'wrong_entity');
+    if (!(Number.isInteger(s.offsetMs) && Math.abs(s.offsetMs) <= 365 * DAY))
+      bad('steps.offset_ms', 'invalid');
+  } else if (s.type === 'wait') {
+    if (!(Number.isInteger(s.durationMs) && s.durationMs >= MIN_WAIT_MS && s.durationMs <= MAX_WAIT_MS))
+      bad('steps.duration_ms', 'invalid');
+  } else if (s.type === 'wait_event') {
+    // same-record events only: a registered trigger event about the trigger's own record type, so the event's
+    // entity id IS the run's record (and a module surely emits it, or it could not be a trigger)
+    const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+    const waited = automation.triggers().find((x) => x.eventType === s.event);
+    if (typeof s.event !== 'string' || !waited || waited.entityType !== triggerEntity)
+      bad('steps.event', 'unknown');
+    if (!(Number.isInteger(s.timeoutMs) && s.timeoutMs >= MIN_WAIT_MS && s.timeoutMs <= MAX_WAIT_MS))
+      bad('steps.timeout_ms', 'invalid');
+    if (!WAIT_ON_TIMEOUT.includes(s.onTimeout)) bad('steps.on_timeout', 'invalid');
+  } else if (s.type === 'action') {
+    if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
+    // the catalogue is the registry: an action no module has registered cannot be used
+    if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
+    // the shape first (M16-08d, audit): a list of codes and an object of values, so a wrong one is a 400, never a 500
+    const guards: unknown = s.guards;
+    if (guards != null && !(Array.isArray(guards) && guards.every((g) => typeof g === 'string')))
+      bad('steps.guards', 'invalid');
+    const params: unknown = s.params;
+    if (params != null && (typeof params !== 'object' || Array.isArray(params)))
+      bad('steps.params', 'invalid');
+    if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
+      bad('steps.guards', 'unknown');
+    // a guard that judges only some actions (a message guard needs the step's template) is refused elsewhere
+    if (
+      (s.guards ?? []).some((g) => {
+        const only = automation.guard(g)?.actions;
+        return only !== undefined && !only.includes(s.action);
+      })
+    )
+      bad('steps.guards', 'not_applicable');
+    if (
+      s.dropAfterMs !== undefined &&
+      !(
+        Number.isInteger(s.dropAfterMs) &&
+        s.dropAfterMs >= MIN_STEP_DROP_MS &&
+        s.dropAfterMs <= MAX_STEP_DROP_MS
       )
-        bad('steps.guards', 'not_applicable');
+    )
+      bad('steps.drop_after_ms', 'invalid');
+    // a value is a code or a small whole number (`due_in_hours: '24'`), never free text
+    for (const [k, v] of Object.entries(s.params ?? {}))
       if (
-        s.dropAfterMs !== undefined &&
+        !CODE.test(k) ||
+        typeof v !== 'string' ||
         !(
-          Number.isInteger(s.dropAfterMs) &&
-          s.dropAfterMs >= MIN_STEP_DROP_MS &&
-          s.dropAfterMs <= MAX_STEP_DROP_MS
+          CODE.test(v) ||
+          NUMBER.test(v) ||
+          (k === 'language' && LANGUAGE.test(v)) ||
+          (ID_PARAMS.includes(k) && UUID.test(v)) ||
+          (s.action === TYPED_PARAM.action && TYPED_PARAM.keys.includes(k) && typedParamOk(v))
         )
       )
-        bad('steps.drop_after_ms', 'invalid');
-      // a value is a code or a small whole number (`due_in_hours: '24'`), never free text
-      for (const [k, v] of Object.entries(s.params ?? {}))
-        if (
-          !CODE.test(k) ||
-          typeof v !== 'string' ||
-          !(
-            CODE.test(v) ||
-            NUMBER.test(v) ||
-            (k === 'language' && LANGUAGE.test(v)) ||
-            (ID_PARAMS.includes(k) && UUID.test(v)) ||
-            (s.action === TYPED_PARAM.action && k === TYPED_PARAM.key && typedParamOk(v))
-          )
-        )
-          bad('steps.params', 'invalid');
-      // an action that only serves some record types is refused on a trigger about another one
-      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
-      for (const def of automation.actions().filter((a) => a.kind === s.action))
-        if (def.entityTypes && triggerEntity !== undefined && !def.entityTypes.includes(triggerEntity))
-          bad('steps.action', 'not_for_this_record');
-      // what the action itself says a valid set of params is (which template, which category ...)
-      for (const def of automation.actions().filter((a) => a.kind === s.action)) {
-        const why = def.checkParams?.(s.params ?? {});
-        if (why) bad('steps.params', why);
-      }
-    } else if (s.type === 'condition') {
-      // the shape only; whether the field exists, is readable by the publisher and fits the operator needs the
-      // database and is the publish check's job (publish-check.ts)
-      const why = conditionShapeError(s as unknown as Record<string, unknown>);
-      if (why) bad('steps.condition', why);
-    } else bad('steps.type', 'unknown');
-  }
+        bad('steps.params', 'invalid');
+    // an action that only serves some record types is refused on a trigger about another one
+    const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+    for (const def of automation.actions().filter((a) => a.kind === s.action))
+      if (def.entityTypes && triggerEntity !== undefined && !def.entityTypes.includes(triggerEntity))
+        bad('steps.action', 'not_for_this_record');
+    // what the action itself says a valid set of params is (which template, which category ...)
+    for (const def of automation.actions().filter((a) => a.kind === s.action)) {
+      const why = def.checkParams?.(s.params ?? {});
+      if (why) bad('steps.params', why);
+    }
+  } else if (s.type === 'condition') {
+    // the shape only; whether the field exists, is readable by the publisher and fits the operator needs the
+    // database and is the publish check's job (publish-check.ts)
+    const why = conditionShapeError(s as unknown as Record<string, unknown>);
+    if (why) bad('steps.condition', why);
+  } else bad('steps.type', 'unknown');
 }
 
 /** True when the chained workflows (existing plus the new one) can start each other in a loop. */

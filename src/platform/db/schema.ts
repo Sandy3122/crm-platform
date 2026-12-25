@@ -245,6 +245,109 @@ export interface ConsentTable {
   recorded_at: Timestamp;
 }
 
+/** M16-11a: a person's "yes" or "no" to sharing their results with ad platforms (append-only; names the person, never a point). */
+export interface AdSharingTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  contact_id: string;
+  choice: 'yes' | 'no';
+  source: string;
+  evidence_ref: string | null;
+  recorded_by: string | null;
+  recorded_at: Timestamp;
+  /** false: a "yes" from a form for a person whose answer was "no"; never counts until staff record a "yes" */
+  confirmed: Generated<boolean>;
+}
+
+// ---- M16-11b: results sent to ad platforms (schema adresult) ---------------------------------------------------------------
+
+export type AdPlatformColumn = 'meta' | 'google';
+export type AdChannelColumn = 'main' | 'whatsapp';
+export type AdRuleEventColumn = 'lead_received' | 'stage_entered' | 'visit_booked' | 'visit_attended' | 'won';
+/** a numeric(14,2): read as its text, written as a string or a number */
+type Amount = ColumnType<string | null, string | number | null | undefined, string | number | null>;
+
+/** M16-11b: one row per business and platform: the mode, its moment, the switches, the pace of the sender (no health). */
+export interface AdResultSettingTable {
+  tenant_id: TenantId;
+  platform: ColumnType<AdPlatformColumn, AdPlatformColumn, never>;
+  mode: Generated<'off' | 'test' | 'live'>;
+  live_since: Timestamp | null;
+  test_since: Timestamp | null;
+  automation_stages: Generated<boolean>;
+  send_phone_hash: Generated<boolean>;
+  send_email_hash: Generated<boolean>;
+  slow_until: Timestamp | null;
+  next_send_at: Timestamp | null;
+  last_accepted_at: Timestamp | null;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string | undefined, never>;
+  updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}
+
+/** M16-11b: on or off per platform and Location; no row means "on". */
+export interface AdResultLocationSwitchTable {
+  tenant_id: TenantId;
+  platform: ColumnType<AdPlatformColumn, AdPlatformColumn, never>;
+  location_id: ColumnType<string, string, never>;
+  enabled: boolean;
+  changed_at: Timestamp;
+}
+
+/** M16-11b: "this event, then this platform event". */
+export interface AdResultRuleTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  platform: ColumnType<AdPlatformColumn, AdPlatformColumn, never>;
+  channel: Generated<AdChannelColumn>;
+  location_id: string | null;
+  event: AdRuleEventColumn;
+  stage_id: string | null;
+  target: string;
+  wait_minutes: Generated<number>;
+  value_mode: Generated<'none' | 'fixed' | 'field'>;
+  value_amount: Amount;
+  value_field_id: string | null;
+  currency: string | null;
+  enabled: Generated<boolean>;
+  on_since: Timestamp | null;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string | undefined, never>;
+  updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}
+
+/** M16-11b: the send record, one per lead, platform and target (the channel is a column, fixed at the first attempt). */
+export interface AdResultTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  inquiry_id: ColumnType<string, string, never>;
+  platform: ColumnType<AdPlatformColumn, AdPlatformColumn, never>;
+  channel: Generated<AdChannelColumn>;
+  target: ColumnType<string, string, never>;
+  event: AdRuleEventColumn;
+  stage_id: string | null;
+  rule_id: string | null;
+  occurred_at: Timestamp;
+  event_id: string | null;
+  state: Generated<
+    'waiting' | 'sending' | 'checking' | 'accepted' | 'tested' | 'refused' | 'not_sent' | 'unknown'
+  >;
+  reason: string | null;
+  provider_code: string | null;
+  attempts: Generated<number>;
+  turn: Generated<number>;
+  next_attempt_at: Timestamp | null;
+  lease_until: Timestamp | null;
+  first_attempt_at: Timestamp | null;
+  last_attempt_at: Timestamp | null;
+  request_id: string | null;
+  value_sent: Amount;
+  currency_sent: string | null;
+  correction: 'due' | 'sent' | 'failed' | null;
+  created_at: ColumnType<Date, Date | string | undefined, never>;
+  finished_at: Timestamp | null;
+}
+
 /** Contact tags (PADR-086): the tenant's closed list of tag definitions. The label is tenant configuration. */
 export interface TagDefinitionTable {
   tenant_id: TenantId;
@@ -1569,7 +1672,7 @@ export interface FormFieldMapTable {
   lead_source_id: Generated<string | null>;
   form_id: string;
   field_key: string;
-  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent' | 'visit';
+  kind: 'contact' | 'inquiry_field' | 'location' | 'ignore' | 'consent' | 'visit' | 'ad_sharing';
   /** the kind's details (checked by src/platform/inbound/form-map-store.ts) */
   target: unknown;
   created_at: Generated<Date>;
@@ -2011,13 +2114,13 @@ export interface InquiryFirstTouchIdentifierTable {
   raw_source_value: ColumnType<string | null, string | null, never>;
   // M16-02, M16-06: an empty click id or click time may be filled and a filled one emptied, never changed into another value
   // (a trigger, migration 000090); the seed never changes
-  gclid: ColumnType<string | null, string | null | undefined, null>;
-  gbraid: ColumnType<string | null, string | null | undefined, null>;
-  wbraid: ColumnType<string | null, string | null | undefined, null>;
-  fbclid: ColumnType<string | null, string | null | undefined, null>;
-  fbc: ColumnType<string | null, string | null | undefined, null>;
-  fbp: ColumnType<string | null, string | null | undefined, null>;
-  clicked_at: ColumnType<Date | null, Date | null | undefined, null>;
+  gclid: ColumnType<string | null, string | null | undefined, string | null>;
+  gbraid: ColumnType<string | null, string | null | undefined, string | null>;
+  wbraid: ColumnType<string | null, string | null | undefined, string | null>;
+  fbclid: ColumnType<string | null, string | null | undefined, string | null>;
+  fbc: ColumnType<string | null, string | null | undefined, string | null>;
+  fbp: ColumnType<string | null, string | null | undefined, string | null>;
+  clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   result_seed: ColumnType<string | null, string | null | undefined, never>;
   // M16-06: the WhatsApp click's own time (older rows count ctwa_clid from clicked_at), the ad id and the ad type (filled once)
   wa_clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
@@ -2474,6 +2577,11 @@ export interface DB {
   'contact.contact_point': ContactPointTable;
   'contact.contact_point_link': ContactPointLinkTable;
   'contact.consent': ConsentTable;
+  'contact.ad_sharing': AdSharingTable;
+  'adresult.setting': AdResultSettingTable;
+  'adresult.location_switch': AdResultLocationSwitchTable;
+  'adresult.rule': AdResultRuleTable;
+  'adresult.ad_result': AdResultTable;
   'contact.tag_definition': TagDefinitionTable;
   'contact.contact_tag': ContactTagTable;
   'contact.relationship': RelationshipTable;

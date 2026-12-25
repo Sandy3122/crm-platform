@@ -75,10 +75,11 @@ motion. No entrance animations, parallax or decorative motion.
 ```
 
 - **Sidebar** (M16-07a): two sections, "Main" (Today, Inbox, Calendar, Contacts, Companies, Leads, Deals, Activities,
-  Reports, Automations, Products; Ads joins with its first page) and "Admin" (Team, Integrations, Developers, Settings).
+  Reports, Automations, Ads, Products) and "Admin" (Team, Integrations, Developers, Settings). Ads (M16-07) lists Websites and
+  URL values; its other pages join the entry when they are built.
   A fixed order, counts only where someone must act (unread inbox, needs-attention queue). Each entry is one line of
   36 px with one Lucide icon (16 px) and a short name; the open entry is tinted with the accent. An entry with pages
-  (Automations, Team, Integrations, Developers) opens its pages under it while one of them is open; Settings keeps its
+  (Automations, Ads, Team, Integrations, Developers) opens its pages under it while one of them is open; Settings keeps its
   pages in a panel beside the screen. The list scrolls inside the menu on a short screen, while Lock and the collapse
   button stay fixed at the bottom. Collapsed, it shows only the icons (64 px) and each one shows its name on hover and
   on keyboard focus; the icon of an entry with pages opens a small menu beside it with the entry's name and its pages,
@@ -102,7 +103,7 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
-- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07, M9-09 and M12-15): only
+- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07, M9-09, M12-15 and M16-07): only
   these actions ask first. The list is the set of screens that open `ConfirmDialog`; a new one is added here in the
   same change.
   - unlink a company, close a deal, cancel an activity;
@@ -134,6 +135,18 @@ motion. No entrance animations, parallax or decorative motion.
     key (for 24 hours every message carries two signatures, then the old key stops; for a shared secret the new secret is
     shown once), and stop the old key early (a receiver that has not changed yet starts to refuse messages at once; the red
     button) (M12-15), stop a service client's old key now (the old key and the tokens it made stop at once; the red button), and disable a service client (final: no way back, its webhooks stop and their keys are removed; the red button) (M12-25b);
+  - incoming webhooks under Integrations (M16-07): remove one (leads sent to its address are refused from then on; the
+    red button), make a new secret (the old secret works for 24 more hours; the new one is shown once), and end the old
+    secret now (a tool that still signs with it is refused at once; the red button), remove the matching of one of its fields
+    (the next deliveries leave it unplaced; the red button), and dismiss a delivery that did not become a lead (the lead in it is not added and what it holds is deleted now,
+    which cannot be undone; the red button; when the content is deleted already the dialog says only that it leaves the list);
+  - "Also fill older leads" after saving a meaning of a URL value (M16-07): the dialog names the count first ("{n} older
+    leads will be filled. Leads that already have a value are not changed.") and nothing is written before the main
+    button;
+  - in the automation builder (M16-08d): remove a Setup that has conditions or steps (the red button; an empty one goes
+    without asking), "Keep my work and save over it" after another person saved the same automation (their changes are
+    lost; the red button), and leaving the page with changes that are not saved ("Your changes are not saved.", Leave or
+    Stay; Stay has the focus);
   - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
     Automations > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
     itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many
@@ -144,6 +157,8 @@ motion. No entrance animations, parallax or decorative motion.
   Nothing else does: complete, reopen, change stage and restore can be undone, and complete and change stage open a
   sheet only for a note or a choice. **Owner decision to confirm** for "close a month" (M7-14 build), "remove a person
   from a visit" (M6-04a build) and the three webhook actions (M12-15 build): they were added by those builds and are listed here so the list and the screens agree.
+  The M16-07 and M16-08d entries come from the M16 build plan (2026-12-24) and are listed before the screens exist, so
+  each screen's PR builds exactly these and no other.
   One shared component, `records/confirm-dialog.tsx`, an
   `alertdialog` on the dialog primitive:
   - the title asks the question with the action and the record word ("Close this deal?"); the main button names the same
