@@ -126,7 +126,7 @@ export async function mockApi(page: Page, handlers: Record<string, Answer>): Pro
     // ... and the sharing choice (M16-11a): no record, which is the neutral answer
     '/v1/contacts/:id/ad-sharing': (route) =>
       route.request().method() === 'GET'
-        ? route.fulfill({ json: { contact_id: id('contact', 1), state: 'none', reason: null, history: [] } })
+        ? route.fulfill({ json: { contact_id: id('contact', 1), state: 'none', reason: null, history: [], can_record: true } })
         : route.fulfill({ status: 405, body: '' }),
     ...handlers,
   };
