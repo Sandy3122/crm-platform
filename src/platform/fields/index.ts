@@ -216,6 +216,17 @@ export async function resolveNewFieldClassification(
   return row?.free_text_default ?? 'normal';
 }
 
+/**
+ * One writer of a record type's definitions per tenant at a time (released at commit): a key check and a count after it see
+ * every committed definition, so racing creates cannot pass the limit or both take one key. Taken again by the same
+ * transaction, it does not wait.
+ */
+export async function lockFieldDefinitions(tx: TenantTx, entityType: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${'field-definitions:'} || platform.current_tenant_id()::text || ${`:${entityType}`}, 0))`.execute(
+    tx.db,
+  );
+}
+
 export async function createFieldDefinition(
   tx: TenantTx,
   clock: Clock,
@@ -247,11 +258,7 @@ export async function createFieldDefinition(
   } else if (options.length > 0) bad();
   if (input.type === 'text' && (input.erasureClass ?? 'delete') === 'keep_for_counts') bad();
   if ((input.validation?.maxLength ?? 0) > MAX_TEXT_LENGTH) bad();
-  // one writer per tenant and record type at a time (released at commit): the key check and the count below then see
-  // every committed definition, so racing creates cannot pass the limit or both take one key
-  await sql`select pg_advisory_xact_lock(hashtextextended(${'field-definitions:'} || platform.current_tenant_id()::text || ${`:${input.entityType}`}, 0))`.execute(
-    tx.db,
-  );
+  await lockFieldDefinitions(tx, input.entityType);
   const existing = await tx.db
     .selectFrom('platform.field_definition')
     .select(['key'])
