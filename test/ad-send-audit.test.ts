@@ -138,6 +138,32 @@ describe('a late answer belongs to the connection it was sent over', () => {
     },
   );
 
+  it.each([
+    ['blocked', { kind: 'blocked' as const }],
+    ['access_expired', { kind: 'access_expired' as const, code: 'expired' as const }],
+  ])(
+    'a late %s of the old connection after a swap: that very row goes again over the NEW connection and counts once',
+    async (_n, answer) => {
+      const x = await ready(r, `again-${answer.kind}`);
+      const h = holdingSender(r, x.w, 'meta');
+      const old = await connect(r, x.w, 'meta');
+      const held = h.hold();
+      const pool = poolOf(r, 'c', `again-${answer.kind}`);
+      await pool.dispatchOnce();
+      await within(held.entered, 10_000, 'the request never left');
+      const fresh = await connect(r, x.w, 'meta');
+      held.answer(answer);
+      await within(pool.stop(), 10_000, 'the pool did not stop');
+      await until(r, async () => (await rowOf(r, x.rowId)).state === 'accepted', { stepMs: 31_000, max: 10 });
+      expect(counted(simOf(r, x.w, 'meta'), x), 'counted once').toBe(1);
+      expect(h.options).toHaveLength(2);
+      expect(strings(h.options[0] ?? {})).toContain(old.id);
+      expect(strings(h.options[1] ?? {})).toContain(fresh.id);
+      expect(strings(h.options[1] ?? {})).not.toContain(old.id);
+      expect((await connectionOf(x.w, fresh.id))?.health).toBe('ok');
+    },
+  );
+
   it('a switch from test to live during the call, then a late `blocked` of the test connection: the live connection stays healthy and the live rows are not ended', async () => {
     const w = await business(r, 'testlive');
     await mode(r, w, 'meta', 'test');
@@ -393,33 +419,52 @@ describe('a question about a taken result after an erasure', () => {
 });
 
 describe('the claim round', () => {
-  it('one business never gets more than perTenantPerRound items in one round, with the ad-result group capped', async () => {
-    const w = await business(r, 'per-tenant');
-    await mode(r, w, 'meta', 'live');
-    await t.db.withTenant(w.tn.tenantId, async (tx) => {
-      for (let i = 0; i < 6; i++)
+  it('a business with several items does not take the places of other businesses: per business the bound is the in-flight cap, and the others get their senders in the same round', async () => {
+    const big = await business(r, 'per-tenant-big');
+    const b = await business(r, 'per-tenant-b');
+    const c = await business(r, 'per-tenant-c');
+    await t.db.withTenant(big.tn.tenantId, async (tx) => {
+      for (let i = 0; i < 8; i++)
         await enqueue(tx, r.reg, clock, { kind: 'test.partner_hook', correlationId: uuidv7() });
       await wakeAdResultSender(tx, r.reg, clock, 'meta', clock.now());
       await wakeAdResultSender(tx, r.reg, clock, 'google', clock.now());
     });
+    for (const w of [b, c])
+      await t.db.withTenant(w.tn.tenantId, async (tx) => {
+        await enqueue(tx, r.reg, clock, { kind: 'test.partner_hook', correlationId: uuidv7() });
+        await wakeAdResultSender(tx, r.reg, clock, 'meta', clock.now());
+      });
     r.poolOptions = { kindGroup: KIND_GROUP_CAP.c, perTenantPerRound: 2 };
-    const sizes: number[] = [];
+    const rounds: Record<string, string[]>[] = [];
     try {
       const pool = poolOf(r, 'c', 'per-tenant', POOL_CONCURRENCY.c);
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 4; i++) {
         const got = await pool.dispatchOnce();
-        sizes.push(got.filter((g) => g.tenantId === w.tn.tenantId).length);
-        await pause(150);
+        const by: Record<string, string[]> = {};
+        for (const g of got) {
+          by[g.tenantId] = [...(by[g.tenantId] ?? []), g.kind];
+        }
+        rounds.push(by);
+        await pause(200);
       }
       await pool.stop();
     } finally {
       r.poolOptions = {};
     }
-    expect(Math.max(...sizes), `items of one business per round: ${sizes.join(',')}`).toBeLessThanOrEqual(2);
-    expect(
-      sizes.reduce((a, b) => a + b, 0),
-      'and they were all taken in the end',
-    ).toBeGreaterThanOrEqual(8);
+    const cap = Math.max(1, Math.ceil(POOL_CONCURRENCY.c / 2));
+    for (const [i, by] of rounds.entries())
+      expect(
+        by[big.tn.tenantId]?.length ?? 0,
+        `round ${i}: the big business holds at most the in-flight cap`,
+      ).toBeLessThanOrEqual(cap);
+    // the others are not crowded out: within the first two rounds (one with the senders first, one with the others first) each
+    // gets its sender and its hook
+    for (const w of [b, c]) {
+      const got = rounds.slice(0, 2).flatMap((by) => by[w.tn.tenantId] ?? []);
+      expect(got.sort(), `${w.tn.tenantId.slice(0, 6)}: sender and hook in the first two rounds`).toEqual(
+        ['ad_results.send', 'test.partner_hook'].sort(),
+      );
+    }
   });
 });
 
