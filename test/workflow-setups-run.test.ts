@@ -244,7 +244,14 @@ const writeValue = (fx: Fx, def: FieldDefinition, recordId: string, value: strin
 // ---- the queue, events and runs -------------------------------------------------------------------------------------------
 // the in-flight cap per tenant is raised, so that two single-slot workers really do hold two items of one tenant at once
 const worker = (workerId: string, concurrency = 4) =>
-  new WorkerPool(t.db, registry, clock, { pool: 'b', workerId, concurrency, inflightCapPerTenant: 8 });
+  new WorkerPool(t.db, registry, clock, {
+    pool: 'b',
+    workerId,
+    concurrency,
+    inflightCapPerTenant: 8,
+    // the longest wait after a failure, never a random one: a draw of zero would run two attempts in one drain
+    random: (max) => max - 1,
+  });
 async function drain(workerId = 'm16r') {
   for (let i = 0; i < 80; i++) if ((await worker(workerId).runOnce()).length === 0) return;
   throw new Error('queue did not drain');

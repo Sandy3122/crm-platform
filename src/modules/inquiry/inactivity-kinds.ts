@@ -37,6 +37,7 @@ import {
   sweepBatch,
 } from './inactivity.ts';
 import { inquirySearchRebuildKind } from './search-rebuild.ts';
+import { trackingFillKind } from './tracking-fill.ts';
 import { trackingSetupKind } from './tracking-setup.ts';
 import { type WorkingSourceNotice, workingSourceSetupKind } from './working-source.ts';
 
@@ -209,6 +210,13 @@ export function registerInquiryKinds(
     clickIdPurgeKind({ clock: deps.clock, registry: () => registry, alert: deps.clickIdAlert }),
   );
   registry.register(trackingSetupKind({ clock: deps.clock }));
+  registry.register(
+    trackingFillKind({
+      clock: deps.clock,
+      registry,
+      ...(deps.permissions ? { permissions: deps.permissions } : {}),
+    }),
+  );
   registry.register(
     workingSourceSetupKind({
       clock: deps.clock,

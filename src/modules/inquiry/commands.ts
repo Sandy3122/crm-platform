@@ -32,7 +32,7 @@ import {
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import type { ParameterTemplate } from '../../platform/parameters/index.ts';
-import type { FieldCatalogue, Grants } from '../../platform/policy/index.ts';
+import { type FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import { deleteSearchRows } from '../../platform/search/index.ts';
@@ -44,6 +44,7 @@ import {
   type InactivityConfig,
   inactivityConfig,
 } from './inactivity.ts';
+import { mapWritable } from './map-writable.ts';
 import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
 import {
   newResultSeed,
@@ -1165,6 +1166,93 @@ export async function updateInquiry(
       changedFields: changed.map((f) => catalogueId({ entityType: 'inquiry', id: f })),
     });
   return (await getInquiry(c.tx, cur.id)) as InquiryRecord;
+}
+
+/**
+ * M16-03b: fills EMPTY custom fields of one Lead with the options its stored visit maps to (the fill of older leads). Only for
+ * origin `parameter_change`: a change-feed entry and an audit row (ids and a count), no business event, no rollup mark, so no
+ * automation, message or webhook reacts; the version rises, the inactivity clock (`last_activity_at`) stays.
+ *  * Locked as every change locks (the Contact FOR SHARE, then the Lead); a merged, erased, unknown or held person's Lead is
+ *    left alone, and after the lock a field is looked at again: a value set meanwhile is never overwritten.
+ *  * Written as the intake writes a mapping (`mapWritable`, no rights of a person), one field at a time; a field that cannot
+ *    be written any more is skipped before any statement of the write.
+ * Answers the field ids filled (empty: nothing done).
+ */
+export async function fillEmptyFields(
+  c: InquiryCtx,
+  id: string,
+  fields: readonly { fieldId: string; optionId: string }[],
+  catalogue: FieldCatalogue,
+): Promise<string[]> {
+  if (c.origin !== 'parameter_change') throw new Error('fillEmptyFields runs only as a parameter_change');
+  let cur: Awaited<ReturnType<typeof lockInquiry>>;
+  try {
+    cur = await lockInquiryAndContact(c, id);
+  } catch (e) {
+    if (!(e instanceof ProblemError)) throw e;
+    if (e.code !== 'record_erased' && e.code !== 'record_merged' && e.code !== 'not_found') throw e;
+    // the answer is about the person the lead had when it was read. A merge that committed between that read and the lock moved
+    // the lead to the surviving person, and the loser then answers record_merged (or not_found when the lead moved meanwhile).
+    // So the lead is looked at again: when its present person is active, the batch fails and is tried again (the next read finds
+    // the lead with its new person), never a silent skip. A lead that is gone, or whose present person is erased or merged, is
+    // skipped.
+    const now = await c.tx.db
+      .selectFrom('inquiry.inquiry as i')
+      .innerJoin('contact.contact as p', (j) =>
+        j.onRef('p.tenant_id', '=', 'i.tenant_id').onRef('p.id', '=', 'i.contact_id'),
+      )
+      .select('p.status')
+      .where('i.id', '=', id)
+      .executeTakeFirst();
+    if (now?.status === 'active')
+      throw Object.assign(new Error('fill_lead_moved'), { code: 'fill_lead_moved' });
+    return [];
+  }
+  if ((await heldAmong(c.tx, 'contact', [cur.contact_id])).size > 0) return [];
+  let custom = { ...((cur.custom_values ?? {}) as Record<string, unknown>) };
+  const filled: string[] = [];
+  const none = new Grants([]);
+  // looked at again under the lock, before any statement of the write: a field archived or an option retired since the read is
+  // skipped here; a refusal of the write itself (a change committed between this read and the write) fails the batch, which is
+  // tried again and then skips it
+  const defs = new Map((await listFieldDefinitions(c.tx, 'inquiry')).map((d) => [d.id, d]));
+  for (const f of fields) {
+    if (custom[f.fieldId] !== undefined && custom[f.fieldId] !== null) continue;
+    if (!mapWritable(defs.get(f.fieldId), f.optionId)) continue;
+    custom = await applyFieldValues(c.tx, c.clock, {
+      entityType: 'inquiry',
+      recordId: cur.id,
+      current: custom,
+      changes: { [f.fieldId]: f.optionId },
+      grants: none,
+      catalogue,
+      isCreate: false,
+    });
+    filled.push(f.fieldId);
+  }
+  if (filled.length === 0) return [];
+  const version = cur.version + 1;
+  await c.tx.db
+    .updateTable('inquiry.inquiry')
+    .set({ custom_values: JSON.stringify(custom) as never, version, updated_at: c.clock.now() })
+    .where('id', '=', cur.id)
+    .execute();
+  await recordChange(c.tx, c.registry, c.clock, {
+    entityType: 'inquiry',
+    entityId: cur.id,
+    entityVersion: version,
+    op: 'updated',
+    origin: c.origin,
+    correlationId: c.actor.correlationId,
+  });
+  await audit(c.tx, {
+    ...c.actor,
+    action: 'inquiry.fields_filled',
+    entityType: 'inquiry',
+    entityId: cur.id,
+    data: { version, origin: 'parameter_change', fields: filled.length },
+  });
+  return filled;
 }
 
 /** Move one Inquiry's credit (or clear it) inside a merge: old keys first, history row, new keys, feed, event. */
