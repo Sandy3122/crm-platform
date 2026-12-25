@@ -937,7 +937,7 @@ describe('what the application role may do with a click id', () => {
   const upd = (id: string, set: ReturnType<typeof sql>) =>
     pgCode(q(A, sql`update inquiry.first_touch_identifier set ${set} where inquiry_id = ${id}`));
 
-  it('can empty a click id (one, or all seven with the click time) and cannot change one, fill an empty place, or touch the Meta lead id or the seed', async () => {
+  it('can empty a click id (one, or all seven with the click time), can fill an empty place together with its click time, and cannot change one, fill one without its time, or touch the Meta lead id or the seed', async () => {
     const full = await lead(A, 'Visit Rights Full', {
       identifiers: { ctwaClid: 'ARAkRightsCtwa01', metaLeadId: 'lead88800789' },
       visit: { visitorId: VISITOR, first: { at: FIRST_AT }, clickIds: CLICK, clickedAt: CLICKED_AT },
@@ -983,13 +983,24 @@ describe('what the application role may do with a click id', () => {
       meta_lead_id: 'lead88800789',
       result_seed: seed,
     });
-    // an emptied place is not filled again, and neither is one that was never filled
+    // an emptied place is filled again only together with its click time (the 90 days count from it); without it: refused
     REFUSED(await upd(full.i.id, sql`gclid = 'back'`));
-    const only = await lead(A, 'Visit Rights Only', {
-      visit: { visitorId: VISITOR, first: { at: FIRST_AT }, clickIds: { gclid: 'OnlyGclid1' } },
-    });
-    REFUSED(await upd(only.i.id, sql`fbclid = 'filled'`));
-    expect((await identifier(A, only.i.id))?.fbclid).toBeNull();
+    expect((await identifier(A, full.i.id))?.gclid).toBeNull();
+    const BACK_AT = new Date('2026-12-10T08:00:00.000Z');
+    expect(await upd(full.i.id, sql`gclid = 'back', clicked_at = ${BACK_AT}`)).toBe('ok');
+    expect(await identifier(A, full.i.id)).toMatchObject({ gclid: 'back' });
+    expect(new Date((await identifier(A, full.i.id))?.clicked_at as Date).getTime()).toBe(BACK_AT.getTime());
+    // what was filled is not changed afterwards, neither the id nor its time
+    REFUSED(await upd(full.i.id, sql`gclid = 'again'`));
+    REFUSED(await upd(full.i.id, sql`clicked_at = ${new Date('2026-12-11T08:00:00.000Z')}`));
+    expect((await identifier(A, full.i.id))?.gclid).toBe('back');
+    // a place that was never filled, without a time: refused
+    const bare = await lead(A, 'Visit Rights Bare', { identifiers: { metaLeadId: 'lead88800790' } });
+    REFUSED(await upd(bare.i.id, sql`fbclid = 'filled'`));
+    expect((await identifier(A, bare.i.id))?.fbclid ?? null).toBeNull();
+    // a time alone, with no id behind it: refused
+    REFUSED(await upd(bare.i.id, sql`clicked_at = ${BACK_AT}`));
+    expect(await upd(bare.i.id, sql`fbclid = 'filled', clicked_at = ${BACK_AT}`)).toBe('ok');
   });
 
   it('cannot change a touch or a value, and the database itself refuses a page with a query or a fragment and a kind that is neither first nor latest', async () => {
@@ -1101,7 +1112,8 @@ describe('no click id, visitor id or page leaves the database', () => {
     ];
     expect(answers[0]).toContain('cmp_privacy_1'); // the lead is there to be read
     await drainD();
-    const feed = await rowsText(sql`select to_jsonb(c)::text as j from platform.change_entry c`);
+    // the feed's own transaction number (xid) is left out: on a much-used database it has 7 digits and reads like a phone number
+    const feed = await rowsText(sql`select (to_jsonb(c) - 'xid')::text as j from platform.change_entry c`);
     const audit = await rowsText(sql`select to_jsonb(a)::text as j from platform.audit_log a`);
     const events = await rowsText(sql`select to_jsonb(e)::text as j from platform.business_event e`);
     expect(feed.length).toBeGreaterThan(0);
@@ -1326,7 +1338,10 @@ describe('click ids of other platforms', () => {
     ];
     expect(answers[0]).toContain('cmp_other_privacy_1');
     await drainD();
-    const feed = (await q<{ j: string }>(A, sql`select to_jsonb(c)::text as j from platform.change_entry c`))
+    // the feed's own transaction number (xid) is left out: on a much-used database it has 7 digits and reads like a phone number
+    const feed = (
+      await q<{ j: string }>(A, sql`select (to_jsonb(c) - 'xid')::text as j from platform.change_entry c`)
+    )
       .map((r) => r.j)
       .join('\n');
     const audit = (await q<{ j: string }>(A, sql`select to_jsonb(a)::text as j from platform.audit_log a`))

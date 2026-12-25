@@ -405,9 +405,23 @@ export function restoreWorlds(
     );
     // what was said and sent in it (three messages: more than one batch), the "yes" to marketing and the contact times
     await q(
-      `insert into conversation.conversation_identifier (tenant_id, conversation_id, ctwa_clid) values ($1, $2, 'click-id')`,
-      [s.conversationId],
+      `insert into conversation.conversation_identifier (tenant_id, conversation_id, ctwa_clid, clicked_at, wa_ad_id, wa_ad_type) values ($1, $2, 'click-id', $3, 'ad-1', 'image')`,
+      [s.conversationId, at],
     );
+    // M16-06a (format 12): the website visit joined to a thread, with its click ids and their time. Three threads, so a load
+    // can stop inside a second batch (restore-stopped.test.ts): that thread, and two held for staff
+    const held = [uuidv7(), uuidv7()];
+    for (const id of held)
+      await q(
+        `insert into conversation.conversation (tenant_id, id, channel, contact_id, identity_state, location_id, status, created_at, updated_at)
+         values ($1, $2, 'whatsapp', null, 'held_for_staff', (select id from platform.location where tenant_id = $1 limit 1), 'open', $3, $3)`,
+        [id, at],
+      );
+    for (const id of [s.conversationId, ...held])
+      await q(
+        `insert into conversation.conversation_visit (tenant_id, conversation_id, visit, click_ids, clicked_at, joined_at) values ($1, $2, '{"visitor_id":"v_world"}', '{"gclid":"gclid-world"}', $3, $3)`,
+        [id, at],
+      );
     for (const n of [1, 2, 3])
       await q(
         `insert into conversation.message_stub (tenant_id, conversation_id, direction, body, provider_message_id, sent_at, created_at) values ($1, $2, 'inbound', $3, $4, $5, $5)`,

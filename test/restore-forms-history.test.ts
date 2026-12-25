@@ -240,6 +240,13 @@ async function clinic(label: string, withVisit = false, withTracking = false) {
             fbp: `fbp-of-${contact}`,
             clicked_at: at,
             result_seed: randomBytes(32).toString('hex'),
+            // M16-06a (format 12): the WhatsApp click of the Lead with its own time and its ad
+            ctwa_clid: `ctwa-of-${contact}`,
+            wa_clicked_at: at,
+            wa_source_url: `https://ads.example.com/ad-of-${contact}`,
+            wa_headline: `Headline of ${contact}`,
+            wa_ad_id: `ad-of-${contact}`,
+            wa_ad_type: 'image',
           }
         : {}),
     });
@@ -1304,7 +1311,20 @@ describe('an export of format 6 (before the visit of a Lead)', () => {
   it('still loads: the Leads stand without click ids, visit and seed, the report names what it does not hold, and nothing is published', async () => {
     const c = await clinic('six', true);
     const exportId = await takeExport(c);
-    const NEW_COLUMNS = ['gclid', 'gbraid', 'wbraid', 'fbclid', 'fbc', 'fbp', 'clicked_at', 'result_seed'];
+    // M16-06a: the WhatsApp click's own time and its ad ids are not in a file of format 6 (or 11) either
+    const NEW_COLUMNS = [
+      'gclid',
+      'gbraid',
+      'wbraid',
+      'fbclid',
+      'fbc',
+      'fbp',
+      'clicked_at',
+      'result_seed',
+      'wa_clicked_at',
+      'wa_ad_id',
+      'wa_ad_type',
+    ];
     const NEW_ENTITIES_7 = ['inquiry_touches', 'inquiry_touch_values'];
     const m = await manifestOf(exportId);
     m.format_version = 6;
@@ -1504,6 +1524,60 @@ describe('what a business keeps of a visit, in a move and a restore', () => {
     const again = await restore(c, exportId);
     for (const e of TRACKING_ENTITIES) expect(again.perEntity[e], e).toBe(0);
     expect(await everything(c.tenantId)).toEqual(after);
+  }, 120_000);
+});
+
+describe('an export of format 11 (before the WhatsApp click of a Lead and of a chat)', () => {
+  it('still loads: the Leads stand with their click id and ad address but without the WhatsApp click time and the ad id and type; nothing is published', async () => {
+    const c = await clinic('eleven', true);
+    const exportId = await takeExport(c);
+    const NEW_COLUMNS = ['wa_clicked_at', 'wa_ad_id', 'wa_ad_type'];
+    const m = await manifestOf(exportId);
+    m.format_version = 11;
+    const idKey = await exportFileKey(files, c.tenantId, exportId, 'inquiry_first_touch_identifiers.jsonl');
+    const lines = (await files.get(c.tenantId, idKey)).toString('utf8').split('\n').filter(Boolean);
+    expect(lines.join(), 'the export of today carries the WhatsApp click time').toContain('wa_clicked_at');
+    expect(lines.join(), 'and the ad id').toContain('ad-of-');
+    const old = Buffer.from(
+      `${lines
+        .map((l) => {
+          const row = JSON.parse(l) as Record<string, unknown>;
+          for (const k of NEW_COLUMNS) delete row[k];
+          return JSON.stringify(row);
+        })
+        .join('\n')}\n`,
+    );
+    await files.delete(c.tenantId, idKey);
+    await files.put(c.tenantId, idKey, old);
+    const entry = m.files.find((f) => f.entity === 'inquiry_first_touch_identifiers');
+    if (!entry) throw new Error('no identifier file in the export');
+    entry.bytes = old.length;
+    entry.sha256 = createHash('sha256').update(old).digest('hex');
+    const key = await exportFileKey(files, c.tenantId, exportId, 'manifest.json');
+    await files.delete(c.tenantId, key);
+    await files.put(c.tenantId, key, Buffer.from(JSON.stringify(m)));
+    await root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
+      exportId,
+      JSON.stringify(m),
+    ]);
+    await enter(c.tenantId);
+    const to = await target();
+    const report = await move(c, exportId, to);
+    expect(report.marked).toBe(true);
+    expect(report.notInExport).not.toContain('inquiry_first_touch_identifiers');
+    expect(await count('inquiry.inquiry', to)).toBe(3);
+    // what the older file held comes across; what it lacked is empty (and the Lead is not made younger or older by that)
+    expect(
+      await count(
+        'inquiry.first_touch_identifier',
+        to,
+        "ctwa_clid like 'ctwa-of-%' and wa_source_url like 'https://ads.example.com/ad-of-%' and gclid like 'gclid-of-%'",
+      ),
+    ).toBe(3);
+    expect(
+      await count('inquiry.first_touch_identifier', to, NEW_COLUMNS.map((k) => `${k} is null`).join(' and ')),
+    ).toBe(3);
+    expect(await count('platform.business_event', to)).toBe(0);
   }, 120_000);
 });
 

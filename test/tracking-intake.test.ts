@@ -1581,8 +1581,11 @@ describe('nothing a visitor or a business typed reaches a log, the audit log, th
     await drain();
     expect((await stored(w, id)).leak_theme, 'planted: the value is stored where it belongs').toBe(S.value);
     expect((await identifier(w, id))?.gclid).toBe(S.gclid);
+    // the feed's own transaction number (xid, up to 7 digits on a much-used database) is not data of ours; it is not read as a phone number
+    const row = (table: string) =>
+      sql.raw(table === 'platform.change_entry' ? "to_jsonb(x) - 'xid'" : 'to_jsonb(x)');
     const dump = async (table: string) =>
-      (await q<{ j: string }>(w.tenant, sql`select to_jsonb(x)::text as j from ${sql.table(table)} x`))
+      (await q<{ j: string }>(w.tenant, sql`select ${row(table)}::text as j from ${sql.table(table)} x`))
         .map((x) => x.j)
         .join('\n');
     const feed = await dump('platform.change_entry');

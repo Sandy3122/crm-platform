@@ -242,6 +242,22 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     tables: [],
     columns: ['inquiry.stage.counts_as_qualified'],
   },
+  {
+    // M16-06a: a new table, and new columns of tables format 3 and 4 hold
+    since: 12,
+    code: 'chat_clicks',
+    what: 'the website visit joined to a WhatsApp conversation, and the click time, ad id and ad type of a WhatsApp ad click on conversations, senders and leads',
+    tables: ['conversation.conversation_visit'],
+    columns: [
+      'conversation.conversation_identifier.clicked_at',
+      'conversation.conversation_identifier.wa_ad_id',
+      'conversation.conversation_identifier.wa_ad_type',
+      'inquiry.first_touch_identifier.wa_clicked_at',
+      'inquiry.first_touch_identifier.wa_ad_id',
+      'inquiry.first_touch_identifier.wa_ad_type',
+      'inbound.whatsapp_conversation.first_touch_at',
+    ],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -355,6 +371,10 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'platform.webhook_delivery',
   'platform.webhook_key',
   'platform.work_item',
+  // M16-06a: a tap on a WhatsApp link waiting for its message. It holds a website visit (the visitor id, click ids and pages)
+  // for at most 7 days, and is left out because it lives that short; a code that was used is already on its conversation
+  // (conversation.conversation_visit, exported)
+  'inbound.whatsapp_tap',
   // computed from exported records
   'iam.service_relationship',
   'platform.field_value_index',

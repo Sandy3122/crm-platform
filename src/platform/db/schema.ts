@@ -1533,6 +1533,8 @@ export interface WhatsAppConversationTable {
   opted_out: Generated<boolean>;
   opted_out_at: Timestamp | null;
   first_touch_referral: unknown | null;
+  /** M16-06a: when the first message (the one with the referral) was sent; its click id ages from it (else created_at) */
+  first_touch_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
   /** the staff thread (conversation.conversation) of this sender, once processed (000039); no foreign key */
@@ -1838,6 +1840,16 @@ export interface InboundWebsiteTable {
   updated_at: Date;
 }
 
+/** M16-06: a tap on a marked WhatsApp link, kept at most 7 days; the code's hash only. Insert and delete, never update */
+export interface WhatsAppTapTable {
+  tenant_id: TenantId;
+  code_hash: ColumnType<Buffer, Buffer, never>;
+  website_id: ColumnType<string, string, never>;
+  visit: ColumnType<unknown, string, never>;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  expires_at: ColumnType<Date, Date, never>;
+}
+
 // M16-05a: a business's incoming webhook; the router reads four columns of it by the public id
 export interface LeadSourceTable {
   tenant_id: TenantId;
@@ -1992,12 +2004,13 @@ export interface InquiryFirstTouchTable {
 export interface InquiryFirstTouchIdentifierTable {
   tenant_id: TenantId;
   inquiry_id: ColumnType<string, string, never>;
-  ctwa_clid: ColumnType<string | null, string | null, never>;
+  ctwa_clid: ColumnType<string | null, string | null, string | null>;
   meta_lead_id: ColumnType<string | null, string | null, never>;
-  wa_source_url: ColumnType<string | null, string | null, never>;
-  wa_headline: ColumnType<string | null, string | null, never>;
+  wa_source_url: ColumnType<string | null, string | null, string | null>;
+  wa_headline: ColumnType<string | null, string | null, string | null>;
   raw_source_value: ColumnType<string | null, string | null, never>;
-  // M16-02: click ids and the click time may only be emptied (a trigger refuses any other value); the seed never changes
+  // M16-02, M16-06: an empty click id or click time may be filled and a filled one emptied, never changed into another value
+  // (a trigger, migration 000090); the seed never changes
   gclid: ColumnType<string | null, string | null | undefined, null>;
   gbraid: ColumnType<string | null, string | null | undefined, null>;
   wbraid: ColumnType<string | null, string | null | undefined, null>;
@@ -2006,6 +2019,10 @@ export interface InquiryFirstTouchIdentifierTable {
   fbp: ColumnType<string | null, string | null | undefined, null>;
   clicked_at: ColumnType<Date | null, Date | null | undefined, null>;
   result_seed: ColumnType<string | null, string | null | undefined, never>;
+  // M16-06: the WhatsApp click's own time (older rows count ctwa_clid from clicked_at), the ad id and the ad type (filled once)
+  wa_clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  wa_ad_id: ColumnType<string | null, string | null | undefined, string | null>;
+  wa_ad_type: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** M16-02: the first or the latest touch of the visit that made a Lead; insert only */
@@ -2281,11 +2298,26 @@ export interface ConversationTable {
 export interface ConversationIdentifierTable {
   tenant_id: TenantId;
   conversation_id: ColumnType<string, string, never>;
-  ctwa_clid: ColumnType<string | null, string | null, never>;
+  // M16-06: an empty place may be filled, the click id and its time emptied; never one value into another (a trigger)
+  ctwa_clid: ColumnType<string | null, string | null, string | null>;
   meta_lead_id: ColumnType<string | null, string | null, never>;
-  wa_source_url: ColumnType<string | null, string | null, never>;
-  wa_headline: ColumnType<string | null, string | null, never>;
+  wa_source_url: ColumnType<string | null, string | null, string | null>;
+  wa_headline: ColumnType<string | null, string | null, string | null>;
   raw_source_value: ColumnType<string | null, string | null, never>;
+  /** M16-06: the click time of ctwa_clid; without one (older rows) the thread's created_at counts */
+  clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  wa_ad_id: ColumnType<string | null, string | null | undefined, string | null>;
+  wa_ad_type: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+/** M16-06: the website visit joined to a thread; its click ids apart, always with their click time */
+export interface ConversationVisitTable {
+  tenant_id: TenantId;
+  conversation_id: ColumnType<string, string, never>;
+  visit: ColumnType<unknown, string, string>;
+  click_ids: ColumnType<unknown | null, string | null | undefined, string | null>;
+  clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  joined_at: ColumnType<Date, Date, Date>;
 }
 
 export interface MessageStubTable {
@@ -2473,6 +2505,7 @@ export interface DB {
   'task.task': TaskTable;
   'conversation.conversation': ConversationTable;
   'conversation.conversation_identifier': ConversationIdentifierTable;
+  'conversation.conversation_visit': ConversationVisitTable;
   'conversation.message_stub': MessageStubTable;
   'deal.deal': DealTable;
   'deal.deal_party': DealPartyTable;
@@ -2535,6 +2568,7 @@ export interface DB {
   'inbound.contact_time_preference': ContactTimePreferenceTable;
   'inbound.hosted_form': HostedFormTable;
   'inbound.website': InboundWebsiteTable;
+  'inbound.whatsapp_tap': WhatsAppTapTable;
   'inbound.lead_source': LeadSourceTable;
   'inbound.form_field_map': FormFieldMapTable;
   'inbound.unmapped_answer': UnmappedAnswerTable;
