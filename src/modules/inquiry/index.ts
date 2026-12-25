@@ -55,6 +55,7 @@ export {
   listInquiries,
   listInquiriesByIds,
   listInquiriesOfContact,
+  lockInquiryForChange,
   makeInquiryMergeMover,
   moveStage,
   resolveStageTarget,
@@ -68,7 +69,11 @@ export {
 // M16-08b: the facts of a lead an automation condition may ask
 export { inquiryConditionFacts } from './condition-facts.ts';
 // M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
-export { inquiryExportSources, inquiryRestoreSinks } from './export-sources.ts';
+export {
+  inquiryExportSources,
+  inquiryRestoreSinks,
+  unusableWorkflowTargets,
+} from './export-sources.ts';
 export { inquiryFeedRules } from './feed-rules.ts';
 export {
   applyInactivity,

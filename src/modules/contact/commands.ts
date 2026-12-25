@@ -280,15 +280,18 @@ export async function inactiveProblem(
 export async function lockContactShared(
   c: Pick<ContactCtx, 'tx' | 'clock'>,
   id: string,
+  /**
+   * M16-08c: do not wait for an erasure or a merge that holds the Contact: PostgreSQL answers 55P03 at once and the
+   * transaction must go back to a savepoint (the caller's). For a caller that holds another lock an erasure waits for (an
+   * automation run), so the erasure never has to fail for it.
+   */
+  opts: { noWait?: boolean } = {},
 ): Promise<ContactRecord> {
-  const r = isUuid(id)
-    ? await c.tx.db
-        .selectFrom('contact.contact')
-        .selectAll()
-        .where('id', '=', id)
-        .forShare()
-        .executeTakeFirst()
-    : undefined;
+  const lock = (id: string) => {
+    const q = c.tx.db.selectFrom('contact.contact').selectAll().where('id', '=', id).forShare();
+    return (opts.noWait ? q.noWait() : q).executeTakeFirst();
+  };
+  const r = isUuid(id) ? await lock(id) : undefined;
   if (!r) throw new ProblemError('not_found');
   if (r.status === 'merged') throw new ProblemError('record_merged');
   if (r.status === 'erased') throw await erasedProblem(c.tx, c.clock, id);

@@ -15,6 +15,8 @@ export const ACTION_KINDS = [
   'assign',
   'change_stage',
   'change_field',
+  // M16-08c: a lead's Location, set by an automation
+  'change_location',
   'send_message',
   'notify_staff',
   'tag_or_list',
@@ -64,6 +66,13 @@ export interface TriggerDef {
    * Narrows the literal "a late event starts nothing" so reminders survive consumer lag (recorded, M6-05).
    */
   onLateEvent: 'skip' | 'start';
+  /**
+   * M16-08c: which newer events make a `skip` event late. Left out: any newer event of the record (the rule since M6-05).
+   * `same_type`: only a newer event of the same type ("lead stage changed": a field set right after the move must not drop
+   * the start). A field-changed trigger with a filter needs no declaration: only a newer change of the SAME field makes its
+   * event late, read from the events' changed fields (engine.ts `startRuns`).
+   */
+  lateBy?: 'same_type';
 }
 
 export interface ActionDef {
@@ -116,7 +125,29 @@ export interface ActionDef {
    * sees the params alone. Called by the publish paths, which already run inside the publisher's transaction, so an
    * action can refuse a step naming a record the tenant does not have. Returns a short code, or null when it is fine.
    */
-  checkParamsLive?: (tx: TenantTx, params: Readonly<Record<string, string>>) => Promise<string | null>;
+  checkParamsLive?: (
+    tx: TenantTx,
+    params: Readonly<Record<string, string>>,
+    publisher: ActionPublisher,
+  ) => Promise<string | null>;
+  /**
+   * M16-08c: checked when a DRAFT is saved, before any right is asked: what a definition may hold at all (a typed value
+   * that looks like a person's phone number or e-mail is refused already in a draft). A short code, or null.
+   */
+  checkDraft?: (
+    tx: TenantTx,
+    params: Readonly<Record<string, string>>,
+    publisher: ActionPublisher,
+  ) => Promise<string | null>;
+  /**
+   * M16-08c: what the editor should be told about a step that may still be published (a unique field, a value that
+   * may not fit): codes only. Returned with the publish answer and the detail; never a refusal.
+   */
+  warningsOf?: (
+    tx: TenantTx,
+    params: Readonly<Record<string, string>>,
+    publisher: ActionPublisher,
+  ) => Promise<{ field: string; code: string }[]>;
   /**
    * Where the step's effect runs (PADR-051 `05d` 96, PADR-082 point 6; A4 (g)). Required, so a new action cannot slip in
    * with no declared place:
@@ -132,6 +163,18 @@ export interface ActionDef {
   workKind?: string;
 }
 export type ActionPool = 'a' | 'b';
+
+/**
+ * Who publishes (or saves the draft), for the live checks of an action (M16-08c): the person's field grants and the field
+ * catalogue, through the ONE permission and field-visibility point (`Access`). Typed loosely here, so the registry does
+ * not import the policy module; `publish-check.ts` passes the real `Access`.
+ */
+export interface ActionPublisher {
+  // biome-ignore lint/suspicious/noExplicitAny: the Access type lives in the policy module
+  access: any;
+  /** the record type of the trigger the definition starts from */
+  entityType: string | undefined;
+}
 
 /**
  * The guards the ENGINE itself implements, which every step may name without a module registering anything. They
@@ -194,8 +237,16 @@ export type ActionImpl<Req = any> = (tx: TenantTx, req: Req) => Promise<ActionRe
  * stopped step writes no action-log row and counts nothing against the allowance; its code is ids-and-codes only.
  * `{ skipped }` is the same for a step the workflow can do without (a marketing message nobody consented to): the line
  * is written and the run goes on to its next step, so a later reminder is not lost with it.
+ * M16-08c: `{ blocked }` - the step cannot act because its target is gone (a retired stage, a person who left, a field that
+ * is no longer ordinary): the run is BLOCKED with this code, as a condition that cannot be read blocks it - one notice a
+ * day to the administrators, the next Setup goes on. Codes only (`blocked_*`).
+ * M16-08c: `'busy'` - the record is held by an erasure or a merge right now. The action wrote nothing (it went back to its
+ * savepoint) and the step is tried again in a few seconds, with no attempt counted: an erasure never has to wait for, or
+ * fail because of, a run that holds its own row while it waits for the Contact.
  */
-export type ActionResult = void | 'handed_off' | { stopped: string } | { skipped: string };
+export type ActionResult =
+  // biome-ignore lint/suspicious/noConfusingVoidType: an implementation that returns nothing has done its effect
+  void | 'handed_off' | 'busy' | { stopped: string } | { skipped: string } | { blocked: string };
 
 export class AutomationRegistry {
   readonly #triggers = new Map<string, TriggerDef>();
@@ -373,6 +424,8 @@ export function validateTrigger(d: TriggerDef): void {
     throw new Error(`trigger "${d.name}" must declare the entityType of the record its event is about`);
   if (d.onLateEvent !== 'skip' && d.onLateEvent !== 'start')
     throw new Error(`trigger "${d.name}" must declare onLateEvent: 'skip' or 'start'`);
+  if (d.lateBy !== undefined && (d.lateBy !== 'same_type' || d.onLateEvent !== 'skip'))
+    throw new Error(`trigger "${d.name}": lateBy 'same_type' belongs to a trigger that skips late events`);
   if (NON_EVENT_ORIGINS.some((o) => d.eventType.startsWith(`${o}.`) || d.eventType === o)) {
     throw new Error(`trigger "${d.name}" cannot start from a ${d.eventType} event`);
   }
