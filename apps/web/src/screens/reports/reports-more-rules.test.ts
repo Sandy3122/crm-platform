@@ -287,7 +287,7 @@ describe('queue links', () => {
     expect(queueLink('missing')).toBe('/integrations/attention?tab=missing');
     expect(queueLink('possible_rebooking')).toBe('/integrations/attention?tab=rebooking');
     expect(queueLink('sync_other')).toBe('/integrations/attention');
-    expect(queueLink('lead_attention')).toBe('/integrations/incoming?tab=attention');
+    expect(queueLink('lead_attention')).toBe('/integrations/attention?tab=leads');
     for (const key of [
       'unmapped_answers',
       'unresolved_identity',

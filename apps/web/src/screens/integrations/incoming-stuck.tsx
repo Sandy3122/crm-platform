@@ -29,10 +29,12 @@ import {
   type WebhookEntry,
 } from './incoming-data';
 import { PANEL, QUIET, QueryBody, SectionProblem } from './incoming-parts';
-import { daysKept, entryStatus, INCOMING_PATH, ofSource, SOURCE_PARAM } from './incoming-rules';
+import { daysKept, entryStatus, INCOMING_PATH, isTruncated, ofSource, SOURCE_PARAM } from './incoming-rules';
 import {
+  actionResultWords,
   automaticWords,
   bodyWords,
+  dismissWords,
   entryReasonWords,
   entryStatusWords,
   hiddenFieldsWords,
@@ -48,8 +50,8 @@ import {
 const ROW =
   'flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-[var(--color-line)] py-3 first:pt-0 last:border-b-0 last:pb-0';
 
-function StatusBadge({ status }: { status: string }) {
-  const s = entryStatus(status);
+function StatusBadge({ status, reason }: { status: string; reason?: string | null }) {
+  const s = entryStatus(status, reason);
   return (
     <Badge
       variant={s === 'needs_action' ? 'warning' : 'secondary'}
@@ -92,16 +94,7 @@ function WebhookRow({
 
   const tryAgain = async () => {
     const done = await retry.submit({});
-    if (!done) return;
-    toast(
-      done.result === 'queued'
-        ? t('incoming.retry.queued', 'It will be tried again in a moment.')
-        : done.result === 'already_queued'
-          ? t('incoming.retry.already', 'It is already waiting to be tried again.')
-          : t('incoming.retry.done', 'It is already done: it became a {lead} or was dismissed.', {
-              lead: leadWord(),
-            }),
-    );
+    if (done) toast(actionResultWords(done.result));
   };
 
   return (
@@ -111,7 +104,7 @@ function WebhookRow({
           <span className="font-medium text-[var(--color-ink)]">
             {t('incoming.entry.received', 'Came {when}', { when: label })}
           </span>
-          <StatusBadge status={entry.status} />
+          <StatusBadge status={entry.status} reason={entry.reason} />
           {showSource ? (
             <span className={QUIET}>
               {name
@@ -171,11 +164,7 @@ function WebhookRow({
           setAsking(false);
         }}
         title={t('incoming.dismiss.title', 'Dismiss this delivery?')}
-        description={t(
-          'incoming.dismiss.description',
-          'It makes no {lead} and leaves this list. The kept delivery is deleted now.',
-          { lead: leadWord() },
-        )}
+        description={dismissWords(gone)}
         confirmLabel={t('incoming.dismiss.confirm', 'Dismiss delivery')}
         pendingLabel={t('incoming.dismiss.pending', 'Dismissing…')}
         destructive
@@ -185,7 +174,7 @@ function WebhookRow({
           void dismiss.submit({}).then((done) => {
             if (!done) return;
             setAsking(false);
-            toast(t('incoming.dismiss.done', 'Delivery dismissed'));
+            toast(actionResultWords(done.result));
           })
         }
       />
@@ -203,7 +192,7 @@ function EntrySheetBody({ id, onClose }: { id: string; onClose: () => void }) {
         {d ? (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge status={d.status} />
+              <StatusBadge status={d.status} reason={d.reason} />
               <span className={QUIET}>
                 {t('incoming.entry.received', 'Came {when}', { when: isolate(when(d.received_at)) })}
               </span>
@@ -285,13 +274,13 @@ function MetaRow({ entry }: { entry: MetaEntry }) {
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium text-[var(--color-ink)]">{systemWords(entry.system)}</span>
-          <StatusBadge status={entry.status} />
+          <StatusBadge status={entry.status} reason={entry.reason} />
           <span className={QUIET}>
             {t('incoming.entry.received', 'Came {when}', { when: isolate(when(entry.received_at)) })}
           </span>
         </div>
         <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
-          {entryReasonWords(entry.reason)}
+          {entryReasonWords(entry.reason, entry.system)}
         </p>
       </div>
     </li>
@@ -316,7 +305,9 @@ export function StuckLeads({ sourceId }: { sourceId: string | null }) {
   const sources = useSources();
   const [looking, setLooking] = useState<string | null>(null);
   const rows = webhook.data ? ofSource(webhook.data.data, sourceId) : [];
-  const more = webhook.data ? webhook.data.total > webhook.data.data.length : false;
+  const more = isTruncated(webhook.data);
+  // on one webhook's page the heading is the page's own; this one only names the list for a screen reader
+  const Heading = sourceId === null ? 'h2' : 'h3';
 
   return (
     <div className="flex flex-col gap-4">
@@ -325,27 +316,31 @@ export function StuckLeads({ sourceId }: { sourceId: string | null }) {
         className={`${PANEL} flex flex-col gap-3`}
         data-section="stuck-webhook"
       >
-        <h2
+        <Heading
           id="stuck-webhook-h"
           data-stuck-heading
           tabIndex={-1}
-          className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)] outline-none"
+          className={`text-[length:var(--text-base)] font-semibold text-[var(--color-ink)] outline-none ${sourceId === null ? '' : 'sr-only'}`}
         >
           {t('incoming.stuck.webhook.title', 'From incoming webhooks')}
           {webhook.data && sourceId === null ? <Count n={webhook.data.total} /> : null}
-        </h2>
+        </Heading>
         <QueryBody
           query={webhook}
           isEmpty={rows.length === 0}
           empty={
-            <p className={QUIET} data-state="stuck-empty">
-              {t(
-                'incoming.stuck.webhook.empty',
-                'No delivery is waiting for you. Every one became a {lead} or was dismissed.',
-                {
-                  lead: leadWord(),
-                },
-              )}
+            <p className={QUIET} data-state={more ? 'stuck-unknown' : 'stuck-empty'}>
+              {more
+                ? t(
+                    'incoming.stuck.unknown',
+                    'The list reads only the first {shown} of {total} deliveries of all incoming webhooks, so some of this one may not be shown here. Use Try all again to try them all.',
+                    { shown: webhook.data?.data.length ?? 0, total: webhook.data?.total ?? 0 },
+                  )
+                : t(
+                    'incoming.stuck.webhook.empty',
+                    'No delivery is waiting for you. Every one became a {lead} or was dismissed.',
+                    { lead: leadWord() },
+                  )}
             </p>
           }
         >

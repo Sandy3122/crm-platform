@@ -12,8 +12,9 @@
 // someone else already did (the list is read again and a note says so).
 import { useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, CircleAlert, ListChecks } from 'lucide-react';
-import { type Key, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type Key, lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { LoadingState } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -28,6 +29,9 @@ import { LoadMoreFooter } from '@/records/load-more-table';
 import { useLocations } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
 import { num, t } from '@/records/t';
+import { useMetaEntries, useWebhookEntries } from '../integrations/incoming-data';
+import { LEADS_TAB } from '../integrations/incoming-rules';
+import { leadsTitle } from '../integrations/incoming-words';
 import {
   type AttentionItem,
   goneWords,
@@ -287,12 +291,23 @@ function LocationFilter({
   );
 }
 
+// the leads that did not arrive live in one place, this page's "Leads not added yet" tab; the list loads only when it is open
+const StuckLeads = lazy(() =>
+  import('../integrations/incoming-stuck').then((m) => ({ default: m.StuckLeads })),
+);
+
 export function Component() {
   const [state, setState] = useState<ItemState>('open');
   // the tab is in the address (`?tab=`, a tab id and nothing else) so another screen can link to one tab
   const [params, setParams] = useSearchParams();
+  const leadsTab = params.get('tab') === LEADS_TAB;
   const tab = tabFromParam(params.get('tab'));
-  const setTab = (next: TabId) => setParams(next === 'all' ? {} : { tab: next }, { replace: true });
+  const setTab = (next: TabId | typeof LEADS_TAB) =>
+    setParams(next === 'all' ? {} : { tab: next }, { replace: true });
+  const webhookLeads = useWebhookEntries();
+  const metaLeads = useMetaEntries();
+  const leadsCount =
+    webhookLeads.data && metaLeads.data ? webhookLeads.data.total + metaLeads.data.total : null;
   const [locationId, setLocationId] = useState<string>(ALL_LOCATIONS);
   const [note, setNote] = useState<string | null>(null);
   const lookup = useLocations();
@@ -374,13 +389,21 @@ export function Component() {
     <SettingsPage
       title={t('attention.title', 'Needs attention')}
       headingRef={headingRef}
-      description={t(
-        'attention.description',
-        'Items where Unite and the CRM do not match. Check each one and say what to do.',
-      )}
-      {...(complete ? { count: list.rows.length } : {})}
+      description={
+        leadsTab
+          ? t(
+              'attention.leads.description',
+              '{leads} that came in through an incoming webhook, a Facebook Page or a website form and were not added. Check each one.',
+              { leads: leadsTitle() },
+            )
+          : t(
+              'attention.description',
+              'Items where Unite and the CRM do not match. Check each one and say what to do.',
+            )
+      }
+      {...(complete && !leadsTab ? { count: list.rows.length } : {})}
     >
-      <div className="flex flex-wrap items-end gap-3">
+      <div className={leadsTab ? 'hidden' : 'flex flex-wrap items-end gap-3'}>
         <SegmentedControl
           aria-label={t('attention.filter.state', 'Show')}
           selectedKeys={[state]}
@@ -406,7 +429,7 @@ export function Component() {
           />
         ) : null}
       </div>
-      {note ? (
+      {note && !leadsTab ? (
         <p
           role="status"
           data-state="already-done"
@@ -415,7 +438,10 @@ export function Component() {
           {note}
         </p>
       ) : null}
-      <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as TabId)}>
+      <Tabs
+        selectedKey={leadsTab ? LEADS_TAB : tab}
+        onSelectionChange={(key) => setTab(key === LEADS_TAB ? LEADS_TAB : (key as TabId))}
+      >
         <TabList aria-label={t('attention.tabs', 'Kind of item')} className="flex-wrap">
           {TABS.map((id) => (
             <Tab key={id} id={id}>
@@ -430,25 +456,42 @@ export function Component() {
               ) : null}
             </Tab>
           ))}
+          <Tab id={LEADS_TAB}>
+            {t('attention.tab.leads', '{leads} not added yet', { leads: leadsTitle() })}
+            {leadsCount !== null ? (
+              <>
+                {' '}
+                <bdi data-count={LEADS_TAB} className="tabular-nums">
+                  {num(leadsCount)}
+                </bdi>
+              </>
+            ) : null}
+          </Tab>
         </TabList>
         {/* keyed: the panel's DOM id follows its key, and the selected tab's aria-controls must find it */}
-        <TabPanel key={tab} id={tab}>
-          <RecordList query={list} isEmpty={rows.length === 0 && !hasNextPage} padded={false} empty={empty}>
-            <ul ref={listRef} aria-label={t('attention.list', 'Items')} className="flex flex-col">
-              {rows.map((item) => (
-                <Row
-                  key={item.id}
-                  item={item}
-                  place={lookup.placeFor(item.location_id)}
-                  locationName={lookup.nameOf(item.location_id)}
-                  zoneOf={zoneOf}
-                  onSettled={settle}
-                  onGone={() => setNote(goneWords())}
-                />
-              ))}
-            </ul>
-            <LoadMoreFooter list={list} showCount={false} />
-          </RecordList>
+        <TabPanel key={leadsTab ? LEADS_TAB : tab} id={leadsTab ? LEADS_TAB : tab}>
+          {leadsTab ? (
+            <Suspense fallback={<LoadingState variant="card" rows={3} />}>
+              <StuckLeads sourceId={null} />
+            </Suspense>
+          ) : (
+            <RecordList query={list} isEmpty={rows.length === 0 && !hasNextPage} padded={false} empty={empty}>
+              <ul ref={listRef} aria-label={t('attention.list', 'Items')} className="flex flex-col">
+                {rows.map((item) => (
+                  <Row
+                    key={item.id}
+                    item={item}
+                    place={lookup.placeFor(item.location_id)}
+                    locationName={lookup.nameOf(item.location_id)}
+                    zoneOf={zoneOf}
+                    onSettled={settle}
+                    onGone={() => setNote(goneWords())}
+                  />
+                ))}
+              </ul>
+              <LoadMoreFooter list={list} showCount={false} />
+            </RecordList>
+          )}
         </TabPanel>
       </Tabs>
     </SettingsPage>

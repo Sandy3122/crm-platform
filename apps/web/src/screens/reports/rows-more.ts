@@ -223,10 +223,10 @@ export const SYNC_TAB: Partial<Record<QueueKey, TabId>> = {
 };
 
 /**
- * Leads that need attention (M16-07): the Incoming webhooks page, on the tab that lists both kinds, the deliveries of
+ * Leads that need attention (M16-07): the Needs attention page, on its "Leads not added yet" tab that lists both kinds, the deliveries of
  * incoming webhooks and the Meta leads and website forms (the queue counts the two together).
  */
-export const LEAD_ATTENTION_PAGE = '/integrations/incoming?tab=attention';
+export const LEAD_ATTENTION_PAGE = '/integrations/attention?tab=leads';
 
 /** The staff address a queue's list is at, or null where there is none. Only a tab id ever goes in the address. */
 export function queueLink(key: QueueKey | null): string | null {

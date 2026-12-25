@@ -507,8 +507,8 @@ test.describe('queues', () => {
     await expect(link).toHaveText('Open the list');
     await expect(link).toHaveAttribute('href', '/integrations/attention?tab=decision');
     await expect(row(page, 'missing').getByRole('link')).toHaveAttribute('href', '/integrations/attention?tab=missing');
-    // the leads that need attention open the Incoming webhooks page on its tab with both lists (M16-07)
-    await expect(row(page, 'lead_attention').getByRole('link')).toHaveAttribute('href', '/integrations/incoming?tab=attention');
+    // the leads that need attention open the Needs attention page on its leads tab with both lists (M16-07)
+    await expect(row(page, 'lead_attention').getByRole('link')).toHaveAttribute('href', '/integrations/attention?tab=leads');
     // the other queues have no list screen yet: no link
     for (const key of ['unresolved_identity', 'import_review']) {
       await expect(row(page, key).getByRole('link')).toHaveCount(0);
