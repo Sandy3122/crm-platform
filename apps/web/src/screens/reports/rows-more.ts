@@ -222,8 +222,15 @@ export const SYNC_TAB: Partial<Record<QueueKey, TabId>> = {
   sync_other: 'all',
 };
 
+/**
+ * Leads that need attention (M16-07): the Needs attention page, on its "Leads not added yet" tab that lists both kinds, the deliveries of
+ * incoming webhooks and the Meta leads and website forms (the queue counts the two together).
+ */
+export const LEAD_ATTENTION_PAGE = '/integrations/attention?tab=leads';
+
 /** The staff address a queue's list is at, or null where there is none. Only a tab id ever goes in the address. */
 export function queueLink(key: QueueKey | null): string | null {
+  if (key === 'lead_attention') return LEAD_ATTENTION_PAGE;
   const tab = key ? SYNC_TAB[key] : undefined;
   if (!tab) return null;
   return tab === 'all' ? '/integrations/attention' : `/integrations/attention?tab=${tab}`;

@@ -507,12 +507,14 @@ test.describe('queues', () => {
     await expect(link).toHaveText('Open the list');
     await expect(link).toHaveAttribute('href', '/integrations/attention?tab=decision');
     await expect(row(page, 'missing').getByRole('link')).toHaveAttribute('href', '/integrations/attention?tab=missing');
+    // the leads that need attention open the Needs attention page on its leads tab with both lists (M16-07)
+    await expect(row(page, 'lead_attention').getByRole('link')).toHaveAttribute('href', '/integrations/attention?tab=leads');
     // the other queues have no list screen yet: no link
-    for (const key of ['lead_attention', 'unresolved_identity', 'import_review']) {
+    for (const key of ['unresolved_identity', 'import_review']) {
       await expect(row(page, key).getByRole('link')).toHaveCount(0);
     }
     await expect(cell(page, 'unresolved_identity', 'oldest')).toHaveText('2 hours ago');
-    await expect(queues(page).getByRole('link')).toHaveCount(2);
+    await expect(queues(page).getByRole('link')).toHaveCount(3);
   });
 
   test('every sync queue opens the Needs attention tab that holds it', async ({ page }) => {

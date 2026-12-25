@@ -82,6 +82,9 @@ test('a person who may only read sees the websites and no button that would fail
 test('a 412 keeps what was typed, loads the newest version, and sends only the fields that were changed', async ({ browser }) => {
   const w = world();
   const page = await visit(browser, w, { path: detail(1) });
+  // time runs as usual; it is moved forward once below
+  await page.clock.install({ time: Date.now() });
+  await page.clock.resume();
   await page.getByRole('button', { name: 'Edit' }).click();
   const sheet = page.getByRole('dialog');
   await sheet.getByLabel('Website addresses').fill('https://typed.example.test');
@@ -90,7 +93,7 @@ test('a 412 keeps what was typed, loads the newest version, and sends only the f
   if (first) Object.assign(first, { name: 'Renamed by someone', version: 2 });
   await sheet.getByRole('button', { name: 'Save changes' }).click();
   expect(w.sent.at(-1)?.headers['if-match']).toBe('"1"');
-  await expect(sheet.getByText(/Someone changed this while you were editing/)).toBeVisible();
+  await expect(sheet.getByText('Someone changed this first. Press Reload to see it; what you typed stays.')).toBeVisible();
   await sheet.getByRole('button', { name: 'Reload' }).click();
   await expect(sheet.getByLabel('Website addresses')).toHaveValue('https://typed.example.test');
   await expect(sheet.getByLabel('Name')).toHaveValue('Renamed by someone');
@@ -100,6 +103,35 @@ test('a 412 keeps what was typed, loads the newest version, and sends only the f
     path: `/v1/tracking/websites/${siteId(1)}`,
     ifMatch: '"2"',
     body: { allowed_origins: ['https://typed.example.test'] },
+  });
+  // the SAME field changed by both, and the page read the website again meanwhile: the save is still refused, because it
+  // carries the version the sheet opened with, and the colleague's name is not overwritten
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit' }).click();
+  const again = page.getByRole('dialog');
+  await again.getByLabel('Name').fill('Mine');
+  let theirs = 0;
+  if (first) {
+    Object.assign(first, { name: 'Theirs', version: first.version + 1 });
+    theirs = first.version;
+  }
+  const before = w.sent.length;
+  // the page reads the website again (a read is old after 30 seconds, and the tab is looked at again)
+  await page.clock.fastForward(31_000);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  await expect(page.locator('h1')).toHaveText('Theirs');
+  await again.getByRole('button', { name: 'Save changes' }).click();
+  await expect(again.getByText('Someone changed this first. Press Reload to see it; what you typed stays.')).toBeVisible();
+  expect(w.sent.length).toBe(before + 1);
+  expect(first?.name).toBe('Theirs');
+  await again.getByRole('button', { name: 'Reload' }).click();
+  await expect(again.getByLabel('Name')).toHaveValue('Mine');
+  await again.getByRole('button', { name: 'Save changes' }).click();
+  expectWrite(w.sent.at(-1), {
+    method: 'PATCH',
+    path: `/v1/tracking/websites/${siteId(1)}`,
+    ifMatch: `"${theirs}"`,
+    body: { name: 'Mine' },
   });
 });
 

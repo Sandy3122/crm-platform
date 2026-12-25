@@ -19,6 +19,7 @@ import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
 import { LeadActions } from './actions';
 import { type Lead, LeadHeader, sourceLabel, unknownReason, useLeadRecord, useLostReasons } from './shared';
+import { LeadVisit } from './visit';
 
 function Overview({ lead }: { lead: Lead }) {
   const locations = useLocations();
@@ -96,6 +97,7 @@ function Overview({ lead }: { lead: Lead }) {
             ]}
           />
         </RecordSection>
+        <LeadVisit id={lead.id} locationId={lead.location_id} />
       </RecordBody>
     </RecordPage>
   );
