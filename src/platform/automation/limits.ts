@@ -34,6 +34,14 @@ export const AUTOMATION_CAPS = {
   perConversationPerHourPerWorkflow: 1,
   /** At most this many automated messages per conversation per day, across every workflow (`05e` §12.1 point 2). */
   perConversationPerDay: 10,
+  /**
+   * M16-08f (F1): an automated send WITHOUT a booking, counted by the recipient's hashed number (also with no chat yet):
+   * at most this many per workflow and number per hour, whatever the category (a lead is made by an outsider, so the
+   * reason for PADR-088's exemption does not hold), ...
+   */
+  perNumberPerHourPerWorkflow: 1,
+  /** ... and at most this many automated messages a day per number, booking messages included in the count. */
+  perNumberPerDay: 10,
 } as const;
 
 export const HOUR_MS = 3_600_000;
