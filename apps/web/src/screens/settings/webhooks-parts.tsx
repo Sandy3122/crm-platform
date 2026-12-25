@@ -96,11 +96,14 @@ export function Note({
 export function CopyValue({
   value,
   label,
+  multiline = false,
   autoFocus,
   onCopied,
 }: {
   value: string;
   label: string;
+  /** the value has several lines: they are kept as lines */
+  multiline?: boolean;
   /** focus goes to the Copy button when this appears (a secret shown once) */
   autoFocus?: boolean;
   /** called after the text reached the clipboard */
@@ -125,7 +128,7 @@ export function CopyValue({
       <div className="flex items-start gap-2">
         <code
           dir="ltr"
-          className="min-w-0 flex-1 select-all break-all rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] px-2.5 py-1.5 text-start text-[length:var(--text-sm)] text-[var(--color-ink)]"
+          className={`min-w-0 flex-1 select-all break-all ${multiline ? 'whitespace-pre-wrap' : ''} rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] px-2.5 py-1.5 text-start text-[length:var(--text-sm)] text-[var(--color-ink)]`}
         >
           {value}
         </code>

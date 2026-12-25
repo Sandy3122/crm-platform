@@ -131,6 +131,8 @@ export {
 export { existingInquiries, inquiriesOfLeads } from './moved-leads.ts';
 export { registerInquiryPermissions } from './permissions.ts';
 export { readableReferrerNames } from './referrer-names.ts';
+// M16-11b: the shared lock on a lead and its result seed, for the ad-result module
+export { inquiryResultSeed, lockInquiryShared } from './result-seed.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
 export { indexInquiry, inquiryContactChangeHook, inquirySearchEntity } from './search-index.ts';
 export {
@@ -214,3 +216,16 @@ export {
   visitShownTo,
   visitValue,
 } from './visit-read.ts';
+// M16-08c: the ready-made field "Working source"
+export {
+  ensureWorkingSourceField,
+  ensureWorkingSourceSetup,
+  WORKING_SOURCE_KEY,
+  WORKING_SOURCE_KIND,
+  WORKING_SOURCE_LIMIT_NOTICE,
+  type WorkingSourceNotice,
+  type WorkingSourceOutcome,
+  type WorkingSourceStanding,
+  workingSourceOptions,
+  workingSourceStanding,
+} from './working-source.ts';

@@ -18,10 +18,12 @@ import {
   ensureInactivitySweep,
   ensureInquirySearchCurrent,
   ensureTrackingSetup,
+  ensureWorkingSourceSetup,
   registerInquiryKinds,
 } from '../modules/inquiry/index.ts';
 import { registerUniteKinds } from '../modules/integration/index.ts';
 import {
+  adminAlertTasks,
   engineNoticeTasks,
   ensureTaskOverdueSweep,
   registerTaskAutomation,
@@ -386,6 +388,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     inactivity,
     // M16-02: the 90-day deletion of click ids says what it did (counts and ids only)
     clickIdAlert: clickIdPurgeAlert(rootLogger, new MetricsRegistry()),
+    // M16-08c: a business with no room for "Working source" is told so
+    notifyAdmins: adminAlertTasks({ clock, registry: runtime.registry }),
   });
   return runtime;
 }
@@ -581,6 +585,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('inquiry.tracking_setup_arm_failed', { error_code: errorCode(e) });
+      }
+      // M16-08c: a tenant made before gets the ready-made field "Working source", once
+      try {
+        await db.withTenant(t.id, (tx) => ensureWorkingSourceSetup(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('inquiry.working_source_arm_failed', { error_code: errorCode(e) });
       }
       // M12-16: a tenant with usage counts older than 90 days gets their purge
       try {
