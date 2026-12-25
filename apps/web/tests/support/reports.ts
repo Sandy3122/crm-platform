@@ -309,6 +309,8 @@ export async function mockReports(page: Page, over: Record<string, Answer> = {})
     '/v1/reports/attribution': json(ATTRIBUTION),
     '/v1/reports/lost-reasons': json(LOST),
     '/v1/reports/activity-by-origin': json(ORIGINS),
+    // no grouping field yet: the campaign section says so (the campaign spec gives its own answers)
+    '/v1/reports/campaigns/groups': json({ data: [] }),
     ...over,
   });
 }
