@@ -5,7 +5,7 @@
 // said here and the person can type its path. The server takes the whole map in one request, so every other path is sent
 // again; a saved map hides the test's values. Warnings are shown and never block.
 import { Pencil, Plus, Trash2, Waypoints } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { fieldMessage } from '@/api/errors';
 import { FormField } from '@/components/patterns/form-pattern';
 import { LoadingState } from '@/components/patterns/states';
@@ -31,11 +31,20 @@ import {
   useSourceWrite,
 } from './incoming-data';
 import { QUIET, SectionProblem } from './incoming-parts';
-import { checkPath, type FieldRow, fieldRows, type Mapping, mappingsAfter } from './incoming-rules';
+import {
+  checkPath,
+  type FieldRow,
+  fieldRows,
+  type Mapping,
+  mappingsAfter,
+  pathOfRefusal,
+  testStamp,
+} from './incoming-rules';
 import {
   automaticWords,
   hiddenFieldsWords,
   isolate,
+  mapRefusalWords,
   typeWords,
   valuesEnded,
   valuesHidden,
@@ -62,12 +71,15 @@ function MapSheet({
   path,
   row,
   map,
+  version,
   onClose,
 }: {
   source: Source;
   path: string | null;
   row: FieldRow | undefined;
   map: readonly Mapping[];
+  /** the version the map was read at: the whole map is saved against it, so another person's matching is not dropped */
+  version: number;
   onClose: () => void;
 }) {
   const [typed, setTyped] = useState(path ?? '');
@@ -76,11 +88,17 @@ function MapSheet({
     ? { kind: row.mapping.kind, target: (row.mapping.target ?? {}) as Record<string, unknown> }
     : undefined;
   const target = useTarget(existing, { visit: true, focusBlocked: Boolean(pathError) });
+  const sent = useRef<readonly { path: string }[]>([]);
   const write = useSourceWrite({
     id: source.id,
-    version: source.version,
+    version,
     send: saveMap(source.id),
     inSheet: true,
+    // a refusal of one mapping of the list names the field it is about, taken from the list that was sent
+    fieldWords: (field, code) => {
+      const named = pathOfRefusal(field, sent.current);
+      return named === null ? null : mapRefusalWords(named, code);
+    },
   });
 
   const submit = async () => {
@@ -95,6 +113,7 @@ function MapSheet({
     const body = target.validate();
     if (problem || !body) return;
     const mappings = mappingsAfter(map, typed.trim(), body);
+    sent.current = mappings;
     if (await write.submit({ mappings: mappings as MapSet['mappings'] })) {
       toast(t('incoming.map.saved', 'Matching saved'));
       onClose();
@@ -114,10 +133,10 @@ function MapSheet({
     >
       <FormField
         name="path"
-        label={t('incoming.map.path', 'Field path')}
+        label={t('incoming.map.path', 'Field name')}
         description={t(
           'incoming.map.path.help',
-          'The path as the test shows it, for example {first} or {second}.',
+          'The name as the test shows it, for example {first} or {second}.',
           { first: 'contact.phone', second: 'answers[name=email].value' },
         )}
         value={typed}
@@ -207,8 +226,9 @@ function FieldItem({
 }
 
 export function FieldStep({ source }: { source: Source }) {
-  const test = useLastTest(source.id, true);
-  const map = useSourceMap(source.id);
+  const stamp = testStamp(source);
+  const test = useLastTest(source.id, stamp);
+  const map = useSourceMap(source.id, stamp);
   const locations = useLocations();
   const rows = test.data && map.data ? fieldRows(test.data.fields, map.data.data) : [];
   const inquiryFields = useInquiryFields(rows.some((r) => r.mapping?.kind === 'inquiry_field'));
@@ -218,10 +238,15 @@ export function FieldStep({ source }: { source: Source }) {
   };
   const [editing, setEditing] = useState<{ path: string | null } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const removed = useRef<readonly { path: string }[]>([]);
   const remove = useSourceWrite({
     id: source.id,
-    version: source.version,
+    version: map.data?.version ?? source.version,
     send: saveMap(source.id),
+    fieldWords: (field, code) => {
+      const named = pathOfRefusal(field, removed.current);
+      return named === null ? null : mapRefusalWords(named, code);
+    },
   });
   const current = map.data?.data ?? [];
   const editRow = editing?.path ? rows.find((r) => r.path === editing.path) : undefined;
@@ -257,7 +282,7 @@ export function FieldStep({ source }: { source: Source }) {
                 title={t('incoming.map.empty.title', 'No fields to match')}
                 description={t(
                   'incoming.map.empty.description',
-                  'The test had no field names this page can show. If its names are hidden, type a path.',
+                  'The test had no field names this page can show. If its names are hidden, type a field name.',
                 )}
               />
             )
@@ -278,7 +303,7 @@ export function FieldStep({ source }: { source: Source }) {
           <div>
             <Button variant="outline" size="sm" onPress={() => setEditing({ path: null })}>
               <Icon icon={Plus} name="Plus" className="size-4" />
-              {t('incoming.map.typePath', 'Match a path I type')}
+              {t('incoming.map.typePath', 'Type a field name')}
             </Button>
           </div>
         </>
@@ -304,6 +329,7 @@ export function FieldStep({ source }: { source: Source }) {
             path={editing.path}
             row={editRow}
             map={current}
+            version={map.data?.version ?? source.version}
             onClose={() => setEditing(null)}
           />
         ) : null}
@@ -326,13 +352,13 @@ export function FieldStep({ source }: { source: Source }) {
         write={remove}
         onReload={() => void remove.refresh()}
         fallbackFocus={() => document.querySelector<HTMLElement>('h1')}
-        onConfirm={() =>
-          void remove
-            .submit({ mappings: mappingsAfter(current, removing ?? '', null) as MapSet['mappings'] })
-            .then((r) => {
-              if (r !== null) setRemoving(null);
-            })
-        }
+        onConfirm={() => {
+          const mappings = mappingsAfter(current, removing ?? '', null);
+          removed.current = mappings;
+          void remove.submit({ mappings: mappings as MapSet['mappings'] }).then((r) => {
+            if (r !== null) setRemoving(null);
+          });
+        }}
       />
     </div>
   );

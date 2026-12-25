@@ -2,8 +2,8 @@
 // (`integrations.view` to read, `integrations.manage` to change). An incoming webhook takes leads from any website builder,
 // form tool or booking tool that can send a request to an address.
 //
-// Two views, in tabs: the incoming webhooks, and the leads that did not arrive (deliveries that did not become a lead, and
-// the Meta leads and website forms that did not). One incoming webhook opens in the same page (`?source=<id>`, an id and
+// The list of incoming webhooks. The leads that did not arrive are on the Needs attention page, tab "Leads not added yet"
+// (one place for them); one incoming webhook lists its own. One incoming webhook opens in the same page (`?source=<id>`, an id and
 // nothing else, so no name, secret or path is ever in the web address or the title; Back works). The browser has no list of
 // a person's rights (nav/config.ts), so the buttons show for everyone and a refusal is said in words, like the other
 // Integrations pages.
@@ -11,43 +11,34 @@
 // Designed states: loading, empty, error with a retry, refused (403), offline, a limit of 100, waiting for a test, needs
 // matching, active, paused, paused after a restore (no secret), a refused delivery, 412 (Reload), saving, a search box above 20.
 import { Plus, Webhook } from 'lucide-react';
-import { type Ref, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { OfflineBanner } from '@/components/patterns/states';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
-import { Tab, TabList, TabPanel, Tabs } from '@/components/ui/tabs';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet } from '@/records/form-sheet';
 import { textLink } from '@/records/link-style';
 import { useLocations } from '@/records/lookups';
-import { num, t } from '@/records/t';
+import { t } from '@/records/t';
 import { SettingsPage } from '../settings/frame';
-import { useFocusHeading } from '../settings/unite-detail';
-import {
-  type Source,
-  type SourceWithSecret,
-  useMetaEntries,
-  useSources,
-  useWebhookEntries,
-} from './incoming-data';
+import { type Source, type SourceWithSecret, useSources, useWebhookEntries } from './incoming-data';
 import { SourceView } from './incoming-detail';
 import { SourceForm } from './incoming-form';
 import { PANEL, QUIET, QueryBody, SecretDialog, StateBadge } from './incoming-parts';
 import {
-  ATTENTION_TAB,
+  ATTENTION_PATH,
   addressOf,
   INCOMING_PATH,
   isSourceId,
+  LEADS_TAB,
   MAX_SOURCES,
   SOURCE_PARAM,
   sourceState,
-  TAB_PARAM,
 } from './incoming-rules';
-import { StuckLeads } from './incoming-stuck';
-import { categoryWords, isolate, leadsTitle, leadsWord, stateSentence } from './incoming-words';
+import { categoryWords, isolate, leadsWord, leadWord, stateSentence } from './incoming-words';
 
 const SEARCH_ABOVE = 20;
 
@@ -71,7 +62,7 @@ function Row({ source, where }: { source: Source; where: string | undefined }) {
             <Icon icon={Webhook} name="Webhook" className="size-4" />
           </span>
           <div className="min-w-0">
-            <h3 className="min-w-0 break-words font-medium text-[var(--color-ink)]">
+            <h2 className="min-w-0 break-words font-medium text-[var(--color-ink)]">
               <Link
                 to={`${INCOMING_PATH}?${SOURCE_PARAM}=${source.id}`}
                 data-manage={source.id}
@@ -79,7 +70,7 @@ function Row({ source, where }: { source: Source; where: string | undefined }) {
               >
                 {source.name}
               </Link>
-            </h3>
+            </h2>
             <p className={QUIET}>{stateSentence(state, source.last_received_at)}</p>
           </div>
         </div>
@@ -197,45 +188,41 @@ function SourceList() {
   );
 }
 
-function ListPage({ headingRef }: { headingRef: Ref<HTMLHeadingElement> }) {
-  const [params, setParams] = useSearchParams();
-  const tab = params.get(TAB_PARAM) === ATTENTION_TAB ? ATTENTION_TAB : 'list';
-  const webhook = useWebhookEntries();
-  const meta = useMetaEntries();
+/** Opening a source (from the list, or after adding one) puts the focus on the heading, once the page has settled. */
+function useFocusHeading(active: boolean) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!active) return;
+    const frame = requestAnimationFrame(() => ref.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [active]);
+  return ref;
+}
+
+function ListPage({ headingRef }: { headingRef: RefObject<HTMLHeadingElement | null> }) {
   const sources = useSources();
-  const stuck = webhook.data && meta.data ? webhook.data.total + meta.data.total : null;
+  const stuck = useWebhookEntries();
   return (
     <SettingsPage
       headingRef={headingRef}
       title={t('incoming.title', 'Incoming webhooks')}
       description={DESCRIPTION()}
-      {...(sources.status === 'success' && tab === 'list' ? { count: sources.data.length } : {})}
+      {...(sources.status === 'success' ? { count: sources.data.length } : {})}
     >
       <OfflineBanner />
-      <Tabs
-        selectedKey={tab}
-        onSelectionChange={(key) =>
-          setParams(key === ATTENTION_TAB ? { [TAB_PARAM]: ATTENTION_TAB } : {}, { replace: true })
-        }
-      >
-        <TabList aria-label={t('incoming.tabs', 'View')}>
-          <Tab id="list">{t('incoming.tab.list', 'Incoming webhooks')}</Tab>
-          <Tab id={ATTENTION_TAB}>
-            {t('incoming.tab.attention', '{leads} that did not arrive', { leads: leadsTitle() })}
-            {stuck !== null ? (
-              <>
-                {' '}
-                <bdi data-count="attention" className="tabular-nums">
-                  {num(stuck)}
-                </bdi>
-              </>
-            ) : null}
-          </Tab>
-        </TabList>
-        <TabPanel key={tab} id={tab} className="pt-4">
-          {tab === 'list' ? <SourceList /> : <StuckLeads sourceId={null} />}
-        </TabPanel>
-      </Tabs>
+      {stuck.data && stuck.data.total > 0 ? (
+        <p className={QUIET} data-state="stuck-link">
+          {t(
+            'incoming.stuck.link',
+            '{count, plural, one {# delivery is} other {# deliveries are}} waiting to become a {lead}.',
+            { count: stuck.data.total, lead: leadWord() },
+          )}{' '}
+          <Link to={`${ATTENTION_PATH}?tab=${LEADS_TAB}`} className={textLink}>
+            {t('incoming.stuck.open', 'See them')}
+          </Link>
+        </p>
+      ) : null}
+      <SourceList />
     </SettingsPage>
   );
 }
