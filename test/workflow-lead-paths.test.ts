@@ -874,6 +874,109 @@ describe('a value that does not fit the target is skipped with its reason and ne
 });
 
 // ================================================================================================================================
+describe('what a wrong value could do silently (a choice and a date field filled by a path)', () => {
+  it('{{lead.repeated}} is no path any more: warned as unknown, no value at run, not in the picker', async () => {
+    const w = await pathWorld('repeated-path');
+    const wf = await w.publish(
+      w.admin,
+      steps(step('s1', 'change_field', PATH(w.field('note_a'), 'lead.repeated'))),
+    );
+    const l = await leadV(w);
+    await w.drain();
+    expect((await warningsOf(w, wf)).map((x) => `${x.step_id}:${x.code}`)).toEqual(['s1:path_unknown']);
+    expect(await w.lines(wf, l.id)).toEqual(['s1:no_value']);
+    expect(await w.value(l.id, 'note_a')).toBeUndefined();
+    expect((await pickerOf(w)).paths.map((p) => p.path)).not.toContain('lead.repeated');
+  });
+
+  it('a choice field takes only an option of its own field (by id or by label, capitals ignored); anything else is value_does_not_fit and the field stays empty', async () => {
+    const w = await pathWorld('choice');
+    const pick = await w.newField('pick', {
+      type: 'choice',
+      options: [{ label: 'Gold' }, { label: 'Silver' }],
+    });
+    const elsewhere = await w.newField('pick_elsewhere', { type: 'choice', options: [{ label: 'Gold' }] });
+    const src = await w.newField('src_text');
+    const [gold, silver] = [pick.options[0]?.id as string, pick.options[1]?.id as string];
+    const wf = await w.publish(
+      w.admin,
+      steps(step('s1', 'change_field', PATH(pick, 'lead.fields.src_text'))),
+    );
+    const cases: [string, string, string | undefined][] = [
+      ['its label', 'Gold', gold],
+      ['its label in other capitals', 'SILVER', silver],
+      ['its own option id', silver, silver],
+      ['a label it has not got', 'Platinum', undefined],
+      ['the id of an option of another field', elsewhere.options[0]?.id as string, undefined],
+      ['a label with something added', 'Gold plus', undefined],
+    ];
+    const made: [string, string, string | undefined, string][] = [];
+    for (const [name, text, want] of cases) {
+      const l = await leadV(w);
+      await w.write(l.id, [[src, text]]);
+      made.push([name, text, want, l.id]);
+    }
+    await w.drain();
+    for (const [name, , want, id] of made) {
+      expect(await w.value(id, 'pick'), name).toBe(want);
+      expect(await w.lines(wf, id), name).toEqual([want === undefined ? 's1:value_does_not_fit' : 's1:done']);
+    }
+  });
+
+  it("a date field from an instant takes the day at the lead's Location (not the UTC day); a plain date is taken as it is; anything else does not fit", async () => {
+    const w = await pathWorld('date');
+    const due = await w.newField('due_day', { type: 'date' });
+    const src = await w.newField('src_day');
+    // 20:30 UTC: already the next day in Dubai (+4), still the same day in Los Angeles (-8)
+    const at = new Date(lab.clock.now());
+    at.setUTCDate(at.getUTCDate() + 1);
+    at.setUTCHours(20, 30, 0, 0);
+    lab.clock.set(at);
+    const utcDay = at.toISOString().slice(0, 10);
+    const nextDay = new Date(at.getTime() + 24 * 3_600_000).toISOString().slice(0, 10);
+    await w.root.query("update platform.location set time_zone = 'Asia/Dubai' where id = $1", [w.loc1]);
+    await w.root.query("update platform.location set time_zone = 'America/Los_Angeles' where id = $1", [
+      w.loc2,
+    ]);
+    const fromInstant = await w.publish(
+      w.admin,
+      steps(step('s1', 'change_field', PATH(due, 'lead.created_at'))),
+    );
+    const dubai = await leadV(w);
+    const la = await w.lead({ locationId: w.loc2 });
+    await w.drain();
+    expect(await w.value(dubai.id, 'due_day'), 'Dubai: the next day').toBe(nextDay);
+    expect(await w.value(la, 'due_day'), 'Los Angeles: the same day').toBe(utcDay);
+    expect(await w.lines(fromInstant, dubai.id)).toEqual(['s1:done']);
+
+    const fromText = await w.newField('due_from_text', { type: 'date' });
+    const wf = await w.publish(
+      w.admin,
+      steps(step('s1', 'change_field', PATH(fromText, 'lead.fields.src_day'))),
+    );
+    const rows: [string, string | undefined][] = [
+      ['2026-12-24', '2026-12-24'],
+      ['2026-02-30', undefined], // no such day
+      ['tomorrow', undefined],
+      ['24/12/2026', undefined],
+    ];
+    const ids: string[] = [];
+    for (const [text] of rows) {
+      const l = await leadV(w);
+      await w.write(l.id, [[src, text]]);
+      ids.push(l.id);
+    }
+    await w.drain();
+    for (const [i, [text, want]] of rows.entries()) {
+      expect(await w.value(ids[i] as string, 'due_from_text'), text).toBe(want);
+      expect(await w.lines(wf, ids[i] as string), text).toEqual([
+        want === undefined ? 's1:value_does_not_fit' : 's1:done',
+      ]);
+    }
+  });
+});
+
+// ================================================================================================================================
 describe('the same step repeated writes once', () => {
   it('a step called twice, twice at the same moment and again later, changes the lead once (one version step, one audit row, one event); a no_value step writes nothing; three rounds', async () => {
     const w = await pathWorld('repeated');

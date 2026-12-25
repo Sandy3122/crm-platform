@@ -4,8 +4,9 @@
 //  * `lead.utm_params.<name>`: a kept URL value of the LATEST visit, or of the only one there is; `lead.first_utm_params.<name>`
 //    the first visit, no fallback (the one shared reader, `visitValue` in visit-read.ts, which M16-08b part 2 uses too).
 //  * `lead.utm_params.<click id>`: every click id (one set per lead, so not under `first_...`).
-//  * the fixed facts of a lead (labels for stage, lost reason, Location and source; codes, yes/no or an instant for the rest)
-//    and the ad ids stored with a Meta lead.
+//  * the fixed facts of a lead (labels for stage, lost reason, Location and source; codes or an instant for the rest) and the
+//    ad ids stored with a Meta lead. Not "repeated lead": it is read across the Contact's leads at every Location, and a path
+//    is read without rights (review of M16-08c).
 //  * `lead.fields.<key>`: an ordinary custom field (active, class normal, not a reference) WITHOUT a special right.
 // Never a path: name, phone, e-mail, notes, messages, page, referrer, visitor id, Meta lead id, result seed, assigned
 // person, sensitive or health fields, a field with a special right, a URL name that usually carries a person
@@ -14,13 +15,11 @@
 // The list is built for an EMPTY set of grants: what a run may read is exactly what is listed, and a field that gets a right
 // later stops giving a value. A run checks the path against this list again, after the lead is locked. A value is returned
 // byte for byte; nothing here logs it, and the caller writes codes only.
-import type { FactValue } from '../../platform/automation/conditions.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import { type FieldDefinition, listFieldDefinitions } from '../../platform/fields/index.ts';
 import { WHATSAPP_CLICK_ID } from '../../platform/inbound/click-ids.ts';
 import { Grants, type PermissionCatalogue } from '../../platform/policy/index.ts';
 import type { InquiryRecord } from './commands.ts';
-import { inquiryConditionFacts } from './condition-facts.ts';
 import { isClickName, isPersonalUrlName, keptTrackingNames, loadTracking } from './tracking.ts';
 import { OTHER_CLICK_IDS, VISIT_CLICK_IDS } from './visit.ts';
 import { shutUrlNames, visitValue } from './visit-read.ts';
@@ -67,7 +66,6 @@ const FIXED: readonly { key: string; label: string; type: LeadPathType }[] = [
   { key: 'source', label: 'Source', type: 'text' },
   { key: 'source_category', label: 'Source type', type: 'text' },
   { key: 'customer_kind', label: 'New or existing customer', type: 'text' },
-  { key: 'repeated', label: 'Repeated lead', type: 'boolean' },
   { key: 'created_at', label: 'Created', type: 'datetime' },
   { key: 'campaign_id', label: 'Campaign id', type: 'text' },
   { key: 'adset_id', label: 'Ad set id', type: 'text' },
@@ -191,15 +189,6 @@ async function fixedValue(tx: TenantTx, lead: InquiryRecord, key: string): Promi
       return lead.firstTouch.sourceCategory;
     case 'customer_kind':
       return lead.patientKind;
-    case 'repeated': {
-      // the one reading of "repeated" (the condition fact); a Contact that cannot be read gives no value
-      const v: FactValue | null | { blocked: string } = await inquiryConditionFacts.read(
-        tx,
-        { entityType: 'inquiry', entityId: lead.id },
-        'inquiry.repeated',
-      );
-      return typeof v === 'boolean' ? String(v) : null;
-    }
     case 'created_at':
       return lead.createdAt.toISOString();
     case 'campaign_id':
