@@ -101,8 +101,48 @@ export const CONTACT_FIELDS = ['full_name', 'first_name', 'last_name', 'phone', 
 export type ContactField = (typeof CONTACT_FIELDS)[number];
 export const CHANNELS = ['whatsapp', 'sms', 'email'] as const;
 export type Channel = (typeof CHANNELS)[number];
-export type MapKind = 'contact' | 'inquiry_field' | 'location' | 'consent' | 'ignore';
+export type MapKind = 'contact' | 'inquiry_field' | 'location' | 'consent' | 'ignore' | 'visit';
+/** What a hosted form's question can be mapped to. An incoming webhook also has `visit` (SOURCE_KINDS). */
 export const KINDS: readonly MapKind[] = ['contact', 'inquiry_field', 'location', 'consent', 'ignore'];
+export const SOURCE_KINDS: readonly MapKind[] = [...KINDS, 'visit'];
+
+/** A part of the lead's visit an incoming webhook can fill (M16-05); a URL value or a click id names itself. */
+export const VISIT_PARTS = ['value', 'click_id', 'page', 'referrer', 'visitor_id', 'clicked_at'] as const;
+export type VisitPart = (typeof VISIT_PARTS)[number];
+export type Touch = 'first' | 'latest';
+/** Parts that keep the first or the latest touch. */
+export const hasTouch = (part: VisitPart): boolean =>
+  part === 'value' || part === 'page' || part === 'referrer';
+/** The click ids the server holds apart (click-ids.ts): never a URL value. */
+export const CLICK_ID_NAMES = [
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'fbclid',
+  'fbc',
+  'fbp',
+  'ctwa_clid',
+  'msclkid',
+  'ttclid',
+  'twclid',
+  'li_fat_id',
+  'dclid',
+  'yclid',
+  'srsltid',
+  'epik',
+  'sccid',
+  'irclickid',
+  'rdt_cid',
+] as const;
+const URL_VALUE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+export type UrlNameCheck = 'ok' | 'required' | 'format' | 'click_id';
+/** The name of a URL value as the server holds it: lower case, up to 64, and never a click id. */
+export function checkUrlValueName(name: string): UrlNameCheck {
+  const n = name.trim();
+  if (n === '') return 'required';
+  if (!URL_VALUE_NAME.test(n)) return 'format';
+  return (CLICK_ID_NAMES as readonly string[]).includes(n) ? 'click_id' : 'ok';
+}
 
 /** Answer-to-value pairs typed one to a line as `answer = value`; a line with no `=` is reported by its number. */
 export function parsePairs(text: string): { pairs: Record<string, string>; badLine: number | null } {

@@ -57,6 +57,11 @@ export interface WriteOptions<B, W> {
    */
   answers?: (error: ApiError, body: B) => boolean;
   /**
+   * A 404 on a write to this record means somebody removed it (a record that has no 410 of its own): it then behaves like
+   * a 410: the form is read-only (Close only) and the lists are read again.
+   */
+  goneOn404?: boolean;
+  /**
    * A 412 (someone else changed the record) reads the resource's lists and the `also` keys again, so a control that shows
    * the record (a switch, a button on a row) follows the latest version at once and its next press carries the new
    * `If-Match`. For one-press controls that have no form to keep; a form uses Reload instead.
@@ -145,15 +150,16 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
       }
       return;
     }
-    // the record is not what the screen shows any more (merged, erased, archived...): read it again
-    if (error.status === 409 || error.status === 410) {
+    // the record is not what the screen shows any more (merged, erased, archived, removed...): read it again
+    const removed = error.status === 404 && latest.current.goneOn404 === true;
+    if (error.status === 409 || error.status === 410 || removed) {
       if (error.code !== 'request_in_progress') {
         if (latest.current.deferRefresh) setStale(true);
         else void refresh();
       }
     }
     // erased (410) or merged (409 record_merged): the record cannot be changed any more, so the form is read-only
-    if (error.status === 410 || error.code === 'record_merged') setLocked(true);
+    if (error.status === 410 || removed || error.code === 'record_merged') setLocked(true);
     if (error.code === 'record_merged') setMergedInto(error.mergedInto);
     errors.applyProblem({ title: latest.current.messageFor?.(error) ?? problemMessage(error) }, error.status);
   };
