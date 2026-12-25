@@ -75,13 +75,17 @@ export const codeLineTrouble = (): string =>
     'ads.websites.script.trouble',
     'The key in the line is not a password. If the line does not work, send this page to your web developer.',
   );
-/** The one line a cookie banner runs when the visitor agrees (the tracking script's own call). */
-export const CONSENT_LINE = 'window.crmTracking.consent(true)';
+/**
+ * What a cookie banner runs when the visitor agrees: the same two lines as the runbook (docs/runbooks/website-tracking.md,
+ * section 3; words.test.ts keeps them equal). Safe on a page where the script is blocked or missing.
+ */
+export const CONSENT_LINE = `window.crmTrackingConsent = true;
+if (window.crmTracking) window.crmTracking.consent(true);`;
 export const consentTitle = (): string => t('ads.websites.consent.title', 'When the visitor agrees');
 export const consentHelp = (): string =>
   t(
     'ads.websites.consent.help',
-    'Your cookie banner must run this when the visitor agrees. Until it does, nothing is saved.',
+    'Your cookie banner must run this when the visitor agrees, and again on every page once they have agreed. Until then nothing is kept in the browser.',
   );
 export const originsHelp = (): string =>
   t(
@@ -211,3 +215,10 @@ export function valueRefusal(error: ApiError): string | null {
 }
 
 export const leadWord = (): string => lower(entityLabel('inquiry', 'one'));
+
+/** The form's page is not among the website's addresses: a warning, never a stop. */
+export const formNotOnWebsite = (): string =>
+  t(
+    'leadForms.embed.website.mismatch',
+    'This form’s page is not among this website’s addresses, so its ad may not be saved. Add the address under Ads, Websites.',
+  );

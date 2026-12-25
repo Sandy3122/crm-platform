@@ -115,7 +115,16 @@ test('the form code names the website: chosen already with one, a sentence and a
   const code = (await dialog.locator('[data-snippet]').textContent()) ?? '';
   expect(code.indexOf(`data-website="${KEY}"`)).toBeGreaterThan(-1);
   expect(code.indexOf('/t/v1.js')).toBeLessThan(code.indexOf('<form'));
-  await shot(one, 'form-code-one-website');
+  // the form's page (clinic1.example) is not among this website's addresses: a warning, and the code is still given
+  await expect(dialog.locator('[data-website-mismatch]')).toContainText('may not be saved');
+  await shot(one, 'form-code-mismatch');
+  // a website that has the form's address says nothing
+  const same = await visitForms(browser, busy(), {}, {
+    '/v1/tracking/websites': (route) => route.fulfill({ json: { data: [website(1, { allowed_origins: ['https://clinic1.example'] })] } }),
+  });
+  await same.locator('li[data-form-id]').first().getByRole('button', { name: 'Key and embed code' }).click();
+  await expect(same.getByRole('dialog').getByLabel('Which website is this form on?')).toBeVisible();
+  await expect(same.locator('[data-website-mismatch]')).toHaveCount(0);
 
   // no website: the code has no script line, the sentence says why, and a link leads to Websites
   const none = await visitForms(browser, busy(), {}, {
@@ -149,7 +158,9 @@ test('opening a website keeps keyboard focus on its heading after it loads, and 
   await expect(page.getByRole('heading', { name: 'Main website', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Main website', level: 1 })).toBeFocused();
   const consent = page.locator('[data-consent-line]');
-  await expect(consent).toContainText('window.crmTracking.consent(true)');
-  await expect(consent).toContainText('Until it does, nothing is saved.');
-  await expect(consent.getByRole('button', { name: 'Copy the consent line' })).toBeVisible();
+  await expect(consent).toContainText('window.crmTrackingConsent = true;');
+  await expect(consent).toContainText('if (window.crmTracking) window.crmTracking.consent(true);');
+  await expect(consent).toContainText('Until then nothing is kept in the browser.');
+  await expect(consent.getByRole('button', { name: 'Copy the consent code' })).toBeVisible();
+  await shot(page, 'websites-consent-lines');
 });

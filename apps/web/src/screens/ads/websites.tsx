@@ -332,7 +332,11 @@ function Loaded({ site, headingRef }: { site: Website; headingRef: HeadingRef })
           <h2 id="consent-h" className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]">
             {consentTitle()}
           </h2>
-          <CopyValue value={CONSENT_LINE} label={t('ads.websites.consent.label', 'the consent line')} />
+          <CopyValue
+            multiline
+            value={CONSENT_LINE}
+            label={t('ads.websites.consent.label', 'the consent code')}
+          />
           <p className={QUIET}>{consentHelp()}</p>
         </section>
       ) : null}
