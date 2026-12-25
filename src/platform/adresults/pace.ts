@@ -2,9 +2,9 @@
 // down when the platform is busy, when a send without an answer may be repeated, and the per-business limits.
 // Pure functions of the times they are given: the sender passes the platform clock's `now` (PADR-051).
 //
-// The per-process limit of 240 a minute per platform is not here: it is wired with the sender (M16-12a part 2).
+// The per-process limit of 240 a minute per platform is `ProcessRate`: in memory, one per worker process (M16-12a part 2).
 
-import type { RepeatRule, SenderLimits } from './types.ts';
+import type { AdPlatform, RepeatRule, SenderLimits } from './types.ts';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -143,4 +143,45 @@ export function nextCheckAt(
   const r = Math.min(Math.max(random(), 0), 1);
   const ms = Math.min(Math.round(base * (1 - CHECK_SPREAD + 2 * CHECK_SPREAD * r)), CHECK_END_MS);
   return new Date(o.takenAt.getTime() + ms);
+}
+
+/**
+ * The requests of this worker process to each platform in the last minute (plan 5.5: 240 a minute, below Google's 300). In memory:
+ * several worker copies together can pass it; then the platform answers `busy` and the sender slows down, nothing is lost. A
+ * shared counter comes only when that is measured. Times come from the caller (the platform clock).
+ */
+export class ProcessRate {
+  readonly #perMinute: number;
+  readonly #sent = new Map<AdPlatform, number[]>();
+
+  constructor(perMinute: number = PER_PROCESS_PER_MINUTE) {
+    this.#perMinute = Math.max(1, Math.floor(perMinute));
+  }
+
+  #recent(platform: AdPlatform, now: Date): number[] {
+    const from = now.getTime() - MINUTE;
+    const list = (this.#sent.get(platform) ?? []).filter((t) => t > from);
+    this.#sent.set(platform, list);
+    return list;
+  }
+
+  /** Counts one request at `now` when there is room; false: the minute is full (see `freeAt`). */
+  take(platform: AdPlatform, now: Date): boolean {
+    const list = this.#recent(platform, now);
+    if (list.length >= this.#perMinute) return false;
+    list.push(now.getTime());
+    return true;
+  }
+
+  /** The first moment a request fits again (now when there is room). */
+  freeAt(platform: AdPlatform, now: Date): Date {
+    const list = this.#recent(platform, now);
+    if (list.length < this.#perMinute) return now;
+    return new Date((list[list.length - this.#perMinute] as number) + MINUTE + 1);
+  }
+
+  /** Gives back a request counted by `take` that did not leave (the last one of the platform). */
+  giveBack(platform: AdPlatform): void {
+    this.#sent.get(platform)?.pop();
+  }
 }

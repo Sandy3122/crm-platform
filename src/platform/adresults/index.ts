@@ -21,6 +21,7 @@ export {
   PER_BUSINESS_PER_MINUTE,
   PER_PROCESS_PER_MINUTE,
   PROBE_AFTER_NO_ANSWERS,
+  ProcessRate,
   REPEAT_MARGIN_MS,
   WAIT_SPREAD,
 } from './pace.ts';
