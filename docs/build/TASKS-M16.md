@@ -124,7 +124,7 @@ The first answer changes PADR-051; the text is in PADR-101, accepted with the pl
 | 2 | Whose results may be sent | **Everyone who did not opt out** (the recommendation was: only people who agreed) |
 | 3 | How a business connects Meta | Paste the dataset id and an Events Manager token; Facebook login later |
 | 4 | How a business connects Google | **Both:** type the numbers first (M16-14a); lists to pick from once Google gives the wider access (M16-14c) |
-| 5 | Web app size limit of 560 kB | Raise to 600 kB |
+| 5 | Web app size limit of 560 kB | Raise to 600 kB; on 2026-12-25 raised again to **700 kB** for all JavaScript (the builder, the webhook settings and the ad-result screens did not fit); the limit for the first load stays 170 kB |
 | 6 | Order | **All of M16 right after M12**, then M13 and M15; M14 when wanted |
 | 7 | Visitors who never contact the business | Nothing on our server |
 | 8 | When tracking starts | **Always at once**; a business can still choose to wait for cookie consent |

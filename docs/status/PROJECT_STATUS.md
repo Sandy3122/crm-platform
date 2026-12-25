@@ -122,7 +122,7 @@ owner's settings.
 | Three choices to confirm (items 25 to 27 in the M12 task file; do not block) | Dashboards of webhooks and feed move to M15; two people can overwrite each other when they change a visitor of a booking; one line of the API text has no test. Recommended: yes to all three | Owner |
 | After a business was moved: never back to a build below schema 81 | Older code does not see the copied list of erased people | Operator |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
-| Web bundle size | About 568 of 600 kB (the limit was raised from 570 kB for the M16 screens, M16 decision 5, 2026-12-24) | Build |
+| Web bundle size | All pages together: limit 700 kB (raised by the owner from 600 kB on 2026-12-25 for the M16 screens, M16 decision 5). First load: about 93 of 170 kB, limit unchanged | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
 unowned failure. Details: `docs/status/PROOFS.md`.
