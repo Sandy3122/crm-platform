@@ -309,6 +309,9 @@ export function asRestored(row: Record<string, unknown>, now: Date): Record<stri
     Object.assign(out, { state: 'not_sent', reason: 'restored', finished_at: now });
   else if (row.state === 'waiting' || row.state === 'sending' || row.state === 'checking')
     Object.assign(out, { state: 'unknown', reason: 'restored', finished_at: now });
+  // M16-12a: a record that was being sent may have left: its first attempt is the last one when it has none yet
+  if (row.state === 'sending' && (row.first_attempt_at ?? null) === null && row.last_attempt_at)
+    out.first_attempt_at = row.last_attempt_at;
   if (row.correction === 'due') out.correction = 'failed';
   return out;
 }
@@ -322,7 +325,9 @@ export async function endOpenAfterRestore(tx: TenantTx, now: Date): Promise<numb
   const r = await sql<{ id: string }>`
     update adresult.ad_result
        set state = case when state = 'waiting' and attempts = 0 then 'not_sent' else 'unknown' end,
-           reason = 'restored', finished_at = ${now}, lease_until = null, next_attempt_at = null
+           reason = 'restored', finished_at = ${now}, lease_until = null, next_attempt_at = null,
+           first_attempt_at = case when state = 'sending' then coalesce(first_attempt_at, last_attempt_at)
+                                   else first_attempt_at end
      where state in ('waiting', 'sending', 'checking')
     returning id`.execute(tx.db);
   await sql`update adresult.ad_result set correction = 'failed' where correction = 'due'`.execute(tx.db);
