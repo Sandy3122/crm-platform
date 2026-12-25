@@ -813,6 +813,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-08c part 3 done 2026-12-25, so M16-08c is done except the warning row on the screen (M16-08d):** a business gets the choice field "Working source" on its leads within an hour of its first lead; staff and automations set it like any other field. Its own field of that name stays the only one. The first source does not change.
 **M16-09 part 1 done 2026-12-24 (migration 000089):** the campaign report counts leads, qualified, booked, visited and customers per campaign, source or medium. Its screen comes with M16-07.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
+**M16-17 done 2026-12-25 (repair, present since M1):** the finished web app showed raw text codes instead of counts and names; the build now puts every text into its final form and stops when it cannot (the ids are not shortened any more; a text that is not a message is marked `/* not-a-message */`). At the milestone close `production-build.spec.ts` must run against the built app.
 **M16-07 part 1 done 2026-12-25:** the pages Ads, Websites and Ads, URL values; the form code asks which website the form is on, so the ad comes with the lead.
 
 ## Environment notes
