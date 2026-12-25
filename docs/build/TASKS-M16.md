@@ -692,13 +692,19 @@ Isolation cases: the new tables in the A1 catalogue test; rules naming another t
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-12a Sending, retry and alerts
-Status: todo · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
+Status: in progress 2026-12-24 (Claude Code; part 1, the port and the simulator, on branch `m16-12a1-port-simulator`; part 2, the sender, goes on the same branch after M16-11b) · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
 Steps: (1) one sender port with a simulator; one work kind with pool, priority, order, expiry, pause, retry, lease, timeout and dead-letter owner; (2) fixed provider hosts only, as the lead ads adapter does; (3) no database lock during a call; (4) limits per
 business, so one business cannot use up the shared quota; (5) alerts: access expired, platform blocked, nothing accepted for a day.
 - [ ] A timeout is retried with the same event id, and the simulator counts one event.
 - [ ] A refusal is final and has a reason; expired access holds results until reconnect or until they are too old.
 - [ ] Test mode never calls a live dataset or account.
 - [ ] No personal data or token is in logs, metrics or audit.
+Part 1 built 2026-12-24 (`src/platform/adresults`; tests: `test/adresults-port.test.ts`, 60, with the contract the real adapters will pass). Limits are set per kind of id, because Meta removes repeats for a lead id but not for a WhatsApp click.
+For part 2: an id that is not in its platform's form is `invalid_message`; that row alone ends as `no_click_id`, the sender goes on. The limit of 240 requests a minute per process is only a constant so far.
+Port changes of plan 12b-14 section 3.1, also in part 1: the answer `later` (too new; same event id, send again at its time), an optional closed code on `access_expired` (`expired`, `no_permission`, `not_found`), the channel derived from the id kind (`channelOf`: `ctwaClid` is `whatsapp`), the times for asking a taken result (`nextCheckAt`: 30 min, then 1, 2, 4, 8, 16 and 24 h, at most 7) and a contract case for Meta lead ids of 17 digits and more. Part 2 builds the engine side:
+- Health per channel: `setting.health` counts for `main` only; the WhatsApp connection has its own health, and while it is not ok its rows wait and use no attempt.
+- Row states: `later` takes the row back to `waiting` with the same event id until `retryAt`; `taken` from a check asks again at `nextCheckAt` and ends `unknown` (`no_answer`) after the 7th; without access a `checking` row stays until reconnect, at most 45 days.
+- Google's daily limit pauses every business in this process until the reset (midnight Pacific time), not only one.
 Isolation cases: the connection of one tenant is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 
