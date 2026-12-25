@@ -20,6 +20,7 @@ const RTL_FLIP_ICONS = new Set([
   'LogOut',
   'MoveLeft',
   'MoveRight',
+  'Megaphone',
   'SkipBack',
   'SkipForward',
 ]);
