@@ -231,6 +231,42 @@ export function runLine(run: { state: RunState; reason: string | null }): string
   });
 }
 
+/* ---- which Setup a run belongs to ---- */
+
+/** What a run row says about its Setup: nothing, a number (and the Setup's title when it has one), or that it cannot be told. */
+export type RunSetup = { kind: 'none' } | { kind: 'number'; n: number; title: string } | { kind: 'unknown' };
+
+/**
+ * The Setup of a run, numbered as in the version that ran (`definition` is that version's). Said only when that version has
+ * more than one Setup. A run with no Setup id belongs to `setup_1`. An id the version does not have is never given another Setup's
+ * number: it is `unknown`.
+ */
+export function runSetupOf(definition: unknown, setupId: string | null | undefined): RunSetup {
+  if (typeof definition !== 'object' || definition === null) return { kind: 'none' };
+  const setups = (definition as { setups?: unknown }).setups;
+  if (!Array.isArray(setups) || setups.length <= 1) return { kind: 'none' };
+  const id = setupId ?? 'setup_1';
+  const at = setups.findIndex(
+    (x) => typeof x === 'object' && x !== null && (x as { id?: unknown }).id === id,
+  );
+  if (at < 0) return { kind: 'unknown' };
+  const title = (setups[at] as { title?: unknown }).title;
+  return { kind: 'number', n: at + 1, title: typeof title === 'string' ? title : '' };
+}
+
+export function runSetupWords(setup: RunSetup): string | null {
+  switch (setup.kind) {
+    case 'none':
+      return null;
+    case 'number':
+      return setup.title.trim() === ''
+        ? t('automations.runs.setup', 'Setup {n}', { n: setup.n })
+        : t('automations.runs.setupTitled', 'Setup {n}: {title}', { n: setup.n, title: setup.title });
+    case 'unknown':
+      return t('automations.runs.setupUnknown', 'One of its Setups');
+  }
+}
+
 /* ---- step history ---- */
 
 const OUTCOMES: Record<string, () => string> = {
@@ -273,6 +309,8 @@ const OUTCOMES: Record<string, () => string> = {
   field_filled: () =>
     t('automations.outcome.field_filled', 'The field already had a value, so it was left as it was'),
   record_gone: () => t('automations.outcome.record_gone', 'The record is no longer there'),
+  // the condition of a Setup that is not true: with "any" the Setup may still go on, so it does not say the run stopped
+  setup_condition_false: () => t('automations.outcome.setup_condition_false', 'This condition was not true'),
   setup_not_matched: () =>
     t('automations.outcome.setup_not_matched', "This Setup's conditions were not met, so it was skipped"),
   setup_not_found: () =>
