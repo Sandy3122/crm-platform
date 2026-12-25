@@ -226,6 +226,38 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
       'inquiry.touch_click_id',
     ],
   },
+  {
+    // M16-05a: a new table, and the lead source of a field map and of an unmapped answer
+    since: 10,
+    code: 'incoming_webhooks',
+    what: 'incoming webhooks (lead sources) with their address, Location and category, and which field maps and unmapped answers belong to each',
+    tables: ['inbound.lead_source'],
+    columns: ['inbound.form_field_map.lead_source_id', 'inbound.unmapped_answer.lead_source_id'],
+  },
+  {
+    // M16-09: one new column of a table format 1 holds
+    since: 11,
+    code: 'qualified_stages',
+    what: 'which stages count as qualified in the campaign report',
+    tables: [],
+    columns: ['inquiry.stage.counts_as_qualified'],
+  },
+  {
+    // M16-06a: a new table, and new columns of tables format 3 and 4 hold
+    since: 12,
+    code: 'chat_clicks',
+    what: 'the website visit joined to a WhatsApp conversation, and the click time, ad id and ad type of a WhatsApp ad click on conversations, senders and leads',
+    tables: ['conversation.conversation_visit'],
+    columns: [
+      'conversation.conversation_identifier.clicked_at',
+      'conversation.conversation_identifier.wa_ad_id',
+      'conversation.conversation_identifier.wa_ad_type',
+      'inquiry.first_touch_identifier.wa_clicked_at',
+      'inquiry.first_touch_identifier.wa_ad_id',
+      'inquiry.first_touch_identifier.wa_ad_type',
+      'inbound.whatsapp_conversation.first_touch_at',
+    ],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
@@ -295,6 +327,16 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'inbound.meta_page_connection.secret_ref': 'a reference to a secret',
   'inbound.meta_page_connection.health': 'connection health',
   'inbound.meta_page_connection.last_success_at': 'connection health',
+  // M16-05a: a loaded lead source is paused and has no secret; what it received is not exported (message_contents)
+  'inbound.lead_source.id_salt': 'secret material for the duplicate rule; a loaded source gets a new one',
+  'inbound.lead_source.test_fields':
+    'the field names of the last test delivery, shown while the map is made; the next test brings them again',
+  'inbound.lead_source.test_values': 'the values of the last test delivery, kept at most 24 hours',
+  'inbound.lead_source.test_at': 'when the last test came',
+  'inbound.lead_source.tests_received': 'a count of test deliveries',
+  'inbound.lead_source.last_received_at': 'delivery health',
+  'inbound.lead_source.last_refused_at': 'delivery health',
+  'inbound.lead_source.last_refused_code': 'delivery health',
 };
 
 /**
@@ -329,6 +371,10 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'platform.webhook_delivery',
   'platform.webhook_key',
   'platform.work_item',
+  // M16-06a: a tap on a WhatsApp link waiting for its message. It holds a website visit (the visitor id, click ids and pages)
+  // for at most 7 days, and is left out because it lives that short; a code that was used is already on its conversation
+  // (conversation.conversation_visit, exported)
+  'inbound.whatsapp_tap',
   // computed from exported records
   'iam.service_relationship',
   'platform.field_value_index',

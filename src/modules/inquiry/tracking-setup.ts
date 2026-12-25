@@ -9,12 +9,13 @@
 //    work item (`inquiry.tracking_setup`), armed by the worker's hourly check while a standard name is missing. Until it ran,
 //    the intake uses the same names and rules from this file (M16-03a part 2), so the first lead keeps its UTM values.
 //  * Origin `parameter_change`: an audit entry with a count, no business event and no change-feed entry.
+import { createHash } from 'node:crypto';
 import { type ActorType, audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { SourceRuleCategory } from '../../platform/db/schema.ts';
-import { lifecycleLock } from '../../platform/tenancy/lifecycle-lock.ts';
-import { clearingStandingIn } from '../../platform/tenancy/suspension.ts';
+import { lifecycleLock, tryLifecycleLockShared } from '../../platform/tenancy/lifecycle-lock.ts';
+import { clearingStandingIn, tenantStandingIn } from '../../platform/tenancy/suspension.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { STANDARD_CLICK_NAMES, STANDARD_URL_VALUES } from './visit.ts';
 
@@ -55,6 +56,53 @@ export async function ensureTrackingRows(
   await sql`select pg_advisory_xact_lock(hashtextextended(platform.current_tenant_id()::text, ${LOCK_SEED}))`.execute(
     tx.db,
   );
+  return writeTrackingRows(tx, clock, actor);
+}
+
+/** Whether a standard name has no row yet (the set-up has not run for it). */
+export async function trackingRowsMissing(tx: TenantTx): Promise<boolean> {
+  const r = await tx.db
+    .selectFrom('inquiry.url_value')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('name', 'in', [...STANDARD_TRACKING_NAMES])
+    .executeTakeFirstOrThrow();
+  return Number(r.n) < STANDARD_TRACKING_NAMES.length;
+}
+
+/**
+ * From a page view (M16-03b, GET source rules): the starting rows when one is missing, but never waiting and never outside the
+ * rules of the worker's run. Nothing missing: no lock at all. A lifecycle command holding or waiting for its lock, a tenant
+ * that is not `normal` (maintenance, moved out, closed) or is suspended, or a set-up running right now: nothing is written, and the reader
+ * shows the starting rules from the code (listSourceRules), with the ids the write will give them.
+ */
+export async function ensureTrackingRowsFromRead(
+  tx: TenantTx,
+  clock: Clock,
+  actor: TrackingSetupActor,
+): Promise<void> {
+  if (!(await trackingRowsMissing(tx))) return;
+  if (!(await tryLifecycleLockShared(tx, tx.tenantId))) return;
+  if ((await clearingStandingIn(tx)) !== 'normal' || (await tenantStandingIn(tx)).suspended) return;
+  const got = await sql<{
+    got: boolean;
+  }>`select pg_try_advisory_xact_lock(hashtextextended(platform.current_tenant_id()::text, ${LOCK_SEED})) as got`.execute(
+    tx.db,
+  );
+  if (got.rows[0]?.got !== true) return;
+  await writeTrackingRows(tx, clock, actor);
+}
+
+/**
+ * The id a starting rule gets, the same every time for a business and a name: a reader can show the rule before it is
+ * written (listSourceRules), and the write gives it exactly that id. A UUID of version 8 (made by us) from SHA-256.
+ */
+export function standardRuleId(tenantId: string, urlName: string): string {
+  const h = createHash('sha256').update(`standard_source_rule:${tenantId}:${urlName}`).digest('hex');
+  const variant = ((Number.parseInt(h.charAt(16), 16) & 0x3) | 0x8).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+async function writeTrackingRows(tx: TenantTx, clock: Clock, actor: TrackingSetupActor): Promise<number> {
   const now = clock.now();
   const added = await tx.db
     .insertInto('inquiry.url_value')
@@ -79,6 +127,7 @@ export async function ensureTrackingRows(
       .insertInto('inquiry.source_rule')
       .values(
         rules.map((r) => ({
+          id: standardRuleId(tx.tenantId, r.urlName),
           url_name: r.urlName,
           match: r.match,
           pattern: null,

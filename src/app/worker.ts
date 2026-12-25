@@ -8,6 +8,11 @@ import {
   registerContactKinds,
 } from '../modules/contact/index.ts';
 import {
+  chatClickIdPurgeAlert,
+  ensureChatClickIdPurge,
+  registerConversationKinds,
+} from '../modules/conversation/index.ts';
+import {
   clickIdPurgeAlert,
   ensureClickIdPurge,
   ensureInactivitySweep,
@@ -45,12 +50,18 @@ import { uuidv7 } from '../platform/ids.ts';
 import { purgeAlert, registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
 import { inboxDeadLetterAlert } from '../platform/inbound/lead-attention.ts';
 import { leadAlreadyHereNote } from '../platform/inbound/lead-processing.ts';
+import { registerLeadSourceTestValuesKind } from '../platform/inbound/lead-source-test-kind.ts';
 import {
   ensureRawMessagePurge,
   rawPurgeAlert,
   registerRawMessagePurge,
 } from '../platform/inbound/raw-purge.ts';
 import { sweepAlert } from '../platform/inbound/sweep.ts';
+import {
+  ensureWhatsAppTapPurge,
+  registerWhatsAppTapPurge,
+  tapPurgeAlert,
+} from '../platform/inbound/tap-purge.ts';
 import {
   createSweepStart,
   notConnectedResolver,
@@ -104,6 +115,7 @@ import { registerUsageNotices } from './usage-notices.ts';
 import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowFacts } from './workflow-facts.ts';
+import { registerWorkflowLead } from './workflow-lead.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowPeople } from './workflow-people.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -174,6 +186,15 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   });
   // the workflow send_message action (M6-10): through the one send path (set just below by registerSendPath)
   registerWorkflowAssign(runtime.automation, { clock, registry: runtime.registry });
+  // M16-08c: set a lead's field, stage and Location (the same declarations as the API process)
+  registerWorkflowLead(runtime.automation, {
+    clock,
+    registry: runtime.registry,
+    bus: runtime.bus,
+    reporting: runtime.reporting,
+    permissions: buildPermissionCatalogue(),
+    notify: (tx, notice) => runtime.notices.notify?.(tx, notice) ?? Promise.resolve(),
+  });
   // the workflow tag_or_list action (M6-10 slice 3): the same declaration and implementation as the API process
   registerWorkflowTags(runtime.automation, { clock, registry: runtime.registry });
   // the workflow `visit` condition (M6-04b): the same port as the API process, so a run's condition can be judged
@@ -209,10 +230,21 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     // the root logger: each line is written with the purged tenant's id
     alert: purgeAlert(rootLogger, new MetricsRegistry()),
   });
+  // M16-05: the values of a lead source's last test are deleted 24 hours after it came (the API registers it to arm it)
+  registerLeadSourceTestValuesKind(runtime.registry, { clock });
   // M12-21: raw WhatsApp messages are cleared 30 days after they arrived; one never processed stays and is said
   registerRawMessagePurge(runtime.registry, {
     clock,
     alert: rawPurgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  // M16-06: unused WhatsApp codes are deleted 7 days after the tap, a thread's click ids 90 days after the click
+  registerWhatsAppTapPurge(runtime.registry, {
+    clock,
+    alert: tapPurgeAlert(rootLogger, new MetricsRegistry()),
+  });
+  registerConversationKinds(runtime.registry, {
+    clock,
+    clickIdAlert: chatClickIdPurgeAlert(rootLogger, new MetricsRegistry()),
   });
   // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
   // without the key: one that may be from before an erasure waits (M12-02f)
@@ -440,6 +472,33 @@ async function armClickIdPurge(
   }
 }
 
+/**
+ * M16-06: a thread's click ids 90 days past their click (once a day) and the unused WhatsApp codes past their 7 days (every
+ * hour) get their deletion. Never throws.
+ */
+async function armChatClickDeletions(
+  db: Database,
+  registry: WorkRegistry,
+  clock: Clock,
+  tenantId: string,
+  correlationId: string,
+  log: Logger,
+): Promise<void> {
+  const arms = [
+    ['conversation.click_id_purge_arm_failed', ensureChatClickIdPurge],
+    ['inbound.whatsapp_tap_purge_arm_failed', ensureWhatsAppTapPurge],
+  ] as const;
+  for (const [event, ensure] of arms)
+    try {
+      await db.withTenant(tenantId, (tx) => ensure(tx, registry, clock, correlationId));
+    } catch (e) {
+      const c = (e as { code?: unknown }).code;
+      log.with({ tenantId, correlationId }).warn(event, {
+        error_code: typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown',
+      });
+    }
+}
+
 export interface HourlySweeps {
   db: Database;
   registry: WorkRegistry;
@@ -513,6 +572,8 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       }
       // M16-02: a tenant with a click id 90 days past its click gets the deletion, once a day
       await armClickIdPurge(db, registry, clock, t.id, correlationId, baseLog);
+      // M16-06: and the thread's click ids, and the unused WhatsApp codes
+      await armChatClickDeletions(db, registry, clock, t.id, correlationId, baseLog);
       // M16-03a: a tenant made before M16 gets its starting URL values and source rules, once
       try {
         await db.withTenant(t.id, (tx) => ensureTrackingSetup(tx, registry, clock, correlationId));
@@ -601,6 +662,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       await armRawMessagePurge(db, registry, id, uuidv7(), baseLog);
       // M16-02: and the 90-day deletion of click ids
       await armClickIdPurge(db, registry, clock, id, uuidv7(), baseLog);
+      await armChatClickDeletions(db, registry, clock, id, uuidv7(), baseLog);
     }
     // M11-06 (PADR-097 point 6): once a day, the operator alert for the decision-due list: a count only (the ids come
     // from `npm run ops:decision-due`). Nothing changes any tenant's state; suspension stays the operator command.

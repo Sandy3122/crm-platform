@@ -8,6 +8,9 @@
 // item's `ref_id` is the entry). It returns ids, codes and times only: never the answers, the stored payload, a name,
 // a phone or an e-mail. A Meta lead id or a website submission id is a vendor or tenant id, so staff can look the lead
 // up in Meta's Leads Center or their own website. Runs in the caller's tenant transaction (RLS).
+// M16-05: the deliveries of an incoming webhook are leads too (B2): listed and counted with their entry id as the external id
+// (the vendor id is a keyed hash, never shown); an entry kept for staff with the same id and other content is listed as
+// `repeat_with_other_content`.
 import { sql, type TenantTx } from '../db/index.ts';
 import type { WorkState } from '../db/schema.ts';
 import type { Logger, MetricsRegistry } from '../log/index.ts';
@@ -17,14 +20,25 @@ export const ATTENTION_GRACE_MS = 15 * 60_000;
 export const ATTENTION_PAGE = 100;
 const PROCESS_KIND = 'inbound.process_inbox';
 
+/** The systems whose entries are leads (M16-05: and the deliveries of an incoming webhook). */
+export type LeadSystem = 'meta_leadgen' | 'hosted_form' | 'lead_webhook';
+export const LEAD_SYSTEMS: readonly LeadSystem[] = ['meta_leadgen', 'hosted_form', 'lead_webhook'];
+/** M16-05: a webhook entry stored for staff, not processed (the same id with other content): its reason */
+const REPEAT_EVENT_TYPE = 'repeat_with_other_content';
+
 export type AttentionStatus = 'needs_action' | 'waiting' | 'in_progress' | 'unknown';
 
 export interface LeadAttentionItem {
   readonly inboxId: string;
-  readonly system: 'meta_leadgen' | 'hosted_form';
+  readonly system: LeadSystem;
   readonly routeId: string | null;
   readonly hostedFormId: string | null;
-  /** Meta's lead id, or the website's submission id (a hosted entry is stored as `<form id>:<submission id>`) */
+  /** M16-05: the incoming webhook it came through */
+  readonly leadSourceId: string | null;
+  /**
+   * Meta's lead id, or the website's submission id (a hosted entry is stored as `<form id>:<submission id>`). For an incoming
+   * webhook the entry's own id: its vendor id is a keyed hash and is never shown (M5).
+   */
   readonly externalId: string;
   readonly arrivedBy: 'webhook' | 'sweep' | 'hosted_form';
   readonly receivedAt: Date;
@@ -33,6 +47,11 @@ export interface LeadAttentionItem {
   readonly reason: string | null;
   /** when a waiting lead is tried again; null otherwise */
   readonly nextTryAt: Date | null;
+  /**
+   * M16-05: when the kept body (an incoming webhook's bytes, a website form's answers) was stored; null once it is gone (made
+   * into records, or deleted at day 30). The purge deletes it HOSTED_ANSWERS_TTL_DAYS after this.
+   */
+  readonly bodyStoredAt: Date | null;
 }
 
 export interface LeadAttentionPage {
@@ -60,7 +79,8 @@ function statusOf(state: WorkState | null): AttentionStatus {
   }
 }
 
-function externalIdOf(system: string, vendorEventId: string): string {
+function externalIdOf(system: string, vendorEventId: string, inboxId: string): string {
+  if (system === 'lead_webhook') return inboxId;
   if (system !== 'hosted_form') return vendorEventId;
   const at = vendorEventId.indexOf(':');
   return at >= 0 ? vendorEventId.slice(at + 1) : vendorEventId;
@@ -68,15 +88,18 @@ function externalIdOf(system: string, vendorEventId: string): string {
 
 type Row = {
   id: string;
-  system: 'meta_leadgen' | 'hosted_form';
+  system: LeadSystem;
   route_id: string | null;
   hosted_form_id: string | null;
+  lead_source_id: string | null;
+  event_type: string;
   vendor_event_id: string;
   source: 'webhook' | 'sweep' | 'hosted_form';
   received_at: Date;
   state: WorkState | null;
   last_error_code: string | null;
   not_before: Date | null;
+  body_stored_at: Date | null;
 };
 
 /**
@@ -90,13 +113,15 @@ type Row = {
 export async function countLeadsNeedingAttention(
   tx: TenantTx,
   now: Date,
+  /** which systems count (default: every lead system; the staff route of M5 keeps its own two until its contract grows) */
+  systems: readonly LeadSystem[] = LEAD_SYSTEMS,
 ): Promise<{ total: number; oldestReceivedAt: Date | null }> {
   const cutoff = new Date(now.getTime() - ATTENTION_GRACE_MS);
   const r = await sql<{ n: string; oldest: Date | null }>`
     select count(*)::text as n, min(received_at) as oldest
       from inbound.inbox
      where not processed
-       and system in ('meta_leadgen', 'hosted_form')
+       and system in (${sql.join([...systems])})
        and received_at < ${cutoff}`.execute(tx.db);
   return {
     total: Number(r.rows[0]?.n ?? 0),
@@ -107,8 +132,10 @@ export async function countLeadsNeedingAttention(
 export async function listLeadsNeedingAttention(
   tx: TenantTx,
   now: Date,
-  opts: { limit?: number } = {},
+  /** `inboxId`: only that entry, by the same rules (M16-05: one stuck webhook lead read by staff); `total` is then 0 or 1 */
+  opts: { limit?: number; systems?: readonly LeadSystem[]; inboxId?: string } = {},
 ): Promise<LeadAttentionPage> {
+  const systems = opts.systems ?? LEAD_SYSTEMS;
   const limit = Math.min(Math.max(opts.limit ?? ATTENTION_PAGE, 1), ATTENTION_PAGE);
   const cutoff = new Date(now.getTime() - ATTENTION_GRACE_MS);
   // The unprocessed entries come from the partial index `inbox_unprocessed`; each one's latest processing item is found
@@ -117,11 +144,14 @@ export async function listLeadsNeedingAttention(
   // (tenant_id, ref_id) for inbox items is the lasting fix, when the work-item table grows (owner list).
   const r = await sql<Row>`
     with stuck as (
-      select i.id, i.system, i.route_id, i.hosted_form_id, i.vendor_event_id, i.source, i.received_at
+      select i.id, i.system, i.route_id, i.hosted_form_id, i.lead_source_id, i.event_type, i.vendor_event_id, i.source,
+             i.received_at, hs.created_at as body_stored_at
         from inbound.inbox i
+        left join inbound.hosted_submission hs on hs.inbox_id = i.id
        where not i.processed
-         and i.system in ('meta_leadgen', 'hosted_form')
+         and i.system in (${sql.join([...systems])})
          and i.received_at < ${cutoff}
+         ${opts.inboxId === undefined ? sql`` : sql`and i.id = ${opts.inboxId}`}
     ),
     latest as (
       select distinct on (wi.ref_id) wi.ref_id, wi.state, wi.last_error_code, wi.not_before
@@ -136,21 +166,26 @@ export async function listLeadsNeedingAttention(
       left join latest w on w.ref_id = s.id
      order by (w.state in ('dead', 'outcome_unknown')) desc nulls last, s.received_at asc, s.id asc
      limit ${limit}`.execute(tx.db);
-  const { total } = await countLeadsNeedingAttention(tx, now);
+  const total =
+    opts.inboxId === undefined ? (await countLeadsNeedingAttention(tx, now, systems)).total : r.rows.length;
   return {
     items: r.rows.map((x) => {
-      const status = statusOf(x.state);
+      // a repeat with other content has no processing item: it waits for staff, by its own reason
+      const repeat = x.system === 'lead_webhook' && x.event_type === REPEAT_EVENT_TYPE && x.state === null;
+      const status = repeat ? 'needs_action' : statusOf(x.state);
       return {
         inboxId: x.id,
         system: x.system,
         routeId: x.route_id,
         hostedFormId: x.hosted_form_id,
-        externalId: externalIdOf(x.system, x.vendor_event_id),
+        leadSourceId: x.lead_source_id,
+        externalId: externalIdOf(x.system, x.vendor_event_id, x.id),
         arrivedBy: x.source,
         receivedAt: x.received_at,
         status,
-        reason: x.last_error_code,
+        reason: repeat ? REPEAT_EVENT_TYPE : x.last_error_code,
         nextTryAt: status === 'waiting' ? x.not_before : null,
+        bodyStoredAt: x.body_stored_at,
       };
     }),
     total,

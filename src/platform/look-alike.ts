@@ -69,7 +69,16 @@ export interface LookAlikeRules {
    * (amendment 3 to PADR-101). Everywhere else a run of 7 digits is refused.
    */
   plainNumbers?: boolean;
+  /**
+   * M16-08c: the value of a NUMBER field (an amount, a budget, a count). Only a whole part of 9 or more digits counts as a
+   * phone number (a number without its country code has 9 or 10), so an ordinary amount such as 1500000 is allowed. Such
+   * a value is digits only, so it can never hold an e-mail address.
+   */
+  numberField?: boolean;
 }
+
+/** A number whose whole part has 9 or more digits: the length of a phone number without its country code. */
+const PHONE_LONG_WHOLE = /^[-+]?\d{9,}(?:\.\d*)?$/;
 
 /** Whether the text holds something that looks like an e-mail address. */
 export const looksLikeEmail = (text: string): boolean => AT.test(lookAlikeForm(text));
@@ -88,6 +97,7 @@ function withoutDates(text: string): string {
 /** Whether the text holds something that looks like a phone number (see `LookAlikeRules` for plain digits). */
 export function looksLikePhone(raw: string, rules: LookAlikeRules = {}): boolean {
   const normal = lookAlikeForm(raw);
+  if (rules.numberField) return PHONE_LONG_WHOLE.test(normal.trim());
   if (INTERNATIONAL.test(normal)) return true;
   const text = withoutDates(normal);
   if (!rules.plainNumbers) return PLAIN_RUN.test(text) || new RegExp(DIGIT_CHAIN.source).test(text);

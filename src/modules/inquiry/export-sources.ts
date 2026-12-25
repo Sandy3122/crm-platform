@@ -2,7 +2,8 @@
 // sources), the referrers, the Inquiries and their stage history. M11-13: the inactivity rule's version and value of a Lead
 // closed by inactivity go out too (numbers, no personal data): the table requires them for that outcome, so without them such
 // a Lead could not be restored. M12-05: where each Lead came from, its links to visits, its referrer changes, and what bulk and
-// inactivity changes did (export-history.ts). M16-03a: what the business keeps of a visit (tracking-export.ts).
+// inactivity changes did (export-history.ts). M16-03a: what the business keeps of a visit (tracking-export.ts). M16-09: which
+// stages count as qualified (format 11; an older export has no such column and its stages load unmarked).
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../../platform/restore/index.ts';
@@ -21,6 +22,7 @@ export const inquiryExportSources: readonly ExportSource[] = [
       'position',
       'is_initial',
       'is_inactivity_target',
+      'counts_as_qualified',
       'retired_at',
       'version',
       'created_at',
@@ -172,6 +174,23 @@ const stageChangeSink: RestoreSink = {
   },
 };
 
+const stages = tableSink(src('inquiry_stages'), { stage: 0, skipAnyConflict: true });
+
+/**
+ * M16-09: an export older than format 11 has no `counts_as_qualified`, and a restore writes null for a missing column, which the
+ * NOT NULL column refuses: such a stage loads unmarked (the default), never fails. A newer export keeps its mark.
+ */
+const stageSink: RestoreSink = {
+  ...stages,
+  async load(tx, rows, ctx) {
+    return stages.load(
+      tx,
+      rows.map((x) => ({ ...x, counts_as_qualified: x.counts_as_qualified === true })),
+      ctx,
+    );
+  },
+};
+
 /**
  * The restore sinks of the same entity types (M11-13, PADR-030 related record set). The configuration has a natural key
  * (stage, lost reason and source keys; one initial stage): a clash with the target's own is left out like a role's, and
@@ -180,7 +199,7 @@ const stageChangeSink: RestoreSink = {
  */
 export const inquiryRestoreSinks: readonly RestoreSink[] = [
   // same key, or a second initial stage: the clinic's set-up that is here stays (see above), for all three
-  tableSink(src('inquiry_stages'), { stage: 0, skipAnyConflict: true }),
+  stageSink,
   tableSink(src('inquiry_lost_reasons'), { stage: 0, skipAnyConflict: true }),
   tableSink(src('inquiry_sources'), { stage: 0, skipAnyConflict: true }),
   tableSink(src('referrers'), {
@@ -197,3 +216,31 @@ export const inquiryRestoreSinks: readonly RestoreSink[] = [
   ...inquiryHistorySinks,
   ...trackingRestoreSinks,
 ];
+
+/**
+ * M16-08c: of these stage and lost-reason ids a workflow step names, the ones that cannot be used here (not there, or
+ * retired), for the restore report (`automationRestoreSinksWith` in the platform). Ids only.
+ */
+export async function unusableWorkflowTargets(
+  tx: TenantTx,
+  ids: { stages: string[]; lostReasons: string[] },
+): Promise<Set<string>> {
+  const live = new Set<string>();
+  if (ids.stages.length > 0)
+    for (const r of await tx.db
+      .selectFrom('inquiry.stage')
+      .select('id')
+      .where(sql<boolean>`id::text = any(${ids.stages}::text[])`)
+      .where('retired_at', 'is', null)
+      .execute())
+      live.add(r.id);
+  if (ids.lostReasons.length > 0)
+    for (const r of await tx.db
+      .selectFrom('inquiry.lost_reason')
+      .select('id')
+      .where(sql<boolean>`id::text = any(${ids.lostReasons}::text[])`)
+      .where('retired_at', 'is', null)
+      .execute())
+      live.add(r.id);
+  return new Set([...ids.stages, ...ids.lostReasons].filter((x) => !live.has(x)));
+}
