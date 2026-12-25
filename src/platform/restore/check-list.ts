@@ -15,6 +15,8 @@ const WHAT: Readonly<Record<string, string>> = {
     'standard messages loaded switched OFF, because a Location or the workflow behind it is missing or not active',
   notification_type_without_template:
     'standard messages that are ON but have no approved template here: they send nothing until the template is there',
+  field_options_left_out:
+    'choices of a custom field that the export has and the field here does not, and that were NOT added because the field has the most choices allowed. Records that hold one keep the value, but the field here has no such choice: make room in the field and add it again (field ids)',
   role_permissions_left_out:
     'permissions the export gives a role and the role does not have here. Nothing was added, so nobody got more access. Compare each role with the clinic and add what is really missing',
   task_overdue_not_raised:
