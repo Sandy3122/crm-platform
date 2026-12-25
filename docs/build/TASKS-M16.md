@@ -486,6 +486,8 @@ Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; rai
 - [ ] The JavaScript stays in its limit.
 Part 1 built 2026-12-25: side menu "Ads" with Websites (state, code line, consent line, pause) and URL values (save, stop, label, new names seen). ui-reviewer: 14 points, all repaired. JavaScript 583.6 of 600 kB; the plan had expected about 7 kB for
 three Ads pages, the first two took 14. The browser is not told which rights a person has, so the menu entry shows for everybody and the page says when it is not permitted.
+
+Link to add (M16-09 review, 2026-12-25): the page "Meaning of values" adds both links to itself when it is built: from the campaign report (the empty state "A grouping appears here once a URL value has a meaning." and the row "Not matched yet") and from the lead page. The campaign report has no link to it until then.
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## The automation builder: rules for M16-08a1 to M16-08e
@@ -617,14 +619,15 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-09 Campaign report
-Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-09-campaign-report`; the screen comes with M16-07) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
+Status: done 2026-12-25 (Claude Code; part 1, the server, on branch `m16-09-campaign-report`; part 2, the screen, on branch `m16-09-campaign-report-screen`; ui-reviewer: all medium points repaired) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
 Steps: (1) a stage can be marked "counts as qualified"; (2) leads, qualified, booked, visited and customers per mapped campaign, source or medium, for the leads
 created in the period; (3) people see only their Locations; (4) unmapped and absent are two separate rows; (5) read as a breakdown at the time of asking, not a new rollup kind; (6) the screen says that changing the "qualified" mark also changes past numbers.
 - [x] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
 - [x] The total equals the leads of the funnel report for the same filter.
 - [x] Erasing a person keeps the count and removes the values.
 - [x] No click id, visitor id, page or raw UTM text is in the report.
-- [ ] The screen says that changing the "qualified" mark also changes past numbers.
+- [x] The screen says that changing the "qualified" mark also changes past numbers (`tests/campaign-report.spec.ts`, "reads the marked stages, writes only the one switch ...": the sentence is on the stages page and is the switch's description).
+Part 2 built 2026-12-25 (web only): the campaign report on `/reports` (leads, qualified, booked, visited, customers; a total first; the rows "Not matched yet", "No campaign" and "Hidden from you" in words; the page's months; a Location when the business has more than one; one automatic retry when busy), a "Qualified" switch per stage on the stages page, and the "Ad and website" section on the lead page. 10 browser tests in `tests/campaign-report.spec.ts`; unit tests `campaign-rules` and `visit-rules`. Open points for the API owner: the visit answer has no "click id kept until" (the lead page cannot say it), and the stage list carries no `counts_as_qualified` (the page reads `qualified-stages` too).
 Part 1 built 2026-12-24 (migration 000089, amendment 4 to PADR-101; tests: `test/reports-campaigns-api.test.ts`, `campaign-stage-mark-export.test.ts`, proof A1). Measured: 100,000 leads over 36 months in 1.8 seconds.
 Isolation cases: another tenant's leads; a Location the person may not see.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
