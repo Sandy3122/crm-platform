@@ -11,3 +11,4 @@ export {
   restoreSlots,
 } from './occupancy.ts';
 export * from './source.ts';
+export { type SeatVisit, seatsOfBooking, visitsOfSeats } from './visits.ts';
