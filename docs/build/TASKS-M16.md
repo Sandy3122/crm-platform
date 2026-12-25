@@ -560,7 +560,7 @@ Isolation cases: a field, stage, person, source or Location of another tenant is
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08c Actions that change the lead
-Status: in progress (Claude Code; parts 1 and 2 of 3 done 2026-12-25: typed and chosen values, stage, Location, named person, the start "lead stage changed"; paths on branch `m16-08c-paths`; part 3 "Working source" to do) · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
+Status: done except one screen row, 2026-12-25 (Claude Code; three parts: typed and chosen values, stage, Location, named person, the start "lead stage changed"; paths; "Working source" on branch `m16-08c-working-source`; the box about the unknown path's row closes with M16-08d) · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
 Steps: (1) set a lead field: a chosen value, a typed value, or a **path** such as `{{lead.utm_params.gclid}}`. A path can be typed or picked from a list, and works for every kept URL value, every click id and the ordinary lead fields; it is a plain lookup, no
 formula or script; it reads the latest visit, and `lead.first_utm_params...` the first; (2) set the stage (a lost stage needs a reason); (3) set the Location; (4) "Working source" as a ready-made choice field, set like any other, given to new and existing tenants the same way as in M16-03a; a tenant that already has the most fields allowed is told so, and nothing fails; (5) assign to a named
 person, beside today's "by role"; (6) a start "lead stage changed"; (7) every change through the Inquiry module's own command, with a step key, in pool b, and each action declares the events it publishes for the loop check; (8) at publish the person must hold every right used.
@@ -581,6 +581,9 @@ isolation-auditor "safe to merge", independent-reviewer "merge"). For M16-08d: w
 Part 2 built 2026-12-25 (no migration; PADR-101 point 10; tests: `test/workflow-lead-paths.test.ts`, `workflow-definition-http.test.ts`, `workflow-fact-conditions.test.ts`, `apps/web/src/screens/settings/automations-steps.test.ts`; isolation-auditor and ui-reviewer: "after fixes", repaired).
 Not a path: "repeated lead" (it reads across Locations). Repaired on the way: saving a draft dropped `triggerFilter`, `syncGraceMs` and `emits` without a word (now kept; other unknown keys are refused; `setups` opens with M16-08d); runs that start
 on a field a person may not see are left out of the list and the counts. For M16-08d: the picker, and words for `path_unknown`, `path_personal`, `path_click_id_kept`, `path_never_fits`, `path_invalid`, `path_required`, `value_personal`. M16-08b part 2 uses `visitValue` of `visit-read.ts`.
+Part 3 built 2026-12-25 (no migration; `src/modules/inquiry/working-source.ts`, `test/working-source.test.ts`): the hourly check gives a business the choice field "Working source" once it has its first lead, with its own source list as options.
+Not at set-up as step 4 says: a field in an empty new business blocked moving a business that had made its own field with this name into it (found by both reviewers). A business that has such a field, or archived it, gets no second one; one with 100 lead fields gets one notice.
+For the screens: words for the notice `inquiry.working_source_field_limit`.
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
