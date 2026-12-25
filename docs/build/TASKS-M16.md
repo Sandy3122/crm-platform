@@ -647,6 +647,21 @@ independent review. A checkpoint, not a release (decision 10); the browser gate 
 - [ ] No high or medium finding is open.
 Reviewers: proof-runner, independent-reviewer.
 
+## M16-17 Texts in the finished web app (repair)
+Status: done 2026-12-25 (Claude Code; branch `m16-07-smaller-bundle`; independent-reviewer, two rounds, all medium findings repaired) · Depends on: none · Migration: no · Decisions: PADR-070
+Found on 2026-12-25 while measuring the program's size: a production build of the web app showed raw text codes ("{count, plural, one {# day} other {# days}} left") wherever a text holds a count, a name or a date. Present since M1. Nobody saw it,
+because the browser specs run on the development server; nothing was deployed, so no customer was affected.
+Steps: (1) `apps/web/build/messages.ts` puts every text into its final form when the app is built, and also the texts of a translated catalogue; (2) the build stops with file and line for a text it cannot put into that form, and when the step itself did nothing;
+(3) a text that is not a message can be marked with `/* not-a-message */`. The ids of the texts are not changed (a shortening of the ids was tried, saved about 8 kB, and was dropped: a translation could be missed silently and every release would rename thousands of ids).
+Size, gzip, against the build before this repair (measured 2026-12-25): all JavaScript 570.2 to 572.2 kB (+2.0), the entry file 92.76 to 92.75 kB, the start page with its first files 248.1 to 248.2 kB. It is a repair, not a saving; the limits (600 and 170 kB) hold.
+- [x] Every text of the app, read back from the code the build step writes, reads the same as in the development app, with English and Arabic plural rules; a step that writes nothing turns the test red. (`apps/web/src/lib/production-messages.test.ts`)
+- [x] The finished app itself is looked at by a browser test. (`apps/web/tests/production-build.spec.ts`, 4 tests; runs with the whole browser suite at the milestone close)
+- [x] The build stops with file and line for a text with a placeholder that is not a message, for a text it cannot compile, and when the step wrote nothing or skipped a file or lost its hook, or when a module it did not read as source (outside `src`, or a `.js` file) holds a message or ICU text. (unit tests of the same file)
+- [x] A message function is recognised by where it comes from, not by its name. (unit tests of the same file)
+- [x] A translated catalogue with uncompiled texts is compiled in the build, one that is not readable stops it. (unit tests of the same file)
+- [x] Built and looked at in a browser after the last change: `production-build.spec.ts` 4 of 4 on the final build, and the contacts list and the report table looked at in screenshots.
+Reviewers: independent-reviewer.
+
 ---
 
 # Part B — the sending engine
