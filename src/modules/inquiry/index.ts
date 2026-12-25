@@ -193,3 +193,15 @@ export {
   type VisitValue,
   visitShownTo,
 } from './visit-read.ts';
+// M16-08c: the ready-made field "Working source"
+export {
+  ensureWorkingSourceField,
+  ensureWorkingSourceSetup,
+  WORKING_SOURCE_FIELD_ID,
+  WORKING_SOURCE_KEY,
+  WORKING_SOURCE_KIND,
+  WORKING_SOURCE_LIMIT_NOTICE,
+  type WorkingSourceNotice,
+  type WorkingSourceOutcome,
+  workingSourceOptions,
+} from './working-source.ts';
