@@ -123,7 +123,11 @@ describe('the pool', () => {
         expect(simOf(r, x.w, 'meta').controls.requests()).toBe(1);
       }
     } finally {
-      for (const x of firms) simOf(r, x.w, 'meta').controls.release();
+      // also after a failure: no business may go on hanging, it would take the places of the next test
+      for (const x of firms) {
+        simOf(r, x.w, 'meta').controls.willAlways(null);
+        simOf(r, x.w, 'meta').controls.release();
+      }
       await pool.stop();
       r.poolOptions = {};
     }

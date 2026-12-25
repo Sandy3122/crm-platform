@@ -404,13 +404,17 @@ export const senderItems = async (r: Rig, tenantId: string, platform: AdPlatform
 /** the count of requests that reached the simulator and the event counted by the platform */
 export const counted = (s: Sim, x: Ready): number => s.controls.counted(x.target, x.eventId);
 
-/** backends of the database that sit in a transaction doing nothing (a call made inside a transaction would show here) */
+/**
+ * Backends of the database that have sat in a transaction doing nothing for more than half a second: a call made inside a
+ * transaction would show here. The queue's own polls and heartbeats open one for a few milliseconds; those do not count.
+ */
 export const idleInTransaction = async (r: Rig): Promise<number> =>
   Number(
     (
       await r.root.query(
         `select count(*)::int as n from pg_stat_activity
-          where datname = current_database() and state like 'idle in transaction%' and pid <> pg_backend_pid()`,
+          where datname = current_database() and state like 'idle in transaction%' and pid <> pg_backend_pid()
+            and xact_start < clock_timestamp() - interval '500 milliseconds'`,
       )
     ).rows[0].n,
   );
