@@ -19,6 +19,7 @@ export { type FormRouteDeps, registerFormSettingsRoutes } from './form-routes.ts
 export { type FormSubmissionDeps, registerFormSubmissionRoute } from './form-submission-route.ts';
 export { type PublicFormDeps, registerPublicFormRoutes } from './hosted-form-public-route.ts';
 export { type PublicLeadSourceDeps, registerPublicLeadSourceRoutes } from './lead-source-public-route.ts';
+export { type LeadSourceRouteDeps, registerLeadSourceRoutes } from './lead-source-routes.ts';
 export { type MetaPageRouteDeps, registerMetaPageRoutes } from './meta-page-routes.ts';
 export {
   bindMovedLocation,
