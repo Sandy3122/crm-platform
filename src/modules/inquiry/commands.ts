@@ -19,7 +19,7 @@
 import { audit } from '../../platform/audit/index.ts';
 import { exitRunsOfRecord } from '../../platform/automation/records.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
-import type { SourceCategory } from '../../platform/db/schema.ts';
+import type { RequestChannel, SourceCategory } from '../../platform/db/schema.ts';
 import { type EventBus, type EventInput, isEventOrigin } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import {
@@ -89,6 +89,7 @@ export const SOURCE_CATEGORIES: readonly SourceCategory[] = [
 ];
 const LINK_METHODS: readonly AttendeeLinkMethod[] = ['exact', 'auto_matched', 'staff_confirmed'];
 const PROVENANCE = /^(captured|imported:[a-z][a-z0-9_]{0,31})$/;
+const REQUEST_CHANNELS: readonly RequestChannel[] = ['website', 'webhook', 'meta_form'];
 const AD_CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 export interface FirstTouch {
@@ -492,6 +493,12 @@ export interface CreateInquiryInput {
   assigneeMembershipId?: string;
   custom?: InquiryCustomWrite;
   firstTouchAt?: Date;
+  /**
+   * M16-08f F2a: how the person's request came in (a website form, an incoming webhook, a Meta lead form). Set by lead intake
+   * ONLY (src/app/lead-intake.ts), once: the public API and staff never set it (their body does not know the field), and the
+   * first touch is never updated. It needs the provenance `captured`.
+   */
+  requestChannel?: RequestChannel;
   /** M16-02: the website visit that made the Lead; what breaks a limit is dropped and counted, never refused */
   visit?: VisitInput;
 }
@@ -530,6 +537,11 @@ function validateAttribution(input: CreateInquiryInput): void {
   )
     bad('source_category', 'invalid');
   if (input.provenance !== undefined && !PROVENANCE.test(input.provenance)) bad('provenance', 'invalid');
+  if (input.requestChannel !== undefined) {
+    if (!REQUEST_CHANNELS.includes(input.requestChannel)) bad('request_channel', 'invalid');
+    // a request the person made is captured, never imported
+    if ((input.provenance ?? 'captured') !== 'captured') bad('request_channel', 'invalid');
+  }
   for (const [field, v] of [
     ['campaign_id', input.campaignId],
     ['adset_id', input.adsetId],
@@ -625,6 +637,7 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
       wa_source_type: input.waSourceType ?? null,
       first_touch_at: input.firstTouchAt ?? now,
       captured_at: now,
+      request_channel: input.requestChannel ?? null,
     })
     .execute();
   const visit = parseVisit(input.visit, now);
