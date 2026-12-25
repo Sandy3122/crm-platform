@@ -17,6 +17,7 @@
 //
 // This file imports nothing from the automation module, so every part of it (engine, publish checks, conditions, export,
 // reminders) can use it without an import cycle; the step types come in as a type parameter.
+import { sql } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';
 
 export type SetupMode = 'all' | 'any' | 'none';
@@ -47,6 +48,12 @@ export interface PlacedStep<S = StoredStep> {
 }
 
 /** The limits of the new form. The old form keeps its own (`MAX_STEPS` in engine.ts, 20 steps). */
+/**
+ * In SQL, on `platform.workflow`: whether the stored draft is made of Setups (M16-08d). A draft save without the editor's
+ * version may not replace such a draft (lifecycle.ts); this file is the one that reads the form of a stored definition.
+ */
+export const draftHasSetupsSql = () => sql<boolean>`(draft_definition -> 'setups') is not null`;
+
 export const SETUP_LIMITS = {
   setups: 10,
   stepsPerSetup: 20,

@@ -470,6 +470,10 @@ export function validateDefinition(
   const ids = new Set<string>();
   // every step and condition of every Setup is judged alike: a step in Setup 2 gets what a step of a straight one gets
   for (const s of allStepsOf<Step>(d)) {
+    // a step of the older form that is not an object (`null`, a number) has no id: refused, not read as one (a 500)
+    const shaped: unknown = s;
+    if (typeof shaped !== 'object' || shaped === null || Array.isArray(shaped))
+      badDefinition('steps.id', 'invalid');
     if (!isStepId(s.id) || ids.has(s.id)) badDefinition('steps.id', 'invalid');
     ids.add(s.id);
     validateStep(s, triggerEvent, automation);
@@ -553,6 +557,13 @@ export function validateStep(s: Step, triggerEvent: string, automation: Automati
     if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
     // the catalogue is the registry: an action no module has registered cannot be used
     if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
+    // the shape first (M16-08d, audit): a list of codes and an object of values, so a wrong one is a 400, never a 500
+    const guards: unknown = s.guards;
+    if (guards != null && !(Array.isArray(guards) && guards.every((g) => typeof g === 'string')))
+      bad('steps.guards', 'invalid');
+    const params: unknown = s.params;
+    if (params != null && (typeof params !== 'object' || Array.isArray(params)))
+      bad('steps.params', 'invalid');
     if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
       bad('steps.guards', 'unknown');
     // a guard that judges only some actions (a message guard needs the step's template) is refused elsewhere

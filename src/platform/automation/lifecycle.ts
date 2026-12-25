@@ -27,7 +27,12 @@ import {
 } from './publish-check.ts';
 import { endWaitingRuns } from './records.ts';
 import type { AutomationRegistry } from './registry.ts';
-import { assertDefinitionReadable, assertSetupsPublishable, stepCountOf } from './setups.ts';
+import {
+  assertDefinitionReadable,
+  assertSetupsPublishable,
+  draftHasSetupsSql,
+  stepCountOf,
+} from './setups.ts';
 
 export interface LifecycleDeps {
   clock: Clock;
@@ -119,14 +124,16 @@ export async function createDraft(
 }
 
 /**
- * The version of a workflow as its editor reads it (M16-08d, G4): its name and the stamp of its draft. It moves with every
- * draft save, every rename and every publish (which clears the draft), and with nothing else, so pausing an automation
- * never makes an open editor stale. The draft stamp (`draft_updated_at`) only ever moves forward (`nextDraftStamp`), so
- * two saves in the same millisecond still differ. Strong ETag text, without the quotes.
+ * The version of a workflow as its editor reads it (M16-08d, G4): its name, its published `version` and the stamp of its
+ * draft. It moves with every draft save, every rename and every publish, and with nothing else, so pausing an automation
+ * never makes an open editor stale. The published version is in it because a publish clears the draft stamp: without it,
+ * an automation with no draft would show the same version again after another person's save and publish (audit, HIGH).
+ * The draft stamp (`draft_updated_at`) only ever moves forward (`nextDraftStamp`), so two saves in the same millisecond
+ * still differ. Strong ETag text, without the quotes.
  */
-export function workflowEtagOf(w: { name: string; draftUpdatedAt: Date | null }): string {
+export function workflowEtagOf(w: { name: string; version: number; draftUpdatedAt: Date | null }): string {
   return createHash('sha256')
-    .update(`${w.name}\u0000${w.draftUpdatedAt?.getTime() ?? 'none'}`)
+    .update(`${w.name}\u0000${w.version}\u0000${w.draftUpdatedAt?.getTime() ?? 'none'}`)
     .digest('base64url')
     .slice(0, 22);
 }
@@ -147,20 +154,40 @@ async function editableRow(tx: TenantTx, workflowId: string) {
       'status',
       'name',
       'system_type',
+      'version',
       sql<Date | null>`date_trunc('milliseconds', draft_updated_at)`.as('stamp'),
+      draftHasSetupsSql().as('setups_draft'),
     ])
     .where('id', '=', workflowId)
     .executeTakeFirst();
   if (!r) return undefined;
   const stamp = r.stamp === null ? null : new Date(r.stamp);
-  return { status: r.status, name: r.name, systemType: r.system_type, draftUpdatedAt: stamp };
+  return {
+    status: r.status,
+    name: r.name,
+    systemType: r.system_type,
+    version: r.version,
+    draftUpdatedAt: stamp,
+    setupsDraft: r.setups_draft === true,
+  };
 }
+
+/** The version an editor's write must still find, checked in the UPDATE itself (compare-and-set). */
+const stillAt = (row: { name: string; version: number; draftUpdatedAt: Date | null }) =>
+  sql<boolean>`name = ${row.name} and version = ${row.version}
+    and date_trunc('milliseconds', draft_updated_at) is not distinct from ${row.draftUpdatedAt}::timestamptz`;
+
+/** The ETag of a row an UPDATE answered. */
+const etagOfWritten = (w: { name: string; version: number; draft_updated_at: Date | string | null }) =>
+  workflowEtagOf({ name: w.name, version: w.version, draftUpdatedAt: asStamp(w.draft_updated_at) });
 
 /**
  * Updates the draft columns only; never touches what a run reads. An archived workflow refuses the edit (terminal; there
  * is no path back to draft). `expectedEtag` (M16-08d, G4): the version the editor read (`workflowEtagOf`); another one is
  * 412, checked again inside the UPDATE itself (compare-and-set), so of two saves of the same version one wins and the
- * other is 412. Without it the save replaces the draft as it always did. Answers the new version.
+ * other is 412. Without it the save replaces a draft of the older form as it always did, but never a draft with Setups:
+ * that one only the builder writes, so a save without the version (an older screen or client) is 428, checked in the same
+ * UPDATE. Answers the new version.
  */
 export async function editDraft(
   tx: TenantTx,
@@ -185,6 +212,7 @@ export async function editDraft(
     throw new ProblemError('bad_request', { errors: [{ field: 'status', code: 'archived' }] });
   if (input.expectedEtag !== undefined && input.expectedEtag !== workflowEtagOf(row))
     throw new ProblemError('precondition_failed');
+  if (input.expectedEtag === undefined && row.setupsDraft) throw new ProblemError('precondition_required');
   let update = tx.db
     .updateTable('platform.workflow')
     .set({
@@ -195,15 +223,17 @@ export async function editDraft(
     })
     .where('id', '=', workflowId)
     .where('status', '<>', 'archived');
-  // the compare-and-set: what the version was made of must still hold when the row is written
-  if (input.expectedEtag !== undefined)
-    update = update
-      .where('name', '=', row.name)
-      .where(sql`date_trunc('milliseconds', draft_updated_at)`, 'is not distinct from', row.draftUpdatedAt);
-  const written = await update.returning(['name', 'draft_updated_at']).executeTakeFirst();
-  if (!written)
-    throw new ProblemError(input.expectedEtag !== undefined ? 'precondition_failed' : 'not_found');
-  return { etag: workflowEtagOf({ name: written.name, draftUpdatedAt: asStamp(written.draft_updated_at) }) };
+  // the compare-and-set: what the version was made of must still hold when the row is written; without a version, the
+  // stored draft must still be of the older form (a draft with Setups saved in between is not replaced either)
+  update =
+    input.expectedEtag !== undefined
+      ? update.where(stillAt(row))
+      : update.where(sql<boolean>`not ${draftHasSetupsSql()}`);
+  const written = await update.returning(['name', 'version', 'draft_updated_at']).executeTakeFirst();
+  if (written) return { etag: etagOfWritten(written) };
+  if (input.expectedEtag !== undefined) throw new ProblemError('precondition_failed');
+  const now = await editableRow(tx, workflowId);
+  throw new ProblemError(now && now.status !== 'archived' ? 'precondition_required' : 'not_found');
 }
 
 const asStamp = (v: Date | string | null): Date | null => (v === null ? null : new Date(v));
@@ -238,16 +268,13 @@ export async function renameWorkflow(
       .updateTable('platform.workflow')
       .set({ name })
       .where('id', '=', workflowId)
-      .where('name', '=', row.name)
-      .where(sql`date_trunc('milliseconds', draft_updated_at)`, 'is not distinct from', row.draftUpdatedAt)
-      .returning(['name', 'draft_updated_at'])
+      .where(stillAt(row))
+      .returning(['name', 'version', 'draft_updated_at'])
       .executeTakeFirst();
     if (!written) throw new ProblemError('precondition_failed');
     // that it was renamed and by whom; the names themselves stay out (ids and codes only)
     await auditWorkflow(tx, deps, 'workflow.renamed', workflowId, {});
-    return {
-      etag: workflowEtagOf({ name: written.name, draftUpdatedAt: asStamp(written.draft_updated_at) }),
-    };
+    return { etag: etagOfWritten(written) };
   } catch (e) {
     if ((e as { code?: string })?.code === '23505')
       throw new ProblemError('bad_request', { errors: [{ field: 'name', code: 'duplicate' }] });
@@ -275,6 +302,7 @@ export async function publishDraft(
       'draft_definition',
       'draft_trigger_event',
       'draft_allow_chained',
+      sql<Date | null>`date_trunc('milliseconds', draft_updated_at)`.as('draft_stamp'),
     ])
     .where('id', '=', workflowId)
     .executeTakeFirst();
@@ -348,6 +376,15 @@ export async function publishDraft(
     })
     .where('id', '=', workflowId)
     .where('version', '=', row.version) // fenced: refuses if another publish already moved the version on
+    // M16-08d (audit): and if a draft save committed after the draft was read, so the newer draft is never cleared for
+    // the older one. No lock is taken for it: the workflow row is still locked once, by this UPDATE (which waits for a
+    // save, rename or pause in progress and then judges the row they left), then the waiting runs, as before, so the
+    // order of save, rename, pause, resume and the engine's run locks is unchanged.
+    .where(
+      sql`date_trunc('milliseconds', draft_updated_at)`,
+      'is not distinct from',
+      sql`${row.draft_stamp === null ? null : new Date(row.draft_stamp)}::timestamptz`,
+    )
     .executeTakeFirst();
   if (updated.numUpdatedRows !== 1n)
     throw new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
