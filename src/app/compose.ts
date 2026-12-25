@@ -637,7 +637,7 @@ export function composeApi(deps: {
     inactivity,
   });
   // The tracking settings (M16-03b): websites, URL values, names seen, mappings and source rules, under tracking.manage
-  registerTrackingRoutes(server.app, server.pipeline, { clock });
+  registerTrackingRoutes(server.app, server.pipeline, { clock, registry });
   registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   // Conversations and the shared inbox (M4-08): a reply goes through the runtime's one send path (the same instance
   // registerSendPath set above, so the API's attempts are the kind the worker runs)
