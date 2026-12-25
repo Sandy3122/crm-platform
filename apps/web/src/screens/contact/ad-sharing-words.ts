@@ -3,7 +3,7 @@
 // Dates come in already formatted (in the Location's zone) and are wrapped as bidi isolates by the caller.
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
-import type { AdSharing, Choice, Source, YesKind } from './ad-sharing-rules';
+import { type AdSharing, type Choice, type Source, type YesKind, yesKind } from './ad-sharing-rules';
 
 const one = (): string => lower(entityLabel('contact', 'one'));
 
@@ -61,6 +61,13 @@ export function whyWords(data: AdSharing, since: { when: string; how: string } |
       'contacts.adSharing.why.held',
       'This record is under a hold. Nothing is shared while the hold lasts.',
     );
+  // the phone or e-mail of the opt-out is not the person's any more, the "no" it left behind still counts
+  if (yesKind(data, false) === 'removed_point')
+    return t(
+      'contacts.adSharing.why.removedPoint',
+      'A phone or e-mail with an opt-out was removed from this {contact}. The opt-out still counts, so nothing is shared.',
+      { contact: one() },
+    );
   if (data.reason === 'marketing_opt_out')
     return t(
       'contacts.adSharing.why.optOut',
@@ -69,8 +76,8 @@ export function whyWords(data: AdSharing, since: { when: string; how: string } |
     );
   if (!since)
     return data.state === 'yes'
-      ? t('contacts.adSharing.why.yes', 'Yes, recorded by the {contact}.', { contact: one() })
-      : t('contacts.adSharing.why.no', 'No, recorded by the {contact}.', { contact: one() });
+      ? t('contacts.adSharing.why.yes', 'Yes, recorded earlier.')
+      : t('contacts.adSharing.why.no', 'No, recorded earlier.');
   return data.state === 'yes'
     ? t('contacts.adSharing.why.yesSince', 'Yes, recorded {how} on {when}.', since)
     : t('contacts.adSharing.why.noSince', 'No, recorded {how} on {when}.', since);
@@ -127,7 +134,7 @@ export const yesSentence = (kind: YesKind): string => {
     case 'confirming':
       return t(
         'contacts.adSharing.record.yes.confirm',
-        'Confirms the yes that is waiting. Ad platforms may be told what came of this {contact}.',
+        'Confirms the yes that is waiting. Ad platforms may then be told what came of this {contact}, unless a phone or e-mail of theirs is opted out of marketing messages.',
         { contact: one() },
       );
     case 'plain':

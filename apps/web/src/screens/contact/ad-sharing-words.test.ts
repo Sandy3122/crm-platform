@@ -30,6 +30,19 @@ describe('the answer in words', () => {
       'This record is under a hold. Nothing is shared while the hold lasts.',
     );
   });
+  it("does not call a removed phone or e-mail the person's own, and never makes up who recorded an answer", () => {
+    const kept = {
+      id: '00000000-0000-4000-8000-0000000000fe',
+      choice: 'no' as const,
+      source: 'point_removed',
+      recorded_at: '2030-03-05T09:30:00.000Z',
+      confirmed: true,
+    };
+    expect(words.whyWords({ ...data('no', 'marketing_opt_out'), history: [kept] }, null)).toBe(
+      'A phone or e-mail with an opt-out was removed from this contact. The opt-out still counts, so nothing is shared.',
+    );
+    expect(words.whyWords(data('no', 'own_choice'), null)).toBe('No, recorded earlier.');
+  });
   it('tells every source in plain words, never as its code', () => {
     for (const s of [...SOURCES, 'other'] as const) {
       const how = words.howWords(s);
