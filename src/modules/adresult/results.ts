@@ -247,29 +247,31 @@ export async function adResultsOfInquiry(tx: TenantTx, inquiryId: string): Promi
 }
 
 /**
- * A record as a restore or a move loads it (plan 6): nothing old is ever sent from it. Waiting ends `not_sent` / `restored`;
- * sending or checking ends `unknown` / `restored` (it may have reached the platform); a correction that was due is `failed`. The
+ * A record as a restore or a move loads it (plan 6): nothing old is ever sent from it. Waiting and never tried ends `not_sent` /
+ * `restored`; waiting after a try, sending or checking ends `unknown` / `restored` (it may have reached the platform); a correction that was due is `failed`. The
  * pace and the lease are not exported. Final rows load as they were: they protect against a second send.
  */
 export function asRestored(row: Record<string, unknown>, now: Date): Record<string, unknown> {
   const out: Record<string, unknown> = { ...row, lease_until: null, next_attempt_at: null };
-  if (row.state === 'waiting')
+  // a waiting record that was tried before may have reached the platform once: unknown, never "not sent"
+  const tried = Number(row.attempts ?? 0) > 0;
+  if (row.state === 'waiting' && !tried)
     Object.assign(out, { state: 'not_sent', reason: 'restored', finished_at: now });
-  else if (row.state === 'sending' || row.state === 'checking')
+  else if (row.state === 'waiting' || row.state === 'sending' || row.state === 'checking')
     Object.assign(out, { state: 'unknown', reason: 'restored', finished_at: now });
   if (row.correction === 'due') out.correction = 'failed';
   return out;
 }
 
 /**
- * A restore into a business that still holds records (a restore in place): its open records end like the loaded ones (waiting:
- * `not_sent` / `restored`; sending or checking: `unknown` / `restored`), and a correction that was due is `failed`, so nothing from
+ * A restore into a business that still holds records (a restore in place): its open records end like the loaded ones (waiting and
+ * never tried: `not_sent` / `restored`; waiting after a try, sending or checking: `unknown` / `restored`), and a correction that was due is `failed`, so nothing from
  * before the restore is sent. Finished records stay. Safe to repeat. Answers how many records ended.
  */
 export async function endOpenAfterRestore(tx: TenantTx, now: Date): Promise<number> {
   const r = await sql<{ id: string }>`
     update adresult.ad_result
-       set state = case when state = 'waiting' then 'not_sent' else 'unknown' end,
+       set state = case when state = 'waiting' and attempts = 0 then 'not_sent' else 'unknown' end,
            reason = 'restored', finished_at = ${now}, lease_until = null, next_attempt_at = null
      where state in ('waiting', 'sending', 'checking')
     returning id`.execute(tx.db);
