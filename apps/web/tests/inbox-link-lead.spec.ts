@@ -38,9 +38,9 @@ async function load(
   return { page, s, patch };
 }
 
-const openDialog = async (page: import('@playwright/test').Page) => {
+const openDialog = async (page: import('@playwright/test').Page, item = 'Link to a lead') => {
   await threadPane(page).getByRole('button', { name: 'More actions' }).click();
-  await page.getByRole('menuitem', { name: 'Link to a lead' }).click();
+  await page.getByRole('menuitem', { name: item }).click();
   return page.getByRole('dialog', { name: 'Link to a lead' });
 };
 
@@ -48,7 +48,7 @@ test.describe('Link to a lead', () => {
   test('lists the open leads, links the chosen one with If-Match, and reads the thread again', async ({ browser }) => {
     const { page, s, patch } = await load(browser);
     const dialog = await openDialog(page);
-    await expect(dialog).toContainText('Nothing it already has is overwritten');
+    await expect(dialog).toContainText('Nothing it has is overwritten');
     const options = dialog.getByRole('listbox', { name: 'Open leads' }).getByRole('option');
     await expect(options).toHaveCount(2); // the won lead is not offered
     await expect(dialog.getByRole('button', { name: 'Link', exact: true })).toBeDisabled();
@@ -63,10 +63,39 @@ test.describe('Link to a lead', () => {
 
   test('the lead the conversation is linked to now is marked and cannot be chosen again', async ({ browser }) => {
     const { page } = await load(browser, { rows: [conversation(1, { inquiry_id: id('inquiry', 1) }), conversation(2)] });
-    const dialog = await openDialog(page);
+    const dialog = await openDialog(page, 'Change the linked lead');
+    await expect(dialog).toContainText('This conversation is linked to a lead now. Linking another moves it.');
     const current = dialog.getByRole('option').first();
     await expect(current).toContainText('Linked now');
     await expect(current).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('when the only open lead is the linked one, the dialog says so and offers only Close', async ({ browser }) => {
+    const { page } = await load(browser, {
+      rows: [conversation(1, { inquiry_id: id('inquiry', 1) }), conversation(2)],
+      leads: json({ data: [inquiry(1, { stage_id: id('stage', 1) })], next_cursor: null }),
+    });
+    const dialog = await openDialog(page, 'Change the linked lead');
+    await expect(dialog.getByRole('status')).toContainText('The only open lead');
+    await expect(dialog.getByRole('option')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Link', exact: true })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('a stale version is said in words, the thread is read again and the next try sends the new version', async ({ browser }) => {
+    const { page, s, patch } = await load(browser, { patch: [refuse(412, 'precondition_failed', 'x')] });
+    const dialog = await openDialog(page);
+    s.setVersion(C1, 2); // someone else changed the conversation after this page read it
+    const reads = s.detailReads.length;
+    await dialog.getByRole('option').first().click();
+    await dialog.getByRole('button', { name: 'Link', exact: true }).click();
+    await expect(dialog.getByRole('alert')).toContainText('Someone else changed this conversation');
+    await expect.poll(() => s.detailReads.length).toBeGreaterThan(reads);
+    await dialog.getByRole('button', { name: 'Link', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Link to a lead' })).toHaveCount(0);
+    expect(patch.sent).toHaveLength(2);
+    expectWrite(patch.sent[1], { method: 'PATCH', path: `/v1/conversations/${C1}`, ifMatch: '"2"', body: { inquiry_id: id('inquiry', 1) } });
   });
 
   test('says so when the customer has no open lead, and when the leads cannot be read', async ({ browser }) => {
@@ -83,7 +112,7 @@ test.describe('Link to a lead', () => {
     const dialog = await openDialog(page);
     await dialog.getByRole('option').first().click();
     await dialog.getByRole('button', { name: 'Link', exact: true }).click();
-    await expect(dialog.getByRole('alert')).toContainText('belongs to someone else');
+    await expect(dialog.getByRole('alert')).toContainText('belongs to another');
     await expect(dialog).toBeVisible();
   });
 
