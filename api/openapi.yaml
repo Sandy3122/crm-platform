@@ -586,6 +586,32 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-action-fields:
+    get:
+      operationId: listWorkflowActionFields
+      tags: [Workflows]
+      summary: The fields a "set a field" step may name, for this viewer
+      description: >
+        Needs `workflows.view`. Tenant data, never cached: the tenant's custom fields an automation may set (active, of
+        the normal class, owned by no other system, not a reference), each only when this viewer can read it. Name,
+        phone, e-mail, consent, first source and notes are no custom fields and are never listed; nor are sensitive and
+        health fields. Never a value of a record. `paths` lists the values of a lead a step may copy; it is empty for now.
+      parameters:
+        - name: entity_type
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '200':
+          description: The fields an automation step may set
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowActionFields' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/workflows:
     get:
       operationId: listWorkflows
@@ -624,7 +650,10 @@ paths:
         free text and never personal data. The one exception is a value typed into a condition on ordinary text (up to
         200 characters, a list up to 50): one that looks like an e-mail address or a phone number is 400
         `value_personal`, one on a field that does not take it (missing, sensitive, health, not text) is 400
-        `value_not_allowed`. A name already used in the tenant is 400 (`errors[].code` `duplicate`).
+        `value_not_allowed`. The value of a "set a field" step must fit its field and its rules, else 400
+        `value_not_allowed`: on a text field it must not look like an e-mail address or a phone number; on a number field
+        a whole part of 9 or more digits counts as a phone number (an amount such as 1500000 is fine).
+        A name already used in the tenant is 400 (`errors[].code` `duplicate`).
         Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard
         message is named - and are refused with 400 `errors[].code` `name_reserved`.
       parameters:
@@ -672,6 +701,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Workflow' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/warnings:
+    get:
+      operationId: listWorkflowWarnings
+      tags: [Workflows]
+      summary: What the editor should mention about the steps of a workflow
+      description: >
+        Needs `workflows.view`. About the draft when there is one, else the published version. A warning never stops a
+        publish: it names a step, the param it is about and a code (for example `unique_field` when "set a field" names
+        a unique field). Codes only, never a value of a record. Tenant data, never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The warnings, possibly none
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowStepWarnings' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -14718,6 +14772,26 @@ components:
         run_counts:
           type: object
           additionalProperties: { type: integer }
+    WorkflowStepWarnings:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowStepWarning' }
+    WorkflowStepWarning:
+      type: object
+      required: [step_id, field, code]
+      additionalProperties: false
+      properties:
+        step_id: { type: string, description: 'The id of the step in the definition.' }
+        field:
+          type: string
+          description: >
+            The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may
+            read that field.
+        code: { type: string, description: 'A code, for example `unique_field`. Never a value.' }
     WorkflowPage:
       type: object
       required: [data, next_cursor]
@@ -14808,6 +14882,39 @@ components:
           description: >
             Present and true when runs of this automation were left out because their Setup holds a condition on a
             field or fact this viewer may not read. A yes only, never a number; such a run's own read answers 404.
+    WorkflowActionFields:
+      type: object
+      required: [fields, paths]
+      additionalProperties: false
+      properties:
+        fields:
+          type: array
+          items:
+            type: object
+            required: [id, entity_type, type, label, required, unique, options_from]
+            additionalProperties: false
+            properties:
+              id: { type: string, description: 'What a "set a field" step names (`<entity>.cf_<32 hex>`).' }
+              entity_type: { type: string }
+              type: { type: string, enum: [text, number, boolean, date, datetime, choice] }
+              label: { type: string }
+              required: { type: boolean }
+              unique: { type: boolean }
+              options_from:
+                type: [string, 'null']
+                description: For a choice, `field_definition` (its options are the field's own). Null otherwise.
+        paths:
+          type: array
+          description: The values of a lead a step may copy into a field. Empty for now.
+          items:
+            type: object
+            required: [path, label, group, type]
+            additionalProperties: false
+            properties:
+              path: { type: string }
+              label: { type: string }
+              group: { type: string }
+              type: { type: string }
     WorkflowConditionFields:
       type: object
       required: [condition_fields, condition_limits]

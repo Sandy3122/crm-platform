@@ -252,6 +252,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workflow-action-fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The fields a "set a field" step may name, for this viewer
+         * @description Needs `workflows.view`. Tenant data, never cached: the tenant's custom fields an automation may set (active, of the normal class, owned by no other system, not a reference), each only when this viewer can read it. Name, phone, e-mail, consent, first source and notes are no custom fields and are never listed; nor are sensitive and health fields. Never a value of a record. `paths` lists the values of a lead a step may copy; it is empty for now.
+         */
+        get: operations["listWorkflowActionFields"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflows": {
         parameters: {
             query?: never;
@@ -267,7 +287,7 @@ export interface paths {
         put?: never;
         /**
          * Create a workflow as a draft
-         * @description Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never free text and never personal data. The one exception is a value typed into a condition on ordinary text (up to 200 characters, a list up to 50): one that looks like an e-mail address or a phone number is 400 `value_personal`, one on a field that does not take it (missing, sensitive, health, not text) is 400 `value_not_allowed`. A name already used in the tenant is 400 (`errors[].code` `duplicate`). Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard message is named - and are refused with 400 `errors[].code` `name_reserved`.
+         * @description Needs `workflows.manage`. The new workflow is a draft: it has no published version and can never run until it is published. The definition is checked at once, draft or not - every step parameter is a catalogue code, never free text and never personal data. The one exception is a value typed into a condition on ordinary text (up to 200 characters, a list up to 50): one that looks like an e-mail address or a phone number is 400 `value_personal`, one on a field that does not take it (missing, sensitive, health, not text) is 400 `value_not_allowed`. The value of a "set a field" step must fit its field and its rules, else 400 `value_not_allowed`: on a text field it must not look like an e-mail address or a phone number; on a number field a whole part of 9 or more digits counts as a phone number (an amount such as 1500000 is fine). A name already used in the tenant is 400 (`errors[].code` `duplicate`). Names beginning `notification:` belong to the platform - that is how the system workflow behind each standard message is named - and are refused with 400 `errors[].code` `name_reserved`.
          */
         post: operations["createWorkflowDraft"];
         delete?: never;
@@ -288,6 +308,26 @@ export interface paths {
          * @description Needs `workflows.view`. `definition` is what the runs follow and is null while nothing was ever published; `draft` is the version being written, or null. `run_counts` is how many runs are in each state.
          */
         get: operations["getWorkflow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflows/{id}/warnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the editor should mention about the steps of a workflow
+         * @description Needs `workflows.view`. About the draft when there is one, else the published version. A warning never stops a publish: it names a step, the param it is about and a code (for example `unique_field` when "set a field" names a unique field). Codes only, never a value of a record. Tenant data, never cached.
+         */
+        get: operations["listWorkflowWarnings"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8415,6 +8455,17 @@ export interface components {
                 [key: string]: number;
             };
         };
+        WorkflowStepWarnings: {
+            data: components["schemas"]["WorkflowStepWarning"][];
+        };
+        WorkflowStepWarning: {
+            /** @description The id of the step in the definition. */
+            step_id: string;
+            /** @description The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may read that field. */
+            field: string;
+            /** @description A code, for example `unique_field`. Never a value. */
+            code: string;
+        };
         WorkflowPage: {
             data: components["schemas"]["WorkflowSummary"][];
             next_cursor: string | null;
@@ -8492,6 +8543,27 @@ export interface components {
             next_cursor: string | null;
             /** @description Present and true when runs of this automation were left out because their Setup holds a condition on a field or fact this viewer may not read. A yes only, never a number; such a run's own read answers 404. */
             some_hidden?: boolean;
+        };
+        WorkflowActionFields: {
+            fields: {
+                /** @description What a "set a field" step names (`<entity>.cf_<32 hex>`). */
+                id: string;
+                entity_type: string;
+                /** @enum {string} */
+                type: "text" | "number" | "boolean" | "date" | "datetime" | "choice";
+                label: string;
+                required: boolean;
+                unique: boolean;
+                /** @description For a choice, `field_definition` (its options are the field's own). Null otherwise. */
+                options_from: string | null;
+            }[];
+            /** @description The values of a lead a step may copy into a field. Empty for now. */
+            paths: {
+                path: string;
+                label: string;
+                group: string;
+                type: string;
+            }[];
         };
         WorkflowConditionFields: {
             condition_fields: {
@@ -9241,6 +9313,33 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    listWorkflowActionFields: {
+        parameters: {
+            query?: {
+                entity_type?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The fields an automation step may set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowActionFields"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     listWorkflows: {
         parameters: {
             query?: {
@@ -9328,6 +9427,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Workflow"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWorkflowWarnings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The warnings, possibly none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStepWarnings"];
                 };
             };
             401: components["responses"]["Problem"];
