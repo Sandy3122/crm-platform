@@ -117,9 +117,10 @@ interface Sent {
 async function run(
   entries: [string, string][],
   boxes: { name: string; checked: boolean; consent?: boolean }[],
-  opts: { ok?: boolean; honeypot?: string; valid?: boolean } = {},
+  opts: { ok?: boolean; honeypot?: string; valid?: boolean; win?: unknown; key?: string } = {},
 ) {
-  const code = /<script>([\s\S]*)<\/script>/.exec(embedSnippet('KEY_1', 'https://crm.example'))?.[1] ?? '';
+  const code =
+    /<script>([\s\S]*)<\/script>/.exec(embedSnippet('KEY_1', 'https://crm.example', opts.key))?.[1] ?? '';
   let handler: ((e: { preventDefault: () => void }) => void) | undefined;
   const sent: Sent[] = [];
   const form = {
@@ -144,18 +145,68 @@ async function run(
     sent.push({ url, init });
     return Promise.resolve({ ok: opts.ok ?? true });
   };
-  new Function('document', 'FormData', 'fetch', 'crypto', 'Date', code)(
+  new Function('document', 'FormData', 'fetch', 'crypto', 'Date', 'window', code)(
     { getElementById: () => form },
     FakeFormData,
     fakeFetch,
     { randomUUID: () => '0b9d8c9e-1111-4222-8333-444455556666' },
     fakeDate,
+    opts.win,
   );
   handler?.({ preventDefault: () => {} });
   await Promise.resolve();
   await Promise.resolve();
   return sent;
 }
+
+describe('the visit in the copied code (M16-04)', () => {
+  const visit = {
+    visitor_id: 'abc123',
+    first: { at: '2026-12-01T10:00:00.000Z', values: { utm_source: 'google' } },
+  };
+  const answers: [string, string][] = [
+    ['full_name', 'Test Person'],
+    ['phone', '+971500000000'],
+  ];
+  it('sends the visit beside the answers when the script has one', async () => {
+    const [post] = await run(answers, [], { win: { crmTracking: { getVisit: () => visit } } });
+    const body = JSON.parse(post?.init.body ?? 'null');
+    expect(body.visit).toEqual(visit);
+    expect(acceptsHostedBody(body)).toBe(true);
+  });
+  it('sends the form as before when the script is missing, has no visit, or breaks', async () => {
+    const throwing = {
+      crmTracking: {
+        getVisit: () => {
+          throw new Error('broken');
+        },
+      },
+    };
+    for (const win of [undefined, {}, { crmTracking: { getVisit: () => null } }, throwing]) {
+      const [post] = await run(answers, [], { win });
+      const body = JSON.parse(post?.init.body ?? 'null');
+      expect(post?.url).toContain('/v1/public/forms/KEY_1/submissions');
+      expect(acceptsHostedBody(body)).toBe(true);
+      expect(body).not.toHaveProperty('visit');
+    }
+  });
+  it('an apostrophe or quote in a key cannot break out of the code', () => {
+    const s = embedSnippet("KEY'1", 'https://crm.example', 'SITE\'"1');
+    expect(s).toContain('/v1/public/forms/KEY%271/submissions');
+    expect(s).toContain('data-website="SITE&#39;&quot;1"');
+    expect(s).not.toContain("KEY'1");
+  });
+  it('has the script line for every page only when a website key is given', () => {
+    const none = embedSnippet('KEY_1', 'https://crm.example');
+    expect(none).not.toContain('/t/v1.js');
+    const withKey = embedSnippet('KEY_1', 'https://crm.example', 'SITE"<KEY');
+    expect(withKey).toContain(
+      '<script async src="https://crm.example/t/v1.js" data-website="SITE&quot;&lt;KEY"',
+    );
+    expect(withKey).toContain('referrerpolicy="no-referrer"');
+    expect(withKey.indexOf('/t/v1.js')).toBeLessThan(withKey.indexOf('<form'));
+  });
+});
 
 describe('the embed snippet', () => {
   const s = embedSnippet('KEY_1', 'https://crm.example');

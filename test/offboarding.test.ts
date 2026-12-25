@@ -1300,6 +1300,10 @@ describe('what the export does not carry is named (M11-18)', () => {
       'lead_visits', // M16-02 (the code is the test writer's choice; the builder may rename it here)
       'automation_setups', // M16-08a2, format 8
       'tracking_setup', // M16-03a (the code the plan names)
+      'incoming_webhooks', // M16-05a, format 10
+      'qualified_stages', // M16-09, format 11
+      'chat_clicks', // M16-06a, format 12
+      'ad_sharing_choices', // M16-11a, format 13 (the code is the test writer's choice; the builder may rename it here)
     ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
@@ -1363,7 +1367,62 @@ describe('what the export does not carry is named (M11-18)', () => {
     // ids, the click time and the result seed)
     // 8: the three Setup columns of workflow_run (M16-08a2)
     // 9: M16-03a, six tables: websites, URL values, names seen, maps, source rules and the click ids of other platforms
-    expect(perFormat).toEqual({ 2: 12, 3: 8, 4: 17, 5: 19, 6: 11, 7: 10, 8: 3, 9: 6 });
+    // 10: M16-05a, one table (lead sources) and the new owner column of the field map and of the unmapped answers
+    // 11: M16-09, the mark "counts as qualified" of a stage
+    // 12: M16-06a, one table (the visit joined to a chat) and seven columns: the click time, ad id and ad type of a chat and of a Lead's WhatsApp click, and the time of a sender's first message
+    // 13: M16-11a, one table (a person's yes or no to sharing results with ad platforms)
+    expect(perFormat).toEqual({
+      2: 12,
+      3: 8,
+      4: 17,
+      5: 19,
+      6: 11,
+      7: 10,
+      8: 3,
+      9: 6,
+      10: 3,
+      11: 1,
+      12: 8,
+      13: 1,
+    });
+    expect(
+      EXPORTED_SINCE.filter((c) => c.since === 13)
+        .flatMap((c) => [...c.tables, ...(c.columns ?? [])])
+        .sort(),
+    ).toEqual(['contact.ad_sharing']);
+    expect(
+      EXPORTED_SINCE.filter((c) => c.since === 12)
+        .flatMap((c) => [...c.tables, ...(c.columns ?? [])])
+        .sort(),
+    ).toEqual(
+      [
+        'conversation.conversation_visit',
+        'conversation.conversation_identifier.clicked_at',
+        'conversation.conversation_identifier.wa_ad_id',
+        'conversation.conversation_identifier.wa_ad_type',
+        'inquiry.first_touch_identifier.wa_clicked_at',
+        'inquiry.first_touch_identifier.wa_ad_id',
+        'inquiry.first_touch_identifier.wa_ad_type',
+        'inbound.whatsapp_conversation.first_touch_at',
+      ].sort(),
+    );
+    // the unused codes of a WhatsApp tap are not exported (at most 7 days old, of people who have not written yet): the table is
+    // named as a record the export leaves out, and no entity of the export is that table
+    expect([...NOT_CLINIC_RECORDS, ...NOT_EXPORTED.flatMap((c) => [...c.tables])]).toContain(
+      'inbound.whatsapp_tap',
+    );
+    expect(EXPORT_SOURCES.some((s) => s.table === 'inbound.whatsapp_tap')).toBe(false);
+    expect(
+      EXPORTED_SINCE.filter((c) => c.since === 10)
+        .flatMap((c) => [...c.tables, ...(c.columns ?? [])])
+        .sort(),
+    ).toEqual(
+      [
+        'inbound.lead_source',
+        'inbound.form_field_map.lead_source_id',
+        'inbound.unmapped_answer.lead_source_id',
+      ].sort(),
+    );
     expect(
       EXPORTED_SINCE.filter((c) => c.since === 9)
         .flatMap((c) => [...c.tables, ...(c.columns ?? [])])

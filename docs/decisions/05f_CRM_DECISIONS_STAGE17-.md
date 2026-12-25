@@ -3781,3 +3781,222 @@ None needed: values stay in the definition as text.
 
 ### Sources (read 2026-12-24)
 Section 36; `src/platform/automation/conditions.ts`, `publish-check.ts`; `src/modules/inquiry/visit.ts`; `docs/build/TASKS-M16.md` (M16-08b).
+
+## 41. Amendment 4 to PADR-101: what the campaign report counts, and who sees leads on hold (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-24 under the owner's M16 instruction of the same day ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It fills in the campaign report of PADR-101 (section 36); the rest stands.
+
+### Decision
+1. "Qualified" means: the lead is, or ever was, in a stage the business has marked "counts as qualified". No stage is marked until the business marks one. A retired stage keeps its mark. Changing a mark also changes past numbers.
+2. The report groups by one choice field that the business maps URL values to, that can be filtered, is of normal classification and has no right of its own. Every other field answers like an unknown one, for every viewer.
+3. Leads of people on hold count in the total. A viewer without `retention_hold.view` sees them only together, in one row `held`; a holder of the right sees them under their option, and that read is audited with the field and the number.
+4. The report is read live (limit 10 seconds, one live report per person at a time), not kept as a rollup.
+
+### Problem/Context
+The report has to answer "which campaign brings customers" and must agree with the funnel report. Comparing it with the breakdown of the same field could have told a viewer which option a lead on hold has.
+
+### Alternatives
+1. "Qualified" as the stage a lead is in now: a won or lost lead would no longer count.
+2. A date on every mark, so that past numbers stay: more to explain, and a mark set late would show nothing.
+3. Leave leads on hold out: the total would differ from the funnel report.
+4. **Chosen:** as above.
+
+### Reason
+One rule that can be said in one sentence, totals that agree between reports, and no way to learn more by comparing two of them.
+
+### Trade-offs
+A changed mark moves numbers people have already seen; the screen says so (M16-07). A field with a right of its own cannot be used for this report.
+The `held` row shows all five numbers, so that the rows add up: someone who may change the marks could mark one stage after the other and see whether a lead on hold passed it. It never names a lead, and every change of a mark is audited.
+As in the funnel report, a lead counts at the Location of its first booking: a viewer of that Location can work out the campaign of a lead they cannot open, never who it is.
+
+### Risks
+The time grows with the number of leads: 1.8 seconds measured for 100,000 leads over 36 months on the developer's Mac. When it gets slow on real data: an index on `inquiry.touch_value (tenant_id, name, inquiry_id)`.
+
+### Operational Impact
+Migration 000089; export format 11 (an older export loads its stages unmarked).
+
+### Security/Scalability Impact
+Only counts leave the server: no click id, visitor id, page or URL value. Rights and Locations are part of the ETag.
+
+### Future Migration Path
+A rollup can replace the live read without a change of the answer.
+
+### Sources (read 2026-12-24)
+Section 36; `src/modules/inquiry/campaign-report.ts`, `live-read.ts`; `test/reports-campaigns-api.test.ts`; `docs/build/TASKS-M16.md` (M16-09).
+
+## 42. Amendment 5 to PADR-101: an incoming webhook has an address of its own, and how it answers (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It clarifies point 3 of PADR-101 (section 36) beside PADR-045; the rest of both stands.
+
+### Decision
+1. PADR-045 rejected one address per tenant for **vendor** webhooks (Meta, WhatsApp). That stays. An incoming webhook a business sets up itself (a lead source) has its own address with a random id. The id only selects the source; a secret in a header or a signature proves the sender.
+2. Everything that is not proven gets one and the same answer, 401: a wrong secret, no secret, an unknown id, a removed source. A paused source says so (403) only to a sender who proved itself.
+3. A proven delivery is stored first and answered 202. A lead that cannot be made of it is listed for staff, never dropped silently.
+4. Requests that are not proven never use up the limit of a source. Under a flood the route answers 503 with `Retry-After`; it never takes the database connections of the other routes.
+
+### Problem/Context
+Any website or tool must be able to send leads (owner, 2026-12-23). Such tools cannot send a business id we could trust, and many can set only an address and one header.
+
+### Alternatives
+1. One address for all, with the business in the body: the body would choose the business before anything is proven.
+2. The secret in the address: it ends in logs and browser histories.
+3. **Chosen:** a random id in the address that only selects, and a secret that proves.
+
+### Reason
+It works with simple tools, and knowing the address alone gives nothing.
+
+### Trade-offs
+A sender with a wrong secret is told no more than a stranger. Staff see on the source that a delivery with a wrong secret came.
+
+### Risks
+Tools that do not repeat a delivery after a 503 lose it on their side. A flood from very many addresses must be stopped before our servers (load balancer rule, on the infrastructure list).
+
+### Operational Impact
+A rate rule for `/v1/public/lead-sources/` at the load balancer before the first deployment. Log line `inbound.lead_source_busy` with a count shows a flood.
+
+### Security/Scalability Impact
+At most one look-up of the address and three reads of businesses run at once in each API process. Secrets are compared in constant time and kept in memory at most 5 minutes; "stop the old one now" works at once.
+
+### Future Migration Path
+None needed. More ways of proof can be added beside the two.
+
+### Sources (read 2026-12-24)
+Section 36; PADR-045; `src/platform/inbound/lead-source-door.ts`, `lead-source-proof.ts`; `src/modules/integration/lead-source-public-route.ts`; `docs/build/TASKS-M16.md` (M16-05).
+
+## 43. Amendment 6 to PADR-101: what an automation may change on a lead, and what happens when it cannot (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It fills in the actions of PADR-101 (section 36) that set a field, the stage and the Location of a lead; the rest stands.
+
+### Decision
+1. "Set the stage" leaves a won or lost lead alone unless the step says "also closed leads".
+2. A field, stage or Location changed by an automation is not activity of the lead: the inactivity clock runs on. An assignment is activity, and so is the reopening of a closed lead by an automation.
+3. A field with a special right can be a target, never the source of a value. The person who publishes must hold the right, and it is checked again at every run: once that person has lost the right or left, the step stops until someone with the right publishes again. The run gets this one right for this one write.
+4. A click id copied into a field is an ordinary value of the business from then on: readers of the field see it, and it is not deleted after 90 days. It goes when the field is cleared or the person is erased.
+5. An event is late only when a newer change of the **same** field ("field changed" with a chosen field) or a newer stage change ("stage changed") exists.
+6. A target that is gone (field, option, stage, lost reason, Location, person) stops the Setup with one notice a day to the administrators; the next Setup goes on.
+7. A lead or Contact that an erasure or a merge is working on makes the step wait in its place, up to 10 minutes, then it fails like any error, is retried, and is at last kept as failed work that needs the business's attention; the next Setup goes on. The erasure is never refused because of these actions.
+8. A typed whole number of 9 or more digits is refused for a number field, because it cannot be told from a phone number.
+
+### Problem/Context
+Automations could message, assign and make tasks, but not change the lead. Copying a campaign value or a click id into a field, and moving a lead on, is what the owner showed as the goal (2026-12-23).
+
+### Alternatives
+1. Every change of an automation counts as activity: an automation could keep forgotten leads alive for ever, or close and reopen the same lead every day (found in the review).
+2. Check the special right at publishing only: a person who has left would keep changing protected fields.
+3. Skip a missing target silently: nobody would notice.
+4. **Chosen:** as above.
+
+### Reason
+The business gets the full set of actions, and every case where nothing happens can be seen.
+
+### Trade-offs
+When a person leaves, automations they published that write protected fields stop until someone publishes them again. Resuming is not enough.
+
+### Risks
+With "close quiet leads" switched on and an automation that reopens closed leads, an untouched lead closes and reopens once in every inactivity period. The business chose both; it is not a fault.
+Older actions (create a task, tag, send a message) can still meet an erasure in a deadlock; the erasure then has to be tried again (follow-up for the close of M16).
+
+### Operational Impact
+Release the workers before the API, so that no published step reaches a worker that does not know it. A new notice "target is gone" appears in the administrators' tasks.
+
+### Security/Scalability Impact
+Name, phone, e-mail, consent, sensitive and health fields cannot be set. Everybody with `workflows.view` can read the definition with its typed values. Every change goes through the Inquiry module's own command and its history.
+
+### Future Migration Path
+None needed: an unknown action or value in an older definition is kept as it is.
+
+### Sources (read 2026-12-25)
+Section 36; `src/app/workflow-lead.ts`, `src/platform/automation/engine.ts`, `publish-check.ts`; `src/modules/inquiry/commands.ts`; `docs/build/TASKS-M16.md` (M16-08c).
+
+---
+
+## 44. Amendment 7 to PADR-101, and to PADR-052: how a tap on a website's WhatsApp button reaches the chat and the lead (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). Point 6 changes PADR-052 (what a later message may change on a chat); the rest fills in PADR-101 (section 36).
+
+### Decision
+1. The visitor's browser makes a code of 10 signs when the button is tapped. We keep only its SHA-256 and the cleaned visit, for 7 days.
+2. A message takes a code once, in its own transaction. A used, expired, invented or other business's code joins nothing, and the sender is told nothing.
+3. The time of a click is copied as it was, never "now". Click ids 90 days old or older are not copied.
+4. One function writes the visit of a chat and keeps its click ids apart from its values. The same click ids with another time keep the first time.
+5. When a chat is linked to a lead, or a code joins a chat that names an open lead, the lead's empty places are filled. Ad data and visit are each taken whole or not at all. The first source never changes. When a person links them, the lead is filled only if that person may edit leads at its Location; otherwise only the link is made. The values are the chat's, whoever entered them: linking them on is the decision of the person who may edit the lead.
+6. A later ad click fills the empty ad places of the chat, never the sender's first referral.
+7. The join and the later ad click each run in a savepoint and are skipped from the third attempt of a message. A failure there never loses the message; at worst it arrives on the third attempt.
+
+### Problem/Context
+A customer who taps the WhatsApp button on a website writes from the phone, and nothing tied that message to the ad that brought them. Leads from WhatsApp had no campaign.
+
+### Alternatives
+1. A code from the server: a request has to end before WhatsApp opens; with a slow connection the button would wait or fail.
+2. Keep the code itself: whoever reads the table could take another visitor's visit.
+3. Join after the message, in a second step: a message could be shown and answered before its lead knows the campaign, and a fault would go unseen.
+4. **Chosen:** as above.
+
+### Reason
+No cookie and no extra request before WhatsApp opens, every code works once, and the message always comes first.
+
+### Trade-offs
+A customer who deletes the code from the message arrives without the campaign.
+
+### Risks
+Anybody can send invented visits to the public address: they change a marketing label, never access or consent. Guessing a code is impractical (50 bits, limits per website). A code typed by hand with a mistake joins nothing.
+
+### Operational Impact
+Release the workers before the API. New log lines with fixed codes say when a website is full and when a join or a later ad click failed. The limits per minute are counted in each API process.
+
+### Security/Scalability Impact
+No code, click id, visitor id or page in logs, change feed, audit, events or work items. One website keeps at most 20,000 waiting codes and takes 600 a minute.
+
+### Future Migration Path
+None needed.
+
+### Sources (read 2026-12-25)
+Section 36; migration 000090; `src/platform/inbound/process.ts`, `whatsapp-taps.ts`; `src/modules/conversation/visit.ts`; `src/modules/inquiry/chat-fill.ts`; `docs/build/TASKS-M16.md` (M16-06).
+
+## 45. Amendment 8 to PADR-101: whose word counts when results are shared with ad platforms (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It fills in point 6 of PADR-101 (section 36): results are sent for everyone except people who opted out.
+
+### Decision
+1. A person's "yes" or "no" to sharing results is a record of its own, only ever added to. It comes from staff, a ticked box in a form or a Meta lead, or an incoming webhook. Without a record the person may be shared.
+2. The newest record decides; at the same moment "no" wins. An opt-out from marketing messages on any channel counts as "no" here too; an opt-in to messages is never a "yes".
+3. A "yes" from a form, a Meta lead or a webhook never beats a "no". It stays with the person as unconfirmed, does not count, and staff confirm it by recording a "yes".
+4. A "yes" from such a source counts for an existing person who never answered.
+5. A form's "no" counts from its arrival, its "yes" from when it was sent.
+6. When a phone or e-mail with an opt-out leaves a person, the person keeps a "no" of their own. The opt-out of another person who shares the number does not count for that.
+7. A choice a form repeats is not stored again; one unconfirmed "yes" waits per source.
+8. A merge keeps the "no" of either person. A move into another business carries the newest choice of everybody, also of merged people.
+
+### Problem/Context
+Point 6 of PADR-101 did not say what happens when two answers disagree. A form only proves that somebody knows a phone number or an e-mail, not that it is that person.
+
+### Alternatives
+1. The newest answer always wins, whoever sent it: a stranger could undo a customer's "no" with one form.
+2. Every "yes" of an existing person waits for staff (advice of the security review for point 4): safest, but a returning customer who ticks the box is the usual case, and most of these would wait for ever.
+3. **Chosen:** as above.
+
+### Reason
+A "no" is never lost, and the usual "yes" works without extra work for staff.
+
+### Trade-offs
+A customer who changes their mind from "no" to "yes" in a form needs a member of staff to confirm it.
+
+### Risks
+Somebody who knows a customer's phone can tick "yes" for a customer who never answered (point 4). That customer may be shared anyway; the effect is that Google is told "granted" instead of nothing.
+
+### Operational Impact
+Migration 000091. Release the workers before the API. Going back to a program below schema 91 loses the mapping of the box and stops recording choices; see `docs/runbooks/deploy-release.md`.
+
+### Security/Scalability Impact
+The table is isolated per tenant and append-only for the application; an erasure deletes the person's rows. No text and no contact data in it, in logs or in audit.
+
+### Future Migration Path
+None needed. If the owner prefers the stricter rule for point 4, it is one condition in `src/modules/contact/ad-sharing.ts`; existing records stay.
+
+### Sources (read 2026-12-25)
+Section 36, point 6; migration 000091; `src/modules/contact/ad-sharing.ts`, `ad-sharing-store.ts`; `docs/build/TASKS-M16.md` (M16-11a).

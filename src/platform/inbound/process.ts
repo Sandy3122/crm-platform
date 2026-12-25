@@ -9,14 +9,16 @@
 // thread (M4-08, through the same port), a `message.received` event (ids only, origin `integration`, the thread's
 // version after the message; only when a message was recorded) and the entry marked processed. Any failure rolls all
 // of it back and the item
-// retries; a second run of a processed entry changes nothing. With the lead wiring set, a Meta lead (lead-processing.ts)
-// and a website form entry (hosted-processing.ts) become a Contact and an Inquiry; without it (tests of the pipeline
-// alone, the A10 proofs) they are only marked processed, as before M5.
+// retries; a second run of a processed entry changes nothing. With the lead wiring set, a Meta lead (lead-processing.ts),
+// a website form entry (hosted-processing.ts) and an incoming webhook delivery (lead-source-processing.ts, M16-05) become a
+// Contact and an Inquiry; without it (tests of the pipeline alone, the A10 proofs) the first two are only marked processed,
+// as before M5, and a webhook delivery goes to the dead letters (it is never processed without an outcome). An entry of a
+// system this code does not know goes to the dead letters too: an older worker during a release never loses it.
 //
 // Nothing here logs a value from the payload, and no error carries one: the sender, the name and the text are personal.
 // The one log line (the holding reply's outcome) carries a code and ids only.
 import type { Clock } from '../clock/index.ts';
-import type { TenantTx } from '../db/index.ts';
+import { type TenantTx, withSavepoint } from '../db/index.ts';
 import type { EventBus } from '../events/index.ts';
 import type { Logger } from '../log/index.ts';
 import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
@@ -33,8 +35,10 @@ import { clearOptOut, linkConversation, optOut, upsertConversation } from './ind
 import { keywordOf } from './keywords.ts';
 import type { InboxDeadLetterAlert } from './lead-attention.ts';
 import { type LeadWiring, NOT_CONNECTED_WAIT_MS, processMetaLead } from './lead-processing.ts';
-import type { InboundIdentityPort } from './port.ts';
+import { processLeadWebhookEntry } from './lead-source-processing.ts';
+import type { InboundCall, InboundIdentityPort } from './port.ts';
 import { blankRawMessages, isErasedPayload, lockSender, senderOf } from './raw-messages.ts';
+import { takeWhatsappTap, tapCodesIn } from './whatsapp-taps.ts';
 
 export const INBOUND_PROCESS_KIND = 'inbound.process_inbox';
 export const MESSAGE_RECEIVED = 'message.received';
@@ -96,6 +100,7 @@ interface Entry {
   eventType: string;
   routeId: string | null;
   hostedFormId: string | null;
+  leadSourceId: string | null;
   processed: boolean;
   payload: unknown;
   receivedAt: Date;
@@ -111,6 +116,15 @@ type Finish = (tx: TenantTx) => Promise<Outcome>;
 
 const dead = (errorCode: string): Outcome => ({ status: 'dead', errorCode });
 
+/** The systems this processor knows; an entry of any other goes to the dead letters, never "processed" (M16-05). */
+const KNOWN_SYSTEMS: ReadonlySet<string> = new Set([
+  'meta_leadgen',
+  'whatsapp',
+  'gallabox',
+  'hosted_form',
+  'lead_webhook',
+]);
+
 /** The entry, locked: a second item for the same entry waits for the first and then sees it processed. */
 async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
   const r = await tx.db
@@ -121,6 +135,7 @@ async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
       'event_type',
       'route_id',
       'hosted_form_id',
+      'lead_source_id',
       'processed',
       'payload',
       'received_at',
@@ -135,6 +150,7 @@ async function lockEntry(tx: TenantTx, id: string): Promise<Entry | undefined> {
       eventType: r.event_type,
       routeId: r.route_id,
       hostedFormId: r.hosted_form_id,
+      leadSourceId: r.lead_source_id,
       processed: r.processed,
       payload: r.payload,
       receivedAt: r.received_at,
@@ -177,6 +193,89 @@ async function connectionOf(tx: TenantTx, routeId: string): Promise<string | und
   return r?.id;
 }
 
+/** M16-06: from this attempt of the processing item on, a code in the message is not taken (a join never uses up the retries) */
+export const JOIN_LAST_ATTEMPT = 2;
+
+/**
+ * Takes the tap of a code in the text and joins its visit to the thread, in a savepoint. Nothing is said about a code that is
+ * not found; a fault is said with a fixed code and ids, and the message goes on as if there had been no code.
+ */
+async function joinTap(
+  s: Step,
+  port: InboundIdentityPort,
+  call: InboundCall,
+  m: { conversationId: string; text: string | undefined; sentAt: Date },
+  logger: Logger | undefined,
+): Promise<void> {
+  // a message without anything that looks like a code costs nothing more
+  if (tapCodesIn(m.text).length === 0) return;
+  try {
+    const joined = await withSavepoint(s.tx, async () => {
+      const tap = await takeWhatsappTap(s.tx, m.text, m.sentAt);
+      if (!tap) return false;
+      await port.joinVisit?.({
+        ...call,
+        conversationId: m.conversationId,
+        visit: tap.visit,
+        sentAt: m.sentAt,
+      });
+      return true;
+    });
+    if (joined)
+      logger
+        ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
+        .info('inbound.whatsapp_tap_joined', {
+          outcome: 'joined',
+          ref_type: 'conversation',
+          ref_id: m.conversationId,
+        });
+  } catch (e) {
+    // the code, the visit and the error text stay out: an error of the database may quote a value
+    logger
+      ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
+      .warn('inbound.whatsapp_tap_join_failed', {
+        outcome: 'failed',
+        error_code:
+          typeof (e as { code?: unknown })?.code === 'string'
+            ? String((e as { code: string }).code)
+            : 'error',
+        ref_type: 'conversation',
+        ref_id: m.conversationId,
+      });
+  }
+}
+
+/**
+ * M16-06 (decision 6): the ad of a later message fills its known thread's empty ad places, in a savepoint; a fault undoes it
+ * alone and is said with a fixed code and ids, and the message goes on.
+ */
+async function laterAd(
+  s: Step,
+  port: InboundIdentityPort,
+  call: InboundCall,
+  m: { conversationId: string; referral: Readonly<Record<string, string>>; sentAt: Date },
+  logger: Logger | undefined,
+): Promise<void> {
+  try {
+    await withSavepoint(s.tx, async () => {
+      await port.fillLaterAd?.({ ...call, ...m });
+    });
+  } catch (e) {
+    // the referral and the error text stay out: an error of the database may quote a value
+    logger
+      ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
+      .warn('inbound.later_ad_fill_failed', {
+        outcome: 'failed',
+        error_code:
+          typeof (e as { code?: unknown })?.code === 'string'
+            ? String((e as { code: string }).code)
+            : 'error',
+        ref_type: 'conversation',
+        ref_id: m.conversationId,
+      });
+  }
+}
+
 async function processGallabox(
   s: Step,
   clock: Clock,
@@ -186,6 +285,7 @@ async function processGallabox(
   send: HoldingReplySender | undefined,
   logger: Logger | undefined,
   erasedAt: ReturnType<NonNullable<InboundWiring['erasedAt']>>,
+  attempt: number,
 ): Promise<Outcome | undefined> {
   // blanked by an erasure while it waited: nothing is left to process
   if (isErasedPayload(s.entry.payload)) return undefined;
@@ -226,10 +326,20 @@ async function processGallabox(
     profileName: event.profileName,
     conversationId: row.conversationId,
     referral: event.referral,
+    sentAt,
     connectionId,
   });
   if (row.conversationId === null || thread.relink)
     await linkConversation(s.tx, row.id, thread.conversationId, { replace: thread.relink });
+  // M16-06: the ad of a later message from a known sender fills its thread's empty ad places; never costs the message
+  else if (event.referral !== undefined && port.fillLaterAd !== undefined && attempt <= JOIN_LAST_ATTEMPT)
+    await laterAd(
+      s,
+      port,
+      call,
+      { conversationId: thread.conversationId, referral: event.referral, sentAt },
+      logger,
+    );
 
   const keyword = keywordOf(event.text);
   if (keyword !== undefined) {
@@ -256,6 +366,17 @@ async function processGallabox(
     providerMessageId: event.providerMessageId,
     sentAt,
   });
+
+  // M16-06: the code of a tap on the business's WhatsApp button joins that visit to the thread, once. Only a new text message,
+  // and not from the third attempt on. In a savepoint: a fault undoes the join alone, never the message, the opt-out or the
+  // event; it is said by a code. An unknown, used, expired or other business's code changes nothing and is told to nobody.
+  if (
+    recorded !== undefined &&
+    port.joinVisit !== undefined &&
+    event.messageType === 'text' &&
+    attempt <= JOIN_LAST_ATTEMPT
+  )
+    await joinTap(s, port, call, { conversationId: thread.conversationId, text: event.text, sentAt }, logger);
 
   // A quick-reply tap on a reminder (M6-13): read from the button's payload, never from the words. It runs in this
   // same transaction, so the confirmation and the message on the thread arrive together or not at all. A tap we may
@@ -358,6 +479,25 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
         // "record not found" is an error, not "nothing to do" (PADR-019); already processed is fine
         if (!entry) return dead('inbox_entry_missing');
         if (entry.processed) return finish(tx);
+        // a system this code does not know (a newer release wrote it): kept for staff, never lost as "processed"
+        if (!KNOWN_SYSTEMS.has(entry.system)) return dead('unknown_system');
+        // M16-05: an incoming webhook delivery holds its bytes: no vendor call, processed under this lock. Without the lead
+        // wiring it waits in the dead letters (an entry of this system is never processed without an outcome)
+        if (entry.system === 'lead_webhook') {
+          if (!leadWiring || !registryOf) return dead('no_lead_wiring');
+          const stop = await processLeadWebhookEntry(
+            tx,
+            {
+              clock,
+              registry: registryOf(),
+              intake: leadWiring.intake,
+              correlationId: details.correlationId,
+              attempt: ctx.item.attempt,
+            },
+            entry,
+          );
+          if (stop) return stop;
+        }
         // a Meta lead is read from Meta outside this transaction (lead-processing.ts)
         if (entry.system === 'meta_leadgen' && leadWiring && registryOf) return 'lead';
         // a website form entry holds its answers: no vendor call, so it is processed under this lock (M5-07, M5-08)
@@ -369,6 +509,8 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
               registry: registryOf(),
               intake: leadWiring.intake,
               correlationId: details.correlationId,
+              // M16-04: from the third attempt the lead is made without its visit
+              attempt: ctx.item.attempt,
             },
             entry,
           );
@@ -394,6 +536,7 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
             wiring.send?.(),
             wiring.logger?.(),
             wiring.erasedAt?.(),
+            ctx.item.attempt,
           );
           if (stop) return stop;
         }

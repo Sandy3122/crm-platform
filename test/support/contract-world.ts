@@ -29,6 +29,7 @@ import { DEMO_MARKETS, seedAllDemos } from '../../tools/dev/seed.ts';
 import { makeSession, withSession } from './api.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { testKeys } from './identity.ts';
+import { addSource as addLeadSource } from './lead-source.ts';
 import { postToken, registerClient, tokenForm } from './service-client.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON
@@ -291,6 +292,8 @@ async function fill(
   );
   const task = await one('select id from task.task where tenant_id = $1 order by id');
   const stage = await one('select id from inquiry.stage where tenant_id = $1 order by position');
+  // M16-09: one stage of each clinic counts as qualified, so GET /v1/reports/campaigns/qualified-stages names a record of the clinic
+  await root.query('update inquiry.stage set counts_as_qualified = true where id = $1', [stage]);
   const booking = await one('select id from platform.booking where tenant_id = $1 order by id');
   const service = await one(
     'select service_id from platform.booking_service_eligibility where tenant_id = $1',
@@ -302,6 +305,14 @@ async function fill(
   const reason = await one('select id from inquiry.lost_reason where tenant_id = $1 order by id');
   const source = await one('select id from inquiry.source where tenant_id = $1 order by id');
   const referrer = await insert('inquiry.referrer', { contact_id: other, created_at: now });
+  // M16-11a: the contact's own "no" to sharing results with ad platforms, so GET /v1/contacts/{id}/ad-sharing names a record of the clinic
+  await insert('contact.ad_sharing', {
+    id: uuidv7(),
+    contact_id: contact,
+    choice: 'no',
+    source: 'staff',
+    recorded_at: now,
+  });
 
   const merge = await insert('contact.merge_request', {
     loser_id: other,
@@ -410,6 +421,44 @@ async function fill(
     created_at: now,
     updated_at: now,
   });
+  // M16-03b: the settings of what a business keeps of a visit: a website, a URL name with a mapping and a rule, a name seen
+  const website = await insert('inbound.website', {
+    name: `Synthetic website ${country}`,
+    public_key: `${country}${'k'.repeat(30)}`,
+    allowed_origins: [`https://synthetic-${country.toLowerCase()}.example.com`],
+  });
+  await insert('inquiry.url_value', {
+    name: 'synthetic_theme',
+    label: `Synthetic theme ${country}`,
+    state: 'kept',
+  });
+  await insert('inquiry.url_name_seen', { name: 'synthetic_seen', first_seen_at: now, last_seen_at: now });
+  const choiceField = await insert('platform.field_definition', {
+    entity_type: 'inquiry',
+    key: 'synthetic_group',
+    label: `Synthetic group ${country}`,
+    field_type: 'choice',
+    options: JSON.stringify([{ id: 'synthetic_option', label: 'Spring', retired: false }]),
+    filterable: true,
+    permission: 'record_access',
+    created_at: now,
+    updated_at: now,
+  });
+  const valueMap = await insert('inquiry.url_value_map', {
+    url_name: 'synthetic_theme',
+    field_id: choiceField,
+    option_id: 'synthetic_option',
+    match: 'starts_with',
+    pattern: 'spring',
+    position: 0,
+  });
+  const sourceRule = await insert('inquiry.source_rule', {
+    url_name: 'synthetic_theme',
+    match: 'starts_with',
+    pattern: 'insta',
+    category: 'organic_social',
+    position: 0,
+  });
   await insert('iam.break_glass_grant', {
     membership_id: adminMembershipId,
     contact_id: contact,
@@ -512,6 +561,22 @@ async function fill(
   const form = await insert('inbound.hosted_form', {
     form_key: `synthetic-form-${n}`,
     allowed_origins: ['https://clinic.example.com'],
+  });
+  // M16-05c: one incoming webhook per clinic, with a test it kept (so its last-test answers), and one stuck delivery of it
+  const leadSource = (
+    await addLeadSource(root, tenantId, location, {
+      tag: `contract${n}`,
+      status: 'paused',
+      over: { test_fields: [{ path: 'contact.phone', type: 'text' }], test_at: now },
+    })
+  ).id;
+  const webhookEntry = await insert('inbound.inbox', {
+    lead_source_id: leadSource,
+    system: 'lead_webhook',
+    vendor_event_id: `contract-webhook-${n}`,
+    event_type: 'lead',
+    source: 'webhook',
+    received_at: new Date(now.getTime() - 3_600_000),
   });
 
   await insert('inbound.inbox', {
@@ -641,6 +706,10 @@ async function fill(
       ['/v1/referrers/', { id: referrer }],
       ['/v1/members/', { id: adminMembershipId }],
       ['/v1/custom-field-definitions/', { id: field }],
+      ['/v1/tracking/websites/', { id: website }],
+      ['/v1/tracking/url-values/', { name: 'synthetic_theme' }],
+      ['/v1/tracking/value-maps/', { id: valueMap }],
+      ['/v1/tracking/source-rules/', { id: sourceRule }],
       ['/v1/tasks/', { id: task }],
       ['/v1/conversations/', { id: conversation }],
       ['/v1/deals/', { id: deal }],
@@ -659,6 +728,8 @@ async function fill(
       ['/v1/integrations/whatsapp/connections/', { id: whatsapp }],
       ['/v1/integrations/whatsapp/requests/', { id: waRequest }],
       ['/v1/integrations/hosted-forms/', { id: form }],
+      ['/v1/integrations/lead-sources/', { id: leadSource }],
+      ['/v1/integrations/lead-attention/', { id: webhookEntry, inbox_id: webhookEntry }],
       ['/v1/integrations/lead-ads/routes/', { id: pageRoute, formId: '2310001' }],
       ['/v1/integrations/lead-ads/pages/', { id: page }],
       ['/v1/integrations/lead-ads/pages/requests/', { id: pageRequest }],

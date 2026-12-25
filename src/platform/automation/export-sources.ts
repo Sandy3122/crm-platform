@@ -57,6 +57,86 @@ async function workflowsWithMissingRole(tx: TenantTx, ids: string[]): Promise<st
   return named.filter((w) => w.roles.some((r) => !present.has(r))).map((w) => w.id);
 }
 
+/**
+ * M16-08c: the Inquiry module's answer to "which of these stage and lost-reason ids cannot be used here" (missing or
+ * retired). Its tables are the module's own, so the composition root hands this in (`automationRestoreSinksWith`).
+ */
+export interface WorkflowTargetsPort {
+  unusable(tx: TenantTx, ids: { stages: string[]; lostReasons: string[] }): Promise<Set<string>>;
+}
+
+/**
+ * M16-08c: the workflows of these that are not archived and name, in a step of any Setup, live or draft, a target that is
+ * not usable here: a person who is not an active staff Membership, a Location or custom field that is not there, and
+ * (through the Inquiry module's port) a stage or lost reason that is missing or retired. After a move the ids of the source
+ * are not the target's; such a step would block its run at every start, so the restore report lists them.
+ */
+async function workflowsWithMissingTarget(
+  tx: TenantTx,
+  workflowIds: string[],
+  targets: WorkflowTargetsPort | undefined,
+): Promise<string[]> {
+  const rows = (
+    await sql<{ id: string; definition: unknown; draft_definition: unknown }>`
+      select id, definition, draft_definition from platform.workflow
+       where id = any(${workflowIds}::uuid[]) and status <> 'archived'
+       order by id`.execute(tx.db)
+  ).rows;
+  const FIELD = /^[a-z][a-z0-9_]*\.cf_([0-9a-f]{32})$/;
+  const asUuid = (h: string) =>
+    `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  const named = rows.map((w) => {
+    const params = [w.definition, w.draft_definition].flatMap((d) =>
+      allStepsOf<{ type?: unknown; params?: unknown }>(d)
+        .filter((st) => st.type === 'action')
+        .map((st) => st.params)
+        .filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null),
+    );
+    const pick = (k: string) => params.map((p) => p[k]).filter((v): v is string => typeof v === 'string');
+    return {
+      id: w.id,
+      people: pick('membership_id'),
+      locations: pick('location_id'),
+      stages: pick('stage_id'),
+      lostReasons: pick('lost_reason_id'),
+      fields: pick('field')
+        .map((f) => FIELD.exec(f)?.[1])
+        .filter((h): h is string => h !== undefined)
+        .map(asUuid),
+    };
+  });
+  const all = (k: 'people' | 'locations' | 'stages' | 'lostReasons' | 'fields') => [
+    ...new Set(named.flatMap((w) => w[k])),
+  ];
+  const ids = async (rows: Promise<{ rows: { id: string }[] }>) =>
+    new Set((await rows).rows.map((r) => r.id));
+  const people = await ids(
+    sql<{ id: string }>`select id::text as id from iam.membership
+      where id::text = any(${all('people')}::text[]) and status = 'active' and kind = 'staff'`.execute(tx.db),
+  );
+  const locations = await ids(
+    sql<{ id: string }>`select id::text as id from platform.location
+      where id::text = any(${all('locations')}::text[])`.execute(tx.db),
+  );
+  const fields = await ids(
+    sql<{ id: string }>`select id::text as id from platform.field_definition
+      where id::text = any(${all('fields')}::text[]) and status = 'active'`.execute(tx.db),
+  );
+  const unusable =
+    targets && (all('stages').length > 0 || all('lostReasons').length > 0)
+      ? await targets.unusable(tx, { stages: all('stages'), lostReasons: all('lostReasons') })
+      : new Set<string>();
+  return named
+    .filter(
+      (w) =>
+        w.people.some((x) => !people.has(x)) ||
+        w.locations.some((x) => !locations.has(x)) ||
+        w.fields.some((x) => !fields.has(x)) ||
+        [...w.stages, ...w.lostReasons].some((x) => unusable.has(x)),
+    )
+    .map((w) => w.id);
+}
+
 /** The end reason of a run that was waiting in the export. M12-02c: such a run does not count as a reminder done. */
 export const RUN_RESTORED = 'restored';
 
@@ -148,7 +228,7 @@ const idsOf = (rows: readonly Record<string, unknown>[]): string[] =>
  * tenant that was never published gives way to the moved workflow of that name (it takes its id and content); otherwise
  * the clinic's own workflow, with its versions and history, would be left out.
  */
-function workflowSink(): RestoreSink {
+function workflowSink(targets?: WorkflowTargetsPort): RestoreSink {
   // same name: the workflow that is live here stays
   const base = tableSink(src('workflows'), { stage: 1, skipAnyConflict: true });
   const columns = src('workflows').columns as readonly string[];
@@ -171,12 +251,23 @@ function workflowSink(): RestoreSink {
       const loaded = await base.load(tx, rows, ctx);
       // a step can name a role that is not here: on a move the source's "Tenant admin" role is the target's own role
       const ids = await workflowsWithMissingRole(tx, idsOf(rows));
+      // M16-08c: a person, Location or field a lead action names that is not here (ids of the source after a move)
+      const missing = await workflowsWithMissingTarget(tx, idsOf(rows), targets);
       return {
         ...loaded,
         inserted: loaded.inserted + gaveWay.length,
         present: loaded.present - gaveWay.length, // they have the id of the export's row by now
         ids: [...(loaded.ids ?? []), ...gaveWay],
-        ...(ids.length > 0 ? { attention: { workflow_role_missing: { count: ids.length, ids } } } : {}),
+        ...(ids.length > 0 || missing.length > 0
+          ? {
+              attention: {
+                ...(ids.length > 0 ? { workflow_role_missing: { count: ids.length, ids } } : {}),
+                ...(missing.length > 0
+                  ? { workflow_target_missing: { count: missing.length, ids: missing } }
+                  : {}),
+              },
+            }
+          : {}),
       };
     },
   };
@@ -332,8 +423,12 @@ function runSink(): RestoreSink {
   };
 }
 
-export const automationRestoreSinks: readonly RestoreSink[] = [
-  workflowSink(),
+/**
+ * The automation sinks, with the Inquiry module's port for the stage and lost-reason ids a step names (M16-08c). The
+ * composition root (src/app/tenant-export.ts) passes it; without it those two are not checked.
+ */
+export const automationRestoreSinksWith = (targets?: WorkflowTargetsPort): readonly RestoreSink[] => [
+  workflowSink(targets),
   tableSink(src('workflow_versions'), {
     stage: 2,
     // same number of the same workflow: runs here already follow the version that is live
@@ -355,3 +450,5 @@ export const automationRestoreSinks: readonly RestoreSink[] = [
     requires: [{ column: 'run_id', table: 'platform.workflow_run' }],
   }),
 ];
+
+export const automationRestoreSinks: readonly RestoreSink[] = automationRestoreSinksWith();

@@ -13,6 +13,9 @@
 //     kept raw in `unmapped` for later re-mapping, and no option is created by itself (`05c` 67).
 //   * A consent checkbox is evidence only when it is checked AND the tenant mapped it as opt-in evidence (`05c` 83), and
 //     it covers exactly ONE contact point: the submitted phone (WhatsApp, SMS) or e-mail. No point, no consent.
+//   * M16-11a: a box mapped as `ad_sharing` is the person's "yes" or "no" to sharing results with ad platforms. Only a ticked
+//     box counts (an unticked one records nothing), it needs no phone or e-mail, and a ticked "no" wins over a ticked "yes".
+//     A message consent box is never a "yes" to sharing.
 //   * The Location comes from a mapped answer, else the connection's default; a mapped clinic question answered with a
 //     value the map does not know, or left blank, gives no Location (listed for staff), never the default, so a lead is
 //     not placed in the wrong clinic.
@@ -47,7 +50,23 @@ export type FieldTarget =
     }
   /** a "which clinic" question: an answer value to a Location id */
   | { readonly kind: 'location'; readonly values: Readonly<Record<string, string>> }
+  /**
+   * M16-05: a part of the lead's website visit (an incoming webhook only). Read by the caller before this mapper runs
+   * (lead-source-processing.ts); here such an answer is left alone, never listed.
+   */
+  | VisitTarget
   | { readonly kind: 'ignore' };
+
+/** M16-05: where a value of a tool's body goes in the lead's visit. */
+export type VisitPart = 'value' | 'click_id' | 'page' | 'referrer' | 'visitor_id' | 'clicked_at';
+export interface VisitTarget {
+  readonly kind: 'visit';
+  readonly part: VisitPart;
+  /** the URL value's or click id's name (`utm_source`, `gclid`); only for `value` and `click_id` */
+  readonly name?: string;
+  /** the touch a value, page or referrer belongs to; the first by default */
+  readonly touch?: 'first' | 'latest';
+}
 
 export interface ConsentTarget {
   readonly kind: 'consent';
@@ -56,11 +75,17 @@ export interface ConsentTarget {
   readonly purpose: 'marketing';
 }
 
+/** M16-11a: a ticked box is the person's "yes" or "no" to sharing their results with ad platforms. */
+export interface AdSharingTarget {
+  readonly kind: 'ad_sharing';
+  readonly choice: 'yes' | 'no';
+}
+
 export interface FormMap {
   /** by the form's field key (build it with `Object.create(null)` or from a Map: a key may be `__proto__`) */
   readonly fields: Readonly<Record<string, FieldTarget>>;
   /** by the checkbox key; a checkbox not named here is never consent */
-  readonly consents: Readonly<Record<string, ConsentTarget | { readonly kind: 'ignore' }>>;
+  readonly consents: Readonly<Record<string, ConsentTarget | AdSharingTarget | { readonly kind: 'ignore' }>>;
   /** the connection's or hosted form's default Location, used when the form asks no mapped Location question */
   readonly defaultLocationId: string | null;
 }
@@ -111,6 +136,8 @@ export interface FormIntake {
     readonly purpose: 'marketing';
     readonly contactPoint: 'phone' | 'email';
   }[];
+  /** M16-11a: a ticked box mapped as `ad_sharing`; absent when none was ticked */
+  readonly adSharing?: 'yes' | 'no';
   readonly unmapped: readonly UnmappedAnswer[];
 }
 
@@ -129,7 +156,13 @@ export function applyFormMap(
   answers: readonly FormAnswer[],
   checkboxes: readonly FormCheckbox[],
   map: FormMap,
+  /**
+   * M16-05: `mapFirst` (an incoming webhook): the business's map wins over the standard keys, because a tool's top-level
+   * `email` may be the account owner's. Meta and the website forms keep the standard keys first.
+   */
+  opts: { readonly mapFirst?: boolean } = {},
 ): FormIntake {
+  const mapped = (key: string) => opts.mapFirst === true && own(map.fields, key) !== undefined;
   const contact: Record<ContactField, string | null> = {
     full_name: null,
     first_name: null,
@@ -174,17 +207,18 @@ export function applyFormMap(
   // standard keys first, whatever the question order: a tenant's own `contact` key never takes their place
   for (const a of valid) {
     const standard = own<ContactField>(STANDARD_FIELDS, a.keyNorm);
-    if (standard !== undefined) toContact(a.key, standard, a.values);
+    if (standard !== undefined && !mapped(a.key)) toContact(a.key, standard, a.values);
   }
   for (const a of valid) {
-    if (own<ContactField>(STANDARD_FIELDS, a.keyNorm) !== undefined) continue;
+    if (own<ContactField>(STANDARD_FIELDS, a.keyNorm) !== undefined && !mapped(a.key)) continue;
     const values = a.values;
     const target = own(map.fields, a.key);
     if (target === undefined) {
       if (values.length > 0) unmapped.push({ fieldKey: a.key, values, reason: 'no_mapping' });
       continue;
     }
-    if (target.kind === 'ignore') continue;
+    // a visit's part is read by the caller (an incoming webhook); never an answer and never listed
+    if (target.kind === 'ignore' || target.kind === 'visit') continue;
     if (target.kind === 'contact') {
       toContact(a.key, target.field, values);
       continue;
@@ -218,6 +252,7 @@ export function applyFormMap(
   }
 
   const consents: FormIntake['consents'][number][] = [];
+  let adSharing: 'yes' | 'no' | undefined;
   const seenBoxes = new Set<string>();
   for (const c of checkboxes as readonly unknown[] as readonly (FormCheckbox | null | undefined)[]) {
     if (!c || typeof c.key !== 'string' || c.key === '') continue;
@@ -232,6 +267,11 @@ export function applyFormMap(
         values: [checked ? 'checked' : 'unchecked'],
         reason: 'checkbox_no_mapping',
       });
+      continue;
+    }
+    if (target.kind === 'ad_sharing') {
+      // a "no" wins over a "yes" ticked on the same form
+      if (checked && adSharing !== 'no') adSharing = target.choice;
       continue;
     }
     if (target.kind !== 'consent' || !checked) continue;
@@ -261,6 +301,7 @@ export function applyFormMap(
     locationId,
     locationFrom,
     consents,
+    ...(adSharing ? { adSharing } : {}),
     unmapped,
   };
 }

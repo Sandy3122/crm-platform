@@ -215,6 +215,10 @@ export interface ActionRequest {
   run: {
     id: string;
     workflowId: string;
+    /** M16-08c: the version the run is pinned to (a stage set by an automation records it with the reason) */
+    workflowVersion: number;
+    /** M16-08c: the event that started the run: what an action's own event is caused by */
+    triggerEventId: string;
     entityType: string;
     entityId: string;
     chainDepth: number;
@@ -398,8 +402,34 @@ const CODE = /^[a-z][a-z0-9_.]{0,63}$/;
 const NUMBER = /^[0-9]{1,6}$/;
 /** A language tag as the provider writes it (`en`, `ar`, `en_US`); allowed only for the `language` param. */
 const LANGUAGE = /^[a-z]{2,3}(_[A-Z]{2})?$/;
-/** An id (never text): allowed only for the `role_id` param. */
+/** An id (never text): allowed only for the params that name a record by id (`ID_PARAMS`). */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The params that name a record by its id: a role, a tag, and (M16-08c) a person, a stage, a lost reason, a Location. */
+const ID_PARAMS: readonly string[] = [
+  'role_id',
+  'tag_id',
+  'membership_id',
+  'stage_id',
+  'lost_reason_id',
+  'location_id',
+];
+/**
+ * M16-08c: the params that may hold TYPED text: `value` of `change_field` and (part 2) its `path` (`{{lead....}}`), 1 to 200
+ * characters, no control character. Whether a value fits the field (and, for text, that it does not look like a phone
+ * number or an e-mail), and whether a path is one, needs the action, so its own checks judge it (`checkParams`,
+ * `checkDraft`, `checkParamsLive`).
+ */
+const TYPED_PARAM = { action: 'change_field', keys: ['value', 'path'] as readonly string[] } as const;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+// the shape only (a value of spaces, a look-alike, a word for a number: the action's draft check answers `value_not_allowed`)
+const typedParamOk = (v: string): boolean => v.length > 0 && [...v].length <= 200 && !CONTROL_CHARS.test(v);
+/** M16-08c: how soon a step whose record was held by an erasure or a merge is tried again (`'busy'`). */
+const BUSY_RETRY_MS = 5_000;
+/** M16-08c: how long a step may stay busy before it fails into the normal retry and its alert. */
+const BUSY_LIMIT_MS = 10 * 60_000;
+/** The run-history line of a busy step; its time is when the step was first found busy. */
+const BUSY_CODE = 'held_record_busy';
 /** A step's own `drop_after`: at least a minute, at most the longest wait (a year). */
 const MIN_STEP_DROP_MS = 60_000;
 const MAX_STEP_DROP_MS = 365 * DAY;
@@ -418,6 +448,13 @@ const runSetup = (definition: StoredDefinition, setupId: string | null): Setup<S
 const stepsOfRun = (definition: StoredDefinition, setupId: string | null): readonly Step[] =>
   runSetup(definition, setupId)?.steps ?? [];
 
+const badDefinition = (field: string, code: string): never => {
+  throw new ProblemError('bad_request', { errors: [{ field, code }] });
+};
+
+/** A step's id as `validateDefinition` wants it: a code (its being used once is judged with the whole definition). */
+export const isStepId = (id: unknown): id is string => typeof id === 'string' && CODE.test(id);
+
 /**
  * The definition is stored as jsonb, so every field is checked here: unknown keys are refused, and so is free text,
  * with one exception: a Setup's title (setups.ts), a name the business writes like the automation's own name, stored and
@@ -429,9 +466,30 @@ export function validateDefinition(
   triggerEvent: string,
   automation: AutomationRegistry,
 ): void {
-  const bad = (field: string, code: string): never => {
-    throw new ProblemError('bad_request', { errors: [{ field, code }] });
-  };
+  validateDefinitionFrame(d, triggerEvent, automation);
+  const ids = new Set<string>();
+  // every step and condition of every Setup is judged alike: a step in Setup 2 gets what a step of a straight one gets
+  for (const s of allStepsOf<Step>(d)) {
+    // a step of the older form that is not an object (`null`, a number) has no id: refused, not read as one (a 500)
+    const shaped: unknown = s;
+    if (typeof shaped !== 'object' || shaped === null || Array.isArray(shaped))
+      badDefinition('steps.id', 'invalid');
+    if (!isStepId(s.id) || ids.has(s.id)) badDefinition('steps.id', 'invalid');
+    ids.add(s.id);
+    validateStep(s, triggerEvent, automation);
+  }
+}
+
+/**
+ * The part of `validateDefinition` about the definition as a whole: the trigger, the form and its limits (setups.ts),
+ * `syncGraceMs`, `emits` and `triggerFilter`. Throws the same 400 with the first error.
+ */
+export function validateDefinitionFrame(
+  d: StoredDefinition,
+  triggerEvent: string,
+  automation: AutomationRegistry,
+): void {
+  const bad = badDefinition;
   if (!automation.triggers().some((t) => t.eventType === triggerEvent)) bad('trigger_event', 'unknown');
   if (typeof d !== 'object' || d === null || Array.isArray(d)) bad('definition', 'invalid');
   // the keys, the form (old `steps` or `setups`), the limits, the modes and the ids: setups.ts (M16-08a1)
@@ -461,91 +519,100 @@ export function validateDefinition(
     const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
     if (field?.entityType !== triggerEntity) bad('triggerFilter.changedField', 'wrong_entity');
   }
-  const ids = new Set<string>();
-  // every step and condition of every Setup is judged alike: a step in Setup 2 gets what a step of a straight one gets
-  for (const s of allStepsOf<Step>(d)) {
-    if (typeof s.id !== 'string' || !CODE.test(s.id) || ids.has(s.id)) bad('steps.id', 'invalid');
-    ids.add(s.id);
-    if (s.type === 'wait_anchor') {
-      const field =
-        typeof s.anchor === 'string' && !VISIT_ANCHORS.includes(s.anchor) ? parseFieldRef(s.anchor) : null;
-      if (typeof s.anchor !== 'string' || (!VISIT_ANCHORS.includes(s.anchor) && !field))
-        bad('steps.anchor', 'unknown');
-      // a date field of the trigger's own record (whether it is there, readable and a datetime needs the database:
-      // `assertAnchorsPublishable`); the attended time only of a visit
-      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
-      if (field && field.entityType !== triggerEntity) bad('steps.anchor', 'wrong_entity');
-      if (s.anchor === 'booking_attendee.attended_at' && triggerEntity !== 'booking')
-        bad('steps.anchor', 'wrong_entity');
-      if (!(Number.isInteger(s.offsetMs) && Math.abs(s.offsetMs) <= 365 * DAY))
-        bad('steps.offset_ms', 'invalid');
-    } else if (s.type === 'wait') {
-      if (!(Number.isInteger(s.durationMs) && s.durationMs >= MIN_WAIT_MS && s.durationMs <= MAX_WAIT_MS))
-        bad('steps.duration_ms', 'invalid');
-    } else if (s.type === 'wait_event') {
-      // same-record events only: a registered trigger event about the trigger's own record type, so the event's
-      // entity id IS the run's record (and a module surely emits it, or it could not be a trigger)
-      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
-      const waited = automation.triggers().find((x) => x.eventType === s.event);
-      if (typeof s.event !== 'string' || !waited || waited.entityType !== triggerEntity)
-        bad('steps.event', 'unknown');
-      if (!(Number.isInteger(s.timeoutMs) && s.timeoutMs >= MIN_WAIT_MS && s.timeoutMs <= MAX_WAIT_MS))
-        bad('steps.timeout_ms', 'invalid');
-      if (!WAIT_ON_TIMEOUT.includes(s.onTimeout)) bad('steps.on_timeout', 'invalid');
-    } else if (s.type === 'action') {
-      if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
-      // the catalogue is the registry: an action no module has registered cannot be used
-      if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
-      if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
-        bad('steps.guards', 'unknown');
-      // a guard that judges only some actions (a message guard needs the step's template) is refused elsewhere
-      if (
-        (s.guards ?? []).some((g) => {
-          const only = automation.guard(g)?.actions;
-          return only !== undefined && !only.includes(s.action);
-        })
+}
+
+/**
+ * One step or condition of `validateDefinition`, on its own (its id is judged with the whole definition): the same 400
+ * with the first error. Exported for the builder's check (check.ts), which judges every row apart.
+ */
+export function validateStep(s: Step, triggerEvent: string, automation: AutomationRegistry): void {
+  const bad = badDefinition;
+  if (s.type === 'wait_anchor') {
+    const field =
+      typeof s.anchor === 'string' && !VISIT_ANCHORS.includes(s.anchor) ? parseFieldRef(s.anchor) : null;
+    if (typeof s.anchor !== 'string' || (!VISIT_ANCHORS.includes(s.anchor) && !field))
+      bad('steps.anchor', 'unknown');
+    // a date field of the trigger's own record (whether it is there, readable and a datetime needs the database:
+    // `assertAnchorsPublishable`); the attended time only of a visit
+    const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+    if (field && field.entityType !== triggerEntity) bad('steps.anchor', 'wrong_entity');
+    if (s.anchor === 'booking_attendee.attended_at' && triggerEntity !== 'booking')
+      bad('steps.anchor', 'wrong_entity');
+    if (!(Number.isInteger(s.offsetMs) && Math.abs(s.offsetMs) <= 365 * DAY))
+      bad('steps.offset_ms', 'invalid');
+  } else if (s.type === 'wait') {
+    if (!(Number.isInteger(s.durationMs) && s.durationMs >= MIN_WAIT_MS && s.durationMs <= MAX_WAIT_MS))
+      bad('steps.duration_ms', 'invalid');
+  } else if (s.type === 'wait_event') {
+    // same-record events only: a registered trigger event about the trigger's own record type, so the event's
+    // entity id IS the run's record (and a module surely emits it, or it could not be a trigger)
+    const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+    const waited = automation.triggers().find((x) => x.eventType === s.event);
+    if (typeof s.event !== 'string' || !waited || waited.entityType !== triggerEntity)
+      bad('steps.event', 'unknown');
+    if (!(Number.isInteger(s.timeoutMs) && s.timeoutMs >= MIN_WAIT_MS && s.timeoutMs <= MAX_WAIT_MS))
+      bad('steps.timeout_ms', 'invalid');
+    if (!WAIT_ON_TIMEOUT.includes(s.onTimeout)) bad('steps.on_timeout', 'invalid');
+  } else if (s.type === 'action') {
+    if (!(ACTION_KINDS as readonly string[]).includes(s.action)) bad('steps.action', 'unknown');
+    // the catalogue is the registry: an action no module has registered cannot be used
+    if (!automation.actions().some((a) => a.kind === s.action)) bad('steps.action', 'not_registered');
+    // the shape first (M16-08d, audit): a list of codes and an object of values, so a wrong one is a 400, never a 500
+    const guards: unknown = s.guards;
+    if (guards != null && !(Array.isArray(guards) && guards.every((g) => typeof g === 'string')))
+      bad('steps.guards', 'invalid');
+    const params: unknown = s.params;
+    if (params != null && (typeof params !== 'object' || Array.isArray(params)))
+      bad('steps.params', 'invalid');
+    if ((s.guards ?? []).some((g) => !GUARDS.includes(g) && !automation.guard(g)))
+      bad('steps.guards', 'unknown');
+    // a guard that judges only some actions (a message guard needs the step's template) is refused elsewhere
+    if (
+      (s.guards ?? []).some((g) => {
+        const only = automation.guard(g)?.actions;
+        return only !== undefined && !only.includes(s.action);
+      })
+    )
+      bad('steps.guards', 'not_applicable');
+    if (
+      s.dropAfterMs !== undefined &&
+      !(
+        Number.isInteger(s.dropAfterMs) &&
+        s.dropAfterMs >= MIN_STEP_DROP_MS &&
+        s.dropAfterMs <= MAX_STEP_DROP_MS
       )
-        bad('steps.guards', 'not_applicable');
+    )
+      bad('steps.drop_after_ms', 'invalid');
+    // a value is a code or a small whole number (`due_in_hours: '24'`), never free text
+    for (const [k, v] of Object.entries(s.params ?? {}))
       if (
-        s.dropAfterMs !== undefined &&
+        !CODE.test(k) ||
+        typeof v !== 'string' ||
         !(
-          Number.isInteger(s.dropAfterMs) &&
-          s.dropAfterMs >= MIN_STEP_DROP_MS &&
-          s.dropAfterMs <= MAX_STEP_DROP_MS
+          CODE.test(v) ||
+          NUMBER.test(v) ||
+          (k === 'language' && LANGUAGE.test(v)) ||
+          (ID_PARAMS.includes(k) && UUID.test(v)) ||
+          (s.action === TYPED_PARAM.action && TYPED_PARAM.keys.includes(k) && typedParamOk(v))
         )
       )
-        bad('steps.drop_after_ms', 'invalid');
-      // a value is a code or a small whole number (`due_in_hours: '24'`), never free text
-      for (const [k, v] of Object.entries(s.params ?? {}))
-        if (
-          !CODE.test(k) ||
-          typeof v !== 'string' ||
-          !(
-            CODE.test(v) ||
-            NUMBER.test(v) ||
-            (k === 'language' && LANGUAGE.test(v)) ||
-            (k === 'role_id' && UUID.test(v)) ||
-            (k === 'tag_id' && UUID.test(v))
-          )
-        )
-          bad('steps.params', 'invalid');
-      // an action that only serves some record types is refused on a trigger about another one
-      const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
-      for (const def of automation.actions().filter((a) => a.kind === s.action))
-        if (def.entityTypes && triggerEntity !== undefined && !def.entityTypes.includes(triggerEntity))
-          bad('steps.action', 'not_for_this_record');
-      // what the action itself says a valid set of params is (which template, which category ...)
-      for (const def of automation.actions().filter((a) => a.kind === s.action)) {
-        const why = def.checkParams?.(s.params ?? {});
-        if (why) bad('steps.params', why);
-      }
-    } else if (s.type === 'condition') {
-      // the shape only; whether the field exists, is readable by the publisher and fits the operator needs the
-      // database and is the publish check's job (publish-check.ts)
-      const why = conditionShapeError(s as unknown as Record<string, unknown>);
-      if (why) bad('steps.condition', why);
-    } else bad('steps.type', 'unknown');
-  }
+        bad('steps.params', 'invalid');
+    // an action that only serves some record types is refused on a trigger about another one
+    const triggerEntity = automation.triggers().find((x) => x.eventType === triggerEvent)?.entityType;
+    for (const def of automation.actions().filter((a) => a.kind === s.action))
+      if (def.entityTypes && triggerEntity !== undefined && !def.entityTypes.includes(triggerEntity))
+        bad('steps.action', 'not_for_this_record');
+    // what the action itself says a valid set of params is (which template, which category ...)
+    for (const def of automation.actions().filter((a) => a.kind === s.action)) {
+      const why = def.checkParams?.(s.params ?? {});
+      if (why) bad('steps.params', why);
+    }
+  } else if (s.type === 'condition') {
+    // the shape only; whether the field exists, is readable by the publisher and fits the operator needs the
+    // database and is the publish check's job (publish-check.ts)
+    const why = conditionShapeError(s as unknown as Record<string, unknown>);
+    if (why) bad('steps.condition', why);
+  } else bad('steps.type', 'unknown');
 }
 
 /** True when the chained workflows (existing plus the new one) can start each other in a loop. */
@@ -1205,20 +1272,29 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     // that emits no event is invisible here), so it can miss some staleness but never skips a current event. The
     // compare is in SQL: the version is a bigint, and as text '10' < '9'. A `start` trigger is never skipped (its run
     // re-reads the record before every step), so a reminder survives consumer lag.
-    if (trigger?.onLateEvent === 'skip' && wfs.rows.length > 0) {
-      const late = await sql<{ late: boolean }>`
-        select exists (
-          select 1 from platform.business_event
-          where entity_type = ${ev.entity_type} and entity_id = ${ev.entity_id}
-            and entity_version > ${ev.entity_version}::bigint) as late`.execute(tx.db);
-      if (late.rows[0]?.late === true) {
-        deps.log?.info('automation.event_late', {
-          reason_code: 'late_event',
-          ref_id: ev.id,
-          count: wfs.rows.length,
-        });
-        return;
-      }
+    // M16-08c: which newer events count. A trigger with `lateBy: 'same_type'` ("lead stage changed") is late only behind a
+    // newer event of its own type, so "set the stage, then a field" loses no start. A field-changed automation with a
+    // filter is late only behind a newer change of the SAME field, read from the events' changed fields (never from the
+    // record version): before, a change of another field dropped its start without a trace.
+    const skipsLate = trigger?.onLateEvent === 'skip' && wfs.rows.length > 0;
+    const newerEvent = async (o: { sameType: boolean; field?: string }): Promise<boolean> =>
+      (
+        await sql<{ late: boolean }>`
+          select exists (
+            select 1 from platform.business_event
+            where entity_type = ${ev.entity_type} and entity_id = ${ev.entity_id}
+              and entity_version > ${ev.entity_version}::bigint
+              and (${!o.sameType} or type = ${ev.type})
+              and (${o.field === undefined} or data->'changedFields' @> ${JSON.stringify([o.field ?? ''])}::jsonb)
+          ) as late`.execute(tx.db)
+      ).rows[0]?.late === true;
+    const byField = ev.type.endsWith('.field_changed');
+    const lateLog = (count: number) =>
+      deps.log?.info('automation.event_late', { reason_code: 'late_event', ref_id: ev.id, count });
+    const late = skipsLate ? await newerEvent({ sameType: trigger?.lateBy === 'same_type' }) : false;
+    if (late && !(byField && wfs.rows.some((wf) => wf.definition.triggerFilter !== undefined))) {
+      lateLog(wfs.rows.length);
+      return;
     }
     // M9-02: the fields this update changed (a field-changed event only); none for any other event
     const changed = Array.isArray(ev.data?.changedFields) ? (ev.data.changedFields as unknown[]) : [];
@@ -1236,6 +1312,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // run row at all (not exited, not blocked): for this workflow nothing happened.
       const only = wf.definition.triggerFilter?.changedField;
       if (only !== undefined && !changed.includes(only)) continue;
+      // M16-08c: the late rule per automation (see above): a filtered one by its own field, the others as the event
+      if (skipsLate && byField && only !== undefined) {
+        // a newer change of the same field is a newer event: no newer event at all, nothing to ask
+        if (late && (await newerEvent({ sameType: true, field: only }))) {
+          lateLog(1);
+          continue;
+        }
+      } else if (late) {
+        lateLog(1);
+        continue;
+      }
       // The origin rule: an automation-made event starts only workflows published as chained. By design, no record.
       if (ev.origin === 'automation' && !wf.allow_chained) continue;
       // The depth limit is different: a workflow that WOULD have run is stopped, so the stop is on the run history
@@ -1573,7 +1660,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
    */
   type TickOutcome =
     | { status: 'done'; passEnds?: true }
-    | { status: 'reschedule'; notBefore: Date }
+    /** `keepsPlace` (M16-08c, a busy record): the run did not reach a wait of its own, so nothing is handed on */
+    | { status: 'reschedule'; notBefore: Date; keepsPlace?: true }
     | { status: 'dead'; errorCode: string };
   const DONE: TickOutcome = { status: 'done' };
   const PASS_ENDS: TickOutcome = { status: 'done', passEnds: true };
@@ -2093,6 +2181,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
           run: {
             id: run.id,
             workflowId: wf.id,
+            workflowVersion: run.workflow_version,
+            triggerEventId: run.trigger_event_id,
             entityType: run.entity_type,
             entityId: run.entity_id,
             chainDepth: run.chain_depth,
@@ -2117,6 +2207,36 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         });
         // the step did not act (a template that cannot be used, a consent that is missing): the run ends with the
         // action's code; nothing is logged as done and nothing counts against the allowance
+        // M16-08c: the record is held by an erasure or a merge: nothing was written. The step keeps its PLACE (no later
+        // Setup starts before it: a later Setup sees the changes made above it) and is looked at again in a few seconds.
+        // Busy for longer than BUSY_LIMIT_MS: it fails like any error, so the normal retry, the dead letter and its
+        // alert take over (and the last attempt hands on); nothing waits for ever in silence.
+        // The time counts from the FIRST busy line of this run and step: a step that is reached again much later and is busy
+        // again goes straight to the normal retry.
+        if (outcome === 'busy') {
+          await recordStep(tx, run.id, step.id, BUSY_CODE);
+          const since = (
+            await sql<{ at: Date }>`select created_at as at from platform.workflow_run_step
+              where run_id = ${run.id} and step_id = ${step.id} and outcome_code = ${BUSY_CODE}`.execute(
+              tx.db,
+            )
+          ).rows[0]?.at;
+          if (since && now.getTime() - new Date(since).getTime() >= BUSY_LIMIT_MS)
+            throw new Error('automation_record_busy');
+          return {
+            status: 'reschedule' as const,
+            notBefore: new Date(now.getTime() + BUSY_RETRY_MS),
+            keepsPlace: true as const,
+          };
+        }
+        // M16-08c: a target that is gone (a retired stage, a person who left) blocks the Setup, as an unreadable condition
+        // does: one notice a day per automation and reason, and the next Setup goes on (the timer hands on)
+        if (typeof outcome === 'object' && outcome !== null && 'blocked' in outcome) {
+          if (!CODE.test(outcome.blocked))
+            throw new Error(`action ${step.action} returned a result that is not a code`);
+          await blockRun(tx, run, wf.id, step.id, outcome.blocked, i, now);
+          return DONE;
+        }
         if (typeof outcome === 'object' && outcome !== null) {
           const skipped = 'skipped' in outcome;
           const code = skipped ? outcome.skipped : outcome.stopped;
@@ -2221,13 +2341,18 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
               }>`select state from platform.workflow_run where id = ${run.id}`.execute(tx.db)
             ).rows[0];
             if (outcome.status === 'done' && outcome.passEnds) await endPass(tx, run.id);
-            else if (outcome.status === 'reschedule' || (after !== undefined && after.state !== 'waiting'))
+            else if (
+              (outcome.status === 'reschedule' && !outcome.keepsPlace) ||
+              (after !== undefined && after.state !== 'waiting')
+            )
               await handOn(tx, run, now);
           }
           if (outcome.status === 'done') {
             await ctx.completeIn(tx);
             return { status: 'done' as const };
           }
+          if (outcome.status === 'reschedule')
+            return { status: 'reschedule' as const, notBefore: outcome.notBefore };
           return outcome;
         });
       } catch (e) {

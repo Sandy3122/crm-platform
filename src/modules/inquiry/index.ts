@@ -19,6 +19,14 @@ export {
   startBulkStage,
 } from './bulk.ts';
 export { type BulkKindDeps, bulkStageKind } from './bulk-kinds.ts';
+// M16-06: a Lead filled from a linked WhatsApp thread (its empty places only)
+export {
+  type ChatAd,
+  type ChatFill,
+  type ChatVisit,
+  chatHasFill,
+  fillFromChat,
+} from './chat-fill.ts';
 // M16-02: the 90-day deletion of click ids
 export {
   CLICK_ID_PURGE_BATCH,
@@ -55,6 +63,7 @@ export {
   listInquiries,
   listInquiriesByIds,
   listInquiriesOfContact,
+  lockInquiryForChange,
   makeInquiryMergeMover,
   moveStage,
   resolveStageTarget,
@@ -68,7 +77,11 @@ export {
 // M16-08b: the facts of a lead an automation condition may ask
 export { inquiryConditionFacts } from './condition-facts.ts';
 // M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
-export { inquiryExportSources, inquiryRestoreSinks } from './export-sources.ts';
+export {
+  inquiryExportSources,
+  inquiryRestoreSinks,
+  unusableWorkflowTargets,
+} from './export-sources.ts';
 export { inquiryFeedRules } from './feed-rules.ts';
 export {
   applyInactivity,
@@ -103,6 +116,17 @@ export {
   inactivitySweepKind,
   registerInquiryKinds,
 } from './inactivity-kinds.ts';
+// M16-08c part 2: the values of a lead a "set a field" step may copy (`{{lead....}}`)
+export {
+  LEAD_PATH_MAX,
+  type LeadPath,
+  type LeadPathGroup,
+  type LeadPathType,
+  leadPaths,
+  leadPathsFor,
+  parseLeadPath,
+  readLeadPath,
+} from './lead-paths.ts';
 // M12-02e: the Meta leads of a moved clinic and their Inquiries
 export { existingInquiries, inquiriesOfLeads } from './moved-leads.ts';
 export { registerInquiryPermissions } from './permissions.ts';
@@ -123,6 +147,7 @@ export {
   addSourceRule,
   addUrlValue,
   addUrlValueMap,
+  isClickName,
   isPersonalUrlName,
   keptTrackingNames,
   listSourceRules,
@@ -157,7 +182,10 @@ export {
   type UrlValueRecord,
   updateSourceRule,
   updateUrlValueMap,
+  warningsOf,
 } from './tracking.ts';
+// M16-03b: the tracking settings routes
+export { registerTrackingRoutes, type TrackingRouteDeps } from './tracking-routes.ts';
 export {
   ensureTrackingRows,
   ensureTrackingSetup,
@@ -175,3 +203,27 @@ export {
   type VisitInput,
   type VisitTouchInput,
 } from './visit.ts';
+// M16-03b: the visit of one Lead (shared with M16-08b and M16-08c)
+export {
+  latestOrOnly,
+  readVisit,
+  shutUrlNames,
+  type Visit,
+  type VisitTouch,
+  type VisitValue,
+  visitShownTo,
+  visitValue,
+} from './visit-read.ts';
+// M16-08c: the ready-made field "Working source"
+export {
+  ensureWorkingSourceField,
+  ensureWorkingSourceSetup,
+  WORKING_SOURCE_KEY,
+  WORKING_SOURCE_KIND,
+  WORKING_SOURCE_LIMIT_NOTICE,
+  type WorkingSourceNotice,
+  type WorkingSourceOutcome,
+  type WorkingSourceStanding,
+  workingSourceOptions,
+  workingSourceStanding,
+} from './working-source.ts';

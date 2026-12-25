@@ -209,6 +209,7 @@ seconds, everything else up to 0.2 seconds. The Mac was busy, so these times are
 | You see | Meaning | Do |
 |---|---|---|
 | `canceling statement due to lock timeout` | The migration waited 5 seconds for a lock and gave up, on purpose, so that the clinics do not wait longer. The migration it stopped in changed nothing. Those before it are done and stay | Not an emergency: the old release goes on working. Go back to B5, find the long transaction, then run the same command again: it goes on where it stopped [Mac: gave up at 72, the second run reached 82]. After three times: stop, take another hour |
+| `m16-05a: inbound.inbox_lead_source is missing or invalid` (migration 88) | Migration 87 builds an index beside the running system and gives up when any transaction in the database is open for more than 5 seconds. An unfinished index stays behind. Nothing is lost. First check that no transaction is older than a few seconds (`select pid, now() - xact_start from pg_stat_activity where xact_start is not null order by 2 desc limit 5`), then do what the message says: remove the index, run the SQL of migration 87 by hand, and the migration command again |
 | `role crm_… is missing` | B4 was left out | B4, then the same command again [Mac: stopped at 78, no old row changed, then reached 82] |
 | anything else | Unknown | Stop. Start no new copy. The old release goes on. Keep the output and ask the developers. Never repair the schema by hand |
 
@@ -262,6 +263,17 @@ finds nobody and says 0. In the rehearsal there was nobody to clear, so it only 
 (`docs/runbooks/partner-sandbox.md`, section 6). A clinic in maintenance is skipped and named: repeat the command when it is open again. Exit code 3: some clinics
 failed; run the same command again. Both can be repeated.
 
+**B11a. The right `tracking.manage` for older businesses (M16-07).** [never] Once, after B10, when the new worker has started: the worker gives each Tenant admin
+role the new right first, and until then a Tenant admin cannot give or take away a role that holds it. Run the same backfill as in B11 (dry run, read it, then `--yes`;
+with B11 one run does both). It adds `tracking.manage` to the roles "Marketing" and "Clinic admin" of every older business. A "Clinic admin" that already got
+`roles.assign` and `forms.submit` (M10-20) gains `tracking.manage` too. The dry run names the roles it leaves alone ("differs from the template: NOT changed"): a
+role a person changed, or one whose right someone switched off by hand. Do not change those yourself; tell the business. Today no screen or route adds this
+right to a role (`/v1/roles/{id}/field-visibility` takes only the field tiers and emergency access), so in such a business only its Tenant admin manages tracking
+until that exists. Exit code 3 and maintenance: as in B11.
+Before `--yes`, look at the API keys the dry run counts per role ("N people, M API keys would gain ..."): with the business, check each such key under API clients
+(the screen of `service_clients.manage`); a key that should not manage tracking gets another role first, then run the dry run again.
+After a restore or a move of a business that brought back roles from before this release, run the backfill again for it (dry run first): it is safe to repeat.
+
 **B12. Watch for one hour.** [never] Sign in once, read one clinic's calendar, look for `work.item_never_saved`, `work.poll_failed` and `work.outcome_not_saved`
 (`docs/runbooks/work-queue.md`). After a start many small jobs are due at once, and an export can wait behind them: [Mac] with 2,000 made-up clinics it was still waiting after
 two minutes. That is slow, not broken (follow-up M12-24-F1).
@@ -296,6 +308,9 @@ Where it comes from: the 410 was seen [Mac]; the 400 was read in the code of M11
    new cursors. They must keep them.
 
 [Mac] M11 ran on schema 82 **before** the new release had written anything. [never] Going back **after** the new release had worked for a while was not tried.
+
+**Going back below schema 91 (M16-11a):** the old code does not record a customer's yes or no to sharing results with ad platforms from a form or webhook, and nothing catches it up later. First ask: `select count(*) from inbound.form_field_map
+where kind = 'ad_sharing'`. If the answer is not 0, choices ticked while the old code runs are lost: tell the businesses, or do not go back. The same holds for people merged or erased in that time: run those erasures again on the new code.
 
 **Loading the backup of B1 is the last way.** Everything the clinics did since then is lost, and messages that already went out are not known any more. Only with the owner's yes. Afterwards, before the API is
 opened: `docs/runbooks/restore-tenant.md`, section 6 (a new id for every change feed; webhook keys). [never]

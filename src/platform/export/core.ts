@@ -40,11 +40,14 @@ export const EXPORT_PERMISSIONS: readonly string[] = [
 ];
 export const EXPORT_FORMAT = 'crm-tenant-export';
 /**
- * 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a), 6 (M12-06b), 7 (M16-02) and 9 (M16-03a): more entity types than the one
- * before. The files themselves did not change; 7 also has new columns in a file of 4, which an older export lacks and a restore
- * loads as empty. 8 (M16-08a2): new columns only, the Setup of a run.
+ * 2 (M12-03), 3 (M12-04), 4 (M12-05), 5 (M12-06a), 6 (M12-06b), 7 (M16-02), 9 (M16-03a) and 10 (M16-05a): more entity types than
+ * the one before. The files themselves did not change; 7 also has new columns in a file of 4, which an older export lacks and a
+ * restore loads as empty; 10 as well (the lead source of a field map and of an unmapped answer). 8 (M16-08a2): new columns only,
+ * the Setup of a run. 11 (M16-09): new columns only, a stage's "counts as qualified" mark (an older export's stages load unmarked).
+ * 12 (M16-06a): the visit joined to a conversation, and new columns of the WhatsApp ad click (an older export loads them empty).
+ * 13 (M16-11a): a person's "yes" or "no" to sharing results with ad platforms (an older export holds none).
  */
-export const EXPORT_FORMAT_VERSION = 9;
+export const EXPORT_FORMAT_VERSION = 13;
 /** what a restore reads (every format so far); it reports the entity types an older export does not hold */
 export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = Array.from(
   { length: EXPORT_FORMAT_VERSION },
@@ -185,12 +188,15 @@ export interface ExportManifest {
 export const WAITING_CHANNELS = ['whatsapp', 'meta_leads', 'website_forms'] as const;
 export type WaitingMessages = Record<(typeof WAITING_CHANNELS)[number], number>;
 
-/** What waits in the caller's tenant now. What became of our own messages (M12-02d) is no message somebody sent us. */
+/**
+ * What waits in the caller's tenant now. What became of our own messages (M12-02d) is no message somebody sent us. M16-05a: the
+ * deliveries of an incoming webhook count with the website forms (the manifest and the API keep their three channels).
+ */
 export async function countWaiting(tx: TenantTx): Promise<WaitingMessages> {
   const r = await sql<WaitingMessages>`
     select count(*) filter (where system in ('whatsapp', 'gallabox') and event_type <> ${DELIVERY_NOTICE})::int as whatsapp,
            count(*) filter (where system = 'meta_leadgen')::int as meta_leads,
-           count(*) filter (where system = 'hosted_form')::int as website_forms
+           count(*) filter (where system in ('hosted_form', 'lead_webhook'))::int as website_forms
       from inbound.inbox where not processed`.execute(tx.db);
   return r.rows[0] ?? { whatsapp: 0, meta_leads: 0, website_forms: 0 };
 }

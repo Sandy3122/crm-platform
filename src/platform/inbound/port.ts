@@ -26,8 +26,16 @@ export interface ThreadRequest extends InboundCall {
   readonly profileName: string | undefined;
   /** The staff thread the sender's platform row already links to, or null for the sender's first message. */
   readonly conversationId: string | null;
-  /** A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread only. */
+  /**
+   * A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread only (a known
+   * thread's empty ad places are filled by `fillLaterAd`, M16-06).
+   */
   readonly referral: Readonly<Record<string, string>> | undefined;
+  /**
+   * M16-06a: when the message was sent (never later than now): the click time of a new thread's click id. Optional only so
+   * narrower test ports still fit; the processor always gives it.
+   */
+  readonly sentAt?: Date;
   /**
    * The messaging connection the message arrived on (M4-10 review H1): a new thread is placed in the Location this
    * connection sends for (`inbound.connection_location`), so a staff reply leaves from the number the patient wrote to.
@@ -80,8 +88,8 @@ export interface InboundIdentityPort {
   /**
    * The staff thread for this sender. Exactly one Contact on the number attaches; none creates a Contact (origin
    * `integration`) with the phone; two or more, or a sender with no phone, give a thread held for staff that names
-   * no candidate anywhere. An existing link is returned as it is, unless its thread is gone or detached by an erasure:
-   * then a new thread is made as for a first message and `relink` is true.
+   * no candidate anywhere. An existing link is returned as it is (M16-06: a referral fills its empty ad places), unless its
+   * thread is gone or detached by an erasure: then a new thread is made as for a first message and `relink` is true.
    */
   resolveThread(req: ThreadRequest): Promise<ThreadAnswer>;
   /** Appends the opt-out or opt-in record for the number (marketing on WhatsApp). Never changes an earlier record. */
@@ -98,6 +106,35 @@ export interface InboundIdentityPort {
    * from `send` records nothing. Optional only so narrower test ports still fit; without it no holding reply is sent.
    */
   recordSystemReply?(req: SystemReplyRequest): Promise<void>;
+  /**
+   * M16-06: the visit of a WhatsApp tap whose code came in this message, joined to the thread (a newer joined visit replaces
+   * an older one; click ids only with their own click time). When the thread names an open lead, the lead's empty places are
+   * filled from it. Called inside a savepoint: a throw undoes only the join, never the message. Optional only so narrower
+   * test ports still fit; without it no code is taken.
+   */
+  joinVisit?(req: VisitJoinRequest): Promise<void>;
+  /**
+   * M16-06 (decision 6): a referral on a message of a known thread fills the thread's empty ad places. Run by the processor in a
+   * savepoint and not from the third attempt on, so it never costs a message. Optional so narrower test ports still fit.
+   */
+  fillLaterAd?(req: LaterAdRequest): Promise<void>;
+}
+
+/** M16-06 (decision 6): the ad of a later message from a known sender, for its existing thread. */
+export interface LaterAdRequest extends InboundCall {
+  readonly conversationId: string;
+  /** the message's referral (whitelisted string fields). Never logged */
+  readonly referral: Readonly<Record<string, string>>;
+  /** when the message was sent (never later than now): the click time of its click id */
+  readonly sentAt: Date;
+}
+
+export interface VisitJoinRequest extends InboundCall {
+  readonly conversationId: string;
+  /** the visit as the tap stored it (cleaned then; cleaned again before it is written). Never logged */
+  readonly visit: unknown;
+  /** when the message was sent (never later than now): the time the visit was joined */
+  readonly sentAt: Date;
 }
 
 export interface SystemReplyRequest extends InboundCall {
@@ -169,8 +206,20 @@ export type LeadChannel = 'meta_form' | 'website' | 'webhook';
 export interface LeadIntakeRequest extends InboundCall {
   /** the tenant's map applied to the answers (form-mapping.ts); personal data, never logged */
   readonly intake: FormIntake;
-  /** first-touch source (PADR-052): an ad, an organic Meta form, a website form */
-  readonly sourceCategory: 'meta_ads' | 'organic_social' | 'website';
+  /**
+   * first-touch source (PADR-052): an ad, an organic Meta form, a website form; M16-05: an incoming webhook carries its
+   * source's category (any of these but `unknown`)
+   */
+  readonly sourceCategory:
+    | 'meta_ads'
+    | 'whatsapp_ad'
+    | 'google_ads'
+    | 'website'
+    | 'referral'
+    | 'walk_in'
+    | 'phone'
+    | 'organic_social'
+    | 'other';
   /**
    * M16-03a: the way the lead came. A Meta form lead keeps its lead id and is recognised when it comes again; a source rule
    * never touches it. Every other lead may carry a visit, and the business's source rules may change its category.
@@ -185,10 +234,13 @@ export interface LeadIntakeRequest extends InboundCall {
     readonly campaignId: string | null;
     readonly organic: boolean;
   };
-  /** the vendor's lead id (Meta) or the submission id (website): kept apart as an erasable identifier and evidence */
+  /**
+   * the vendor's lead id (Meta), the submission id (website) or the inbox entry's id (incoming webhook): kept apart as an
+   * erasable identifier and evidence
+   */
   readonly leadRef: string;
-  /** the consent record's source code */
-  readonly consentSource: 'meta_lead_form' | 'website_form';
+  /** the consent record's source code (M16-05: `webhook` for an incoming webhook) */
+  readonly consentSource: 'meta_lead_form' | 'website_form' | 'webhook';
   /** when the person sent the form (the vendor's time), the first-touch time and the consent time */
   readonly submittedAt: Date;
 }

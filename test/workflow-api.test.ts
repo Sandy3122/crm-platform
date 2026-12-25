@@ -640,6 +640,8 @@ describe('permissions: every route is checked at the one enforcement point', () 
       `/v1/workflows/${id}/runs/${runId}`,
       '/v1/workflow-catalogue',
       '/v1/workflow-condition-fields', // M16-08b: a read route of its own, held to the same permission
+      '/v1/workflow-action-fields', // M16-08c
+      `/v1/workflows/${id}/warnings`, // M16-08c repair A
     ];
     for (const who of ['nobody@A', 'blind-manager@A']) {
       const real = reads(wf);
@@ -1022,6 +1024,8 @@ describe('no personal data in any answer', () => {
     await read('viewer@A', '/v1/workflows?limit=200');
     await read('viewer@A', '/v1/workflow-catalogue');
     await read('viewer@A', '/v1/workflow-condition-fields'); // M16-08b
+    await read('viewer@A', '/v1/workflow-action-fields'); // M16-08c
+    await read('viewer@A', `/v1/workflows/${wf}/warnings`); // M16-08c repair A
     const text = everyAnswer.join('\n');
     expect(text.length).toBeGreaterThan(5_000); // the scan saw real answers
     for (const secret of ['Zanzibar', 'Quillfeather', '50 000 0042', '500000042', 'example.invalid'])

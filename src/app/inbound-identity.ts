@@ -32,7 +32,9 @@ import {
 } from '../modules/contact/index.ts';
 import {
   createConversation,
+  fillThreadAd,
   getConversation,
+  joinConversationVisit,
   recordInboundMessage,
   recordReply,
 } from '../modules/conversation/index.ts';
@@ -44,12 +46,15 @@ import type {
   InboundIdentityPort,
   KeywordRequest,
   KeywordResult,
+  LaterAdRequest,
   MessageRecorded,
   MessageRecordRequest,
   ThreadAnswer,
   ThreadRequest,
+  VisitJoinRequest,
 } from '../platform/inbound/port.ts';
 import { normalizePhone } from '../platform/locale/index.ts';
+import type { Reporting } from '../platform/reporting/index.ts';
 
 export const NEW_CONTACT_NAME = 'WhatsApp contact';
 
@@ -115,7 +120,7 @@ const code = (v: string | undefined): string | undefined => (v !== undefined && 
  * the ad address and the headline in the identifiers kept apart (erasable, never returned). A field the thread's own
  * rules would refuse is left out, never cut: the platform row keeps the whole whitelisted referral.
  */
-function touchOf(r: Readonly<Record<string, string>> | undefined) {
+function touchOf(r: Readonly<Record<string, string>> | undefined, at?: Date) {
   if (r === undefined) return {};
   const firstTouch = {
     ...(code(r.source_type) ? { waSourceType: r.source_type } : {}),
@@ -129,6 +134,8 @@ function touchOf(r: Readonly<Record<string, string>> | undefined) {
   return {
     ...(Object.keys(firstTouch).length > 0 ? { firstTouch } : {}),
     ...(Object.keys(identifiers).length > 0 ? { identifiers } : {}),
+    // M16-06a: the click id ages from when the message was sent
+    ...(at !== undefined ? { clickedAt: at } : {}),
   };
 }
 
@@ -137,6 +144,7 @@ async function heldThread(
   referral: Readonly<Record<string, string>> | undefined,
   relink: boolean,
   mapped: string | undefined,
+  at?: Date,
 ): Promise<ThreadAnswer> {
   return answer(
     await createConversation(c, {
@@ -144,7 +152,7 @@ async function heldThread(
       contactId: null,
       locationId: mapped ?? (await firstLocation(c.tx)),
       flaggedForStaff: true,
-      ...touchOf(referral),
+      ...touchOf(referral, at),
     }),
     relink,
   );
@@ -156,6 +164,7 @@ async function attachedThread(
   referral: Readonly<Record<string, string>> | undefined,
   relink: boolean,
   mapped: string | undefined,
+  at?: Date,
 ): Promise<ThreadAnswer> {
   const contact = await getContact(c.tx, contactId);
   return answer(
@@ -163,7 +172,7 @@ async function attachedThread(
       channel: 'whatsapp',
       contactId,
       locationId: mapped ?? contact?.locationId ?? (await firstLocation(c.tx)),
-      ...touchOf(referral),
+      ...touchOf(referral, at),
     }),
     relink,
   );
@@ -183,6 +192,22 @@ async function newContact(
   return created.id;
 }
 
+/**
+ * M16-06 (decision 6): the ad of a later message from a known sender fills the thread's empty ad places, only when the thread has
+ * no ad data yet; the click time is the message's own. The sender's first referral (the platform row) is never touched.
+ */
+async function laterAdClick(clock: Clock, req: LaterAdRequest): Promise<void> {
+  const r = req.referral;
+  await fillThreadAd(ctxOf(clock, req), req.conversationId, {
+    ...(r.ctwa_clid ? { ctwaClid: r.ctwa_clid } : {}),
+    ...(r.source_url ? { waSourceUrl: r.source_url } : {}),
+    ...(r.headline ? { waHeadline: r.headline } : {}),
+    ...(code(r.source_id) ? { adId: r.source_id } : {}),
+    ...(code(r.source_type) ? { adType: r.source_type } : {}),
+    clickedAt: req.sentAt,
+  });
+}
+
 async function resolveThread(clock: Clock, req: ThreadRequest, bus?: EventBus): Promise<ThreadAnswer> {
   const c = ctxOf(clock, req, bus);
   let relink = false;
@@ -195,13 +220,14 @@ async function resolveThread(clock: Clock, req: ThreadRequest, bus?: EventBus): 
     relink = true;
   }
   const mapped = await mappedLocation(req.tx, req.connectionId);
-  if (req.sender.kind !== 'phone') return heldThread(c, req.referral, relink, mapped);
+  const at = req.sentAt;
+  if (req.sender.kind !== 'phone') return heldThread(c, req.referral, relink, mapped, at);
   const e164 = e164Of(req.sender.digits);
-  if (e164 === undefined) return heldThread(c, req.referral, relink, mapped);
+  if (e164 === undefined) return heldThread(c, req.referral, relink, mapped, at);
   const ids = await findContactsByPoint(req.tx, { kind: 'phone', value: e164 });
-  if (ids.length > 1) return heldThread(c, req.referral, relink, mapped);
+  if (ids.length > 1) return heldThread(c, req.referral, relink, mapped, at);
   const contactId = ids[0] ?? (await newContact(c, e164, req.profileName, mapped));
-  return attachedThread(c, contactId, req.referral, relink, mapped);
+  return attachedThread(c, contactId, req.referral, relink, mapped, at);
 }
 
 /** The contact point of the number, found through a Contact that uses it; undefined when nobody uses it. */
@@ -244,12 +270,34 @@ async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<M
   return r === undefined ? undefined : { conversationVersion: r.conversationVersion };
 }
 
+/**
+ * M16-06: the visit of a tap whose code came in the message, joined to its thread; an open Lead the thread names gets its empty
+ * places filled (its feed entry, reports and `inquiry.click_ids_filled` through `bus` and `reporting`).
+ */
+async function joinVisit(
+  clock: Clock,
+  req: VisitJoinRequest,
+  bus?: EventBus,
+  reporting?: Reporting,
+): Promise<void> {
+  await joinConversationVisit(
+    { ...ctxOf(clock, req), ...(bus ? { bus } : {}), ...(reporting ? { reporting } : {}) },
+    req.conversationId,
+    req.visit,
+    req.sentAt,
+  );
+}
+
 export function createInboundIdentity(deps: {
   clock: Clock;
   /** where a Contact made for a new sender publishes `contact.created` (M6-22); without it, no event */
   bus?: EventBus;
+  /** M16-06: a Lead filled from a joined visit marks its reports; without it, none are marked */
+  reporting?: Reporting;
 }): InboundIdentityPort {
   return {
+    joinVisit: (req) => joinVisit(deps.clock, req, deps.bus, deps.reporting),
+    fillLaterAd: (req) => laterAdClick(deps.clock, req),
     resolveThread: (req) => resolveThread(deps.clock, req, deps.bus),
     recordKeyword: (req) => recordKeyword(deps.clock, req),
     recordMessage: (req) => recordMessage(deps.clock, req),

@@ -38,6 +38,7 @@ import {
 } from './inactivity.ts';
 import { inquirySearchRebuildKind } from './search-rebuild.ts';
 import { trackingSetupKind } from './tracking-setup.ts';
+import { type WorkingSourceNotice, workingSourceSetupKind } from './working-source.ts';
 
 export const SWEEP_EVERY_MS = 24 * 3_600_000;
 const BACKLOG_MAX_ATTEMPTS = 10;
@@ -55,6 +56,8 @@ export interface InactivityKindDeps {
   permissions?: PermissionCatalogue;
   /** M16-02: the worker's alert for the 90-day deletion of click ids (the API only arms nothing and runs nothing) */
   clickIdAlert?: ClickIdPurgeAlert;
+  /** M16-08c: the admin notice when a business has no room for "Working source" (the Task module's sink) */
+  notifyAdmins?: WorkingSourceNotice;
 }
 
 /** The daily forward-rule sweep (origin system; emits inquiry.stage_changed) and the expired-preview cleanup. */
@@ -206,6 +209,12 @@ export function registerInquiryKinds(
     clickIdPurgeKind({ clock: deps.clock, registry: () => registry, alert: deps.clickIdAlert }),
   );
   registry.register(trackingSetupKind({ clock: deps.clock }));
+  registry.register(
+    workingSourceSetupKind({
+      clock: deps.clock,
+      ...(deps.notifyAdmins ? { notifyAdmins: deps.notifyAdmins } : {}),
+    }),
+  );
 }
 
 /**

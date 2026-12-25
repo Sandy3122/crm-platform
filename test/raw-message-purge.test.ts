@@ -339,12 +339,25 @@ describe('the 30-day clearing of raw WhatsApp messages', () => {
     expect(await isRaw(old)).toBe(false);
   });
 
-  it('no other kind can be let into a moved-out clinic: the composed runtime has two that may (raw messages, click ids), every other refuses the flag', async () => {
+  it('no other kind can be let into a moved-out clinic: the composed runtime has four that may (raw messages, click ids of a Lead, click ids of a chat, unused WhatsApp codes), every other refuses the flag', async () => {
     const all = composeRuntime(t.db, clock).registry;
-    // M16-02: the click-id deletion is the second kind that may run in a moved-out clinic (test/click-id-purge.test.ts)
-    const others = all
-      .all()
-      .filter((k) => k.name !== RAW_MESSAGE_PURGE_KIND && k.name !== 'inquiry.purge_click_ids');
+    // M16-02: the click-id deletion is the second kind that may run in a moved-out clinic (test/click-id-purge.test.ts);
+    // M16-06a: the click ids of a chat and the unused WhatsApp codes are the third and the fourth (test/chat-click-purge.test.ts)
+    const MAY = [
+      RAW_MESSAGE_PURGE_KIND,
+      'inquiry.purge_click_ids',
+      'conversation.purge_click_ids',
+      'inbound.purge_whatsapp_taps',
+    ];
+    // exactly these four declare it: a fifth, or a missing one, fails here
+    expect(
+      all
+        .all()
+        .filter((k) => k.pause.movedOutByItem === true)
+        .map((k) => k.name)
+        .sort(),
+    ).toEqual([...MAY].sort());
+    const others = all.all().filter((k) => !MAY.includes(k.name));
     expect(others.map((k) => k.name)).toContain('messaging.send');
     const a = await tenant('flag');
     for (const k of others)

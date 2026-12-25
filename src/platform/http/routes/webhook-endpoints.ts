@@ -30,7 +30,7 @@ import type { Database } from '../../db/index.ts';
 import type { WebhookEgress } from '../../egress/index.ts';
 import { freshFactor } from '../../identity/service-client.ts';
 import type { BoundLogger } from '../../log/index.ts';
-import { newSecretRef, SecretError, type SecretStore } from '../../secrets/index.ts';
+import type { SecretStore } from '../../secrets/index.ts';
 import { connectStandingIn } from '../../tenancy/connect-guard.ts';
 import {
   changeEndpoint,
@@ -41,15 +41,14 @@ import {
   endOverlap,
   getWebhookEndpoint,
   insertEndpoint,
+  KeyNotStored,
   listWebhookEndpoints,
   lockEndpoint,
-  newWebhookKey,
+  makeStoredKey,
   overlapActive,
   readSubscriptions,
-  reservationStands,
   reserveKey,
   rotateKey,
-  WEBHOOK_KEY_PURPOSE,
   WEBHOOK_SCHEMES,
   type WebhookActor,
   type WebhookEndpointView,
@@ -256,28 +255,16 @@ export function registerWebhookEndpointRoutes(app: FastifyInstance, deps: Webhoo
     }
     if (need.key) {
       if (!secrets) throw new ProblemError('database_unavailable');
-      const key = newWebhookKey(need.key);
-      const ref = newSecretRef(WEBHOOK_KEY_PURPOSE);
-      const scheme = need.key;
-      const { id, tenantId } = await pipeline.run(req, async (p) => {
-        const actor = await caller(p, req);
-        await open(p);
-        const reserved = { scheme, ref, publicKey: key.publicKey };
-        return { id: await reserveKey(p.tx, deps, reserved, actor.correlationId), tenantId: p.tx.tenantId };
+      out.key = await makeStoredKey({ db, secrets, log: deps.log }, need.key, (reserved) =>
+        pipeline.run(req, async (p) => {
+          const actor = await caller(p, req);
+          await open(p);
+          return { id: await reserveKey(p.tx, deps, reserved, actor.correlationId), tenantId: p.tx.tenantId };
+        }),
+      ).catch((e: unknown) => {
+        if (e instanceof KeyNotStored) throw new ProblemError('database_unavailable');
+        throw e;
       });
-      const stored = await secrets.putAt(tenantId, ref, key.signingKey).then(
-        () => true,
-        () => false, // the error is not passed on: a store's own message could name the reference
-      );
-      if (!(await db.withTenant(tenantId, (tx) => reservationStands(tx, id)))) {
-        await secrets.remove(ref).catch((e: unknown) => {
-          if (e instanceof SecretError && e.code === 'not_found') return;
-          deps.log.error('webhook.key_left_in_store', { ref_type: 'webhook_key', ref_id: id });
-        });
-        throw new ProblemError('database_unavailable');
-      }
-      if (!stored) throw new ProblemError('database_unavailable');
-      out.key = { id, showOnce: key.showOnce };
     }
     return out;
   }

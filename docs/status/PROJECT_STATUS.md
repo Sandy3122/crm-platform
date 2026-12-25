@@ -39,7 +39,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic. An import must leave out people who were erased, with a test, before it is released (M12-02f-F4) | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Not started | — |
-| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | In progress since 2026-12-24: M16-01, M16-01a, M16-02, M16-03a, M16-07a (side menu) and M16-08a1 done; M16-08a2, M16-08b and M16-05 in work (`docs/build/TASKS-M16.md`) | — |
+| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | In progress since 2026-12-24: M16-01, M16-01a, M16-02, M16-03a, M16-07a (side menu) and M16-08a1 done; M16-04, M16-05 and M16-08c done; first parts of M16-03b, M16-08a2, M16-08b and M16-09 done; M16-06 in work (`docs/build/TASKS-M16.md`) | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
@@ -48,7 +48,7 @@ Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are me
 ## Current milestone: M16 Ads (plan approved 2026-12-23)
 
 UTM values and click ids are saved with each lead, automations become one flexible builder, and later lead results can go back to Meta and Google. Task file: `docs/build/TASKS-M16.md`.
-The first free migration number is 000086.
+The first free migration number is 000090.
 
 | Task | What it does | Status |
 |---|---|---|
@@ -56,19 +56,21 @@ The first free migration number is 000086.
 | M16-01a | Repair: a lead from outside starts automations and counts in reports | Done 2026-12-23 (#288) |
 | M16-02 | The visit of a lead is stored (UTM values, click ids, page) | Done 2026-12-24 (#303) |
 | M16-03a | URL values, what they mean, and rules for the source | Done 2026-12-24 (#305 and part 2). Used from M16-04 and M16-05 on, which bring the visit |
-| M16-03b | The settings for URL values and source rules | To do |
-| M16-04 | The tracking script and our forms | To do |
-| M16-05 | One incoming webhook for any website or tool | To do |
-| M16-06 | WhatsApp: the ad click is joined to the lead | To do |
+| M16-03b | The settings for URL values and source rules | Part 1 of 2 (the settings routes, the visit of a lead) done 2026-12-24; part 2 (values without a mapping, older leads) to do. No role can open them before M16-07 |
+| M16-04 | The tracking script and our forms | Done 2026-12-24 (#309 and part 2). The website list, where a business copies its script line, comes with M16-07 |
+| M16-05 | One incoming webhook for any website or tool | Done 2026-12-25 (the storage, receiving leads, the settings and the list of stuck leads). Its screen comes with M16-07; until then only through the API |
+| M16-06 | WhatsApp: the ad click is joined to the lead | Part 1 of 3 (storage, deletion after 90 days) done 2026-12-25; part 2 (a message with the code of the button gets its click and campaign, and so does the lead) done 2026-12-25; part 3 (the button on the website, linking a chat to a lead) to do |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
 | M16-07 | Screens for tracking and webhooks | To do |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing) comes with M16-08d |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
-| M16-08c to 08e | The automation builder: actions that change the lead, the new screen, try it | To do |
-| M16-09 | Campaign report | To do |
+| M16-08c | Automations: actions that change the lead | Done 2026-12-25 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id into a field; the ready-made field "Working source"), except the warning row on the screen, which comes with M16-08d |
+| M16-08d, 08e | The new builder screen; trying an automation | The server side of the screen done 2026-12-25; the screen's inner model is built; the screen to do |
+| M16-09 | Campaign report | Part 1 of 2 (the numbers) done 2026-12-24; part 2 (the screen) comes with M16-07 |
 | M16-10 | Exit of Part A | To do |
-| M16-11a to 12b | Opt-out from sharing, the sending engine, its screens (off by default) | To do |
+| M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server: staff, forms and webhooks can record it) done 2026-12-25; part 2 (the panel on the customer's page) to do |
+| M16-11b to 12b | The rules, the sending engine, its screens (off by default) | To do |
 | M16-13a to 13c | Results to Meta | To do |
 | M16-14a to 14c | Results to Google | To do |
 | M16-15 | Exit of M16 | To do |
@@ -119,7 +121,7 @@ owner's settings.
 | Three choices to confirm (items 25 to 27 in the M12 task file; do not block) | Dashboards of webhooks and feed move to M15; two people can overwrite each other when they change a visitor of a booking; one line of the API text has no test. Recommended: yes to all three | Owner |
 | After a business was moved: never back to a build below schema 81 | Older code does not see the copied list of erased people | Operator |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
-| Web bundle size | 566.77 of 570 kB after M12-02f (the owner raised the limit from 560 kB on 2026-12-23); only 4 kB is left | Build |
+| Web bundle size | About 568 of 600 kB (the limit was raised from 570 kB for the M16 screens, M16 decision 5, 2026-12-24) | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
 unowned failure. Details: `docs/status/PROOFS.md`.
@@ -127,7 +129,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
-2. M16 (`docs/build/TASKS-M16.md`): M16-08b, part 2 of M16-08a2 and M16-05 are in work, then M16-04 and M16-03b. No role has the right `tracking.manage` before M16-07.
+2. M16 (`docs/build/TASKS-M16.md`): M16-06 part 3 (the WhatsApp button) comes next, then the screens (M16-07, M16-08d) and sending results back. No role has the right `tracking.manage` before M16-07.
 3. Before the first deployment: the database roles on AWS (M12-29-F2), no start without the erasure key (M12-20-F2) and the two privacy repairs M12-06b-F1 and -F2 (table above).
 4. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.

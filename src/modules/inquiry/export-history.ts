@@ -65,6 +65,11 @@ export const inquiryHistorySources: readonly ExportSource[] = [
       'fbp',
       'clicked_at',
       'result_seed',
+      // M16-06a (format 12): the WhatsApp click time, the ad id and the ad type; an older export loads them as null (the
+      // WhatsApp click id then ages from clicked_at, as before)
+      'wa_clicked_at',
+      'wa_ad_id',
+      'wa_ad_type',
     ],
     key: BY_INQUIRY,
     where: NOT_ERASED('t'),

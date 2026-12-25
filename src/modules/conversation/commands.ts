@@ -26,14 +26,22 @@ import type {
   MessageDirection,
   SourceCategory,
 } from '../../platform/db/schema.ts';
+import type { EventBus } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { CLICK_ID_MAX_AGE_MS } from '../../platform/inbound/visit-envelope.ts';
 import { attemptFailedSql } from '../../platform/messaging/delivery.ts';
+import type { Reporting } from '../../platform/reporting/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
+import { chatHasFill, fillFromChat } from '../inquiry/index.ts';
+import { chatFillOf, writeConversationVisit } from './visit.ts';
 
-/** Same shape as the Contact module's context, so one transaction context serves both modules' commands. */
-export type ConversationCtx = ContactCtx;
+/**
+ * Same shape as the Contact module's context, so one transaction context serves both modules' commands. M16-06: `bus` and
+ * `reporting` reach a linked Lead filled from the thread (its feed, reports and `inquiry.click_ids_filled`); both optional.
+ */
+export type ConversationCtx = ContactCtx & { bus?: EventBus; reporting?: Reporting };
 
 export const CHANNELS: readonly ConversationChannel[] = [
   'whatsapp',
@@ -317,19 +325,20 @@ function checkIdentifiers(ids: ConversationIdentifiers | undefined): Conversatio
   return ids;
 }
 
-/** An Inquiry of this Contact, locked FOR SHARE against a merge moving it; another Contact's: 422. */
+/**
+ * An Inquiry of this Contact, locked FOR SHARE against a merge moving it; another Contact's: 422. M16-06: FOR UPDATE when the
+ * thread has something to copy to it (decided from the thread's own rows before the Inquiry is read), so a lock is never raised
+ * from SHARE to UPDATE, which two links to one Lead at once could deadlock on.
+ */
 async function lockInquiryOf(
   c: ConversationCtx,
   inquiryId: string,
   contactId: string | null,
+  forUpdate = false,
 ): Promise<string> {
+  const q = c.tx.db.selectFrom('inquiry.inquiry').select(['id', 'contact_id']).where('id', '=', inquiryId);
   const inq = isUuid(inquiryId)
-    ? await c.tx.db
-        .selectFrom('inquiry.inquiry')
-        .select(['id', 'contact_id'])
-        .where('id', '=', inquiryId)
-        .forShare()
-        .executeTakeFirst()
+    ? await (forUpdate ? q.forUpdate() : q.forShare()).executeTakeFirst()
     : undefined;
   if (!inq) throw new ProblemError('not_found');
   if (contactId === null || inq.contact_id !== contactId)
@@ -345,7 +354,14 @@ export interface CreateConversationInput {
   inquiryId?: string | null;
   firstTouch?: ConversationFirstTouch;
   identifiers?: ConversationIdentifiers;
+  /** M16-06a: when the click of `identifiers.ctwaClid` happened (the message's sending time); default now */
+  clickedAt?: Date;
   flaggedForStaff?: boolean;
+  /**
+   * M16-06: copy the thread's ad data to the Lead's empty places. The caller decides it from the one permission point (the Lead
+   * edit right in the Lead's Location); without it the link is made and nothing is written to the Lead.
+   */
+  fillsLead?: boolean;
 }
 
 export async function createConversation(
@@ -367,10 +383,16 @@ export async function createConversation(
     input.locationId !== undefined && input.locationId !== null ? input.locationId : contact?.locationId;
   if (wanted === undefined || wanted === null) return bad('location_id', 'required');
   const locationId = await assertLocation(c, wanted);
+  // M16-06: a new thread with ad data copies it to its Lead, so the Lead is locked for that change from the start
+  const adData =
+    input.fillsLead === true &&
+    (!!(identifiers.ctwaClid || identifiers.waSourceUrl || identifiers.waHeadline) ||
+      firstTouch.ad_id !== undefined ||
+      firstTouch.wa_source_type !== undefined);
   const inquiryId =
     input.inquiryId === undefined || input.inquiryId === null
       ? null
-      : await lockInquiryOf(c, input.inquiryId, contact?.id ?? null);
+      : await lockInquiryOf(c, input.inquiryId, contact?.id ?? null, adData);
   const id = uuidv7();
   await c.tx.db
     .insertInto('conversation.conversation')
@@ -397,12 +419,19 @@ export async function createConversation(
         wa_source_url: identifiers.waSourceUrl ?? null,
         wa_headline: identifiers.waHeadline ?? null,
         raw_source_value: identifiers.rawSourceValue ?? null,
+        // M16-06: the WhatsApp click id has its click time, so its 90-day deletion counts from it (click-id-purge.ts)
+        clicked_at: identifiers.ctwaClid ? (input.clickedAt ?? now) : null,
       })
       .execute();
   await log(c, 'conversation.created', id, 1, 'created', {
     channel: input.channel,
     identity_state: contact ? 'resolved' : 'held_for_staff',
   });
+  // M16-06: a thread made for a Lead gives it its ad data, into empty places only (the Lead's first source never changes)
+  if (inquiryId !== null && adData) {
+    const chat = await chatFillOf(c.tx, id);
+    if (chat) await fillFromChat(c, inquiryId, chat);
+  }
   return (await getConversation(c.tx, id)) as ConversationRecord;
 }
 
@@ -453,6 +482,8 @@ export interface UpdateConversationInput {
   flaggedForStaff?: boolean;
   status?: ConversationStatus;
   expectedVersion?: number;
+  /** M16-06: a link to a Lead fills its empty places only when the caller may change that Lead (see the create input) */
+  fillsLead?: boolean;
 }
 
 export async function updateConversation(
@@ -496,8 +527,14 @@ export async function updateConversation(
   if (input.locationId !== undefined) locationId = await assertLocation(c, input.locationId);
   else if (relinked && linking?.locationId) locationId = linking.locationId;
   let inquiryId: string | null | undefined;
+  // M16-06: what the thread gives a Lead it is linked to, read from its own rows before the Lead is locked
+  const chat =
+    typeof input.inquiryId === 'string' && input.fillsLead === true
+      ? await chatFillOf(c.tx, cur.id)
+      : undefined;
   if (input.inquiryId === null) inquiryId = null;
-  else if (input.inquiryId !== undefined) inquiryId = await lockInquiryOf(c, input.inquiryId, contactId);
+  else if (input.inquiryId !== undefined)
+    inquiryId = await lockInquiryOf(c, input.inquiryId, contactId, chatHasFill(chat));
   const version = cur.version + 1;
   await c.tx.db
     .updateTable('conversation.conversation')
@@ -521,7 +558,107 @@ export async function updateConversation(
     'updated',
     relinked && contactId !== null ? { linked: 1, contact_id: contactId } : {},
   );
+  // M16-06: linking copies the thread's ad data and visit to the Lead's empty places, all or nothing with the link
+  if (typeof inquiryId === 'string' && chat) await fillFromChat(c, inquiryId, chat);
   return (await getConversation(c.tx, cur.id)) as ConversationRecord;
+}
+
+/**
+ * M16-06: the visit of a WhatsApp tap whose code came in a message, joined to the thread (the inbound identity port, inside the
+ * processing transaction and a savepoint). Locks as every change of a thread: its Contact, then the thread; a detached thread
+ * takes nothing. When the thread names an open Lead, the Lead's empty places are filled from it (Contact, thread, Lead). The
+ * thread's version does not move (nothing of the thread's answer changes); the audit row holds ids and codes only.
+ */
+export async function joinConversationVisit(
+  c: ConversationCtx,
+  id: string,
+  visit: unknown,
+  sentAt: Date,
+): Promise<boolean> {
+  const cur = await lockWithContact(c, id);
+  if (cur.identity_state === 'detached') return false;
+  if (!(await writeConversationVisit(c.tx, cur.id, visit, sentAt, c.clock.now()))) return false;
+  await audit(c.tx, {
+    ...c.actor,
+    action: 'conversation.visit_joined',
+    entityType: 'conversation',
+    entityId: cur.id,
+    data: { version: cur.version },
+  });
+  if (cur.inquiry_id !== null) {
+    const chat = await chatFillOf(c.tx, cur.id);
+    if (chat?.visit) await fillFromChat(c, cur.inquiry_id, { visit: chat.visit });
+  }
+  return true;
+}
+
+/** A later ad click: the ad of a message from a known sender. Codes as in the first touch; texts as the identifiers. */
+export interface LaterAdClick {
+  ctwaClid?: string;
+  waSourceUrl?: string;
+  waHeadline?: string;
+  adId?: string;
+  adType?: string;
+  /** when the message was sent: the click time of `ctwaClid`, copied unchanged */
+  clickedAt: Date;
+}
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const keptText = (v: string | undefined): string | null =>
+  typeof v === 'string' && v.length > 0 && v.length <= IDENTIFIER_MAX && !CONTROL.test(v) ? v : null;
+const keptCode = (v: string | undefined): string | null =>
+  typeof v === 'string' && AD_CODE.test(v) ? v : null;
+
+/**
+ * M16-06 (decision 6, PADR-052 amendment): a returning customer's ad click fills a thread that has NO ad data yet (no ad codes in
+ * its first touch, no click id, address, headline, ad id or ad type); an existing ad is never replaced, and the thread's first
+ * touch is never written. A value the thread's rules would refuse is left out, never cut. The sender's first referral (the
+ * platform row) is not touched. Locks as every change of a thread. Answers whether anything was filled.
+ */
+export async function fillThreadAd(c: ConversationCtx, id: string, ad: LaterAdClick): Promise<boolean> {
+  const cur = await lockWithContact(c, id);
+  if (cur.identity_state === 'detached') return false;
+  const ft = firstTouchOf(cur.first_touch);
+  if (ft.adId !== undefined || ft.waSourceType !== undefined) return false;
+  const row = await c.tx.db
+    .selectFrom('conversation.conversation_identifier')
+    .select(['ctwa_clid', 'wa_source_url', 'wa_headline', 'wa_ad_id', 'wa_ad_type'])
+    .where('conversation_id', '=', cur.id)
+    .forUpdate()
+    .executeTakeFirst();
+  if (row && Object.values(row).some((v) => v !== null)) return false;
+  // a click id 90 days old or older is not written (the 90-day rule of every click id); its other ad data still is
+  const young = ad.clickedAt.getTime() > c.clock.now().getTime() - CLICK_ID_MAX_AGE_MS;
+  const ctwa = young ? keptText(ad.ctwaClid) : null;
+  const fill = {
+    ctwa_clid: ctwa,
+    clicked_at: ctwa !== null ? ad.clickedAt : null,
+    wa_source_url: keptText(ad.waSourceUrl),
+    wa_headline: keptText(ad.waHeadline),
+    wa_ad_id: keptCode(ad.adId),
+    wa_ad_type: keptCode(ad.adType),
+  };
+  if (Object.values(fill).every((v) => v === null)) return false;
+  if (row)
+    await c.tx.db
+      .updateTable('conversation.conversation_identifier')
+      .set(fill)
+      .where('conversation_id', '=', cur.id)
+      .execute();
+  else
+    await c.tx.db
+      .insertInto('conversation.conversation_identifier')
+      .values({ conversation_id: cur.id, meta_lead_id: null, raw_source_value: null, ...fill })
+      .execute();
+  const version = cur.version + 1;
+  await c.tx.db
+    .updateTable('conversation.conversation')
+    .set({ version, updated_at: c.clock.now() })
+    .where('id', '=', cur.id)
+    .execute();
+  await log(c, 'conversation.ad_filled', cur.id, version, 'updated');
+  return true;
 }
 
 /**
@@ -976,13 +1113,13 @@ export const conversationMergeMover: MergeMover = async (c, m) => {
 /**
  * The Conversation module's part of an erasure (runs as crm_app inside eraseContact, which holds the Contacts
  * locked). The erased Contacts' threads STAY (amendment E: the thread is the clinic's record) but lose everything
- * personal: message bodies and provider ids are nulled, the identifier rows are deleted, and the thread is detached
+ * personal: message bodies and provider ids are nulled, the identifier rows and the joined visit (M16-06) are deleted, and the thread is detached
  * (contact_id null, identity_state 'detached'). Channel, status, Location, first-touch codes, direction and sent_at
  * stay. A second run finds nothing (the threads no longer name the erased ids). Restore never re-links and never
  * brings bodies back.
  */
 export const conversationErasureHook: ErasureHook = async (c, e) => {
-  const none = { conversations: 0, message_bodies: 0, identifiers: 0 };
+  const none = { conversations: 0, message_bodies: 0, identifiers: 0, visits: 0 };
   if (e.erasedIds.length === 0) return none;
   const threads = await c.tx.db
     .selectFrom('conversation.conversation')
@@ -1002,6 +1139,12 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     .execute();
   const gone = await c.tx.db
     .deleteFrom('conversation.conversation_identifier')
+    .where('conversation_id', 'in', ids)
+    .returning('conversation_id')
+    .execute();
+  // M16-06: the website visit joined to a thread (pages, URL values, click ids) goes with the person
+  const visits = await c.tx.db
+    .deleteFrom('conversation.conversation_visit')
     .where('conversation_id', 'in', ids)
     .returning('conversation_id')
     .execute();
@@ -1028,7 +1171,12 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
       origin: c.origin,
       correlationId: c.actor.correlationId,
     });
-  return { conversations: rows.length, message_bodies: bodies.length, identifiers: gone.length };
+  return {
+    conversations: rows.length,
+    message_bodies: bodies.length,
+    identifiers: gone.length,
+    visits: visits.length,
+  };
 };
 
 /** The ids of these Contacts' threads (M12-21: the erasure finds the WhatsApp senders linked to them). Ids only. */

@@ -29,6 +29,7 @@ import {
 import {
   conversationErasureHook,
   conversationMergeMover,
+  registerConversationKinds,
   registerConversationPermissions,
   registerConversationRoutes,
   unresolvedIdentityQueue,
@@ -44,25 +45,32 @@ import {
   inquiryContactChangeHook,
   inquiryErasureHook,
   inquirySearchEntity,
+  keptTrackingNames,
+  loadTracking,
   makeInquiryMergeMover,
   readableReferrerNames,
   registerInquiryKinds,
   registerInquiryPermissions,
   registerInquiryRoutes,
+  registerTrackingRoutes,
 } from '../modules/inquiry/index.ts';
 import {
   registerFormSettingsRoutes,
   registerFormSubmissionRoute,
   registerIntegrationPermissions,
   registerIntegrationRoutes,
+  registerLeadSourceRoutes,
   registerMetaPageRoutes,
   registerPublicFormRoutes,
+  registerPublicLeadSourceRoutes,
+  registerPublicWebsiteRoutes,
   registerUniteKinds,
   registerWhatsAppSettingsRoutes,
   type UniteKindOptions,
 } from '../modules/integration/index.ts';
 import { registerSchedulingPermissions, registerSchedulingRoutes } from '../modules/scheduling/index.ts';
 import {
+  adminAlertTasks,
   engineNoticeTasks,
   registerTaskAutomation,
   registerTaskKinds,
@@ -89,7 +97,12 @@ import { createInviteService } from '../platform/identity/invite.ts';
 import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
+import {
+  clearLeadSourceTestValues,
+  registerLeadSourceTestValuesKind,
+} from '../platform/inbound/lead-source-test-kind.ts';
 import { registerRawMessagePurge } from '../platform/inbound/raw-purge.ts';
+import { registerWhatsAppTapPurge } from '../platform/inbound/tap-purge.ts';
 import {
   createSweepStart,
   notConnectedResolver,
@@ -141,6 +154,7 @@ import { registerUsageNotices } from './usage-notices.ts';
 import { registerWebhookDelivery } from './webhook-delivery.ts';
 import { registerWorkflowAssign } from './workflow-assign.ts';
 import { registerWorkflowFacts } from './workflow-facts.ts';
+import { registerWorkflowLead } from './workflow-lead.ts';
 import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowPeople } from './workflow-people.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
@@ -222,6 +236,13 @@ export const contactTimeMergeMover: MergeMover = async (c, m) => ({
 export const unmappedAnswerErasureHook: ErasureHook = async (c, e) => ({
   unmapped_form_answers: await deleteUnmappedOfContacts(c.tx, e.erasedIds),
 });
+/**
+ * M16-05 (privacy review of 05a): the values of a lead source's last test name no Contact, so an erasure cannot tell whose they
+ * are: every source's test values of the business go with any erasure, in its transaction (the field names stay).
+ */
+export const leadSourceTestErasureHook: ErasureHook = async (c) => ({
+  lead_source_test_values: await clearLeadSourceTestValues(c.tx),
+});
 export const unmappedAnswerMergeMover: MergeMover = async (c, m) => ({
   unmapped_form_answers: await moveUnmappedToSurvivor(c.tx, m.loserId, m.survivorId),
 });
@@ -256,7 +277,7 @@ export function composeRuntime(
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
   // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
-  runtime.inbound.port = createInboundIdentity({ clock, bus });
+  runtime.inbound.port = createInboundIdentity({ clock, bus, reporting });
   // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
   runtime.inbound.bookingReply = createBookingReplyWiring({
     clock,
@@ -314,8 +335,14 @@ export function composeRuntime(
   // M5 gap 6: the answers purge of website submissions that never became a Contact; the API only arms it when it
   // stores answers (no alert here), the worker runs it with the real alert
   registerHostedAnswersPurge(registry, { clock, db });
+  // M16-05: the values of a lead source's last test go after 24 hours; the API arms it with a test, the worker runs it
+  registerLeadSourceTestValuesKind(registry, { clock });
   // M12-21: the 30-day clearing of raw WhatsApp messages; the worker arms and runs it, with the real alert
   registerRawMessagePurge(registry, { clock });
+  // M16-06: unused WhatsApp codes go 7 days after the tap, a thread's click ids 90 days after the click; the worker arms and
+  // runs both, with the real alert
+  registerWhatsAppTapPurge(registry, { clock });
+  registerConversationKinds(registry, { clock });
   // M12-10: the feed keeps entries for 30 days; the worker arms and runs the purge, with the real alert
   registerFeedPurge(registry, { clock });
   // M12-16: the usage counts of service clients are kept for 90 days; the worker arms and runs the purge
@@ -327,7 +354,14 @@ export function composeRuntime(
   // M7-12b: switching a custom field's `filterable` on enqueues the rebuild of its index rows; the worker runs it
   registerFieldIndexBackfill(registry);
   // ONE inactivity config (src/app/inquiry-config.ts) for the routes, the work kinds and the setup seeding
-  registerInquiryKinds(registry, { clock, reporting, bus, inactivity });
+  registerInquiryKinds(registry, {
+    clock,
+    reporting,
+    bus,
+    inactivity,
+    // M16-08c: a business with no room for "Working source" is told so (the worker does the same)
+    notifyAdmins: adminAlertTasks({ clock, registry }),
+  });
   // module guards a workflow may name when it is published (A4 (a)); the worker registers the same set
   registerContactGuards(automation);
   // M6-22: the first real triggers, so a published workflow can run on a deployed copy, not only in tests
@@ -352,6 +386,15 @@ export function composeRuntime(
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same
   registerWorkflowAssign(automation, { clock, registry });
+  // M16-08c: set a lead's field, stage and Location; the worker registers the same declarations and implementations
+  registerWorkflowLead(automation, {
+    clock,
+    registry,
+    bus,
+    reporting,
+    permissions: buildPermissionCatalogue(),
+    notify: (tx, notice) => runtime.notices.notify?.(tx, notice) ?? Promise.resolve(),
+  });
   // the workflow tag_or_list action (M6-10 slice 3, PADR-086): a Contact tag from the tenant's closed list
   registerWorkflowTags(automation, { clock, registry });
   // the workflow `visit` condition (M6-04b): a person's visits, read from platform.rv_contact_visit; the worker the same
@@ -550,7 +593,12 @@ export function composeApi(deps: {
   // the tenant's closed list of Contact tags and the tags on one Contact (M6-10, PADR-086)
   registerContactTagRoutes(server.app, server.pipeline, { clock, registry, bus });
   // the workflow API (M6-15): the builder UI and a server-side client read and publish workflows through it
-  registerWorkflowRoutes(server.app, server.pipeline, { clock, registry, automation });
+  registerWorkflowRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    automation,
+    ...(config.identity ? { identityKeys: config.identity } : {}),
+  });
   // the notification types and their cutover controls (M6-12): protected system workflows, changed only here
   registerNotificationRoutes(server.app, server.pipeline, { clock, registry });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
@@ -588,6 +636,8 @@ export function composeApi(deps: {
     reporting,
     inactivity,
   });
+  // The tracking settings (M16-03b): websites, URL values, names seen, mappings and source rules, under tracking.manage
+  registerTrackingRoutes(server.app, server.pipeline, { clock });
   registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   // Conversations and the shared inbox (M4-08): a reply goes through the runtime's one send path (the same instance
   // registerSendPath set above, so the API's attempts are the kind the worker runs)
@@ -595,6 +645,8 @@ export function composeApi(deps: {
     clock,
     registry,
     permissions,
+    bus,
+    reporting,
     ...(runtime.messaging.send ? { sendPath: runtime.messaging.send } : {}),
   });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
@@ -629,6 +681,9 @@ export function composeApi(deps: {
   // Hosted forms, form maps and unmapped answers (M5-05, M5-07 settings); website servers send form entries through
   // service clients (M5-08): the inbox and the processing are the inbound pipeline's, with the runtime's registry
   registerFormSettingsRoutes(server.app, server.pipeline, { clock });
+  // the incoming webhooks' settings (M16-05 part 05c): sources, their secrets (only in the secret store), the last test, the
+  // field map, and the webhook leads that could not be made ("Try again", "Dismiss")
+  registerLeadSourceRoutes(server.app, server.pipeline, { db, log, clock, registry, secrets: deps.secrets });
   // Meta lead ads Pages (M5-04): connect, pause, resume, reconnect, remove as asynchronous requests; the Page token only
   // in the secret store
   registerMetaPageRoutes(server.app, server.pipeline, {
@@ -637,7 +692,8 @@ export function composeApi(deps: {
     secrets: deps.secrets,
     metaReady: pages.metaReady,
   });
-  registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry });
+  // M16-04: a visit that comes with a form and is left out (broken, too large, no room) is counted, by a code only
+  registerFormSubmissionRoute(server.app, server.pipeline, { clock, registry, metrics });
   // the public hosted form (M5-07): no token, the key and the Origin; the tenant from the key's form (router read).
   // Its own rate limiter (as the webhook receivers): rotating sources there cannot evict sign-in or pipeline buckets.
   // The platform's metrics count drops per form id and reason.
@@ -648,6 +704,26 @@ export function composeApi(deps: {
     registry,
     limiter: new RateLimiter(clock, config.http.rateLimit),
     metrics,
+  });
+  // the tracking script's settings (M16-04): no token, the website key and the Origin; the tenant from the key's website.
+  // Its own rate limiter: a flood of page views cannot evict the forms', sign-in or pipeline buckets.
+  // the incoming webhook (M16-05): no token, the public id selects the source and its secret proves the sender; the tenant
+  // from the source (router read). Its own rate limiter: strangers and busy tools cannot evict other buckets.
+  registerPublicLeadSourceRoutes(server.app, {
+    db,
+    log,
+    clock,
+    registry,
+    limiter: new RateLimiter(clock, config.http.rateLimit),
+    metrics,
+    secrets: deps.secrets,
+  });
+  registerPublicWebsiteRoutes(server.app, {
+    db,
+    log,
+    clock,
+    limiter: new RateLimiter(clock, config.http.rateLimit),
+    trackingNames: async (tx) => keptTrackingNames(await loadTracking(tx)),
   });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
@@ -693,6 +769,7 @@ export function composeApi(deps: {
       serviceRelationshipErasureHook,
       contactTimeErasureHook,
       unmappedAnswerErasureHook,
+      leadSourceTestErasureHook,
     ],
     messages: createMessageErasure(keys),
   });
