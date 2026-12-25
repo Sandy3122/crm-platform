@@ -2,7 +2,7 @@
 // source, the field that names a lead in the tool (so a repeat is one lead) and the most deliveries a minute. A change sends
 // only what the person changed, with the version it was made from. The secret is not here: it is made by the server and
 // shown once by the page, in a dialog.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fieldMessage } from '@/api/errors';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Input } from '@/components/ui/input';
@@ -70,6 +70,11 @@ export function SourceForm({
     inSheet: true,
   });
   const write = source ? change : create;
+  // a refusal by the server of a folded-away field opens the fold too
+  const refused = Boolean(write.errors.fieldErrors.id_path || write.errors.fieldErrors.rate);
+  useEffect(() => {
+    if (refused) setMore(true);
+  }, [refused]);
   // the Location a new source starts with: the only one, or the first, so the person is not asked to choose among one
   const chosen = location || (source ? '' : (locations.data?.[0]?.id ?? ''));
 

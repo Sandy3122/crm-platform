@@ -405,7 +405,7 @@ function Loaded({
       <Step
         n={3}
         title={t('incoming.step3', 'Match the fields')}
-        done={source.tests_received > 0 && !source.warnings.includes('no_contact_field')}
+        done={source.tests_received > 0 && source.warnings.length === 0}
       >
         {warningNote}
         <FieldStep source={source} />

@@ -107,9 +107,15 @@ function WebhookRow({
           <StatusBadge status={entry.status} reason={entry.reason} />
           {showSource ? (
             <span className={QUIET}>
-              {name
-                ? t('incoming.entry.via', 'Through {name}', { name: isolate(name) })
-                : t('incoming.entry.viaGone', 'Through a removed incoming webhook')}
+              {name && entry.lead_source_id ? (
+                <Link to={`${INCOMING_PATH}?${SOURCE_PARAM}=${entry.lead_source_id}`} className={textLink}>
+                  {t('incoming.entry.via', 'Through {name}', { name: isolate(name) })}
+                </Link>
+              ) : name ? (
+                t('incoming.entry.via', 'Through {name}', { name: isolate(name) })
+              ) : (
+                t('incoming.entry.viaGone', 'Through a removed incoming webhook')
+              )}
             </span>
           ) : null}
         </div>
