@@ -16,7 +16,8 @@
 //  * CONSENT MERGES CONSERVATIVELY (PADR-029): "a withdrawal on either record wins; both histories kept". For every
 //    point, channel and purpose the loser's newest record decides what is appended for the survivor: an opt-out is
 //    always appended (it then wins over any earlier opt-in of the survivor); an opt-in only when the survivor has no
-//    record there at all. Nothing is changed or removed; the loser's own records stay as history.
+//    record there at all. Nothing is changed or removed; the loser's own records stay as history. The "yes" or "no" to sharing
+//    results with ad platforms (M16-11a) follows the same rule, on the person (ad-sharing.ts `mergeAdSharing`).
 //  * Fields: the survivor's own values stay, none are filled from the loser (a date of birth or Location changes
 //    what a guardian opens and who may see the record; staff change them on purpose). Custom values are not copied;
 //    they stay only on the tombstone row, which no read, list, search or index shows.
@@ -36,6 +37,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
 import { deleteSearchRows } from '../../platform/search/index.ts';
+import { mergeAdSharing } from './ad-sharing.ts';
 import { type ContactCtx, type ContactRecord, getContact, logWrite } from './commands.ts';
 import { moveExternalRefs } from './external-ref.ts';
 import { indexContact } from './search-index.ts';
@@ -325,6 +327,9 @@ export async function confirmMerge(
     consents++;
   }
   moved.consents = consents;
+
+  // 2b. the "no" to sharing results with ad platforms (M16-11a): the same rule, on the person
+  moved.ad_sharing = await mergeAdSharing(c, loser.id, survivor.id, req.id);
 
   // 3. tags: the loser's labels become the survivor's, as a union (PADR-086 point 6). Losing them is exactly what
   //    the custom-field alternative was rejected for, so this runs in the merge transaction, not afterwards.

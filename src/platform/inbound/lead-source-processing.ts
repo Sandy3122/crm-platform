@@ -142,7 +142,8 @@ export function splitDelivery(fields: readonly BodyField[], map: FormMap): Split
       if (first !== undefined) toVisit(target, first);
       continue;
     }
-    if (consent?.kind === 'consent') {
+    // a ticked box: a message consent, or (M16-11a) the person's "yes" or "no" to sharing results with ad platforms
+    if (consent?.kind === 'consent' || consent?.kind === 'ad_sharing') {
       checkboxes.push({
         key: f.path,
         checked: first !== undefined && CONSENT_TRUE.has(first.trim().toLowerCase()),

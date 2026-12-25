@@ -305,6 +305,14 @@ async function fill(
   const reason = await one('select id from inquiry.lost_reason where tenant_id = $1 order by id');
   const source = await one('select id from inquiry.source where tenant_id = $1 order by id');
   const referrer = await insert('inquiry.referrer', { contact_id: other, created_at: now });
+  // M16-11a: the contact's own "no" to sharing results with ad platforms, so GET /v1/contacts/{id}/ad-sharing names a record of the clinic
+  await insert('contact.ad_sharing', {
+    id: uuidv7(),
+    contact_id: contact,
+    choice: 'no',
+    source: 'staff',
+    recorded_at: now,
+  });
 
   const merge = await insert('contact.merge_request', {
     loser_id: other,

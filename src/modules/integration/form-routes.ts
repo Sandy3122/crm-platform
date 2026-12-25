@@ -139,6 +139,13 @@ const presentForm = (f: HostedFormView) => ({
   created_at: f.createdAt.toISOString(),
 });
 
+/**
+ * The API kind of a target. M16-11a: a box of the person's "yes" or "no" to sharing results with ad platforms is stored as its own
+ * kind `ad_sharing`; the contract shows it as one more purpose of `consent` (`{purpose: 'ad_sharing', choice}`), so the closed
+ * lists of kinds in the answers stay as they were.
+ */
+export const apiKind = (t: MapTarget): string => (t.kind === 'ad_sharing' ? 'consent' : t.kind);
+
 /** The API shape of a target: snake_case, the kind apart (also the lead sources', lead-source-routes.ts). */
 export function presentTarget(t: MapTarget): Record<string, unknown> {
   switch (t.kind) {
@@ -150,6 +157,8 @@ export function presentTarget(t: MapTarget): Record<string, unknown> {
       return { values: { ...t.values } };
     case 'consent':
       return { channel: t.channel, purpose: t.purpose };
+    case 'ad_sharing':
+      return { purpose: 'ad_sharing', choice: t.choice };
     case 'visit':
       return { part: t.part, ...(t.name ? { name: t.name } : {}), ...(t.touch ? { touch: t.touch } : {}) };
     default:
@@ -159,7 +168,7 @@ export function presentTarget(t: MapTarget): Record<string, unknown> {
 const presentMapping = (formId: string, m: FieldMapping) => ({
   form_id: formId,
   field_key: m.fieldKey,
-  kind: m.target.kind,
+  kind: apiKind(m.target),
   target: presentTarget(m.target),
   updated_at: m.updatedAt.toISOString(),
 });
@@ -203,6 +212,12 @@ function storeTarget(kind: string, target: Record<string, unknown>): MapTarget |
     const { field_key, ...rest } = target;
     if ('fieldKey' in rest) return undefined;
     return parseTarget(kind, { ...rest, fieldKey: field_key });
+  }
+  // M16-11a: `consent` with the purpose `ad_sharing` is the person's "yes" or "no" to sharing results (see apiKind)
+  if (kind === 'consent' && target.purpose === 'ad_sharing') {
+    const { purpose: _, ...rest } = target;
+    if (Object.keys(rest).some((k) => k !== 'choice')) return undefined;
+    return parseTarget('ad_sharing', rest);
   }
   return parseTarget(kind, target);
 }
