@@ -84,7 +84,9 @@
 // writes its clicked_at, which schema 89 does not have, so they would fail (42703, 42P01) on 89.
 // M16-11a: both move to 91. The export, a merge, the erasure work and the move of a business read contact.ad_sharing, which
 // schema 90 does not have, so they would fail (42P01) on 90.
-export const SUPPORTED_SCHEMA = { min: 91, latest: 91 } as const;
+// M16-11b: both move to 92. The export, the restore, the move and the erasure read the schema adresult, which schema 91 does not
+// have (42P01 on 91).
+export const SUPPORTED_SCHEMA = { min: 92, latest: 92 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
