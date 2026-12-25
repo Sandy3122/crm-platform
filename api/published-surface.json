@@ -230,7 +230,7 @@
     "293ca26681ca9b55 CompanyList",
     "ab40e740ced040af CompanyPage",
     "236eed0162f94107 Contact",
-    "28ddb7b6733cf92e ContactAdSharing",
+    "8d55288ce707fa1a ContactAdSharing",
     "851f86b929774f8a ContactAdSharingSet",
     "089d795151546b2f ContactCreate",
     "bb756f9ae60c51c4 ContactMerge",
@@ -408,6 +408,7 @@
     "9acc6ea0f70bb6ae",
     "ba06dc83f08a00c6",
     "eb05d77b388e95c8",
+    "ed765453ffd8ec28",
     "ef8fca2d598ceb18"
   ]
 }
