@@ -504,6 +504,45 @@ export async function catalogueFor(
   return cat;
 }
 
+/** A choice field with its options, as a picker lists it (M16-08d). Its own label and its options' labels only. */
+export interface ReadableChoiceField {
+  /** `<entity>.cf_<32 hex>` (`catalogueId`) */
+  id: string;
+  label: string;
+  /** every option, the retired ones marked: a value saved before still has its words */
+  options: FieldOption[];
+}
+
+/**
+ * The active choice fields of one record type that THIS caller may read, with their options (M16-08d: the pickers of
+ * the automation builder, `GET /v1/workflow-choices`; M16-07: `GET /v1/tracking/fields`). One rule for every picker,
+ * through the one visibility point (`catalogueFor` / `canRead`, tenant-wide): a field with a right of its own
+ * (sensitive, health or any other) is listed only for a caller who holds that right; an archived field is not listed;
+ * another tenant's field is not there (row level security). `fieldId` (`catalogueId`) narrows the answer to that one.
+ * Never a value of a record.
+ */
+export async function readableChoiceFields(
+  tx: TenantTx,
+  access: { catalogue: PermissionCatalogue; grants(): Promise<Grants> },
+  entityType: string,
+  fieldId?: string,
+): Promise<ReadableChoiceField[]> {
+  const defs = (await listFieldDefinitions(tx, entityType)).filter(
+    (d) =>
+      d.type === 'choice' && d.status === 'active' && (fieldId === undefined || catalogueId(d) === fieldId),
+  );
+  if (defs.length === 0) return [];
+  const catalogue = await catalogueFor(tx, access.catalogue, entityType);
+  const grants = await access.grants();
+  return defs
+    .filter((d) => catalogue.canRead(grants, catalogueId(d)))
+    .map((d) => ({
+      id: catalogueId(d),
+      label: d.label,
+      options: d.options.map((o) => ({ id: o.id, label: o.label, retired: o.retired })),
+    }));
+}
+
 const catalogueEntry = (d: FieldDefinition): FieldDef => ({
   id: catalogueId(d),
   module: 'platform',
