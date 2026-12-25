@@ -77,7 +77,16 @@ export const contactExportSources: readonly ExportSource[] = [
     // M16-11a: a person's "yes" or "no" to sharing results with ad platforms, only while the person is live
     entity: 'ad_sharing_choices',
     table: 'contact.ad_sharing',
-    columns: ['id', 'contact_id', 'choice', 'source', 'evidence_ref', 'recorded_by', 'recorded_at'],
+    columns: [
+      'id',
+      'contact_id',
+      'choice',
+      'source',
+      'evidence_ref',
+      'recorded_by',
+      'recorded_at',
+      'confirmed',
+    ],
     where: live('contact_id'),
   }),
   tableSource({

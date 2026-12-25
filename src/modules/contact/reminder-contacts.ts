@@ -4,6 +4,7 @@
 import { audit } from '../../platform/audit/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { heldAmong } from '../../platform/retention/index.ts';
+import { COUNTED_CHOICES } from './ad-sharing-store.ts';
 import {
   type ContactCtx,
   effectiveConsents,
@@ -76,10 +77,17 @@ export async function reminderContacts(
 
 // a voice on a point, and whether it counts: as in `effectiveConsents`, but here the row itself is wanted, of every channel and purpose
 const VOICE = sql`coalesce(co.contact_id, '00000000-0000-0000-0000-000000000000'::uuid)`;
+// M16-11a: also a person merged away (the merge moved their links to the survivor): in the new clinic of a move that person may
+// still be a live record of their own, and the takeover there decides whether the row fits
 const COUNTS = sql`(co.contact_id is null or exists (
   select 1 from contact.contact_point_link l
     join contact.contact k on k.tenant_id = l.tenant_id and k.id = l.contact_id
-   where l.contact_point_id = co.contact_point_id and l.contact_id = co.contact_id and k.status = 'active'))`;
+   where l.contact_point_id = co.contact_point_id and l.contact_id = co.contact_id and k.status = 'active')
+  or exists (select 1 from contact.contact k where k.tenant_id = co.tenant_id and k.id = co.contact_id and k.status = 'merged'))`;
+/** rows per statement of the takeover: each goes into the database as one parameter */
+const BATCH = 500;
+const batches = <T>(rows: readonly T[]): T[][] =>
+  Array.from({ length: Math.ceil(rows.length / BATCH) }, (_, i) => rows.slice(i * BATCH, (i + 1) * BATCH));
 
 /** An opt-out of messages on a phone or e-mail (contact.consent). */
 export interface StoredConsentOptOut {
@@ -94,7 +102,7 @@ export interface StoredConsentOptOut {
 }
 
 /**
- * M16-11a: an active person's newest "yes" or "no" to sharing results with ad platforms (contact.ad_sharing); it names the person
+ * M16-11a: an active person's newest counted (confirmed) "yes" or "no" to sharing results with ad platforms (contact.ad_sharing); it names the person
  * only. The newest record, whichever it is, so the person's answer comes across as the old business held it.
  */
 export interface StoredAdSharingChoice {
@@ -124,9 +132,9 @@ export async function optOutsInForce(tx: TenantTx): Promise<StoredOptOut[]> {
      where kind = 'opt_out'`.execute(tx.db);
   const choices = await sql<Omit<StoredAdSharingChoice, 'record'>>`
     select distinct on (a.contact_id) a.id, a.contact_id as "contactId", a.choice, a.source, a.recorded_at as "recordedAt"
-      from contact.ad_sharing a
+      from ${COUNTED_CHOICES} a
       join contact.contact k on k.tenant_id = a.tenant_id and k.id = a.contact_id
-     where k.status = 'active'
+     where k.status <> 'erased'
      order by a.contact_id, a.recorded_at desc, a.choice asc, a.id desc`.execute(tx.db);
   return [
     ...r.rows.map(
@@ -160,7 +168,20 @@ export async function takeOverOptOuts(
     all.filter((r): r is StoredAdSharingChoice => r.record === 'ad_sharing'),
   );
   const rows = all.filter((r): r is StoredConsentOptOut => r.record !== 'ad_sharing');
-  if (rows.length === 0) return nos;
+  let copied = nos.copied;
+  const unmatched: string[] = [];
+  for (const part of batches(rows)) {
+    const r = await takeOverConsents(c, part);
+    copied += r.copied;
+    unmatched.push(...r.unmatched);
+  }
+  return { copied, unmatched: [...unmatched, ...nos.unmatched] };
+}
+
+async function takeOverConsents(
+  c: ContactCtx,
+  rows: readonly StoredConsentOptOut[],
+): Promise<{ copied: number; unmatched: string[] }> {
   const state = await sql<{ id: string; present: boolean; fits: boolean }>`
     select r.id, exists (select 1 from contact.consent k where k.id = r.id) as present,
            case when r."contactId" is null
@@ -183,23 +204,32 @@ export async function takeOverOptOuts(
               ${r.recordedAt})`.execute(c.tx.db);
     await logWrite(c, 'consent.opt_out', 'consent', r.id, 1, 'created');
   }
-  return {
-    copied: fitting.length + nos.copied,
-    unmatched: [...missing.filter((r) => !fitting.includes(r)).map((r) => r.id), ...nos.unmatched],
-  };
+  return { copied: fitting.length, unmatched: missing.filter((r) => !fitting.includes(r)).map((r) => r.id) };
 }
 
 /**
- * M16-11a: the old clinic's newest choice of each person on sharing results with ad platforms, with its id and its time, onto the
+ * M16-11a: the old clinic's newest choice of each person (active, or merged away after the export) on sharing results with ad platforms, with its id and its time, onto the
  * same person here (a later choice recorded here still wins; a second run adds nothing). `copied` and `unmatched` count only a
  * "no", as an opt-out: `unmatched` is a "no" whose person is not here, or not active (a "yes" of such a person is not taken). As
  * for an opt-out, neither the evidence id nor the person who typed it comes along.
  */
 async function takeOverAdSharing(
   c: ContactCtx,
+  all: readonly StoredAdSharingChoice[],
+): Promise<{ copied: number; unmatched: string[] }> {
+  const out = { copied: 0, unmatched: [] as string[] };
+  for (const part of batches(all)) {
+    const r = await takeOverAdSharingBatch(c, part);
+    out.copied += r.copied;
+    out.unmatched.push(...r.unmatched);
+  }
+  return out;
+}
+
+async function takeOverAdSharingBatch(
+  c: ContactCtx,
   rows: readonly StoredAdSharingChoice[],
 ): Promise<{ copied: number; unmatched: string[] }> {
-  if (rows.length === 0) return { copied: 0, unmatched: [] };
   const state = await sql<{ id: string; present: boolean; fits: boolean }>`
     select r.id, exists (select 1 from contact.ad_sharing a where a.id = r.id) as present,
            exists (select 1 from contact.contact k where k.id = r."contactId" and k.status = 'active') as fits
