@@ -138,6 +138,7 @@ motion. No entrance animations, parallax or decorative motion.
   - incoming webhooks under Integrations (M16-07): remove one (leads sent to its address are refused from then on; the
     red button), make a new secret (the old secret works for 24 more hours; the new one is shown once), and end the old
     secret now (a tool that still signs with it is refused at once; the red button);
+  - delete a meaning of a URL value or a lead source rule (M16-07; the red button; leads saved before keep their values; a standard rule does not come back by itself);
   - "Also fill older leads" after saving a meaning of a URL value (M16-07): the dialog names the count first ("{n} older
     leads will be filled. Leads that already have a value are not changed.") and nothing is written before the main
     button;
