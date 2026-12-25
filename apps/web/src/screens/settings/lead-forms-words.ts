@@ -118,13 +118,15 @@ export function kindWords(kind: PickKind): string {
 /** What a ticked box means for sharing; the same words in the choice, its help and the summary of a saved mapping. */
 export function sharingChoiceWords(choice: SharingChoice): string {
   return choice === 'yes'
-    ? t('leadForms.sharing.yes', 'Yes: results may go to ad platforms')
-    : t('leadForms.sharing.no', 'No: results never go to ad platforms');
+    ? t('leadForms.sharing.yes', 'A tick allows sharing')
+    : t('leadForms.sharing.no', 'A tick stops sharing');
 }
 
-/** The short word of a tick in a saved mapping's summary ("a tick means yes"). */
+/** The short words of a tick in a saved mapping's summary ("a tick allows sharing"). */
 export const sharingTickWords = (choice: SharingChoice): string =>
-  choice === 'yes' ? t('leadForms.sharing.tick.yes', 'yes') : t('leadForms.sharing.tick.no', 'no');
+  choice === 'yes'
+    ? t('leadForms.sharing.tick.yes', 'allows sharing')
+    : t('leadForms.sharing.tick.no', 'stops sharing');
 
 export function visitPartWords(part: VisitPart): string {
   switch (part) {

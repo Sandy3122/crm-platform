@@ -396,7 +396,8 @@ export function TargetFields({ s }: { s: TargetState }) {
           label={t('leadForms.map.sharing', 'What a ticked box means')}
           description={t(
             'leadForms.map.sharing.help',
-            'For a tick box about ads, such as “Do not use my details for ads”. Only a ticked box counts; an unticked box records nothing. No phone number or e-mail is needed. A yes from a form never overrides a no on record: it waits for staff.',
+            'For a tick box about ads. A tick that allows sharing is a box like “You may tell ad platforms what came of my enquiry”; one that stops it is a box like “Do not use my details for ads”. Only a ticked box counts; an unticked box records nothing. The choice is kept on the {contact}, not on a phone or e-mail, so the form need not give one. A yes from a form never overrides a no on record: it waits for staff.',
+            { contact: lower(entityLabel('contact', 'one')) },
           )}
           value={s.sharing}
           placeholder={t('leadForms.map.sharing.choose', 'Choose what a tick means')}
@@ -510,7 +511,7 @@ export function targetSummary(
     }
     case 'consent':
       if (target.purpose === 'ad_sharing')
-        return t('leadForms.summary.adSharing', 'Sharing with ad platforms: a tick means {choice}', {
+        return t('leadForms.summary.adSharing', 'Sharing with ad platforms: a tick {choice}', {
           choice: sharingTickWords(target.choice === 'no' ? 'no' : 'yes'),
         });
       return t('leadForms.summary.consent', 'Consent to be contacted by {channel}', {
