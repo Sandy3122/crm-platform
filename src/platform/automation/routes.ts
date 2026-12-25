@@ -33,6 +33,7 @@ import { AUTOMATION_CAPS } from './limits.ts';
 import { definitionWarnings } from './publish-check.ts';
 import {
   actionFieldsFor,
+  actionPathsFor,
   catalogueOf,
   conditionFieldsFor,
   getRun,
@@ -58,12 +59,38 @@ const RUN_STATES = ['waiting', 'completed', 'exited', 'dropped', 'blocked'] as c
 const MAX_NAME = 120;
 
 const stepSchema = { type: 'object', additionalProperties: true } as const;
+// `additionalProperties: false` would be silently stripped by Fastify's validator (removeAdditional): a draft with a filter
+// was saved without it. A schema that nothing matches refuses an unknown key with 400 instead (the repo's pattern).
+const NOTHING = { not: {} } as const;
+/**
+ * The keys a definition may carry over HTTP. Their values have no `type` here, so the validator never coerces them:
+ * `validateDefinition` (engine.ts, setups.ts) is the one place that judges them, with its own codes. `steps` is required
+ * there too. `setups` is let through only to be refused with its own answer (`refuseSetups`): closed over HTTP until the
+ * builder screen (M16-08d).
+ */
 const definitionSchema = {
   type: 'object',
-  required: ['steps'],
-  additionalProperties: false,
-  properties: { steps: { type: 'array', items: stepSchema, maxItems: 20 } },
+  additionalProperties: NOTHING,
+  properties: {
+    steps: { type: 'array', items: stepSchema, maxItems: 20 },
+    syncGraceMs: {},
+    emits: {},
+    triggerFilter: {
+      type: 'object',
+      additionalProperties: NOTHING,
+      properties: { changedField: {} },
+    },
+    setups: {},
+  },
 } as const;
+
+/** Several Setups are not offered over HTTP before M16-08d: refused with a clear answer, never dropped. */
+function refuseSetups(definition: unknown): void {
+  if (typeof definition === 'object' && definition !== null && 'setups' in definition)
+    throw new ProblemError('bad_request', {
+      errors: [{ field: 'definition.setups', code: 'not_available' }],
+    });
+}
 
 const summarySchema = {
   type: 'object',
@@ -317,6 +344,7 @@ export function registerWorkflowRoutes(
     },
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
+        refuseSetups(req.body.definition);
         const created = await createDraft(p.tx, { access: p.access, automation }, clock, {
           name: req.body.name.trim(),
           triggerEvent: req.body.trigger_event,
@@ -348,7 +376,12 @@ export function registerWorkflowRoutes(
                   trigger_event: w.draft.triggerEvent,
                   allow_chained: w.draft.allowChained,
                 },
-          run_counts: await runCountsOfWorkflow(p.tx, w.id),
+          // only the runs this viewer may see are counted (the same rule as the run list)
+          run_counts: await runCountsOfWorkflow(
+            p.tx,
+            w.id,
+            await visibleRunsOf(p.tx, p.access, automation, w.id),
+          ),
         };
       });
       return reply.header('cache-control', 'no-store').send(body);
@@ -415,6 +448,7 @@ export function registerWorkflowRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+        refuseSetups(req.body.definition);
         await editDraft(p.tx, { access: p.access, automation }, clock, req.params.id, {
           triggerEvent: req.body.trigger_event,
           definition: req.body.definition,
@@ -740,7 +774,7 @@ export function registerWorkflowRoutes(
     },
   );
 
-  // M16-08c: the custom fields a "set a field" step may name, for THIS viewer, and (from part 2) the paths. Tenant data (the
+  // M16-08c: the custom fields a "set a field" step may name, for THIS viewer, and the paths it may copy. Tenant data (the
   // tenant's own field labels and what this person may read): its own route, never cached. Never a value of a record.
   app.get<{ Querystring: { entity_type?: string } }>(
     '/v1/workflow-action-fields',
@@ -804,8 +838,13 @@ export function registerWorkflowRoutes(
             unique: f.unique,
             options_from: f.optionsFrom,
           })),
-          // the paths (`{{lead...}}`) come with M16-08c part 2
-          paths: [],
+          // M16-08c part 2: the values of a record a step may copy (`{{lead....}}`), as this viewer may see them; never a value
+          paths: (await actionPathsFor(p.tx, p.access, automation, req.query.entity_type)).map((x) => ({
+            path: x.path,
+            label: x.label,
+            group: x.group,
+            type: x.type,
+          })),
         };
       });
       return reply.header('cache-control', 'no-store').send(body);

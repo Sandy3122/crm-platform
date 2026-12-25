@@ -65,7 +65,7 @@ The first free migration number is 000090.
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing) comes with M16-08d |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
-| M16-08c | Automations: actions that change the lead | Part 1 of 3 (set a field, the stage, the Location, assign to a named person, start on a stage change) done 2026-12-25; part 2 (copy a URL value or click id into a field) and part 3 ("Working source") to do |
+| M16-08c | Automations: actions that change the lead | Parts 1 and 2 of 3 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id into a field) done 2026-12-25; part 3 ("Working source") to do |
 | M16-08d, 08e | The new builder screen; trying an automation | To do; the screen's inner model is built |
 | M16-09 | Campaign report | Part 1 of 2 (the numbers) done 2026-12-24; part 2 (the screen) comes with M16-07 |
 | M16-10 | Exit of Part A | To do |
@@ -120,7 +120,7 @@ owner's settings.
 | Three choices to confirm (items 25 to 27 in the M12 task file; do not block) | Dashboards of webhooks and feed move to M15; two people can overwrite each other when they change a visitor of a booking; one line of the API text has no test. Recommended: yes to all three | Owner |
 | After a business was moved: never back to a build below schema 81 | Older code does not see the copied list of erased people | Operator |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
-| Web bundle size | 566.77 of 570 kB after M12-02f (the owner raised the limit from 560 kB on 2026-12-23); only 4 kB is left | Build |
+| Web bundle size | About 568 of 600 kB (the limit was raised from 570 kB for the M16 screens, M16 decision 5, 2026-12-24) | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
 unowned failure. Details: `docs/status/PROOFS.md`.
@@ -128,7 +128,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
-2. M16 (`docs/build/TASKS-M16.md`): M16-06 (WhatsApp clicks) and M16-08c part 2 come next, then the screens (M16-07, M16-08d) and sending results back. No role has the right `tracking.manage` before M16-07.
+2. M16 (`docs/build/TASKS-M16.md`): M16-06 part 2 (WhatsApp clicks) and M16-08c part 3 come next, then the screens (M16-07, M16-08d) and sending results back. No role has the right `tracking.manage` before M16-07.
 3. Before the first deployment: the database roles on AWS (M12-29-F2), no start without the erasure key (M12-20-F2) and the two privacy repairs M12-06b-F1 and -F2 (table above).
 4. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
