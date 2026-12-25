@@ -139,8 +139,8 @@ const presentForm = (f: HostedFormView) => ({
   created_at: f.createdAt.toISOString(),
 });
 
-/** The API shape of a target: snake_case, the kind apart. */
-function presentTarget(t: MapTarget): Record<string, unknown> {
+/** The API shape of a target: snake_case, the kind apart (also the lead sources', lead-source-routes.ts). */
+export function presentTarget(t: MapTarget): Record<string, unknown> {
   switch (t.kind) {
     case 'contact':
       return { field: t.field };
@@ -150,6 +150,8 @@ function presentTarget(t: MapTarget): Record<string, unknown> {
       return { values: { ...t.values } };
     case 'consent':
       return { channel: t.channel, purpose: t.purpose };
+    case 'visit':
+      return { part: t.part, ...(t.name ? { name: t.name } : {}), ...(t.touch ? { touch: t.touch } : {}) };
     default:
       return {};
   }
@@ -207,6 +209,31 @@ function storeTarget(kind: string, target: Record<string, unknown>): MapTarget |
 
 const refuse = (field: string, code: string): ProblemError =>
   new ProblemError('bad_request', { errors: [{ field, code }] });
+
+/**
+ * A target from the API, checked as it will be stored: its shape (`parseTarget`), every Location it names is this tenant's (RLS:
+ * another tenant's id is unknown here), and an Inquiry field an integration may fill. A refusal is 400 with `at` as the field.
+ * One check for the forms' maps and the lead sources' maps.
+ */
+export async function checkedTarget(
+  tx: PipelineContext['tx'],
+  kind: string,
+  raw: Record<string, unknown>,
+  at = 'target',
+): Promise<MapTarget> {
+  const target = storeTarget(kind, raw);
+  if (target === undefined) throw refuse(at, 'invalid');
+  if (target.kind === 'location') {
+    const ids = [...new Set(Object.values(target.values))];
+    const found = await tx.db.selectFrom('platform.location').select('id').where('id', 'in', ids).execute();
+    if (found.length !== ids.length) throw refuse(`${at}.values`, 'unknown_location');
+  }
+  // an Inquiry field an integration may not fill (restricted, unique, externally owned or unknown) is refused here: its answers
+  // would otherwise be kept and shown past the field's own visibility (isolation review M2)
+  if (target.kind === 'inquiry_field' && !(await writableInquiryFieldKeys(tx)).has(target.fieldKey))
+    throw refuse(`${at}.field_key`, 'not_writable');
+  return target;
+}
 
 function invalid(err: Error & { validation?: { instancePath: string; keyword: string }[] }): ProblemError {
   return new ProblemError('bad_request', {
@@ -482,22 +509,7 @@ export function registerFormSettingsRoutes(
           const s = await sourceOr404(p, f.kind, req.params);
           const fieldKey = req.params.fieldKey;
           if (fieldKey.length < 1 || fieldKey.length > MAX_FIELD_KEY) throw refuse('field_key', 'invalid');
-          const target = storeTarget(req.body.kind, req.body.target ?? {});
-          if (target === undefined) throw refuse('target', 'invalid');
-          if (target.kind === 'location') {
-            // every Location named must be this tenant's (RLS: another tenant's id is unknown here)
-            const ids = [...new Set(Object.values(target.values))];
-            const found = await p.tx.db
-              .selectFrom('platform.location')
-              .select('id')
-              .where('id', 'in', ids)
-              .execute();
-            if (found.length !== ids.length) throw refuse('target.values', 'unknown_location');
-          }
-          // an Inquiry field an integration may not fill (restricted, unique, externally owned or unknown) is refused
-          // here: its answers would otherwise be kept and shown past the field's own visibility (isolation review M2)
-          if (target.kind === 'inquiry_field' && !(await writableInquiryFieldKeys(p.tx)).has(target.fieldKey))
-            throw refuse('target.field_key', 'not_writable');
+          const target = await checkedTarget(p.tx, req.body.kind, req.body.target ?? {});
           try {
             await setFieldMapping(p.tx, s.source, s.formId, fieldKey, target, clock.now());
           } catch (e) {
