@@ -70,7 +70,7 @@ The first free migration number is 000090.
 | M16-09 | Campaign report | Part 1 of 2 (the numbers) done 2026-12-24; part 2 (the screen) comes with M16-07 |
 | M16-10 | Exit of Part A | To do |
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server: staff, forms and webhooks can record it) done 2026-12-25; part 2 (the panel on the customer's page) to do |
-| M16-11b | Which lead results go to which ad platform, and one record per result | Part 1 of 2 (the rules and the record) done 2026-12-25; part 2 (events fill the record) to do |
+| M16-11b | Which lead results go to which ad platform, and one record per result | Part 1 of 2 (the rules and the record) done 2026-12-25; part 2 (events fill the record) built, waits for review |
 | M16-12a, 12b | The sending engine and its screens (off by default) | To do |
 | M16-13a to 13c | Results to Meta | To do |
 | M16-14a to 14c | Results to Google | To do |
