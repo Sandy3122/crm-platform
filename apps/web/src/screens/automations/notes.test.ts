@@ -103,7 +103,7 @@ describe('notes at their place', () => {
           { setup_id: 'setup_2', row_id: 'who', field: 'steps.params', code: 'role_or_person' },
           { setup_id: 'setup_1', row_id: 'set_1', field: 'steps.params', code: 'value_personal' },
         ],
-        publish_errors: [{ setup_id: null, row_id: null, field: 'setups', code: 'not_yet' }],
+        publish_errors: [{ setup_id: null, row_id: null, field: 'publish', code: 'forbidden' }],
         warnings: [
           { setup_id: 'setup_1', row_id: 'set_1', field: 'path', code: 'path_unknown' },
           { setup_id: 'setup_1', row_id: 'set_1', field: FIELD, code: 'unique_field' },
