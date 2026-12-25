@@ -3923,9 +3923,9 @@ Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026
 2. A message takes a code once, in its own transaction. A used, expired, invented or other business's code joins nothing, and the sender is told nothing.
 3. The time of a click is copied as it was, never "now". Click ids 90 days old or older are not copied.
 4. One function writes the visit of a chat and keeps its click ids apart from its values. The same click ids with another time keep the first time.
-5. When a chat is linked to a lead, or a code joins a chat that names an open lead, the lead's empty places are filled. Ad data and visit are each taken whole or not at all. The first source never changes. When a person links them, the lead is filled only if that person may edit leads at its Location; otherwise only the link is made.
+5. When a chat is linked to a lead, or a code joins a chat that names an open lead, the lead's empty places are filled. Ad data and visit are each taken whole or not at all. The first source never changes. When a person links them, the lead is filled only if that person may edit leads at its Location; otherwise only the link is made. The values are the chat's, whoever entered them: linking them on is the decision of the person who may edit the lead.
 6. A later ad click fills the empty ad places of the chat, never the sender's first referral.
-7. The join and the later ad click each run in a savepoint and are skipped from the third attempt of a message. A failure there never delays or loses the message.
+7. The join and the later ad click each run in a savepoint and are skipped from the third attempt of a message. A failure there never loses the message; at worst it arrives on the third attempt.
 
 ### Problem/Context
 A customer who taps the WhatsApp button on a website writes from the phone, and nothing tied that message to the ad that brought them. Leads from WhatsApp had no campaign.
