@@ -1315,7 +1315,7 @@ describe('the low gaps of the restore tools, with several Setups (M16-08d B4)', 
       expect(await onASendStep(), `hour ${h + 1} after the opening`).toEqual([]);
     }
     for (const p of [p1, p2])
-      expect(sentTo(c, p), 'the reminders still due went once each').toBeGreaterThan(0);
+      expect(sentTo(c, p), 'the three still due (24, 3 and 2 hours before) went once each').toBe(3);
     expect(sentTo(c, p3), 'the person given to be called is sent nothing').toBe(0);
   }, 300_000);
 });

@@ -46,8 +46,8 @@ const NOTICES: Record<string, NoticeWords> = {
     advice: () =>
       t(
         'activity.notice.newVisitsNotStartedAdvice',
-        'Reminders for these {bookings} are set up as usual. The other steps of the automation did not run for them. Look at the newest {bookings} and do those steps by hand.',
-        { bookings: lower(entityLabel('booking', 'many')) },
+        'Reminders for these {bookings} are set up; where that was not possible, the {booking} is listed under Needs attention. The other steps of the automation did not run for them. Look at the newest {bookings} and do those steps by hand.',
+        { booking: lower(entityLabel('booking', 'one')), bookings: lower(entityLabel('booking', 'many')) },
       ),
   },
   'automation.run_blocked': {
