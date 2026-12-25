@@ -5,12 +5,12 @@
 // TestClock.
 //
 // Criteria and where each is proved:
-//   a new business has it after set-up; an existing one gets it once from the hourly job, also with two workers at the same
-//   moment; its options are that business's own source labels, never another's                      -> `the field is there`
+//   a new business has no field and nothing is armed; a business with a lead gets it from the hourly check, once, also with two
+//   workers at the same moment; its options are that business's own source labels, never another's -> `the field is there`
 //   a business that archived it, or made one with that key itself, is left alone                      -> `left alone`
 //   a business with the most lead fields: nothing is made, nothing fails, one notice, not one an hour -> `the most fields`
 //   no automation starts, no business event; nothing in maintenance or for a business that is leaving; a restore or a move keeps
-//   the business's own field and makes no second one                                                    -> `starts nothing`, `held`, `restore and move`
+//   the business's own field and makes no second one (also for a source with 100 lead fields), and nothing dies  -> `starts nothing`, `held`, `restore and move`
 //   set by hand and by an automation; the first source and the report by first source do not change  -> `setting it on a lead`
 //
 // What these tests assume about the code (the plan names the file and says "as ensureTrackingSetup does"):
@@ -21,7 +21,7 @@
 //
 // NOT covered here (said so, not hidden): the words of the notice and of the options; the field's look in the screen; the
 // run of the hourly timer itself (a check added to the worker is listed in test/worker-hourly.test.ts); a business with no
-// source list gets the starting list as options (the plan does not say; the builder chose it); an erasure.
+// the rule of 2026-12-25: the field is made only for a business that has a lead, with no fixed id; an erasure.
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,10 +37,14 @@ import {
 } from '../src/app/tenant-export.ts';
 import { createContact } from '../src/modules/contact/index.ts';
 import { registerConversationPermissions } from '../src/modules/conversation/index.ts';
-import { DEFAULT_INQUIRY_TEMPLATE } from '../src/modules/inquiry/commands.ts';
 import { createInquiry, ensureInquirySetup } from '../src/modules/inquiry/index.ts';
 import { createSource } from '../src/modules/inquiry/settings.ts';
-import { ensureWorkingSourceField, ensureWorkingSourceSetup } from '../src/modules/inquiry/working-source.ts';
+import {
+  ensureWorkingSourceField,
+  ensureWorkingSourceSetup,
+  workingSourceSetupKind,
+} from '../src/modules/inquiry/working-source.ts';
+import { adminAlertTasks } from '../src/modules/task/index.ts';
 import { requestExport } from '../src/platform/export/index.ts';
 import {
   archiveFieldDefinition,
@@ -87,6 +91,13 @@ beforeAll(async () => {
   exportRegistry = buildRuntime(lab.clock).registry;
   registerTenantExport(exportRegistry, { db: lab.t.db, clock: lab.clock, files, fingerprintKeys: KEYS });
   registerRestoreRebuildKinds(exportRegistry);
+  // the kind the hourly check arms, so the workers of the move and restore tests can run it too
+  exportRegistry.register(
+    workingSourceSetupKind({
+      clock: lab.clock,
+      notifyAdmins: adminAlertTasks({ clock: lab.clock, registry: exportRegistry }),
+    }),
+  );
 }, 180_000);
 afterAll(async () => {
   await lab?.dispose();
@@ -97,20 +108,29 @@ const actor = () => ({ actorType: 'system' as const, actorId: null, correlationI
 const registry = () => lab.worker.registry;
 
 // ---- businesses -----------------------------------------------------------------------------------------------------------
-/** a business made before this task: no starting field; its source list as a business that has had leads (the default list) plus its own */
-async function oldBusiness(label: string, ownSources: { key: string; label: string }[] = []) {
-  const t = await makeTenant(lab.t.db, `Working source ${label} ${++seq}`, 'AE');
-  await lab.t.db.withTenant(t.tenantId, async (tx) => {
-    const c = {
-      tx,
-      clock: lab.clock,
-      registry: registry(),
-      actor: actor(),
-      origin: 'user',
-    } as never;
+async function setUpInquiries(tenantId: string, ownSources: { key: string; label: string }[] = []) {
+  await lab.t.db.withTenant(tenantId, async (tx) => {
+    const c = { tx, clock: lab.clock, registry: registry(), actor: actor(), origin: 'user' } as never;
     await ensureInquirySetup(c);
     for (const s of ownSources) await createSource(c, { ...s, category: 'other' });
   });
+}
+async function addLead(tenantId: string, locationId: string): Promise<string> {
+  return lab.t.db.withTenant(tenantId, async (tx) => {
+    const c = { tx, clock: lab.clock, registry: registry(), actor: actor(), origin: 'user' } as never;
+    const contact = await createContact(c, { name: `Ottoline Pennyfeather ${++seq}`, locationId });
+    return (await createInquiry(c, { contactId: contact.id, locationId })).id;
+  });
+}
+/** a business with its lead setup and, unless said, one lead (the hourly job makes the field for a business that has a lead) */
+async function oldBusiness(
+  label: string,
+  ownSources: { key: string; label: string }[] = [],
+  withLead = true,
+) {
+  const t = await makeTenant(lab.t.db, `Working source ${label} ${++seq}`, 'AE');
+  await setUpInquiries(t.tenantId, ownSources);
+  if (withLead) await addLead(t.tenantId, t.locationIds[0] as string);
   return t;
 }
 const arm = (tenantId: string) =>
@@ -220,7 +240,7 @@ async function fillFields(tenantId: string, n: number) {
 
 // ===========================================================================================================================
 describe('the field is there', () => {
-  it('a new business has it after set-up, once, ordinary and filterable, with its own source labels as options, and no work item was needed', async () => {
+  it('a new business has no field and nothing is armed; after its first lead the next hourly check makes it, once, ordinary and filterable, with its own source labels', async () => {
     const out = await provisionTenantWithAdmin(
       lab.t.db,
       {
@@ -231,10 +251,22 @@ describe('the field is there', () => {
       },
       lab.clock,
     );
+    expect(await fields(out.tenantId), 'not made with the business').toEqual([]);
+    for (let h = 0; h < 3; h++) {
+      expect(await arm(out.tenantId), `hour ${h}: no lead, nothing is armed`).toBe(false);
+      lab.clock.advance(HOUR);
+    }
+    expect(await itemsEver(out.tenantId)).toBe(0);
+    // its first lead
+    await setUpInquiries(out.tenantId);
+    await addLead(out.tenantId, out.locationIds[0] as string);
+    expect(await fields(out.tenantId), 'a lead alone makes no field').toEqual([]);
+    expect(await arm(out.tenantId)).toBe(true);
+    const before = await quiet(out.tenantId);
+    await drain();
     const rows = await fields(out.tenantId);
     expect(rows).toHaveLength(1);
-    const f = rows[0] as FieldRow;
-    expect(f).toMatchObject({
+    expect(rows[0]).toMatchObject({
       key: KEY,
       field_type: 'choice',
       status: 'active',
@@ -243,28 +275,29 @@ describe('the field is there', () => {
       required: false,
       external_owner: null,
     });
-    expect(f.options.length, 'a choice field needs options').toBeGreaterThan(0);
-    // a new business has no source list yet (it is made on first use): the options are the list it will start with, and the
-    // same labels are its own list once it exists
-    expect(optionLabels(f)).toEqual(DEFAULT_INQUIRY_TEMPLATE.sources.map((x) => x.label).sort());
-    await lab.t.db.withTenant(out.tenantId, (tx) =>
-      ensureInquirySetup({
-        tx,
-        clock: lab.clock,
-        registry: registry(),
-        actor: actor(),
-        origin: 'user',
-      } as never),
-    );
-    expect(optionLabels(f)).toEqual(await sourceLabels(out.tenantId));
-    expect(f.options.every((o) => !o.retired)).toBe(true);
-    // nothing for the hourly job to do, and nothing was started
-    expect(await arm(out.tenantId)).toBe(false);
-    expect(await itemsEver(out.tenantId)).toBe(0);
-    expect(await quiet(out.tenantId)).toEqual({ events: 0, feed: 0, runs: 0, actions: 0 });
+    expect(optionLabels(rows[0])).toEqual(await sourceLabels(out.tenantId));
+    expect((rows[0] as FieldRow).options.length).toBeGreaterThan(0);
+    expect(await createdAudits(out.tenantId)).toBe(1);
+    // made by the job: no event, no run, no action
+    expect(await quiet(out.tenantId)).toEqual(before);
+    expect(await arm(out.tenantId), 'never again').toBe(false);
   });
 
-  it('a business made before gets it from the hourly job: armed once however often it is asked, made once, then never armed again', async () => {
+  it('a business with no lead is never armed, hour after hour; the first lead of another business at the same time is', async () => {
+    const empty = await oldBusiness('no lead', [], false);
+    const withLead = await oldBusiness('lead');
+    for (let h = 0; h < 4; h++) {
+      expect(await arm(empty.tenantId), `hour ${h}`).toBe(false);
+      lab.clock.advance(HOUR);
+    }
+    expect(await arm(withLead.tenantId), 'the contrast').toBe(true);
+    await drain();
+    expect(await fields(empty.tenantId)).toEqual([]);
+    expect(await itemsEver(empty.tenantId)).toBe(0);
+    expect(await fields(withLead.tenantId)).toHaveLength(1);
+  });
+
+  it('a business with leads gets it from the hourly job: armed once however often it is asked, made once, then never armed again', async () => {
     const a = await oldBusiness('old', [{ key: 'billboard', label: 'Marina billboard' }]);
     expect(await fields(a.tenantId), 'the old business starts without').toEqual([]);
     expect(await arm(a.tenantId)).toBe(true);
@@ -285,7 +318,7 @@ describe('the field is there', () => {
     expect(optionLabels(rows[0])).toEqual(await sourceLabels(a.tenantId));
     expect(await createdAudits(a.tenantId)).toBe(1);
     // every later hour: nothing is armed, nothing is made
-    for (let h = 0; h < 5; h++) {
+    for (let h = 0; h < 6; h++) {
       lab.clock.advance(HOUR);
       expect(await arm(a.tenantId), `hour ${h}`).toBe(false);
       await drain();
@@ -307,7 +340,7 @@ describe('the field is there', () => {
     expect(optionLabels(fa)).not.toContain('Kochi roadshow B');
     expect(optionLabels(fb)).toContain('Kochi roadshow B');
     expect(optionLabels(fb)).not.toContain('Dunes billboard A');
-    // seen as the business itself through the application role (row level security): its own one field with its own labels
+    // seen as the business itself through the application role (row level security)
     const seenByA = await lab.t.db.withTenant(a.tenantId, (tx) =>
       tx.db
         .selectFrom('platform.field_definition')
@@ -317,7 +350,7 @@ describe('the field is there', () => {
     );
     expect(seenByA.map((r) => r.id)).toEqual([fa?.id]);
     expect(new Set(seenByA.map((r) => r.tenant_id))).toEqual(new Set([a.tenantId]));
-    // changing A's list afterwards does not touch B's field (the business edits its list; the field is its own copy)
+    // changing A's list afterwards does not touch B's field
     await pg.query(
       `update inquiry.source set label = 'Renamed in A' where tenant_id = $1 and key = 'billboard_a'`,
       [a.tenantId],
@@ -328,7 +361,6 @@ describe('the field is there', () => {
   it('two workers at the same moment give one field (repeated on fresh businesses, so a lucky order does not pass)', async () => {
     for (let i = 0; i < 6; i++) {
       const a = await oldBusiness(`race${i}`);
-      // the same hour's check on two workers, then both workers asking for the one item
       await Promise.all([arm(a.tenantId), arm(a.tenantId)]);
       expect(await items(a.tenantId), `round ${i} items`).toBe(1);
       await Promise.all([pool().runOnce(), pool().runOnce()]);
@@ -339,7 +371,7 @@ describe('the field is there', () => {
     }
   });
 
-  it('two writers on the field itself at the same moment (the job and a settings read) give one field and no error', async () => {
+  it('two writers on the field itself at the same moment give one field and no error', async () => {
     for (let i = 0; i < 6; i++) {
       const a = await oldBusiness(`direct${i}`);
       const [x, y] = await Promise.allSettled([direct(a.tenantId), direct(a.tenantId)]);
@@ -347,19 +379,6 @@ describe('the field is there', () => {
       expect(await fields(a.tenantId), `round ${i}`).toHaveLength(1);
       expect(await createdAudits(a.tenantId), `round ${i} audit`).toBe(1);
     }
-  });
-
-  it('a business without any source yet gets the field with the starting list as its options; nothing fails', async () => {
-    const t = await makeTenant(lab.t.db, `Working source no list ${++seq}`, 'AE');
-    await arm(t.tenantId);
-    await drain();
-    lab.clock.advance(HOUR);
-    await arm(t.tenantId);
-    await drain();
-    expect(await deadItems(t.tenantId)).toBe(0);
-    const rows = await fields(t.tenantId);
-    expect(rows).toHaveLength(1);
-    expect(optionLabels(rows[0])).toEqual(DEFAULT_INQUIRY_TEMPLATE.sources.map((x) => x.label).sort());
   });
 });
 
@@ -433,6 +452,50 @@ describe('a business that decided is left alone', () => {
       ).rowCount,
     ).toBe(1);
   });
+
+  it('nothing is armed again after a finished run, over several hours, whatever the label of the business’s own field looks like (a tab, a non-breaking space, other capitals)', async () => {
+    const labels = [
+      'Working source',
+      'WORKING SOURCE',
+      'working\tsource',
+      'Working\u00a0source',
+      '\tWorking source\t',
+      'Working \u00a0 source',
+      '\u00a0Working source\u00a0',
+      'Working  source',
+    ];
+    for (const [i, label] of labels.entries()) {
+      const a = await oldBusiness(`label ${i}`);
+      await lab.t.db.withTenant(a.tenantId, (tx) =>
+        createFieldDefinition(tx, lab.clock, catalogue, actor(), {
+          entityType: 'inquiry',
+          key: `how_found_${i}`,
+          label,
+          type: 'text',
+          permission: null,
+        }),
+      );
+      const own = await fields(a.tenantId, `how_found_${i}`);
+      // the first hour may or may not make a field of its own key (the plan does not say for a look-alike label) ...
+      await arm(a.tenantId);
+      await drain();
+      const everAfterFirst = await itemsEver(a.tenantId);
+      expect(await deadItems(a.tenantId), `${JSON.stringify(label)}: nothing dies`).toBe(0);
+      // ... but after that run nothing is armed, hour after hour, and nothing is made
+      const made = (await fields(a.tenantId)).length;
+      expect(made, `${JSON.stringify(label)}: at most one`).toBeLessThanOrEqual(1);
+      for (let h = 0; h < 6; h++) {
+        lab.clock.advance(HOUR);
+        expect(await arm(a.tenantId), `${JSON.stringify(label)}: hour ${h}`).toBe(false);
+        await drain();
+      }
+      expect(await itemsEver(a.tenantId), JSON.stringify(label)).toBe(everAfterFirst);
+      expect((await fields(a.tenantId)).length).toBe(made);
+      expect(await fields(a.tenantId, `how_found_${i}`), 'the business’s own field is untouched').toEqual(
+        own,
+      );
+    }
+  });
 });
 
 // ===========================================================================================================================
@@ -464,6 +527,36 @@ describe('a business with the most lead fields allowed', () => {
     expect(await quiet(a.tenantId)).toEqual({ ...before, feed: before.feed + 1 });
   });
 
+  it('a full business that gets room later gets the field, once, and no second notice', async () => {
+    const a = await oldBusiness('room later');
+    await fillFields(a.tenantId, MAX_FIELDS);
+    await arm(a.tenantId);
+    await drain();
+    expect(await fields(a.tenantId)).toEqual([]);
+    const notices = await noticesOf(a.tenantId);
+    for (let h = 0; h < 3; h++) {
+      lab.clock.advance(HOUR);
+      expect(await arm(a.tenantId)).toBe(false);
+    }
+    // room: the business removes one of its fields for good (below the application, as a purge does)
+    await pg.query(
+      `delete from platform.field_definition where tenant_id = $1 and entity_type = 'inquiry' and key = 'filler_0'`,
+      [a.tenantId],
+    );
+    expect(await leadFieldCount(a.tenantId)).toBe(MAX_FIELDS - 1);
+    lab.clock.advance(HOUR);
+    expect(await arm(a.tenantId), 'the next hourly check sees the room').toBe(true);
+    await drain();
+    expect(await fields(a.tenantId)).toHaveLength(1);
+    expect(await leadFieldCount(a.tenantId)).toBe(MAX_FIELDS);
+    expect(await noticesOf(a.tenantId), 'no second notice').toBe(notices);
+    for (let h = 0; h < 4; h++) {
+      lab.clock.advance(HOUR);
+      expect(await arm(a.tenantId), `hour ${h}`).toBe(false);
+    }
+    expect(await deadItems(a.tenantId)).toBe(0);
+  });
+
   it('with one place left (99 fields) it is made and no notice is raised; at 100 it is not (the edge is exact)', async () => {
     const one = await oldBusiness('ninety nine');
     await fillFields(one.tenantId, MAX_FIELDS - 1);
@@ -486,7 +579,6 @@ describe('a business with the most lead fields allowed', () => {
     expect(await noticesOf(full.tenantId)).toBe(nf + 1);
     expect(await noticesOf(fine.tenantId), 'the other business has no notice').toBe(nb);
     expect(await fields(fine.tenantId), 'and its own field').toHaveLength(1);
-    // the notice is a row of the full business only
     const seenByFine = await lab.t.db.withTenant(fine.tenantId, (tx) =>
       tx.db.selectFrom('task.task').select('tenant_id').where('type_code', '=', 'admin_alert').execute(),
     );
@@ -499,11 +591,17 @@ describe('making the field starts nothing', () => {
   it('no automation, no business event, no change-feed entry; the audit entry is the field’s own creation (also with an automation waiting for new leads)', async () => {
     const w = await world(lab, 'quiet');
     const a = w.tenant.tenantId;
-    // an automation that would act on a new lead exists and is published: a field is no lead
+    // an automation that acts on a new lead is published; the lead runs it; then the field is made
     await w.publish(w.admin, steps(step('s1', 'change_field', P.field(w.field('note_a'), 'x'))));
+    await w.lead();
+    await w.drain();
     const before = await quiet(a);
+    expect(before.runs, 'the automation did run for the lead (so the check below is not about nothing)').toBe(
+      1,
+    );
     await arm(a);
     await drain();
+    await w.drain();
     expect(await fields(a)).toHaveLength(1);
     expect(await quiet(a)).toEqual(before);
     expect(await createdAudits(a)).toBe(1);
@@ -564,6 +662,10 @@ describe('a restore or a move keeps the business’s own field and makes no seco
     registry: exportRegistry,
   });
   const enter = (tenantId: string) => startMaintenance(lab.t.db, command(tenantId));
+  const leave = (tenantId: string) =>
+    pg.query(`update platform.tenant set mode = 'normal', maintenance_since = null where id = $1`, [
+      tenantId,
+    ]);
   async function drainAll(): Promise<void> {
     for (let i = 0; i < 100; i++) {
       let n = 0;
@@ -598,8 +700,22 @@ describe('a restore or a move keeps the business’s own field and makes no seco
     await drainAll();
     return id;
   }
-  async function businessWithField(label: string) {
-    const t = await oldBusiness(label, [{ key: 'own_walk', label: 'Corner shop flyer' }]);
+  const arming = (tenantId: string) =>
+    lab.t.db.withTenant(tenantId, (tx) => ensureWorkingSourceSetup(tx, exportRegistry, lab.clock, uuidv7()));
+  const deadOfAnyKind = async (tenantId: string): Promise<string[]> =>
+    (
+      await pg.query(`select kind from platform.work_item where tenant_id = $1 and state = 'dead'`, [
+        tenantId,
+      ])
+    ).rows.map((r: { kind: string }) => r.kind);
+
+  type Source = 'made' | 'own' | 'full';
+  /**
+   * a business with leads, an export member, and (made: the field the job made; own: a choice field of its own with the key;
+   * full: 100 lead fields and no field of the key). Its lead carries a chosen value where there is a field of the key.
+   */
+  async function source(kind: Source) {
+    const t = await oldBusiness(`move ${kind}`, [{ key: 'own_walk', label: 'Corner shop flyer' }]);
     const m = await addStaffMember(lab.t.db, testKeys(), {
       tenantId: t.tenantId,
       email: `ws-${++seq}@example.invalid`,
@@ -611,49 +727,97 @@ describe('a restore or a move keeps the business’s own field and makes no seco
       'revenue.view',
       'conversations.view',
     ]);
-    await direct(t.tenantId);
-    // the business's own decision: it renamed the field
-    await pg.query(
-      `update platform.field_definition set label = 'Where did they hear', version = version + 1 where tenant_id = $1 and key = $2`,
-      [t.tenantId, KEY],
-    );
-    // a lead that carries a chosen value: after a move its value must still name an option that exists
-    const field = (await fields(t.tenantId))[0] as FieldRow;
-    const option = field.options.find((o) => o.label === 'Corner shop flyer') as FieldRow['options'][number];
-    const leadId = await lab.t.db.withTenant(t.tenantId, async (tx) => {
-      const c = {
-        tx,
-        clock: lab.clock,
-        registry: registry(),
-        actor: actor(),
-        origin: 'user',
-      } as never;
-      const contact = await createContact(c, {
-        name: `Ottoline Pennyfeather ${++seq}`,
-        locationId: t.locationIds[0] as string,
-      });
-      return (await createInquiry(c, { contactId: contact.id, locationId: t.locationIds[0] as string })).id;
-    });
-    await pg.query(
-      `update inquiry.inquiry set custom_values = jsonb_build_object($3::text, $4::text) where tenant_id = $1 and id = $2`,
-      [t.tenantId, leadId, field.id, option.id],
-    );
-    return { ...t, member: m.membershipId, leadId, fieldId: field.id, optionId: option.id };
+    if (kind === 'made') {
+      await arm(t.tenantId);
+      await drain();
+    } else if (kind === 'own') {
+      await lab.t.db.withTenant(t.tenantId, (tx) =>
+        createFieldDefinition(tx, lab.clock, catalogue, actor(), {
+          entityType: 'inquiry',
+          key: KEY,
+          label: 'Where did they hear',
+          type: 'choice',
+          permission: null,
+          filterable: true,
+          options: [{ label: 'Alpha shop' }, { label: 'Beta stall' }, { label: 'Corner shop flyer' }],
+        }),
+      );
+    } else {
+      await fillFields(t.tenantId, MAX_FIELDS);
+      await arm(t.tenantId);
+      await drain();
+    }
+    const field = (await fields(t.tenantId))[0];
+    const option = field?.options.find((o) => o.label === 'Corner shop flyer');
+    if (field && option)
+      await pg.query(
+        `update inquiry.inquiry set custom_values = jsonb_build_object($2::text, $3::text) where tenant_id = $1`,
+        [t.tenantId, field.id, option.id],
+      );
+    return { ...t, member: m.membershipId, hasField: field !== undefined, optionId: option?.id };
+  }
+  const newEmptyBusiness = async () =>
+    (await makeTenant(lab.t.db, `Working source target ${++seq}`, 'AE')).tenantId;
+
+  for (const kind of ['made', 'own', 'full'] as const) {
+    it(`a move of a business ${{ made: 'with the field the job made', own: 'with a field of its own with the key', full: 'with 100 lead fields and no such field' }[kind]} into a new empty business: it succeeds, the values name existing options, no second field, never 101, no dead work item of any kind`, async () => {
+      const from = await source(kind);
+      const fromCount = await leadFieldCount(from.tenantId);
+      const exportId = await takeExport(from.tenantId, from.member);
+      await enter(from.tenantId);
+      const to = await newEmptyBusiness();
+      await enter(to);
+      await moveTenant(
+        deps() as never,
+        {
+          acceptWaiting: false,
+          fromTenantId: from.tenantId,
+          exportId,
+          toTenantId: to,
+          confirm: true,
+          ...OPS,
+        } as never,
+      );
+      await drainAll();
+      await leave(to);
+      // the target works for several hours: the hourly check, the workers, and the index of the moved field
+      for (let h = 0; h < 4; h++) {
+        lab.clock.advance(HOUR);
+        await arming(to);
+        await drainAll();
+      }
+      expect(await deadOfAnyKind(to), 'no dead work item of any kind in the target').toEqual([]);
+      const targetFields = await fields(to);
+      expect(targetFields.length, 'no second field').toBe(kind === 'full' ? 0 : 1);
+      expect(await leadFieldCount(to), 'never more than the limit').toBeLessThanOrEqual(MAX_FIELDS);
+      expect(await leadFieldCount(to), 'the same lead fields as the old business had').toBe(fromCount);
+      expect(await fields(from.tenantId)).toHaveLength(kind === 'full' ? 0 : 1);
+      if (kind !== 'full') {
+        const field = targetFields[0] as FieldRow;
+        const moved = (await pg.query('select custom_values from inquiry.inquiry where tenant_id = $1', [to]))
+          .rows;
+        expect(moved.length, 'the lead moved').toBeGreaterThan(0);
+        for (const r of moved) {
+          const v = r.custom_values[field.id];
+          expect(v, 'the moved lead keeps its chosen value').toBe(from.optionId);
+          expect(
+            field.options.map((o) => o.id),
+            'and it names an option that exists',
+          ).toContain(v);
+        }
+      }
+      if (kind === 'own') expect(targetFields[0]?.label).toBe('Where did they hear');
+    }, 180_000);
   }
 
-  it('a restore in place: the field comes back as the business had it (its own name, the same id), and the job that waited makes no second one', async () => {
-    const c = await businessWithField('restore');
+  it('a restore in place keeps the business’s own field: its own name, the same id and options; nothing is made again', async () => {
+    const c = await source('made');
+    await pg.query(
+      `update platform.field_definition set label = 'Where did they hear', version = version + 1 where tenant_id = $1 and key = $2`,
+      [c.tenantId, KEY],
+    );
     const original = (await fields(c.tenantId))[0] as FieldRow;
     const exportId = await takeExport(c.tenantId, c.member);
-    // the disaster: the field row is gone; the hourly check arms the job before the restore starts
-    const wipe = await lab.t.raw('postgres');
-    await wipe.query('set session_replication_role = replica');
-    await wipe.query('delete from platform.field_definition where tenant_id = $1 and key = $2', [
-      c.tenantId,
-      KEY,
-    ]);
-    expect(await fields(c.tenantId)).toEqual([]);
-    expect(await arm(c.tenantId)).toBe(true);
     await enter(c.tenantId);
     await restoreTenant(deps(), {
       tenantId: c.tenantId,
@@ -662,130 +826,85 @@ describe('a restore or a move keeps the business’s own field and makes no seco
       ...OPS,
       sinks: RESTORE_SINKS,
     } as never);
-    // the maintenance is over (set directly: its own checks are tested elsewhere) and the waiting job runs
-    await pg.query(`update platform.tenant set mode = 'normal', maintenance_since = null where id = $1`, [
+    await drainAll();
+    await leave(c.tenantId);
+    for (let h = 0; h < 3; h++) {
+      lab.clock.advance(HOUR);
+      expect(await arming(c.tenantId), `hour ${h}`).toBe(false);
+      await drainAll();
+    }
+    expect(await fields(c.tenantId), 'one field, the same').toEqual([original]);
+    expect(await deadOfAnyKind(c.tenantId)).toEqual([]);
+  }, 120_000);
+
+  it('a restore in place when the definition was lost and made again before it: refused loudly, nothing is changed, no value is left without its option', async () => {
+    const c = await source('made');
+    const old = (await fields(c.tenantId))[0] as FieldRow;
+    const exportId = await takeExport(c.tenantId, c.member);
+    // the disaster: the definition is gone, and the business made a field of that key again (other id, other option ids) before the
+    // restore (the hourly job does not: a finished run is never armed again)
+    const wipe = await lab.t.raw('postgres');
+    await wipe.query('set session_replication_role = replica');
+    await wipe.query('delete from platform.field_definition where tenant_id = $1 and key = $2', [
       c.tenantId,
+      KEY,
     ]);
-    lab.clock.advance(HOUR);
-    await drain();
-    const after = await fields(c.tenantId);
-    expect(after, 'one field, not two').toHaveLength(1);
-    expect(after[0]).toMatchObject({ id: original.id, label: 'Where did they hear' });
-    expect(await arm(c.tenantId)).toBe(false);
-    expect(await deadItems(c.tenantId)).toBe(0);
-  }, 120_000);
-
-  it('a move into a business that already has its own field: the target ends with exactly one, and the check finds nothing to make', async () => {
-    const from = await businessWithField('move from');
-    const exportId = await takeExport(from.tenantId, from.member);
-    await enter(from.tenantId);
-    // a business made today: it got the field when it was set up
-    const target = await provisionTenantWithAdmin(
-      lab.t.db,
-      {
-        name: `Working source move target ${++seq}`,
-        countryCode: 'AE',
-        locations: [{ name: 'Target main', ...UAE_LOCATION }],
-        firstAdmin: { issuer: 'https://id.test.invalid/realms/crm', subject: `admin-ws-move-${seq}` },
-      },
-      lab.clock,
+    expect(await arming(c.tenantId), 'the job is not armed again after its finished run').toBe(false);
+    await lab.t.db.withTenant(c.tenantId, (tx) =>
+      createFieldDefinition(tx, lab.clock, catalogue, actor(), {
+        entityType: 'inquiry',
+        key: KEY,
+        label: 'Made again',
+        type: 'choice',
+        permission: null,
+        filterable: true,
+        options: [{ label: 'Alpha shop' }, { label: 'Corner shop flyer' }],
+      }),
     );
-    expect(await fields(target.tenantId), 'the target has its own').toHaveLength(1);
-    await enter(target.tenantId);
-    await moveTenant(
-      deps() as never,
-      {
-        acceptWaiting: false,
-        fromTenantId: from.tenantId,
+    const again = (await fields(c.tenantId))[0] as FieldRow;
+    expect(again, 'made again').toBeDefined();
+    expect(again.id, 'a new definition').not.toBe(old.id);
+    const leadsBefore = (
+      await pg.query(
+        'select id, custom_values, version from inquiry.inquiry where tenant_id = $1 order by id',
+        [c.tenantId],
+      )
+    ).rows;
+    await enter(c.tenantId);
+    await expect(
+      restoreTenant(deps(), {
+        tenantId: c.tenantId,
         exportId,
-        toTenantId: target.tenantId,
         confirm: true,
         ...OPS,
-      } as never,
-    );
-    expect(await fields(target.tenantId), 'one field with the key, not two').toHaveLength(1);
-    await pg.query(`update platform.tenant set mode = 'normal', maintenance_since = null where id = $1`, [
-      target.tenantId,
-    ]);
-    expect(await arm(target.tenantId)).toBe(false);
-    await drain();
-    expect(await fields(target.tenantId)).toHaveLength(1);
-    expect(await deadItems(target.tenantId)).toBe(0);
-    // the old business keeps its own field, untouched by the move
-    expect(await fields(from.tenantId)).toHaveLength(1);
-    // the moved lead's chosen value still names an option of the target's one field (no value without its option)
-    const moved = (
-      await pg.query('select custom_values from inquiry.inquiry where tenant_id = $1 and id = $2', [
-        target.tenantId,
-        from.leadId,
-      ])
-    ).rows[0];
-    expect(moved, 'the lead moved').toBeDefined();
-    const targetField = (await fields(target.tenantId))[0] as FieldRow;
-    expect(moved.custom_values[targetField.id]).toBe(from.optionId);
-    expect(targetField.options.map((o) => o.id)).toContain(from.optionId);
-  }, 120_000);
-
-  it('a move into a business that already changed its own field: still one field, and the moved lead’s chosen value still names an option that exists', async () => {
-    const from = await businessWithField('move from');
-    const exportId = await takeExport(from.tenantId, from.member);
-    await enter(from.tenantId);
-    // a business made today: it got the field when it was set up
-    const target = await provisionTenantWithAdmin(
-      lab.t.db,
-      {
-        name: `Working source move target ${++seq}`,
-        countryCode: 'AE',
-        locations: [{ name: 'Target main', ...UAE_LOCATION }],
-        firstAdmin: { issuer: 'https://id.test.invalid/realms/crm', subject: `admin-ws-move-${seq}` },
-      },
-      lab.clock,
-    );
-    expect(await fields(target.tenantId), 'the target has its own').toHaveLength(1);
-    // the target's business changed it (its own name; version 2): its decision stays
-    await pg.query(
-      "update platform.field_definition set label = 'Mine', version = 2 where tenant_id = $1 and key = $2",
-      [target.tenantId, KEY],
-    );
-    await enter(target.tenantId);
-    await moveTenant(
-      deps() as never,
-      {
-        acceptWaiting: false,
-        fromTenantId: from.tenantId,
-        exportId,
-        toTenantId: target.tenantId,
-        confirm: true,
-        ...OPS,
-      } as never,
-    );
-    expect(await fields(target.tenantId), 'one field with the key, not two').toHaveLength(1);
-    await pg.query(`update platform.tenant set mode = 'normal', maintenance_since = null where id = $1`, [
-      target.tenantId,
-    ]);
-    expect(await arm(target.tenantId)).toBe(false);
-    await drain();
-    expect(await fields(target.tenantId)).toHaveLength(1);
-    expect(await deadItems(target.tenantId)).toBe(0);
-    // the old business keeps its own field, untouched by the move
-    expect(await fields(from.tenantId)).toHaveLength(1);
-    // the moved lead's chosen value still names an option of the target's one field (no value without its option)
-    const moved = (
-      await pg.query('select custom_values from inquiry.inquiry where tenant_id = $1 and id = $2', [
-        target.tenantId,
-        from.leadId,
-      ])
-    ).rows[0];
-    expect(moved, 'the lead moved').toBeDefined();
-    const targetField = (await fields(target.tenantId))[0] as FieldRow;
-    expect(moved.custom_values[targetField.id]).toBe(from.optionId);
-    expect(targetField.options.map((o) => o.id)).toContain(from.optionId);
+        sinks: RESTORE_SINKS,
+      } as never),
+      'the restore is refused, not silently carried on',
+    ).rejects.toThrow();
+    // nothing was changed by the refused restore: the new definition, and the leads as they were
+    expect(await fields(c.tenantId)).toEqual([again]);
+    expect(
+      (
+        await pg.query(
+          'select id, custom_values, version from inquiry.inquiry where tenant_id = $1 order by id',
+          [c.tenantId],
+        )
+      ).rows,
+    ).toEqual(leadsBefore);
+    // and no lead holds a value for a field of the key that has no such option
+    for (const r of (
+      await pg.query('select custom_values from inquiry.inquiry where tenant_id = $1', [c.tenantId])
+    ).rows) {
+      const v = r.custom_values[again.id];
+      if (v !== undefined) expect(again.options.map((o) => o.id)).toContain(v);
+    }
   }, 120_000);
 });
 
 // ===========================================================================================================================
 describe('setting it on a lead, by hand and by an automation', () => {
-  const period = '2026-12-01';
+  // the clock of this file moves on in the other tests: the month is the one of now
+  const period = () => `${lab.clock.now().toISOString().slice(0, 7)}-01`;
   /** the stored first source of the lead and the cells of the report by first source (the report's own computation) */
   async function firstSource(w: Awaited<ReturnType<typeof world>>, leadId: string) {
     const ft = (
@@ -799,7 +918,7 @@ describe('setting it on a lead, by hand and by an automation', () => {
     await lab.t.db.withTenant(w.tenant.tenantId, async (tx) => {
       for (const dimension of ['google_ads', 'walk_in', 'unknown'])
         cells[dimension] = await funnelSourceImpl.compute(tx, {
-          period,
+          period: period(),
           locationId: w.loc1,
           dimension,
         } as never);
@@ -831,7 +950,10 @@ describe('setting it on a lead, by hand and by an automation', () => {
   }
   async function readyWorld(label: string) {
     const w = await world(lab, label);
-    await direct(w.tenant.tenantId);
+    await w.lead();
+    await w.drain(); // its own start is over before any automation of the test is published
+    await arm(w.tenant.tenantId);
+    await drain();
     const def = (await fields(w.tenant.tenantId))[0] as FieldRow;
     expect(def, 'the field was made').toBeDefined();
     const full = (
