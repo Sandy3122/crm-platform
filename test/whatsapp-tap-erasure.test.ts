@@ -16,6 +16,7 @@ import { visitOf } from './support/chat-click.ts';
 import {
   chatOf,
   contactOfChat,
+  EDITOR,
   type JoinRig,
   MIN,
   newLead,
@@ -48,7 +49,7 @@ beforeAll(async () => {
   await setUpLeads(rig, B);
   siteA = await rig.site(A, { origins: [ORIGIN_SHOP] });
   siteB = await rig.site(B, { origins: [ORIGIN_SHOP] });
-  staffA = await rig.member(A.tenantId);
+  staffA = await rig.member(A.tenantId, EDITOR);
 }, 120_000);
 afterAll(async () => rig?.stop());
 
