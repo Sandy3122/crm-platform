@@ -97,11 +97,17 @@ export function CopyValue({
   value,
   label,
   multiline = false,
+  autoFocus,
+  onCopied,
 }: {
   value: string;
   label: string;
   /** the value has several lines: they are kept as lines */
   multiline?: boolean;
+  /** focus goes to the Copy button when this appears (a secret shown once) */
+  autoFocus?: boolean;
+  /** called after the text reached the clipboard */
+  onCopied?: () => void;
 }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timer = useRef<number | undefined>(undefined);
@@ -111,6 +117,7 @@ export function CopyValue({
     try {
       await navigator.clipboard.writeText(value);
       setState('copied');
+      onCopied?.();
     } catch {
       setState('failed');
     }
@@ -129,6 +136,7 @@ export function CopyValue({
           variant="outline"
           size="sm"
           onPress={() => void copy()}
+          {...(autoFocus ? { autoFocus: true } : {})}
           aria-label={t('settings.webhooks.copy.named', 'Copy {what}', { what: label })}
         >
           <Icon

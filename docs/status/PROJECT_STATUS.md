@@ -61,14 +61,15 @@ The first free migration number is 000090.
 | M16-05 | One incoming webhook for any website or tool | Done 2026-12-25 (the storage, receiving leads, the settings and the list of stuck leads). Its screen comes with M16-07; until then only through the API |
 | M16-06 | WhatsApp: the ad click is joined to the lead | Done 2026-12-25 (the button on the website adds a short code; a message with it gets its click and campaign, and so does the lead; staff can link a chat to a lead; click ids deleted after 90 days). A test on real phones belongs to going live |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
-| M16-07 | Screens for tracking and webhooks | Websites and URL values done 2026-12-25 (side menu "Ads"); Meaning of values, incoming webhooks and the campaign report to do |
+| M16-07 | Screens for tracking and webhooks | Websites and URL values done 2026-12-25 (side menu "Ads"); the incoming webhooks screen done 2026-12-25 (add one, copy the secret once, match the fields, work through the leads that need attention); Meaning of values to do |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing) comes with M16-08d |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
 | M16-08c | Automations: actions that change the lead | Done 2026-12-25 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id into a field; the ready-made field "Working source"), except the warning row on the screen, which comes with M16-08d |
 | M16-08d, 08e | The new builder screen; trying an automation | The server side of the screen done 2026-12-25; the screen's inner model is built; the screen to do |
-| M16-09 | Campaign report | Part 1 of 2 (the numbers) done 2026-12-24; part 2 (the screen) comes with M16-07 |
+| M16-09 | Campaign report | Done 2026-12-25 (the numbers; the report on the Reports page, the "Qualified" switch on stages and the website visit on the lead page) |
 | M16-10 | Exit of Part A | To do |
+| M16-17 | Repair: texts in the finished web app showed raw codes instead of counts and names | Done 2026-12-25 |
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server: staff, forms and webhooks can record it) done 2026-12-25; part 2 (the panel on the customer's page) to do |
 | M16-11b | Which lead results go to which ad platform, and one record per result | Part 1 of 2 (the rules and the record) done 2026-12-25; part 2 (events fill the record) to do |
 | M16-12a, 12b | The sending engine and its screens (off by default) | To do |
@@ -123,7 +124,7 @@ owner's settings.
 | Three choices to confirm (items 25 to 27 in the M12 task file; do not block) | Dashboards of webhooks and feed move to M15; two people can overwrite each other when they change a visitor of a booking; one line of the API text has no test. Recommended: yes to all three | Owner |
 | After a business was moved: never back to a build below schema 81 | Older code does not see the copied list of erased people | Operator |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
-| Web bundle size | About 568 of 600 kB (the limit was raised from 570 kB for the M16 screens, M16 decision 5, 2026-12-24) | Build |
+| Web bundle size | All pages together: limit 700 kB (raised by the owner from 600 kB on 2026-12-25 for the M16 screens, M16 decision 5). First load: about 93 of 170 kB, limit unchanged | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
 unowned failure. Details: `docs/status/PROOFS.md`.

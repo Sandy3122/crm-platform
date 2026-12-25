@@ -124,7 +124,7 @@ The first answer changes PADR-051; the text is in PADR-101, accepted with the pl
 | 2 | Whose results may be sent | **Everyone who did not opt out** (the recommendation was: only people who agreed) |
 | 3 | How a business connects Meta | Paste the dataset id and an Events Manager token; Facebook login later |
 | 4 | How a business connects Google | **Both:** type the numbers first (M16-14a); lists to pick from once Google gives the wider access (M16-14c) |
-| 5 | Web app size limit of 560 kB | Raise to 600 kB |
+| 5 | Web app size limit of 560 kB | Raise to 600 kB; on 2026-12-25 raised again to **700 kB** for all JavaScript (the builder, the webhook settings and the ad-result screens did not fit); the limit for the first load stays 170 kB |
 | 6 | Order | **All of M16 right after M12**, then M13 and M15; M14 when wanted |
 | 7 | Visitors who never contact the business | Nothing on our server |
 | 8 | When tracking starts | **Always at once**; a business can still choose to wait for cookie consent |
@@ -498,7 +498,18 @@ Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; rai
 - [ ] The JavaScript stays in its limit.
 Part 1 built 2026-12-25: side menu "Ads" with Websites (state, code line, consent line, pause) and URL values (save, stop, label, new names seen). ui-reviewer: 14 points, all repaired. JavaScript 583.6 of 600 kB; the plan had expected about 7 kB for
 three Ads pages, the first two took 14. The browser is not told which rights a person has, so the menu entry shows for everybody and the page says when it is not permitted.
+
+Link to add (M16-09 review, 2026-12-25): the page "Meaning of values" adds both links to itself when it is built: from the campaign report (the empty state "A grouping appears here once a URL value has a meaning." and the row "Not matched yet") and from the lead page. The campaign report has no link to it until then.
 Reviewers: ui-reviewer, isolation-auditor.
+
+**M16-07, incoming webhooks screen: done 2026-12-25 (Claude Code; branch `m16-07-webhook-settings`; ui-reviewer, security audit).** Page Integrations > Incoming webhooks and a tab "Leads not added yet" on Needs attention. The Websites and URL values part is on branch `m16-07-websites` with its own text. The task stays in progress until that part is merged.
+- [x] An incoming webhook is added, its secret is shown once with a copy button, and it is in no address, title or storage, and not on the page after Done or a reload. (`tests/incoming-webhooks.spec.ts`: "adds an incoming webhook…", "a new secret is shown once…", "a create that is answered again…")
+- [x] A wrong-secret delivery and the warnings are said in words and never block switching on; a stale page is told. (`tests/incoming-webhooks.spec.ts`: "a delivery with a wrong secret…")
+- [x] The fields of a test are matched to a contact field, a lead field, a Location, consent or the ad and website details; hidden names are counted and a name can be typed; a save goes against the map's own version and keeps another person's matching. (`tests/incoming-webhooks.spec.ts`: "matches fields…", `src/screens/integrations/incoming-rules.test.ts`)
+- [x] The leads that did not arrive are in one place with both lists; the time a delivery is kept, Dismiss (also when the content is deleted) and Try again are said in words. (`tests/incoming-webhooks.spec.ts`: "leads not added yet…", `tests/reports-more.spec.ts`: the queue link)
+- [x] A person who may not read is told in words (the list read). (`tests/incoming-webhooks.spec.ts`: "a person who may not look…")
+- [ ] A refused write by a person without `integrations.manage` is shown in words: not tested here (the server refuses; the screen shows the refusal like the other Integrations pages).
+Known: stuck Facebook and form leads can only be read here (the API has no retry or dismiss for them); at most 100 stuck deliveries are listed (the page says so); the address shown uses the app's own host (the deployment must set the API host if it differs); everybody sees the buttons and people without the right get "not permitted" (the browser has no list of rights). Size: this part alone adds 22.6 kB gzip (all JavaScript 591.91 of 600 kB on its own); with the Websites part the total must be checked before merge.
 
 ## The automation builder: rules for M16-08a1 to M16-08e
 
@@ -629,14 +640,15 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-09 Campaign report
-Status: in progress 2026-12-24 (Claude Code; part 1 of 2, the server, on branch `m16-09-campaign-report`; the screen comes with M16-07) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
+Status: done 2026-12-25 (Claude Code; part 1, the server, on branch `m16-09-campaign-report`; part 2, the screen, on branch `m16-09-campaign-report-screen`; ui-reviewer: all medium points repaired) · Depends on: M16-03a · Migration: **yes** (the mark "counts as qualified" on a stage, and a view) · Decisions: PADR-012, 034, 052, 101
 Steps: (1) a stage can be marked "counts as qualified"; (2) leads, qualified, booked, visited and customers per mapped campaign, source or medium, for the leads
 created in the period; (3) people see only their Locations; (4) unmapped and absent are two separate rows; (5) read as a breakdown at the time of asking, not a new rollup kind; (6) the screen says that changing the "qualified" mark also changes past numbers.
 - [x] The five numbers of a made-up month are right, with one lead counted once however often it changed stage.
 - [x] The total equals the leads of the funnel report for the same filter.
 - [x] Erasing a person keeps the count and removes the values.
 - [x] No click id, visitor id, page or raw UTM text is in the report.
-- [ ] The screen says that changing the "qualified" mark also changes past numbers.
+- [x] The screen says that changing the "qualified" mark also changes past numbers (`tests/campaign-report.spec.ts`, "reads the marked stages, writes only the one switch ...": the sentence is on the stages page and is the switch's description).
+Part 2 built 2026-12-25 (web only): the campaign report on `/reports` (leads, qualified, booked, visited, customers; a total first; the rows "Not matched yet", "No campaign" and "Hidden from you" in words; the page's months; a Location when the business has more than one; one automatic retry when busy), a "Qualified" switch per stage on the stages page, and the "Ad and website" section on the lead page. 10 browser tests in `tests/campaign-report.spec.ts`; unit tests `campaign-rules` and `visit-rules`. Open points for the API owner: the visit answer has no "click id kept until" (the lead page cannot say it), and the stage list carries no `counts_as_qualified` (the page reads `qualified-stages` too).
 Part 1 built 2026-12-24 (migration 000089, amendment 4 to PADR-101; tests: `test/reports-campaigns-api.test.ts`, `campaign-stage-mark-export.test.ts`, proof A1). Measured: 100,000 leads over 36 months in 1.8 seconds.
 Isolation cases: another tenant's leads; a Location the person may not see.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
@@ -649,6 +661,21 @@ independent review. A checkpoint, not a release (decision 10); the browser gate 
 - [ ] Proofs A1, A4 and A10 are run again on the changed code.
 - [ ] No high or medium finding is open.
 Reviewers: proof-runner, independent-reviewer.
+
+## M16-17 Texts in the finished web app (repair)
+Status: done 2026-12-25 (Claude Code; branch `m16-07-smaller-bundle`; independent-reviewer, two rounds, all medium findings repaired) · Depends on: none · Migration: no · Decisions: PADR-070
+Found on 2026-12-25 while measuring the program's size: a production build of the web app showed raw text codes ("{count, plural, one {# day} other {# days}} left") wherever a text holds a count, a name or a date. Present since M1. Nobody saw it,
+because the browser specs run on the development server; nothing was deployed, so no customer was affected.
+Steps: (1) `apps/web/build/messages.ts` puts every text into its final form when the app is built, and also the texts of a translated catalogue; (2) the build stops with file and line for a text it cannot put into that form, and when the step itself did nothing;
+(3) a text that is not a message can be marked with `/* not-a-message */`. The ids of the texts are not changed (a shortening of the ids was tried, saved about 8 kB, and was dropped: a translation could be missed silently and every release would rename thousands of ids).
+Size, gzip, against the build before this repair (measured 2026-12-25): all JavaScript 570.2 to 572.2 kB (+2.0), the entry file 92.76 to 92.75 kB, the start page with its first files 248.1 to 248.2 kB. It is a repair, not a saving; the limits (600 and 170 kB) hold.
+- [x] Every text of the app, read back from the code the build step writes, reads the same as in the development app, with English and Arabic plural rules; a step that writes nothing turns the test red. (`apps/web/src/lib/production-messages.test.ts`)
+- [x] The finished app itself is looked at by a browser test. (`apps/web/tests/production-build.spec.ts`, 4 tests; runs with the whole browser suite at the milestone close)
+- [x] The build stops with file and line for a text with a placeholder that is not a message, for a text it cannot compile, and when the step wrote nothing or skipped a file or lost its hook, or when a module it did not read as source (outside `src`, or a `.js` file) holds a message or ICU text. (unit tests of the same file)
+- [x] A message function is recognised by where it comes from, not by its name. (unit tests of the same file)
+- [x] A translated catalogue with uncompiled texts is compiled in the build, one that is not readable stops it. (unit tests of the same file)
+- [x] Built and looked at in a browser after the last change: `production-build.spec.ts` 4 of 4 on the final build, and the contacts list and the report table looked at in screenshots.
+Reviewers: independent-reviewer.
 
 ---
 
@@ -686,13 +713,19 @@ Isolation cases: the new tables in the A1 catalogue test; rules naming another t
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-12a Sending, retry and alerts
-Status: todo · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
+Status: in progress 2026-12-24 (Claude Code; part 1, the port and the simulator, on branch `m16-12a1-port-simulator`; part 2, the sender, goes on the same branch after M16-11b) · Depends on: M16-11b · Migration: no · Decisions: PADR-041, 049, 101
 Steps: (1) one sender port with a simulator; one work kind with pool, priority, order, expiry, pause, retry, lease, timeout and dead-letter owner; (2) fixed provider hosts only, as the lead ads adapter does; (3) no database lock during a call; (4) limits per
 business, so one business cannot use up the shared quota; (5) alerts: access expired, platform blocked, nothing accepted for a day.
 - [ ] A timeout is retried with the same event id, and the simulator counts one event.
 - [ ] A refusal is final and has a reason; expired access holds results until reconnect or until they are too old.
 - [ ] Test mode never calls a live dataset or account.
 - [ ] No personal data or token is in logs, metrics or audit.
+Part 1 built 2026-12-24 (`src/platform/adresults`; tests: `test/adresults-port.test.ts`, 60, with the contract the real adapters will pass). Limits are set per kind of id, because Meta removes repeats for a lead id but not for a WhatsApp click.
+For part 2: an id that is not in its platform's form is `invalid_message`; that row alone ends as `no_click_id`, the sender goes on. The limit of 240 requests a minute per process is only a constant so far.
+Port changes of plan 12b-14 section 3.1, also in part 1: the answer `later` (too new; same event id, send again at its time), an optional closed code on `access_expired` (`expired`, `no_permission`, `not_found`), the channel derived from the id kind (`channelOf`: `ctwaClid` is `whatsapp`), the times for asking a taken result (`nextCheckAt`: 30 min, then 1, 2, 4, 8, 16 and 24 h, at most 7) and a contract case for Meta lead ids of 17 digits and more. Part 2 builds the engine side:
+- Health per channel: `setting.health` counts for `main` only; the WhatsApp connection has its own health, and while it is not ok its rows wait and use no attempt.
+- Row states: `later` takes the row back to `waiting` with the same event id until `retryAt`; `taken` from a check asks again at `nextCheckAt` and ends `unknown` (`no_answer`) after the 7th; without access a `checking` row stays until reconnect, at most 45 days.
+- Google's daily limit pauses every business in this process until the reset (midnight Pacific time), not only one.
 Isolation cases: the connection of one tenant is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 
