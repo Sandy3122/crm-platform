@@ -1,4 +1,4 @@
-/*! CRM tracking script, version 1 (M16-04). Plain JavaScript, no dependency, no build step. Guide: docs/api/website-tracking.md
+/*! CRM tracking script, version 1 (M16-04). Plain JavaScript, no dependency, no build step. Guide: docs/runbooks/website-tracking.md
  * On every page: <script async src="https://CRM-ADDRESS/t/v1.js" data-website="WEBSITE-KEY" referrerpolicy="no-referrer"></script>
  * It asks the CRM one question (the URL names the business keeps, and whether it waits for consent), keeps the first and
  * latest visit in this website's own browser storage and gives them to the business's form through crmTracking.getVisit().

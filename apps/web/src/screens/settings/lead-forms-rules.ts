@@ -136,7 +136,7 @@ const attribute = (v: string) =>
  * consent boxes (marked `data-consent`) go in `consents` as true or false and never in `fields`; every other tick box is
  * an answer and stays in `fields` (a group of boxes with one name keeps every ticked value), `submission_id` and `elapsed_ms` are always sent,
  * and `website` is the honeypot, always empty for a person.
- * The visit (M16-04) is optional, see docs/api/website-tracking.md: the form asks the tracking script for it inside a `try`,
+ * The visit (M16-04) is optional, see docs/runbooks/website-tracking.md: the form asks the tracking script for it inside a `try`,
  * and sends it only when there is one, so a missing, blocked or broken script leaves the body exactly as it was. With a website key the code starts with
  * the script line for every page of the website; without one (the staff app cannot list websites yet) it has no script line.
  */

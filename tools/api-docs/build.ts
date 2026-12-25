@@ -17,7 +17,6 @@ export const GUIDES = [
   'webhooks.md',
   'integration-platforms.md',
   'incoming-webhook.md',
-  'website-tracking.md',
   'limits.md',
   'versions.md',
   'CHANGELOG.md',

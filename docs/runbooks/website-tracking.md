@@ -24,7 +24,7 @@ into the copied form code, so the script line below has to be written with the k
 ## 1. The script line (every page)
 
 ```html
-<script async src="https://YOUR-CRM-ADDRESS/t/v1.js" data-website="YOUR-WEBSITE-KEY" referrerpolicy="no-referrer"></script>
+<script async src="https://crm.example.com/t/v1.js" data-website="YOUR-WEBSITE-KEY" referrerpolicy="no-referrer"></script>
 ```
 
 - Put it on every page, not only on the page with the form. The campaign values of the first page are in its address; a page
