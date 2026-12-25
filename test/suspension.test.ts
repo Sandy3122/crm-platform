@@ -641,6 +641,26 @@ describe('criterion 1: what keeps going and what stops', () => {
   });
 });
 
+describe('M16-08f: a person who says STOP to a suspended business gets no holding reply', () => {
+  it('a STOP gets no holding reply, an ordinary message from another person still does, and the STOP is recorded', async () => {
+    const w = await world('holding-stop');
+    const stopper = `97150000${phone++}`;
+    const other = `97150000${phone++}`;
+    await suspend(w);
+    await inbound(w, stopper, 'STOP');
+    expect(await t.db.withTenant(w.tenantId, (tx) => isOptedOut(tx, w.connection, stopper))).toBe(true);
+    expect(textsSent(w), 'a STOP is answered with nothing').toEqual([]);
+    // the control: an ordinary message to the same suspended business is answered, so "nothing" is not "never"
+    await inbound(w, other, 'Hello, is anyone there?');
+    expect(textsSent(w)).toHaveLength(1);
+    expect(textsSent(w)[0]?.replace(/\s/g, '')).toContain(CLINIC_PHONE);
+    // a day later the same person says STOP again: still no holding reply (the once-a-day limit is not what holds it back)
+    clock.advance(25 * HOUR);
+    await inbound(w, stopper, 'STOP');
+    expect(textsSent(w), 'a second STOP is not answered either').toHaveLength(1);
+  });
+});
+
 describe('criterion 2: opt-out and the Unite cancellation reach a suspended tenant', () => {
   it('a STOP while suspended is recorded, the held marketing for that patient is not sent later, a reminder still is, and another patient keeps theirs', async () => {
     const w = await world('stop');
