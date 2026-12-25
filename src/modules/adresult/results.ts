@@ -8,7 +8,12 @@
 import type { TenantTx } from '../../platform/db/index.ts';
 import { sql } from '../../platform/db/index.ts';
 import { isUuid } from '../../platform/ids.ts';
-import { inquiryResultSeed, lockInquiryShared } from '../inquiry/index.ts';
+import {
+  type InquiryResultFacts,
+  inquiryResultFacts,
+  inquiryResultSeed,
+  lockInquiryShared,
+} from '../inquiry/index.ts';
 import { eventIdOrReason } from './event-id.ts';
 import {
   AD_RESULT_REOPENABLE,
@@ -120,6 +125,29 @@ export type NewAdResult = {
   occurredAt: Date;
 } & ({ state: 'waiting'; nextAttemptAt: Date } | { state: 'not_sent'; reason: AdResultReason });
 
+/**
+ * The moment a result that ended `corrected` was undone: a win or a stage result is undone by the last move, up to the moment the
+ * row ended, that is not in the event any more (after the lead was in it). Only what happens AFTER this moment may open the row
+ * again: a real win 300 ms before the sender noticed the mistake (the staff's command read the clock first) is after the move back
+ * and opens it; the mistaken win is before it and never does. Visits have no move to find: the moment the row ended.
+ */
+export function undoneAt(
+  facts: Pick<InquiryResultFacts, 'stageEntries'>,
+  rule: { event: AdRuleEvent; stageId?: string | null },
+  endedAt: Date,
+): Date {
+  if (rule.event !== 'won' && rule.event !== 'stage_entered') return endedAt;
+  const inEvent = (e: { toStageId: string; outcome: string }): boolean =>
+    rule.event === 'won' ? e.outcome === 'won' : e.toStageId === rule.stageId;
+  let seen = false;
+  let undone: Date | null = null;
+  for (const e of facts.stageEntries) {
+    if (inEvent(e)) seen = true;
+    else if (seen && e.changedAt <= endedAt) undone = e.changedAt;
+  }
+  return undone ?? endedAt;
+}
+
 export interface PutAdResultOutcome {
   id: string;
   /** `channel_changed`: a waiting row never tried took the newer channel and the rule that names it; its times stay */
@@ -176,7 +204,7 @@ export async function putAdResult(tx: TenantTx, now: Date, r: NewAdResult): Prom
   if (made) return { id: made.id, outcome: 'created', state: want.state, reason: want.reason };
   const cur = await tx.db
     .selectFrom('adresult.ad_result')
-    .select(['id', 'state', 'reason', 'channel', 'first_attempt_at'])
+    .select(['id', 'state', 'reason', 'channel', 'first_attempt_at', 'finished_at'])
     .where('inquiry_id', '=', r.inquiryId)
     .where('platform', '=', r.platform)
     .where('target', '=', r.target)
@@ -194,6 +222,16 @@ export async function putAdResult(tx: TenantTx, now: Date, r: NewAdResult): Prom
     cur.state === 'not_sent' &&
     (AD_RESULT_REOPENABLE as readonly string[]).includes(cur.reason ?? '');
   if (reopens) {
+    // a decision made before the row ended brings nothing back: only a moment after the undoing move may open a corrected row
+    if (cur.reason === 'corrected' && cur.finished_at !== null) {
+      const facts = await inquiryResultFacts(tx, r.inquiryId);
+      const after = facts
+        ? undoneAt(facts, { event: r.event, stageId: r.stageId ?? null }, new Date(cur.finished_at))
+        : new Date(cur.finished_at);
+      if (r.occurredAt <= after) return kept;
+    }
+    // the same ending again changes nothing
+    if (want.state === 'not_sent' && cur.reason === want.reason) return kept;
     await tx.db
       .updateTable('adresult.ad_result')
       .set({
