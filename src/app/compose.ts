@@ -59,6 +59,7 @@ import {
   registerFormSubmissionRoute,
   registerIntegrationPermissions,
   registerIntegrationRoutes,
+  registerLeadSourceRoutes,
   registerMetaPageRoutes,
   registerPublicFormRoutes,
   registerPublicLeadSourceRoutes,
@@ -673,6 +674,9 @@ export function composeApi(deps: {
   // Hosted forms, form maps and unmapped answers (M5-05, M5-07 settings); website servers send form entries through
   // service clients (M5-08): the inbox and the processing are the inbound pipeline's, with the runtime's registry
   registerFormSettingsRoutes(server.app, server.pipeline, { clock });
+  // the incoming webhooks' settings (M16-05 part 05c): sources, their secrets (only in the secret store), the last test, the
+  // field map, and the webhook leads that could not be made ("Try again", "Dismiss")
+  registerLeadSourceRoutes(server.app, server.pipeline, { db, log, clock, registry, secrets: deps.secrets });
   // Meta lead ads Pages (M5-04): connect, pause, resume, reconnect, remove as asynchronous requests; the Page token only
   // in the secret store
   registerMetaPageRoutes(server.app, server.pipeline, {
