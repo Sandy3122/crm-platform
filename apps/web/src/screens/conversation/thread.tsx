@@ -615,7 +615,13 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             >
               {canBook ? (
                 <DropdownMenuItem id="link-lead" data-action="link-lead">
-                  {t('inbox.link.open', 'Link to a {lead}', { lead: lower(entityLabel('inquiry', 'one')) })}
+                  {thread.inquiry_id
+                    ? t('inbox.link.change', 'Change the linked {lead}', {
+                        lead: lower(entityLabel('inquiry', 'one')),
+                      })
+                    : t('inbox.link.open', 'Link to a {lead}', {
+                        lead: lower(entityLabel('inquiry', 'one')),
+                      })}
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem id="sent-twice" data-action="sent-twice">

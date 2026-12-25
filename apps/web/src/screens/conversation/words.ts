@@ -125,8 +125,8 @@ export function linkRefusalWords(error: unknown): string {
   if (error instanceof ApiError && refusalCode(error) === 'conversation_subject_mismatch')
     return t(
       'inbox.link.mismatch',
-      'That {lead} belongs to someone else, so it cannot be linked to this conversation.',
-      { lead: lower(entityLabel('inquiry', 'one')) },
+      'That {lead} belongs to another {person}, so it cannot be linked to this conversation.',
+      { lead: lower(entityLabel('inquiry', 'one')), person: patientWord() },
     );
   return refusalWords(error);
 }
