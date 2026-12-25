@@ -16,6 +16,10 @@ const ALLOWED = new Map<string, string>([
     'leads.detail.lastActivity',
     '"Last activity" is the time of the latest touch, not the Activity record type',
   ],
+  [
+    'leadForms.map.sharing.help',
+    "an example of the words on a customer's own tick box on a form, not the name of a record type",
+  ],
 ]);
 
 function sources(dir: string): string[] {

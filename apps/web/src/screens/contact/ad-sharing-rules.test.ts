@@ -6,10 +6,12 @@ import {
   changedMeanwhile,
   type Entry,
   offered,
+  readOnly,
   sinceEntry,
   sourceOf,
   waitingYes,
   yesKeptBehindOptOut,
+  yesKind,
 } from './ad-sharing-rules';
 
 let n = 0;
@@ -30,6 +32,7 @@ const answer = (
   state,
   reason,
   history,
+  can_record: true,
 });
 
 describe('since when, from where', () => {
@@ -70,7 +73,7 @@ describe('a yes that waits', () => {
   });
 });
 
-describe('a yes behind an opt-out from messages', () => {
+describe('a yes behind an opt-out from messages or a hold', () => {
   it('is told only while the answer is no for that reason and the newest counted record is a yes', () => {
     const yes = entry('yes', '2026-12-03T10:00:00.000Z');
     expect(yesKeptBehindOptOut(answer('no', 'marketing_opt_out', [yes]))).toBe(yes);
@@ -89,9 +92,35 @@ describe('which records staff can add', () => {
     expect(offered(answer('yes', 'own_choice'))).toEqual({ no: true, yes: false });
     expect(offered(answer('no', 'own_choice'))).toEqual({ no: false, yes: true });
   });
-  it('still offers a no while the no comes from an opt-out or a hold, and a yes to confirm', () => {
+  it('still offers a no while the no comes from an opt-out or a hold, and a yes to record', () => {
     expect(offered(answer('no', 'marketing_opt_out'))).toEqual({ no: true, yes: true });
     expect(offered(answer('no', 'held'))).toEqual({ no: true, yes: true });
+  });
+  it('offers nothing unless the server says the caller may record', () => {
+    const { can_record: _flag, ...silent } = answer('none', null);
+    const no = { ...silent, can_record: false };
+    expect(offered(silent)).toEqual({ no: false, yes: false });
+    expect(offered(no)).toEqual({ no: false, yes: false });
+    expect(readOnly(no)).toBe(true);
+    expect(readOnly(silent)).toBe(false);
+    expect(readOnly(answer('none', null))).toBe(false);
+  });
+});
+
+describe('what recording a yes does', () => {
+  it('counts once a hold or an opt-out ends, and lifts an opt-out kept from a removed phone or e-mail', () => {
+    expect(yesKind(answer('no', 'held'), false)).toBe('held');
+    expect(
+      yesKind(answer('no', 'marketing_opt_out', [entry('yes', '2026-12-02T10:00:00.000Z')]), false),
+    ).toBe('opt_out');
+    const kept = entry('no', '2026-12-03T10:00:00.000Z', { source: 'point_removed' });
+    expect(yesKind(answer('no', 'marketing_opt_out', [kept]), false)).toBe('removed_point');
+  });
+  it('confirms a waiting yes, and is plain otherwise', () => {
+    expect(yesKind(answer('no', 'own_choice', [entry('no', '2026-12-02T10:00:00.000Z')]), true)).toBe(
+      'confirming',
+    );
+    expect(yesKind(answer('none', null), false)).toBe('plain');
   });
 });
 
