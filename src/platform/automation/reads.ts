@@ -6,6 +6,7 @@
 // Row level security does the tenant filter: another tenant's id simply finds nothing, which the routes turn into the
 // same 404 as an id that never existed.
 import { sql, type TenantTx } from '../db/index.ts';
+import { settableProblem } from '../fields/fit.ts';
 import { catalogueFor, catalogueId, listFieldDefinitions } from '../fields/index.ts';
 import type { Access, FieldCatalogue } from '../policy/index.ts';
 import { type ConditionStep, type FieldOperator, operatorsFor, parseFieldRef } from './conditions.ts';
@@ -377,6 +378,9 @@ export async function liveWorkflowsPublishedBy(tx: TenantTx, membershipId: strin
   return r.rows.map((x) => x.id);
 }
 
+/** The action kind that names a field in its params (M16-08c): its steps are judged like a field condition. */
+const SET_FIELD_KIND = 'change_field';
+
 /** One field or fact a condition may name, as the editor lists it (M16-08b). */
 export interface ConditionField {
   /** what a condition names: `<entity>.cf_<32 hex>` for a custom field, `<entity>.<name>` for a fact */
@@ -447,11 +451,69 @@ export async function conditionFieldsFor(
   return out;
 }
 
+/** One custom field an automation step may set (M16-08c), as the editor lists it. Never a value of a record. */
+export interface ActionField {
+  /** what a step names: `<entity>.cf_<32 hex>` */
+  id: string;
+  entityType: string;
+  type: string;
+  label: string;
+  required: boolean;
+  unique: boolean;
+  /** for a choice: `field_definition` (its options are the field's own); else null */
+  optionsFrom: string | null;
+}
+
+/**
+ * The custom fields a "set a field" step may name, for THIS viewer (M16-08c): of the record types a registered
+ * `change_field` action serves, the fields an automation may set (`settableProblem`), each only when the viewer can read
+ * it tenant-wide through the one field-visibility point. The publish check applies the same rules to the publisher.
+ */
+export async function actionFieldsFor(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  entityType?: string,
+): Promise<ActionField[]> {
+  const grants = await access.grants();
+  const entities = [
+    ...new Set(
+      automation
+        .actions()
+        .filter((a) => a.kind === 'change_field')
+        .flatMap((a) => [...(a.entityTypes ?? [])]),
+    ),
+  ]
+    .filter((e) => entityType === undefined || e === entityType)
+    .sort();
+  const out: ActionField[] = [];
+  for (const entity of entities) {
+    const catalogue = await catalogueFor(tx, access.catalogue, entity);
+    for (const d of await listFieldDefinitions(tx, entity)) {
+      if (settableProblem(d) !== null) continue;
+      const id = catalogueId(d);
+      if (!catalogue.canRead(grants, id)) continue;
+      out.push({
+        id,
+        entityType: entity,
+        type: d.type,
+        label: d.label,
+        required: d.required,
+        unique: d.unique,
+        optionsFrom: d.type === 'choice' ? 'field_definition' : null,
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * The ids of the conditions of a definition that name a field or fact THIS viewer cannot read (M16-08b): the Setups
  * holding one have their runs left out for that viewer (`visibleRunsOf`), because a true or false on a field the viewer may not
  * see tells them its value. Read through the one field-visibility point; a field that is gone or archived counts as
- * not readable.
+ * not readable. M16-08c: a "set a field" step on such a field counts the same (its line says whether the lead already had
+ * the value). The definition itself stays readable whole with `workflows.view`, as for conditions (08b): it holds a field
+ * id and the step's own value, never a lead's.
  */
 export async function hiddenConditionIds(
   tx: TenantTx,
@@ -465,6 +527,30 @@ export async function hiddenConditionIds(
   const grants = await access.grants();
   for (const raw of allStepsOf(definition)) {
     const c = raw as Partial<ConditionStep> & { fact?: unknown; field?: unknown };
+    const act = raw as { type?: unknown; id?: unknown; action?: unknown; params?: { field?: unknown } };
+    // M16-08c: a "set a field" step names a field too: its line (done, already so, does not fit) would tell the value
+    if (act.type === 'action' && act.action === SET_FIELD_KIND && typeof act.id === 'string') {
+      const field = act.params?.field;
+      const entity = typeof field === 'string' ? parseFieldRef(field)?.entityType : undefined;
+      if (typeof field !== 'string' || !entity) {
+        hidden.add(act.id);
+        continue;
+      }
+      let catalogue = catalogues.get(entity);
+      if (!catalogue) {
+        const port = automation.recordFacts(entity);
+        const facts = port ? await port.facts(tx) : [];
+        catalogue = await catalogueFor(
+          tx,
+          access.catalogue,
+          entity,
+          facts.map((f) => f.field),
+        );
+        catalogues.set(entity, catalogue);
+      }
+      if (!catalogue.canRead(grants, field)) hidden.add(act.id);
+      continue;
+    }
     if (c.type !== 'condition' || typeof c.id !== 'string') continue;
     let ref: string | undefined;
     let entity: string | undefined;
@@ -530,8 +616,13 @@ export async function visibleRunsOf(
     const setups = setupsOf(r.definition);
     if (setups.length === 0) out.leftOut = true;
     setups.forEach((setup, k) => {
+      // a condition, and (M16-08c) a "set a field" step, on a field this viewer may not read hides the Setup's runs
       const ids = [...setup.conditions, ...setup.steps]
-        .filter((x) => x.type === 'condition')
+        .filter(
+          (x) =>
+            x.type === 'condition' ||
+            (x.type === 'action' && (x as { action?: unknown }).action === SET_FIELD_KIND),
+        )
         .map((x) => x.id);
       if (ids.some((id) => id === undefined || hidden.has(id))) {
         out.leftOut = true;

@@ -3864,3 +3864,49 @@ None needed. More ways of proof can be added beside the two.
 
 ### Sources (read 2026-12-24)
 Section 36; PADR-045; `src/platform/inbound/lead-source-door.ts`, `lead-source-proof.ts`; `src/modules/integration/lead-source-public-route.ts`; `docs/build/TASKS-M16.md` (M16-05).
+
+## 43. Amendment 6 to PADR-101: what an automation may change on a lead, and what happens when it cannot (AMENDMENT)
+
+Status: AMENDMENT, recorded 2026-12-25 under the owner's M16 instruction of 2026-12-24 ("Never stop for any kind of approvals"); recommended option taken, not a separate answer of the owner. On the owner-decision list
+(`docs/status/STAGE17.md`). It fills in the actions of PADR-101 (section 36) that set a field, the stage and the Location of a lead; the rest stands.
+
+### Decision
+1. "Set the stage" leaves a won or lost lead alone unless the step says "also closed leads".
+2. A field, stage or Location changed by an automation is not activity of the lead: the inactivity clock runs on. An assignment is activity, and so is the reopening of a closed lead by an automation.
+3. A field with a special right can be a target, never the source of a value. The person who publishes must hold the right, and it is checked again at every run: once that person has lost the right or left, the step stops until someone with the right publishes again. The run gets this one right for this one write.
+4. A click id copied into a field is an ordinary value of the business from then on: readers of the field see it, and it is not deleted after 90 days. It goes when the field is cleared or the person is erased.
+5. An event is late only when a newer change of the **same** field ("field changed" with a chosen field) or a newer stage change ("stage changed") exists.
+6. A target that is gone (field, option, stage, lost reason, Location, person) stops the Setup with one notice a day to the administrators; the next Setup goes on.
+7. A lead or Contact that an erasure or a merge is working on makes the step wait in its place, up to 10 minutes, then it fails like any error, is retried, and is at last kept as failed work that needs the business's attention; the next Setup goes on. The erasure is never refused because of these actions.
+8. A typed whole number of 9 or more digits is refused for a number field, because it cannot be told from a phone number.
+
+### Problem/Context
+Automations could message, assign and make tasks, but not change the lead. Copying a campaign value or a click id into a field, and moving a lead on, is what the owner showed as the goal (2026-12-23).
+
+### Alternatives
+1. Every change of an automation counts as activity: an automation could keep forgotten leads alive for ever, or close and reopen the same lead every day (found in the review).
+2. Check the special right at publishing only: a person who has left would keep changing protected fields.
+3. Skip a missing target silently: nobody would notice.
+4. **Chosen:** as above.
+
+### Reason
+The business gets the full set of actions, and every case where nothing happens can be seen.
+
+### Trade-offs
+When a person leaves, automations they published that write protected fields stop until someone publishes them again. Resuming is not enough.
+
+### Risks
+With "close quiet leads" switched on and an automation that reopens closed leads, an untouched lead closes and reopens once in every inactivity period. The business chose both; it is not a fault.
+Older actions (create a task, tag, send a message) can still meet an erasure in a deadlock; the erasure then has to be tried again (follow-up for the close of M16).
+
+### Operational Impact
+Release the workers before the API, so that no published step reaches a worker that does not know it. A new notice "target is gone" appears in the administrators' tasks.
+
+### Security/Scalability Impact
+Name, phone, e-mail, consent, sensitive and health fields cannot be set. Everybody with `workflows.view` can read the definition with its typed values. Every change goes through the Inquiry module's own command and its history.
+
+### Future Migration Path
+None needed: an unknown action or value in an older definition is kept as it is.
+
+### Sources (read 2026-12-25)
+Section 36; `src/app/workflow-lead.ts`, `src/platform/automation/engine.ts`, `publish-check.ts`; `src/modules/inquiry/commands.ts`; `docs/build/TASKS-M16.md` (M16-08c).

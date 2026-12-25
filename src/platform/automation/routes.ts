@@ -30,7 +30,9 @@ import {
   resumeWorkflow,
 } from './lifecycle.ts';
 import { AUTOMATION_CAPS } from './limits.ts';
+import { definitionWarnings } from './publish-check.ts';
 import {
+  actionFieldsFor,
   catalogueOf,
   conditionFieldsFor,
   getRun,
@@ -91,6 +93,13 @@ const summarySchema = {
     draft_updated_at: { type: ['string', 'null'] },
     system_type: { type: ['string', 'null'] },
   },
+} as const;
+
+/** M16-08c: a step that may be published but that the editor should mention (a unique target field ...). Codes only. */
+const stepWarningSchema = {
+  type: 'object',
+  required: ['step_id', 'field', 'code'],
+  properties: { step_id: { type: 'string' }, field: { type: 'string' }, code: { type: 'string' } },
 } as const;
 
 const detailSchema = {
@@ -341,6 +350,43 @@ export function registerWorkflowRoutes(
                 },
           run_counts: await runCountsOfWorkflow(p.tx, w.id),
         };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  // M16-08c: what the editor should mention about a step that may still be published (a unique target field ...): about
+  // the draft when there is one, else the published version. Codes only, never a value; its own route, so the answers
+  // of the detail and of the publish stay as they are.
+  app.get<{ Params: { id: string } }>(
+    '/v1/workflows/:id/warnings',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['data'],
+            properties: { data: { type: 'array', items: stepWarningSchema } },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const w = await workflowOr404(p, req.params.id);
+        const definition = w.draft?.definition ?? w.definition;
+        const data =
+          definition === null || definition === undefined
+            ? []
+            : await definitionWarnings(
+                p.tx,
+                p.access,
+                definition,
+                automation,
+                w.draft?.triggerEvent ?? w.triggerEvent,
+              );
+        return { data };
       });
       return reply.header('cache-control', 'no-store').send(body);
     },
@@ -688,6 +734,78 @@ export function registerWorkflowRoutes(
             options_from: f.optionsFrom,
           })),
           condition_limits: { value_max_length: TYPED_VALUE_MAX, values_max: VALUES_MAX },
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  // M16-08c: the custom fields a "set a field" step may name, for THIS viewer, and (from part 2) the paths. Tenant data (the
+  // tenant's own field labels and what this person may read): its own route, never cached. Never a value of a record.
+  app.get<{ Querystring: { entity_type?: string } }>(
+    '/v1/workflow-action-fields',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { entity_type: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' } },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['fields', 'paths'],
+            properties: {
+              fields: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['id', 'entity_type', 'type', 'label', 'required', 'unique', 'options_from'],
+                  properties: {
+                    id: { type: 'string' },
+                    entity_type: { type: 'string' },
+                    type: { type: 'string' },
+                    label: { type: 'string' },
+                    required: { type: 'boolean' },
+                    unique: { type: 'boolean' },
+                    options_from: { type: ['string', 'null'] },
+                  },
+                },
+              },
+              paths: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['path', 'label', 'group', 'type'],
+                  properties: {
+                    path: { type: 'string' },
+                    label: { type: 'string' },
+                    group: { type: 'string' },
+                    type: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const fields = await actionFieldsFor(p.tx, p.access, automation, req.query.entity_type);
+        return {
+          fields: fields.map((f) => ({
+            id: f.id,
+            entity_type: f.entityType,
+            type: f.type,
+            label: f.label,
+            required: f.required,
+            unique: f.unique,
+            options_from: f.optionsFrom,
+          })),
+          // the paths (`{{lead...}}`) come with M16-08c part 2
+          paths: [],
         };
       });
       return reply.header('cache-control', 'no-store').send(body);

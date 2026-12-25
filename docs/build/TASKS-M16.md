@@ -547,22 +547,24 @@ Isolation cases: a field, stage, person, source or Location of another tenant is
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-08c Actions that change the lead
-Status: todo · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
+Status: in progress (Claude Code; part 1 of 3 done 2026-12-25 on branch `m16-08c-lead-actions`: typed and chosen values, stage, Location, named person, the start "lead stage changed"; part 2 paths and part 3 "Working source" to do) · Depends on: M16-08a2 · Migration: no · Decisions: PADR-018, 040, 051, 101
 Steps: (1) set a lead field: a chosen value, a typed value, or a **path** such as `{{lead.utm_params.gclid}}`. A path can be typed or picked from a list, and works for every kept URL value, every click id and the ordinary lead fields; it is a plain lookup, no
 formula or script; it reads the latest visit, and `lead.first_utm_params...` the first; (2) set the stage (a lost stage needs a reason); (3) set the Location; (4) "Working source" as a ready-made choice field, set like any other, given to new and existing tenants the same way as in M16-03a; a tenant that already has the most fields allowed is told so, and nothing fails; (5) assign to a named
 person, beside today's "by role"; (6) a start "lead stage changed"; (7) every change through the Inquiry module's own command, with a step key, in pool b, and each action declares the events it publishes for the loop check; (8) at publish the person must hold every right used.
-- [ ] Each action writes once when its step is repeated, and the lead's history says "automation".
+- [x] Each action writes once when its step is repeated, and the lead's history says "automation".
 - [ ] `{{lead.utm_params.gclid}}` puts the click id of that lead in the chosen text field; a lead without one leaves the field as it was, and the run history says "no value".
 - [ ] An unknown path shows a warning at its row; publishing stays possible.
 - [ ] The present editor keeps an action step whole when it has a key or a value it does not know (a number, a yes/no); today it drops them on saving (found in the UI review of M16-08b).
 - [ ] The same path works for the click ids of other platforms (`msclkid`, `ttclid` and the nine others).
 - [ ] A copied click id is erased with the person, and is not in logs, run history, change feed, webhooks or reports.
 - [ ] The first source is the same before and after; reports by first source do not change.
-- [ ] Name, phone, e-mail, consent, sensitive and health fields cannot be set.
-- [ ] A person who left, a retired stage or a closed Location blocks the Setup and tells the owner of the automation.
-- [ ] A change by an automation starts no other automation unless that one was published with the right for chains.
-- [ ] A lead moved to another Location is no longer seen by people without access there.
+- [x] Name, phone, e-mail, consent, sensitive and health fields cannot be set.
+- [x] A person who left, a retired stage or a closed Location blocks the Setup and tells the administrators.
+- [x] A change by an automation starts no other automation unless that one was published with the right for chains.
+- [x] A lead moved to another Location is no longer seen by people without access there.
 Isolation cases: a target of another tenant is refused at publish and again at run time.
+Part 1 built 2026-12-25 (no migration; amendment 6 to PADR-101; tests: `test/workflow-lead-actions.test.ts`, `workflow-lead-repairs.test.ts`, `workflow-lead-late-rule.test.ts`, `workflow-lead-location-scope.test.ts`, `restore-workflows.test.ts`;
+isolation-auditor "safe to merge", independent-reviewer "merge"). For M16-08d: words for the new notices, codes and "changed by automation"; the warning when a target is retired reads the new warnings route.
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen

@@ -9,6 +9,8 @@ const WHAT: Readonly<Record<string, string>> = {
     'automation runs that were waiting and are now ended. Their next step (a reminder, a recall, a Task) will NOT happen',
   workflow_role_missing:
     'workflows with a step for a role that is not in this tenant (choose the role again)',
+  workflow_target_missing:
+    'workflows with a step that names a person, a Location, a field, a stage or a lost reason that is not usable here (missing, retired, or not active staff): every run of that step is blocked until it is chosen again',
   notification_type_switched_off:
     'standard messages loaded switched OFF, because a Location or the workflow behind it is missing or not active',
   notification_type_without_template:
