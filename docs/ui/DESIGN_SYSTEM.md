@@ -137,8 +137,8 @@ motion. No entrance animations, parallax or decorative motion.
   - incoming webhooks under Integrations (M16-07): remove one (leads sent to its address are refused from then on; the
     red button), make a new secret (the old secret works for 24 more hours; the new one is shown once), and end the old
     secret now (a tool that still signs with it is refused at once; the red button), remove the matching of one of its fields
-    (the next deliveries leave it unplaced; the red button), and dismiss a delivery that did not become a lead (it makes
-    no lead and its kept delivery is deleted now; the red button; it works also when the delivery is deleted already);
+    (the next deliveries leave it unplaced; the red button), and dismiss a delivery that did not become a lead (the lead in it is not added and what it holds is deleted now,
+    which cannot be undone; the red button; when the content is deleted already the dialog says only that it leaves the list);
   - "Also fill older leads" after saving a meaning of a URL value (M16-07): the dialog names the count first ("{n} older
     leads will be filled. Leads that already have a value are not changed.") and nothing is written before the main
     button;

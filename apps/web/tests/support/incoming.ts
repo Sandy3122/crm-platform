@@ -13,6 +13,7 @@ type Source = S['LeadSource'];
 type Mapping = S['LeadSourceMapping'];
 
 export const INCOMING = '/integrations/incoming';
+export const LEADS_PAGE = '/integrations/attention?tab=leads';
 export const NOW = '2030-03-11T08:00:00.000Z';
 export const SECRET = 'whsec_marker-secret-one';
 export const SECRET2 = 'whsec_marker-secret-two';
@@ -91,6 +92,16 @@ export interface World {
   reads: number;
   /** runs before every read of a source: lets a spec make a test arrive */
   onRead?: (w: World, s: Source) => void;
+  /** the version the field map is read at, when another person saved the map after the source was read */
+  mapVersion?: number;
+  /** every read of a source fails (a refresh that does not work), until a spec sets it back */
+  failReads?: boolean;
+  /** a create that is a repeat of one already answered: no secret, no public id */
+  createReplay?: boolean;
+  /** what Dismiss answers (default `dismissed`) */
+  dismissResult?: string;
+  /** how many stuck deliveries wait over all incoming webhooks, when more than were read */
+  webhookTotal?: number;
   refuse: Partial<Record<'create' | 'change' | 'map' | 'rotate' | 'retry' | 'dismiss', Answer>>;
   readRefuse: Partial<Record<'list' | 'webhook' | 'meta', Answer>>;
 }
@@ -173,6 +184,11 @@ export async function mockIncoming(page: Page, w: World, extra: Record<string, A
     '/v1/integrations/lead-sources': (route) => {
       if (route.request().method() === 'GET') return read('list', json({ data: w.sources }))(route);
       return write('create', (r, sent) => {
+        if (w.createReplay)
+          return r.fulfill({
+            status: 201,
+            json: { source: { ...source(1), id: sourceId(1), public_id: '' }, secret: null },
+          });
         const b = sent.body as S['LeadSourceCreate'];
         const made = source(w.sources.length + 1, {
           name: b.name,
@@ -192,6 +208,7 @@ export async function mockIncoming(page: Page, w: World, extra: Record<string, A
         if (!s) return notFound(route);
         w.onRead?.(w, s);
         w.reads += 1;
+        if (w.failReads) return refuse(500, 'internal', 'Internal error')(route);
         return route.fulfill(present(s));
       }
       return write('change', (r, sent) => {
@@ -244,13 +261,16 @@ export async function mockIncoming(page: Page, w: World, extra: Record<string, A
       const s = find(route);
       if (!s) return notFound(route);
       if (route.request().method() === 'GET') {
+        const at = w.mapVersion ?? s.version;
         return route.fulfill({
-          json: { version: s.version, data: w.maps[id] ?? [], warnings: s.warnings },
-          headers: { etag: `"${s.version}"` },
+          json: { version: at, data: w.maps[id] ?? [], warnings: s.warnings },
+          headers: { etag: `"${at}"` },
         });
       }
       return write('map', (r, sent) => {
-        if (stale(r, s.version)) return preconditionFailed(r);
+        if (stale(r, w.mapVersion ?? s.version)) return preconditionFailed(r);
+        s.version = Math.max(s.version, w.mapVersion ?? 0);
+        w.mapVersion = undefined;
         const body = sent.body as { mappings: { path: string; kind: Mapping['kind']; target?: object }[] };
         w.maps[id] = body.mappings.map((m) => ({ path: m.path, kind: m.kind, target: m.target ?? {}, updated_at: NOW }));
         const t = w.tests[id];
@@ -267,7 +287,7 @@ export async function mockIncoming(page: Page, w: World, extra: Record<string, A
     ),
     '/v1/integrations/lead-attention/webhook-leads': read(
       'webhook',
-      (r) => r.fulfill({ json: { data: w.entries, total: w.entries.length } }),
+      (r) => r.fulfill({ json: { data: w.entries, total: w.webhookTotal ?? w.entries.length } }),
     ),
     '/v1/integrations/lead-attention': read('meta', (r) => r.fulfill({ json: { data: w.meta, total: w.meta.length } })),
     '/v1/integrations/lead-attention/:id': (route) => {
@@ -280,8 +300,10 @@ export async function mockIncoming(page: Page, w: World, extra: Record<string, A
     '/v1/integrations/lead-attention/:id/dismiss': write('dismiss', (r) => {
       const id = idOf(r, 4);
       w.entries = w.entries.filter((e) => e.inbox_id !== id);
-      return r.fulfill({ json: { inbox_id: id, result: 'dismissed' } });
+      return r.fulfill({ json: { inbox_id: id, result: w.dismissResult ?? 'dismissed' } });
     }),
+    // the Needs attention page reads the Unite sync items too: none here
+    '/v1/integrations/unite/attention': json({ data: [], next_cursor: null }),
     ...extra,
   };
   await mockApi(page, handlers);
