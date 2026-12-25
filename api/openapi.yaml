@@ -11737,7 +11737,8 @@ paths:
         sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or
         `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing
         messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention
-        hold. `history` holds the person's records, newest first. A merged Contact answers 301 to the survivor's.
+        hold. `history` holds the person's records, newest first. `can_record` says whether the caller may record a
+        choice. A merged Contact answers 301 to the survivor's.
       parameters:
         - name: id
           in: path
@@ -17264,6 +17265,9 @@ components:
           description: >
             Why: `own_choice` (the person's newest record), `marketing_opt_out` (an opt-out from marketing messages) or
             `held` (a retention hold). Null for `none`.
+        can_record:
+          type: boolean
+          description: Whether the caller may record a choice for this person. Only in the answer to GET.
         history:
           type: array
           maxItems: 100

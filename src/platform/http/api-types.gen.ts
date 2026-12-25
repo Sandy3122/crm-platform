@@ -5806,7 +5806,7 @@ export interface paths {
         };
         /**
          * Whether a Contact's results may be shared with ad platforms
-         * @description Needs `contacts.view` that reaches the Contact (as for the Contact itself). `state` is the one answer every sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention hold. `history` holds the person's records, newest first. A merged Contact answers 301 to the survivor's.
+         * @description Needs `contacts.view` that reaches the Contact (as for the Contact itself). `state` is the one answer every sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention hold. `history` holds the person's records, newest first. `can_record` says whether the caller may record a choice. A merged Contact answers 301 to the survivor's.
          */
         get: operations["getContactAdSharing"];
         put?: never;
@@ -9803,6 +9803,8 @@ export interface components {
              * @enum {string|null}
              */
             reason: "own_choice" | "marketing_opt_out" | "held" | null;
+            /** @description Whether the caller may record a choice for this person. Only in the answer to GET. */
+            can_record?: boolean;
             /** @description The person's records, newest first (at most 100). */
             history: {
                 /** Format: uuid */
