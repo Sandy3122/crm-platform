@@ -98,6 +98,20 @@ export function registerWorkflowTriggers(automation: AutomationRegistry): Automa
     // a creator: the enquiry exists and still wants an answer, so a late event must still start the chase
     onLateEvent: 'start',
   });
+  // M16-08c: "lead stage changed", from every stage move (staff, an automation, and the inactivity close with origin system).
+  // "To which stage" is the condition `inquiry.stage`. A transition, so a late event skips, but only behind a newer STAGE
+  // move: a field set right after the move (by staff or by "set stage, then set field") must not drop the start.
+  automation.registerTrigger({
+    name: 'inquiry_stage_changed',
+    module: 'inquiries',
+    eventType: 'inquiry.stage_changed',
+    entityType: 'inquiry',
+    guards: ['contact_not_merging'],
+    expiry: { dropAfterMs: INQUIRY_DROP_MS },
+    idempotencyKey: 'run_step_anchor',
+    onLateEvent: 'skip',
+    lateBy: 'same_type',
+  });
   // The three attendance moves, as events about the VISIT (src/platform/booking/commands.ts): what follows a visit
   // (a check-in, a review request, a recall) needs the visit's Location, time and attendees, which a seat row has
   // not got. All three are transitions: the seat has moved on, so a late event acts on nothing.
