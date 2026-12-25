@@ -18,7 +18,7 @@
 // Nothing here logs a value from the payload, and no error carries one: the sender, the name and the text are personal.
 // The one log line (the holding reply's outcome) carries a code and ids only.
 import type { Clock } from '../clock/index.ts';
-import type { TenantTx } from '../db/index.ts';
+import { type TenantTx, withSavepoint } from '../db/index.ts';
 import type { EventBus } from '../events/index.ts';
 import type { Logger } from '../log/index.ts';
 import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
@@ -36,8 +36,9 @@ import { keywordOf } from './keywords.ts';
 import type { InboxDeadLetterAlert } from './lead-attention.ts';
 import { type LeadWiring, NOT_CONNECTED_WAIT_MS, processMetaLead } from './lead-processing.ts';
 import { processLeadWebhookEntry } from './lead-source-processing.ts';
-import type { InboundIdentityPort } from './port.ts';
+import type { InboundCall, InboundIdentityPort } from './port.ts';
 import { blankRawMessages, isErasedPayload, lockSender, senderOf } from './raw-messages.ts';
+import { takeWhatsappTap, tapCodesIn } from './whatsapp-taps.ts';
 
 export const INBOUND_PROCESS_KIND = 'inbound.process_inbox';
 export const MESSAGE_RECEIVED = 'message.received';
@@ -192,6 +193,58 @@ async function connectionOf(tx: TenantTx, routeId: string): Promise<string | und
   return r?.id;
 }
 
+/** M16-06: from this attempt of the processing item on, a code in the message is not taken (a join never uses up the retries) */
+export const JOIN_LAST_ATTEMPT = 2;
+
+/**
+ * Takes the tap of a code in the text and joins its visit to the thread, in a savepoint. Nothing is said about a code that is
+ * not found; a fault is said with a fixed code and ids, and the message goes on as if there had been no code.
+ */
+async function joinTap(
+  s: Step,
+  port: InboundIdentityPort,
+  call: InboundCall,
+  m: { conversationId: string; text: string | undefined; sentAt: Date },
+  logger: Logger | undefined,
+): Promise<void> {
+  // a message without anything that looks like a code costs nothing more
+  if (tapCodesIn(m.text).length === 0) return;
+  try {
+    const joined = await withSavepoint(s.tx, async () => {
+      const tap = await takeWhatsappTap(s.tx, m.text, m.sentAt);
+      if (!tap) return false;
+      await port.joinVisit?.({
+        ...call,
+        conversationId: m.conversationId,
+        visit: tap.visit,
+        sentAt: m.sentAt,
+      });
+      return true;
+    });
+    if (joined)
+      logger
+        ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
+        .info('inbound.whatsapp_tap_joined', {
+          outcome: 'joined',
+          ref_type: 'conversation',
+          ref_id: m.conversationId,
+        });
+  } catch (e) {
+    // the code, the visit and the error text stay out: an error of the database may quote a value
+    logger
+      ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
+      .warn('inbound.whatsapp_tap_join_failed', {
+        outcome: 'failed',
+        error_code:
+          typeof (e as { code?: unknown })?.code === 'string'
+            ? String((e as { code: string }).code)
+            : 'error',
+        ref_type: 'conversation',
+        ref_id: m.conversationId,
+      });
+  }
+}
+
 async function processGallabox(
   s: Step,
   clock: Clock,
@@ -201,6 +254,7 @@ async function processGallabox(
   send: HoldingReplySender | undefined,
   logger: Logger | undefined,
   erasedAt: ReturnType<NonNullable<InboundWiring['erasedAt']>>,
+  attempt: number,
 ): Promise<Outcome | undefined> {
   // blanked by an erasure while it waited: nothing is left to process
   if (isErasedPayload(s.entry.payload)) return undefined;
@@ -272,6 +326,17 @@ async function processGallabox(
     providerMessageId: event.providerMessageId,
     sentAt,
   });
+
+  // M16-06: the code of a tap on the business's WhatsApp button joins that visit to the thread, once. Only a new text message,
+  // and not from the third attempt on. In a savepoint: a fault undoes the join alone, never the message, the opt-out or the
+  // event; it is said by a code. An unknown, used, expired or other business's code changes nothing and is told to nobody.
+  if (
+    recorded !== undefined &&
+    port.joinVisit !== undefined &&
+    event.messageType === 'text' &&
+    attempt <= JOIN_LAST_ATTEMPT
+  )
+    await joinTap(s, port, call, { conversationId: thread.conversationId, text: event.text, sentAt }, logger);
 
   // A quick-reply tap on a reminder (M6-13): read from the button's payload, never from the words. It runs in this
   // same transaction, so the confirmation and the message on the thread arrive together or not at all. A tap we may
@@ -431,6 +496,7 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
             wiring.send?.(),
             wiring.logger?.(),
             wiring.erasedAt?.(),
+            ctx.item.attempt,
           );
           if (stop) return stop;
         }

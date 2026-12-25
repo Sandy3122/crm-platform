@@ -32,7 +32,9 @@ import {
 } from '../modules/contact/index.ts';
 import {
   createConversation,
+  fillThreadAd,
   getConversation,
+  joinConversationVisit,
   recordInboundMessage,
   recordReply,
 } from '../modules/conversation/index.ts';
@@ -48,8 +50,10 @@ import type {
   MessageRecordRequest,
   ThreadAnswer,
   ThreadRequest,
+  VisitJoinRequest,
 } from '../platform/inbound/port.ts';
 import { normalizePhone } from '../platform/locale/index.ts';
+import type { Reporting } from '../platform/reporting/index.ts';
 
 export const NEW_CONTACT_NAME = 'WhatsApp contact';
 
@@ -187,12 +191,32 @@ async function newContact(
   return created.id;
 }
 
+/**
+ * M16-06 (decision 6): the ad of a later message from a known sender fills the thread's empty ad places, only when the thread has
+ * no ad data yet; the click time is the message's own. The sender's first referral (the platform row) is never touched.
+ */
+async function laterAdClick(c: ContactCtx, conversationId: string, req: ThreadRequest): Promise<void> {
+  const r = req.referral;
+  if (r === undefined || req.sentAt === undefined) return;
+  await fillThreadAd(c, conversationId, {
+    ...(r.ctwa_clid ? { ctwaClid: r.ctwa_clid } : {}),
+    ...(r.source_url ? { waSourceUrl: r.source_url } : {}),
+    ...(r.headline ? { waHeadline: r.headline } : {}),
+    ...(code(r.source_id) ? { adId: r.source_id } : {}),
+    ...(code(r.source_type) ? { adType: r.source_type } : {}),
+    clickedAt: req.sentAt,
+  });
+}
+
 async function resolveThread(clock: Clock, req: ThreadRequest, bus?: EventBus): Promise<ThreadAnswer> {
   const c = ctxOf(clock, req, bus);
   let relink = false;
   if (req.conversationId !== null) {
     const existing = await getConversation(req.tx, req.conversationId);
-    if (existing && existing.identityState !== 'detached') return answer(existing);
+    if (existing && existing.identityState !== 'detached') {
+      await laterAdClick(c, existing.id, req);
+      return answer(existing);
+    }
     // The linked thread is gone, or detached by an erasure (an erased person's thread takes no new message). Never let
     // that block this sender for ever or drop the message: a new thread is made as for a first message and the
     // platform row's link is replaced.
@@ -249,12 +273,33 @@ async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<M
   return r === undefined ? undefined : { conversationVersion: r.conversationVersion };
 }
 
+/**
+ * M16-06: the visit of a tap whose code came in the message, joined to its thread; an open Lead the thread names gets its empty
+ * places filled (its feed entry, reports and `inquiry.click_ids_filled` through `bus` and `reporting`).
+ */
+async function joinVisit(
+  clock: Clock,
+  req: VisitJoinRequest,
+  bus?: EventBus,
+  reporting?: Reporting,
+): Promise<void> {
+  await joinConversationVisit(
+    { ...ctxOf(clock, req), ...(bus ? { bus } : {}), ...(reporting ? { reporting } : {}) },
+    req.conversationId,
+    req.visit,
+    req.sentAt,
+  );
+}
+
 export function createInboundIdentity(deps: {
   clock: Clock;
   /** where a Contact made for a new sender publishes `contact.created` (M6-22); without it, no event */
   bus?: EventBus;
+  /** M16-06: a Lead filled from a joined visit marks its reports; without it, none are marked */
+  reporting?: Reporting;
 }): InboundIdentityPort {
   return {
+    joinVisit: (req) => joinVisit(deps.clock, req, deps.bus, deps.reporting),
     resolveThread: (req) => resolveThread(deps.clock, req, deps.bus),
     recordKeyword: (req) => recordKeyword(deps.clock, req),
     recordMessage: (req) => recordMessage(deps.clock, req),

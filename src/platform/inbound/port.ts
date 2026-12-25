@@ -26,7 +26,10 @@ export interface ThreadRequest extends InboundCall {
   readonly profileName: string | undefined;
   /** The staff thread the sender's platform row already links to, or null for the sender's first message. */
   readonly conversationId: string | null;
-  /** A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread only. */
+  /**
+   * A click-to-WhatsApp referral on this message (whitelisted string fields): first touch of a NEW thread; on a known thread
+   * (M16-06) it fills the thread's ad data only when the thread has none yet.
+   */
   readonly referral: Readonly<Record<string, string>> | undefined;
   /**
    * M16-06a: when the message was sent (never later than now): the click time of a new thread's click id. Optional only so
@@ -85,8 +88,8 @@ export interface InboundIdentityPort {
   /**
    * The staff thread for this sender. Exactly one Contact on the number attaches; none creates a Contact (origin
    * `integration`) with the phone; two or more, or a sender with no phone, give a thread held for staff that names
-   * no candidate anywhere. An existing link is returned as it is, unless its thread is gone or detached by an erasure:
-   * then a new thread is made as for a first message and `relink` is true.
+   * no candidate anywhere. An existing link is returned as it is (M16-06: a referral fills its empty ad places), unless its
+   * thread is gone or detached by an erasure: then a new thread is made as for a first message and `relink` is true.
    */
   resolveThread(req: ThreadRequest): Promise<ThreadAnswer>;
   /** Appends the opt-out or opt-in record for the number (marketing on WhatsApp). Never changes an earlier record. */
@@ -103,6 +106,21 @@ export interface InboundIdentityPort {
    * from `send` records nothing. Optional only so narrower test ports still fit; without it no holding reply is sent.
    */
   recordSystemReply?(req: SystemReplyRequest): Promise<void>;
+  /**
+   * M16-06: the visit of a WhatsApp tap whose code came in this message, joined to the thread (a newer joined visit replaces
+   * an older one; click ids only with their own click time). When the thread names an open lead, the lead's empty places are
+   * filled from it. Called inside a savepoint: a throw undoes only the join, never the message. Optional only so narrower
+   * test ports still fit; without it no code is taken.
+   */
+  joinVisit?(req: VisitJoinRequest): Promise<void>;
+}
+
+export interface VisitJoinRequest extends InboundCall {
+  readonly conversationId: string;
+  /** the visit as the tap stored it (cleaned then; cleaned again before it is written). Never logged */
+  readonly visit: unknown;
+  /** when the message was sent (never later than now): the time the visit was joined */
+  readonly sentAt: Date;
 }
 
 export interface SystemReplyRequest extends InboundCall {
