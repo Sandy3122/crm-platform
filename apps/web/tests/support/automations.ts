@@ -291,3 +291,143 @@ export const BOOKING = {
   location_id: ROLLBACK_LIST[0]?.location_id,
   starts_at: ROLLBACK_LIST[0]?.starts_at,
 };
+
+/* ---- the builder (M16-08d): the draft with its version, the choices, the fields, the check ---- */
+
+export const PERSON_ID = '01900000-0000-7000-8000-b00000000002';
+export const STAGE_ID = '01900000-0000-7000-8000-b00000000001';
+export const FIELD_ID = `inquiry.cf_${'a'.repeat(32)}`;
+/** The builder reads these four lists; a booking and an inquiry start differ in what the catalogue lets them do. */
+export const BUILDER_CATALOGUE = {
+  ...CATALOGUE,
+  triggers: [
+    ...CATALOGUE.triggers,
+    { name: 'inquiry_changed', module: 'inquiries', event_type: 'inquiry.field_changed', entity_type: 'inquiry' },
+  ],
+  actions: [
+    ...CATALOGUE.actions,
+    {
+      name: 'inquiries.assign',
+      module: 'inquiries',
+      kind: 'assign',
+      permissions: ['inquiries.manage'],
+      entity_types: ['inquiry'],
+    },
+    {
+      name: 'inquiries.change_field',
+      module: 'inquiries',
+      kind: 'change_field',
+      permissions: ['inquiries.manage'],
+      entity_types: ['inquiry'],
+    },
+  ],
+};
+export const CHOICES = {
+  setup_limits: { setups: 5, steps_per_setup: 10, steps_in_all: 20, conditions_per_setup: 5, title_chars: 80 },
+  lists: [
+    { list: 'inquiry_stages', choices: [{ id: STAGE_ID, label: 'New', retired: false }] },
+    { list: 'locations', choices: [] },
+    { list: 'memberships', choices: [{ id: PERSON_ID, label: 'ana@example.test', retired: false }] },
+  ],
+  fields: [],
+};
+export const CONDITION_FIELDS = {
+  condition_fields: [
+    {
+      id: 'inquiry.stage',
+      entity_type: 'inquiry',
+      type: 'choice',
+      label: 'Stage',
+      operators: ['eq', 'neq'],
+      options_from: 'inquiry_stages',
+    },
+    {
+      id: 'inquiry.city',
+      entity_type: 'inquiry',
+      type: 'text',
+      label: 'City',
+      operators: ['eq', 'in'],
+      options_from: null,
+    },
+    {
+      id: 'inquiry.score',
+      entity_type: 'inquiry',
+      type: 'number',
+      label: 'Score',
+      operators: ['eq', 'gte'],
+      options_from: null,
+    },
+    {
+      id: 'booking.status',
+      entity_type: 'booking',
+      type: 'text',
+      label: 'Booking status',
+      operators: ['eq'],
+      options_from: null,
+    },
+  ],
+  condition_limits: { value_max_length: 200, values_max: 20 },
+};
+export const ACTION_FIELDS = {
+  fields: [
+    {
+      id: FIELD_ID,
+      entity_type: 'inquiry',
+      type: 'text',
+      label: 'Working source',
+      required: false,
+      unique: false,
+      options_from: null,
+    },
+  ],
+  paths: [
+    { path: '{{lead.utm_params.gclid}}', label: 'Google click id', group: 'click_id', type: 'text' },
+    { path: '{{lead.source}}', label: 'Source', group: 'lead', type: 'text' },
+  ],
+};
+
+/** The version of the draft as the server has it, written the way the API writes an ETag. */
+export const draftView = (over: Record<string, unknown> = {}) => ({
+  from: 'published',
+  trigger_event: 'booking.created',
+  allow_chained: false,
+  definition: DEFINITION,
+  updated_at: null,
+  ...over,
+});
+
+/** The reads of the builder, mocked at once. `draft` answers GET and PUT of /draft; `checks` answers POST /workflow-checks. */
+export const builderReads = (draft: Answer, checks?: Answer): Record<string, Answer> => ({
+  '/v1/workflow-catalogue': json(BUILDER_CATALOGUE),
+  '/v1/workflow-choices': json(CHOICES),
+  '/v1/workflow-condition-fields': json(CONDITION_FIELDS),
+  '/v1/workflow-action-fields': json(ACTION_FIELDS),
+  '/v1/workflows/:id/draft': draft,
+  '/v1/workflow-checks': checks ?? json({ errors: [], publish_errors: [], warnings: [] }),
+});
+
+/**
+ * A draft read that answers with its version in the ETag header, and a PUT that answers 204 with the next one.
+ * `later` answers every read after the first with another version and other content: what a refetch after a rename, a pause
+ * or "keep my work" would bring, so a page that rebuilt itself from it would lose what was typed.
+ */
+export const draftApi = (view: unknown, puts: Answer[] = [], later?: { view: unknown; etag: string }) => {
+  const ok: Answer = (route) => route.fulfill({ status: 204, headers: { etag: '"4"' } });
+  let reads = 0;
+  const recorded = recordWrites(
+    byMethod({
+      GET: (route) => {
+        reads += 1;
+        const next = reads > 1 && later;
+        return route.fulfill({
+          status: 200,
+          json: next ? later.view : view,
+          headers: { etag: next ? later.etag : '"3"' },
+        });
+      },
+      PUT: ok,
+    }),
+    puts,
+  );
+  return Object.assign(recorded, { reads: () => reads });
+};
