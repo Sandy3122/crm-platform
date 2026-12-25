@@ -51,6 +51,8 @@ test.describe('navigation', () => {
 });
 
 test.describe('stages', () => {
+  // the stages list has eight columns: it is a table when its own width is 56rem or more (a wide window), else cards
+  test.use({ viewport: { width: 1600, height: 900 } });
   test('lists the stages with a count, the category and the retired one last', async ({ page }) => {
     await mockApi(page, { '/v1/inquiry-stages': stagesApi() });
     await page.goto(STAGES);
@@ -290,7 +292,7 @@ test.describe('accessibility in light, dark and right-to-left', () => {
   for (const scheme of SCHEMES) {
     for (const dir of DIRS) {
       test(`stages and its form: ${scheme} ${dir}`, async ({ browser }) => {
-        const { context, page } = await themedPage(browser, scheme, dir);
+        const { context, page } = await themedPage(browser, scheme, dir, { width: 1600, height: 900 });
         await mockApi(page, { '/v1/inquiry-stages': stagesApi() });
         await page.goto(STAGES);
         await expect(page.getByRole('table')).toBeVisible();

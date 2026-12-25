@@ -1,6 +1,6 @@
 // /reports: the funnel by Location and month, the funnel by source, and the records behind each count (M7-13); then
 // outcomes, the referral report, the queues and workflow runs (M7-14); then the funnel by ad, lost leads and who started
-// what was done (M7-18).
+// what was done (M7-18); then the campaigns report, by campaign, source or medium (M16-09).
 // The months shown are the only thing in the address (`from` and `to`, first-of-month dates, and `month`, the referral
 // report's month once someone picks one). Every section loads on
 // its own: one that is refused or fails says so in its own place and the others still draw. The page title is the
@@ -14,6 +14,7 @@ import { t } from '@/records/t';
 import { ActivityOriginSection } from './activity-origin';
 import { AttributionSection } from './attribution';
 import { SourceSection } from './by-source';
+import { CampaignSection } from './campaigns';
 import type { CellRef } from './data';
 import { CellSheet } from './drill';
 import { FunnelSection } from './funnel';
@@ -69,6 +70,7 @@ export function Component() {
           }}
         />
         <SourceSection range={range} />
+        <CampaignSection range={range} />
         <AttributionSection range={range} />
         <OutcomesSection range={range} />
         <LostSection range={range} />

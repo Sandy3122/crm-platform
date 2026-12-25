@@ -56,6 +56,12 @@ export interface WriteOptions<B, W> {
    * counted as a failure, and the lists are not read again.
    */
   answers?: (error: ApiError, body: B) => boolean;
+  /**
+   * A 412 (someone else changed the record) reads the resource's lists and the `also` keys again, so a control that shows
+   * the record (a switch, a button on a row) follows the latest version at once and its next press carries the new
+   * `If-Match`. For one-press controls that have no form to keep; a form uses Reload instead.
+   */
+  refreshOnConflict?: boolean;
   /** words of the screen's own for a refusal (it can use the tenant's record words); null for the default */
   messageFor?: (error: ApiError) => string | null;
 }
@@ -116,6 +122,14 @@ export function useWrite<B extends object, W>(opts: WriteOptions<B, W>) {
     if (isWrongState(error)) {
       if (latest.current.deferRefresh) setStale(true);
       else void refresh();
+    }
+    if (error.status === 412 && latest.current.refreshOnConflict) {
+      void Promise.all([
+        refresh(),
+        ...(latest.current.also ?? []).map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey: [...queryKey] }),
+        ),
+      ]);
     }
     if (error.fieldErrors.length > 0) {
       const { placed, unplaced } = placeFieldErrors(
