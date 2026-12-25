@@ -11,6 +11,7 @@ import {
   durationWords,
   guardWords,
   hasSetups,
+  isFieldCondition,
   moveStep,
   newStep,
   noticeWords,
@@ -136,6 +137,10 @@ describe('what the screen does not know comes back unchanged', () => {
     // a wait with another key or no anchor, a step with no id
     { id: 'w1', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: 5, jitter: 2 },
     { id: 'w2', type: 'wait_anchor', offsetMs: 5 },
+    { id: 'w3', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -5_400_000 },
+    { id: 'w4', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: 366 * 3_600_000 },
+    { id: 'w5', type: 'wait_anchor', anchor: 'booking.ends_at', offsetMs: -86_400_000 },
+    { id: 'w6', type: 'wait_event', event: 'x.y' },
     { type: 'action', action: 'exit' },
     { id: 'c', type: 'condition', kind: 'contact_tag', tag: 'tag-1' },
   ];
@@ -149,20 +154,33 @@ describe('what the screen does not know comes back unchanged', () => {
     const named = (i: number) => stepLine(steps[i] as never, NAMES);
     expect(named(6)).toBe('Set a field');
     expect(named(7)).toBe('Move it to another stage');
-    expect(named(10)).toBe('from the future');
+    expect(named(10)).toBe('From the future');
     expect(actionKindOf(steps[6] as never)).toBe('change_field');
     expect(actionKindOf(steps[11] as never)).toBeUndefined();
+    expect(stepLine(steps[16] as never, NAMES)).toBe('Wait for something to happen');
+    expect(isFieldCondition({ id: 'a', type: 'raw', raw: { type: 'condition', kind: 'field' } })).toBe(true);
   });
 
   it('still reads the steps of today as steps a person can change, empty lists and all', () => {
     const today = [
       WAIT,
+      { ...WAIT, id: 'w48', offsetMs: 48 * 3_600_000 },
+      { ...WAIT, id: 'w365', offsetMs: -365 * 86_400_000 },
+      { ...WAIT, id: 'w7', offsetMs: -7 * 3_600_000 },
       TASK,
       { id: 'e', type: 'action', action: 'exit', guards: [], params: {} },
       { id: 'x', type: 'action', action: 'exit' },
     ];
     const read = readSteps(definition(today));
-    expect(read.map((s) => s.type)).toEqual(['wait_anchor', 'action', 'action', 'action']);
+    expect(read.map((s) => s.type)).toEqual([
+      'wait_anchor',
+      'wait_anchor',
+      'wait_anchor',
+      'wait_anchor',
+      'action',
+      'action',
+      'action',
+    ]);
     expect(writeSteps(read)).toEqual(today);
   });
 

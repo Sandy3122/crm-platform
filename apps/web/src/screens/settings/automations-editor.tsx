@@ -50,6 +50,7 @@ import {
   guardWords,
   HOUR_MS,
   hasSetups,
+  isFieldCondition,
   MESSAGE_CATEGORIES,
   moveStep,
   type NewStepKind,
@@ -290,7 +291,15 @@ function ActionParams({ step, onChange }: { step: ActionStep; onChange: (s: Edit
         <FormField
           name={`${step.id}.due_in_hours`}
           label={t('automations.edit.task.due', 'Due in hours')}
-          description={t('automations.edit.task.dueHelp', 'Leave it empty when there is no due time.')}
+          description={
+            step.params.due_in_working_days !== undefined
+              ? t(
+                  'automations.edit.task.dueDaysKept',
+                  'Due in {count} working days. That is kept as it is; hours cannot be added as well.',
+                  { count: step.params.due_in_working_days },
+                )
+              : t('automations.edit.task.dueHelp', 'Leave it empty when there is no due time.')
+          }
           value={step.params.due_in_hours ?? ''}
           onChange={(v) => setParam('due_in_hours', v)}
           inputMode="numeric"
@@ -584,7 +593,7 @@ function PublishDialog({
   const publish = useAutomationWrite({ call: publishWorkflow(workflow.id), also: alsoKeys(workflow.id) });
   const permissions = permissionsNeeded(steps, catalogue);
   const caps = catalogue?.caps;
-  const fieldConditions = steps.filter((s) => s.type === 'condition' && s.kind === 'field').length;
+  const fieldConditions = steps.filter(isFieldCondition).length;
   return (
     <ConfirmDialog
       open={open}
@@ -873,6 +882,14 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
                   {t('automations.edit.stepOf', 'Step {n} of {total}', { n: index + 1, total: shown.length })}
                 </p>
                 <p className="min-w-0 break-words text-[var(--color-ink)]">{stepLine(step, names)}</p>
+                {step.type === 'raw' ? (
+                  <p className={QUIET}>
+                    {t(
+                      'automations.read.rawStep',
+                      'Its details are kept and still run, but this screen cannot show them.',
+                    )}
+                  </p>
+                ) : null}
               </li>
             ),
           )}

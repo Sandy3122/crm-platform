@@ -108,6 +108,16 @@ const PARAM_KEYS: Record<string, (key: string) => boolean> = {
   tag_or_list: (k) => k === 'tag_id' || k === 'op',
   exit: () => false,
 };
+/**
+ * A wait the controls can show without changing it: whole hours, and either whole days or at most 365 hours (the
+ * controls take 0 to 365 of hours or days). Any other offset, such as 90 minutes, would be rounded on the first edit.
+ */
+function isEditableOffset(v: unknown): v is number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+  const abs = Math.abs(v);
+  if (abs % HOUR_MS !== 0) return false;
+  return abs % DAY_MS === 0 ? abs / DAY_MS <= 365 : abs / HOUR_MS <= 365;
+}
 const WAIT_KEYS: readonly string[] = ['id', 'type', 'anchor', 'offsetMs'];
 const ACTION_KEYS: readonly string[] = ['id', 'type', 'action', 'guards', 'params', 'dropAfterMs'];
 const hasOnly = (raw: Record<string, unknown>, keys: readonly string[]): boolean =>
@@ -132,8 +142,8 @@ export function readStep(raw: Record<string, unknown>, index: number): EditorSte
   if (
     raw.type === 'wait_anchor' &&
     hasOnly(raw, WAIT_KEYS) &&
-    typeof raw.offsetMs === 'number' &&
-    str(raw.anchor) !== undefined
+    isEditableOffset(raw.offsetMs) &&
+    raw.anchor === ANCHOR
   ) {
     return { id, type: 'wait_anchor', anchor: str(raw.anchor) ?? ANCHOR, offsetMs: raw.offsetMs };
   }
@@ -237,6 +247,12 @@ export function draftBody(workflow: StoredWorkflow, steps: EditorStep[]) {
     allow_chained: workflow.draft?.allow_chained ?? workflow.allow_chained,
     definition: withSteps(stored, steps),
   };
+}
+
+/** A condition on a field of the record, whether the screen can show it or only keeps it. */
+export function isFieldCondition(step: EditorStep): boolean {
+  if (step.type === 'raw') return step.raw.type === 'condition' && step.raw.kind === 'field';
+  return step.type === 'condition' && step.kind === 'field';
 }
 
 /** The action a step does, also for a step this screen only keeps: for the permissions and for its name. */
@@ -622,6 +638,9 @@ function rawName(step: RawStep): string {
   const type = str(step.raw.type);
   if (type === 'condition') {
     return t('automations.summary.rawCondition', 'A condition this screen cannot show');
+  }
+  if (type === 'wait_event') {
+    return t('automations.summary.rawWaitEvent', 'Wait for something to happen');
   }
   if (type === 'wait_anchor' || type === 'wait') return t('automations.summary.rawWait', 'A wait');
   return type !== undefined
