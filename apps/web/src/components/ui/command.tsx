@@ -43,15 +43,26 @@ export function Command({ className, children, filter, ...props }: CommandProps)
   );
 }
 
-export function CommandInput({ className, ...props }: Omit<SearchFieldProps, 'children'>) {
+export function CommandInput({
+  className,
+  placeholder,
+  ...props
+}: Omit<SearchFieldProps, 'children' | 'placeholder'> & { placeholder?: string }) {
   return (
     <SearchField
       autoFocus
-      className={cn('flex items-center gap-2 border-b border-[var(--color-line)] px-3', className as string)}
+      className={cn(
+        // the focus ring is drawn on the whole row, inside it: the global ring of the input sits outside it and was cut off at the top by the panel's clip
+        'flex items-center gap-2 border-b border-[var(--color-line)] px-3 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-2 has-[input:focus-visible]:outline-[var(--color-focus)]',
+        className as string,
+      )}
       {...props}
     >
       <Icon icon={Search} name="Search" className="size-4 shrink-0 text-[var(--color-muted)]" />
-      <Input className="h-10 w-full bg-transparent text-sm text-[var(--color-ink)] outline-none placeholder:text-[var(--color-muted)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-focus)] [&::-webkit-search-cancel-button]:hidden" />
+      <Input
+        {...(placeholder ? { placeholder } : {})}
+        className="h-10 w-full bg-transparent text-sm text-[var(--color-ink)] outline-none placeholder:text-[var(--color-muted)] focus-visible:outline-none! [&::-webkit-search-cancel-button]:hidden"
+      />
     </SearchField>
   );
 }

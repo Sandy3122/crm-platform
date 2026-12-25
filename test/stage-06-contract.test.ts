@@ -113,6 +113,9 @@ describe('writes', () => {
       // M16-08d: the version is optional here (a save without it works as before), and the body is judged first; its 412 (stale,
       // two at once, after a rename or a publish) and its no-version case are in test/workflow-builder-api.test.ts
       'PUT /v1/workflows/{id}/draft',
+      // the same for a publish (after the independent review): optional, without it the stored draft goes live as before; its
+      // 412 (stale, a save or a rename while it runs) and its no-version case are in test/workflow-publish-version.test.ts
+      'POST /v1/workflows/{id}/publish',
     ];
     const versioned = writes.filter((x) => takes(x, 'if-match') && !ELSEWHERE.includes(x.name));
     for (const o of versioned)

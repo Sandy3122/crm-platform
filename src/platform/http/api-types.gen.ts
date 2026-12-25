@@ -415,7 +415,7 @@ export interface paths {
         put?: never;
         /**
          * Publish the draft as the next version
-         * @description Needs `workflows.publish`, plus `workflows.publish_chained` when the draft may start other workflows, plus every permission the draft's own actions need (the escalation rule). The publish is refused if the draft names a field the publisher cannot read, a tag that was retired or deleted, or would close a loop of chained workflows. `cancel_in_flight` ends the runs of the previous version instead of letting them finish.
+         * @description Needs `workflows.publish`, plus `workflows.publish_chained` when the draft may start other workflows, plus every permission the draft's own actions need (the escalation rule). The publish is refused if the draft names a field the publisher cannot read, a tag that was retired or deleted, or would close a loop of chained workflows. `cancel_in_flight` ends the runs of the previous version instead of letting them finish. `If-Match` (optional) is the ETag of `GET /v1/workflows/{id}` or its draft: with it, a publish after another save, a rename or a publish is 412 `precondition_failed` and nothing goes live, so only the draft the editor saw is published. Without it the stored draft is published as before.
          */
         post: operations["publishWorkflow"];
         delete?: never;
@@ -455,7 +455,7 @@ export interface paths {
         put?: never;
         /**
          * Resume a paused workflow
-         * @description Needs `workflows.publish` and, again, every permission the workflow's actions need: resuming is publishing in effect. The chain-cycle check runs again, because another chained workflow may have been published while this one was paused. `woken_runs` is how many waiting runs were given a new due time.
+         * @description Needs `workflows.publish` and, again, every permission the workflow's actions need: resuming is publishing in effect. The chain-cycle check runs again, because another chained workflow may have been published while this one was paused. `woken_runs` is how many waiting runs were given a new due time. A pause or a publish that came after the workflow was read (another resume, then the circuit breaker) is 400 (`errors[].code` `stale`) and nothing is resumed; read it again.
          */
         post: operations["resumeWorkflow"];
         delete?: never;
@@ -10992,7 +10992,7 @@ export interface operations {
             /** @description Renamed. */
             204: {
                 headers: {
-                    /** @description The new version, for the next `If-Match`. */
+                    /** @description The new version, for the next `If-Match`. A replay of the same `Idempotency-Key` answers the version of the original rename, not today's; an answer stored before this was there has none. */
                     ETag?: string;
                     [name: string]: unknown;
                 };
@@ -11090,7 +11090,7 @@ export interface operations {
             /** @description Saved. */
             204: {
                 headers: {
-                    /** @description The new version, for the next `If-Match`. Not sent on a replay. */
+                    /** @description The new version, for the next `If-Match`. A replay of the same `Idempotency-Key` answers the version of the original save, not today's; an answer stored before this was there has none. */
                     ETag?: string;
                     [name: string]: unknown;
                 };
@@ -11112,6 +11112,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                "If-Match"?: string;
                 /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
                 "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
                 /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
@@ -11134,6 +11135,8 @@ export interface operations {
             /** @description The new version */
             200: {
                 headers: {
+                    /** @description The version of the automation as exactly this publish left it, for the next `If-Match` (a save or another publish). A replay of the same `Idempotency-Key` answers the version of the original publish, not today's; an answer stored before this was there has none. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -11145,6 +11148,7 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];

@@ -844,7 +844,9 @@ paths:
           description: Renamed.
           headers:
             ETag:
-              description: The new version, for the next `If-Match`.
+              description: >
+                The new version, for the next `If-Match`. A replay of the same `Idempotency-Key` answers the version of
+                the original rename, not today's; an answer stored before this was there has none.
               schema: { type: string }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
@@ -945,7 +947,9 @@ paths:
           description: Saved.
           headers:
             ETag:
-              description: The new version, for the next `If-Match`. Not sent on a replay.
+              description: >
+                The new version, for the next `If-Match`. A replay of the same `Idempotency-Key` answers the version of
+                the original save, not today's; an answer stored before this was there has none.
               schema: { type: string }
         '412': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
@@ -967,10 +971,17 @@ paths:
         every permission the draft's own actions need (the escalation rule). The publish is refused if the draft names
         a field the publisher cannot read, a tag that was retired or deleted, or would close a loop of chained
         workflows. `cancel_in_flight` ends the runs of the previous version instead of letting them finish.
+        `If-Match` (optional) is the ETag of `GET /v1/workflows/{id}` or its draft: with it, a publish after another
+        save, a rename or a publish is 412 `precondition_failed` and nothing goes live, so only the draft the editor
+        saw is published. Without it the stored draft is published as before.
       parameters:
         - name: id
           in: path
           required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: false
           schema: { type: string }
         - $ref: '#/components/parameters/CsrfToken'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -986,9 +997,17 @@ paths:
       responses:
         '200':
           description: The new version
+          headers:
+            ETag:
+              description: >
+                The version of the automation as exactly this publish left it, for the next `If-Match` (a save or
+                another publish). A replay of the same `Idempotency-Key` answers the version of the original publish,
+                not today's; an answer stored before this was there has none.
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WorkflowPublished' }
+        '412': { $ref: '#/components/responses/Problem' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -1028,7 +1047,9 @@ paths:
       description: >
         Needs `workflows.publish` and, again, every permission the workflow's actions need: resuming is publishing in
         effect. The chain-cycle check runs again, because another chained workflow may have been published while this
-        one was paused. `woken_runs` is how many waiting runs were given a new due time.
+        one was paused. `woken_runs` is how many waiting runs were given a new due time. A pause or a publish that
+        came after the workflow was read (another resume, then the circuit breaker) is 400 (`errors[].code` `stale`)
+        and nothing is resumed; read it again.
       parameters:
         - name: id
           in: path

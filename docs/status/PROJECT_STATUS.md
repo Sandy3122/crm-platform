@@ -66,12 +66,14 @@ The first free migration number is 000090.
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing) comes with M16-08d |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
 | M16-08c | Automations: actions that change the lead | Done 2026-12-25 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id into a field; the ready-made field "Working source"), except the warning row on the screen, which comes with M16-08d |
-| M16-08d, 08e | The new builder screen; trying an automation | The server side of the screen done 2026-12-25; the screen's inner model is built; the screen to do |
+| M16-08d, 08e | The new builder screen; trying an automation | The server side of the screen done 2026-12-25; the screen done and reviewed 2026-12-25; turning on several Setups and trying an automation (08e) to do |
+| M16-08f | Automations that answer a new lead with a message | In progress: first the limit that protects a phone number from too many messages |
 | M16-09 | Campaign report | Done 2026-12-25 (the numbers; the report on the Reports page, the "Qualified" switch on stages and the website visit on the lead page) |
 | M16-10 | Exit of Part A | To do |
 | M16-17 | Repair: texts in the finished web app showed raw codes instead of counts and names | Done 2026-12-25 |
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server: staff, forms and webhooks can record it) done 2026-12-25; part 2 (the panel on the customer's page) to do |
 | M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |
+| M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
 | M16-12a, 12b | The sending engine and its screens (off by default) | To do |
 | M16-13a to 13c | Results to Meta | To do |
 | M16-14a to 14c | Results to Google | To do |

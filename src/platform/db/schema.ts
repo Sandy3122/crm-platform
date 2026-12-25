@@ -277,12 +277,53 @@ export interface AdResultSettingTable {
   automation_stages: Generated<boolean>;
   send_phone_hash: Generated<boolean>;
   send_email_hash: Generated<boolean>;
+  /** M16 C0: website leads are sent to Meta (M16-13c); off by default */
+  send_website_leads: Generated<boolean>;
   slow_until: Timestamp | null;
   next_send_at: Timestamp | null;
   last_accepted_at: Timestamp | null;
   version: Generated<number>;
   created_at: ColumnType<Date, Date | string | undefined, never>;
   updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}
+
+export type AdConnectionPurposeColumn = 'results' | 'test' | 'whatsapp';
+export type AdConnectionStatusColumn = 'pending' | 'active' | 'needs_token' | 'removed';
+export type AdConnectionHealthColumn = 'ok' | 'access_expired' | 'blocked';
+
+/** M16 C0: a connection to an ad platform; the token is in the secret store, only its reference is here (emptied, never changed). */
+export interface AdResultConnectionTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  platform: ColumnType<AdPlatformColumn, AdPlatformColumn, never>;
+  purpose: ColumnType<AdConnectionPurposeColumn, AdConnectionPurposeColumn, never>;
+  account_id: ColumnType<string, string, never>;
+  login_account_id: ColumnType<string | null, string | null | undefined, never>;
+  wa_account_id: ColumnType<string | null, string | null | undefined, never>;
+  secret_ref: ColumnType<string | null, string | null | undefined, null>;
+  status: Generated<AdConnectionStatusColumn>;
+  health: Generated<AdConnectionHealthColumn>;
+  health_code: string | null;
+  health_changed_at: Timestamp | null;
+  checked_at: Timestamp | null;
+  connected_by: ColumnType<string | null, string | null | undefined, never>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string | undefined, never>;
+  updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}
+
+/** M16 C0: a Google sign-in in progress (10 minutes); hashes only, never exported. */
+export interface AdResultGoogleSignInTable {
+  tenant_id: TenantId;
+  id: Generated<string>;
+  state_hash: ColumnType<Buffer, Buffer, never>;
+  member_id: ColumnType<string, string, never>;
+  session_ref: ColumnType<Buffer, Buffer, never>;
+  account_id: ColumnType<string | null, string | null | undefined, never>;
+  login_account_id: ColumnType<string | null, string | null | undefined, never>;
+  expires_at: ColumnType<Date, Date | string, never>;
+  used_at: Timestamp | null;
+  created_at: ColumnType<Date, Date | string | undefined, never>;
 }
 
 /** M16-11b: on or off per platform and Location; no row means "on". */
@@ -2582,6 +2623,8 @@ export interface DB {
   'adresult.location_switch': AdResultLocationSwitchTable;
   'adresult.rule': AdResultRuleTable;
   'adresult.ad_result': AdResultTable;
+  'adresult.connection': AdResultConnectionTable;
+  'adresult.google_sign_in': AdResultGoogleSignInTable;
   'contact.tag_definition': TagDefinitionTable;
   'contact.contact_tag': ContactTagTable;
   'contact.relationship': RelationshipTable;

@@ -19,6 +19,8 @@ export interface AdResultSetting {
   automationStages: boolean;
   sendPhoneHash: boolean;
   sendEmailHash: boolean;
+  /** M16 C0: website leads are sent to Meta (M16-13c); off at first */
+  sendWebsiteLeads: boolean;
   slowUntil: Date | null;
   nextSendAt: Date | null;
   lastAcceptedAt: Date | null;
@@ -46,6 +48,7 @@ const OFF = (platform: AdPlatform): AdResultSetting => ({
   automationStages: false,
   sendPhoneHash: false,
   sendEmailHash: false,
+  sendWebsiteLeads: false,
   slowUntil: null,
   nextSendAt: null,
   lastAcceptedAt: null,
@@ -60,6 +63,7 @@ type SettingRow = {
   automation_stages: boolean;
   send_phone_hash: boolean;
   send_email_hash: boolean;
+  send_website_leads: boolean;
   slow_until: Date | string | null;
   next_send_at: Date | string | null;
   last_accepted_at: Date | string | null;
@@ -73,6 +77,7 @@ const toSetting = (r: SettingRow): AdResultSetting => ({
   automationStages: r.automation_stages,
   sendPhoneHash: r.send_phone_hash,
   sendEmailHash: r.send_email_hash,
+  sendWebsiteLeads: r.send_website_leads,
   slowUntil: date(r.slow_until),
   nextSendAt: date(r.next_send_at),
   lastAcceptedAt: date(r.last_accepted_at),
@@ -86,6 +91,7 @@ const COLUMNS = [
   'automation_stages',
   'send_phone_hash',
   'send_email_hash',
+  'send_website_leads',
   'slow_until',
   'next_send_at',
   'last_accepted_at',
@@ -170,6 +176,8 @@ export interface AdResultSwitches {
   automationStages?: boolean;
   sendPhoneHash?: boolean;
   sendEmailHash?: boolean;
+  /** M16 C0 (used by M16-13c): website leads go to Meta */
+  sendWebsiteLeads?: boolean;
 }
 
 /** The switches of a platform: stages set by an automation, the hashed phone, the hashed e-mail (all off at first). */
@@ -188,12 +196,14 @@ export async function setAdResultSwitches(
     automation_stages: patch.automationStages ?? cur.automationStages,
     send_phone_hash: patch.sendPhoneHash ?? cur.sendPhoneHash,
     send_email_hash: patch.sendEmailHash ?? cur.sendEmailHash,
+    send_website_leads: patch.sendWebsiteLeads ?? cur.sendWebsiteLeads,
   };
   if (
     cur.version > 0 &&
     next.automation_stages === cur.automationStages &&
     next.send_phone_hash === cur.sendPhoneHash &&
-    next.send_email_hash === cur.sendEmailHash
+    next.send_email_hash === cur.sendEmailHash &&
+    next.send_website_leads === cur.sendWebsiteLeads
   )
     return cur;
   const r = await c.tx.db
