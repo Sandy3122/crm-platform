@@ -299,6 +299,121 @@ export function toLeadVisit(stored: unknown): LeadVisit | undefined {
   };
 }
 
+// ------------------------------------------------------------------------------------------------------------------------
+// M16-06: the visit of a WhatsApp tap
+// ------------------------------------------------------------------------------------------------------------------------
+
+/** The names a business keeps (the inquiry module's keptTrackingNames): URL values, and click ids. */
+export interface KeptNames {
+  readonly values: readonly string[];
+  readonly clicks: readonly string[];
+}
+
+/**
+ * A cleaned visit with only the names the business keeps (M16-06: a tap is stored for 7 days, of somebody who has not written
+ * yet, so nothing else is kept even for that long). URL values: the kept ones. Click ids: the kept ones (`fbc` and `fbp` follow
+ * `fbclid`), and a kept click id found among the URL values is moved to the click ids; the WhatsApp click id is never part of a
+ * visit. Undefined when nothing is left. Pure; never throws.
+ */
+export function keepChosenNames(v: StoredVisit | undefined, kept: KeptNames): StoredVisit | undefined {
+  if (!v) return undefined;
+  const values = new Set(kept.values.filter((n) => !CLICK_ID_NAMES.has(n)));
+  const clicksKept = new Set(kept.clicks.filter((n) => CLICK_ID_NAMES.has(n) && n !== 'ctwa_clid'));
+  if (clicksKept.has('fbclid')) {
+    clicksKept.add('fbc');
+    clicksKept.add('fbp');
+  }
+  const clicks: Record<string, string> = {};
+  for (const [name, value] of Object.entries(v.click_ids ?? {}))
+    if (clicksKept.has(name)) clicks[name] = value;
+  const touch = (t: StoredTouch | undefined): StoredTouch | undefined => {
+    if (!t) return undefined;
+    const vals: Record<string, string> = {};
+    for (const [name, value] of Object.entries(t.values ?? {})) {
+      if (values.has(name)) vals[name] = value;
+      else if (clicksKept.has(name) && !Object.hasOwn(clicks, name)) clicks[name] = value;
+    }
+    const out: { at?: string; page?: string; referrer?: string; values?: Record<string, string> } = {
+      ...(t.at !== undefined ? { at: t.at } : {}),
+      ...(t.page !== undefined ? { page: t.page } : {}),
+      ...(t.referrer !== undefined ? { referrer: t.referrer } : {}),
+      ...(Object.keys(vals).length > 0 ? { values: vals } : {}),
+    };
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  const first = touch(v.first);
+  const latest = touch(v.latest);
+  const hasClicks = Object.keys(clicks).length > 0;
+  const out: StoredVisit = {
+    ...(v.visitor_id !== undefined ? { visitor_id: v.visitor_id } : {}),
+    ...(first ? { first } : {}),
+    ...(latest ? { latest } : {}),
+    ...(hasClicks ? { click_ids: clicks } : {}),
+    ...(hasClicks && v.clicked_at !== undefined ? { clicked_at: v.clicked_at } : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** A visit kept without its click ids, and the click ids apart, as a thread holds them (conversation.conversation_visit). */
+export interface SplitVisit {
+  /** the visit without click ids: no `click_ids`, no `clicked_at`, no click-id name among the URL values */
+  readonly visit: Omit<StoredVisit, 'click_ids' | 'clicked_at'>;
+  /** the click ids, or null; never without `clickedAt` */
+  readonly clickIds: Readonly<Record<string, string>> | null;
+  readonly clickedAt: Date | null;
+}
+
+/** A click this old or older is not kept (the 90-day rule of PADR-101 point 9). */
+export const CLICK_ID_MAX_AGE_MS = 90 * 86_400_000;
+/** a click time later than this after the clock is not believed */
+const CLICK_AHEAD_MS = 5 * 60_000;
+
+/**
+ * The visit as a thread keeps it (M16-06): cleaned again, click-id names taken out of the URL values (into the click ids when
+ * not there yet), and the click ids kept only with the click time the visit itself gives, copied unchanged and never made up
+ * (no time: no click ids). Click ids whose click is 90 days old or older at `now`, or whose time is in the future, are left out.
+ * A visit without click ids has no click time. Pure; never throws.
+ */
+export function splitVisitClicks(raw: unknown, now: Date): SplitVisit | undefined {
+  const v = readVisitEnvelope(raw).visit;
+  if (!v) return undefined;
+  const clicks: Record<string, string> = { ...(v.click_ids ?? {}) };
+  const touch = (t: StoredTouch | undefined): StoredTouch | undefined => {
+    if (!t) return undefined;
+    const vals: Record<string, string> = {};
+    for (const [name, value] of Object.entries(t.values ?? {})) {
+      if (!CLICK_ID_NAMES.has(name)) vals[name] = value;
+      else if (!Object.hasOwn(clicks, name) && name !== 'ctwa_clid') clicks[name] = value;
+    }
+    const out: { at?: string; page?: string; referrer?: string; values?: Record<string, string> } = {
+      ...(t.at !== undefined ? { at: t.at } : {}),
+      ...(t.page !== undefined ? { page: t.page } : {}),
+      ...(t.referrer !== undefined ? { referrer: t.referrer } : {}),
+      ...(Object.keys(vals).length > 0 ? { values: vals } : {}),
+    };
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+  const first = touch(v.first);
+  const latest = touch(v.latest);
+  delete clicks.ctwa_clid;
+  const at = v.clicked_at === undefined ? undefined : new Date(v.clicked_at);
+  const inTime =
+    at !== undefined &&
+    !Number.isNaN(at.getTime()) &&
+    at.getTime() > now.getTime() - CLICK_ID_MAX_AGE_MS &&
+    at.getTime() <= now.getTime() + CLICK_AHEAD_MS;
+  const keepClicks = inTime && Object.keys(clicks).length > 0;
+  return {
+    visit: {
+      ...(v.visitor_id !== undefined ? { visitor_id: v.visitor_id } : {}),
+      ...(first ? { first } : {}),
+      ...(latest ? { latest } : {}),
+    },
+    clickIds: keepClicks ? clicks : null,
+    clickedAt: keepClicks ? (at as Date) : null,
+  };
+}
+
 /** The size of a form body without its visit, as JSON: the answers alone keep today's body limit. */
 export function bytesWithoutVisit(body: unknown): number {
   if (!isObj(body)) return jsonBytes(body);
