@@ -1,24 +1,28 @@
-// The text of a path in the automation builder (M16-08d, plan 5.2): `{{lead.utm_params.gclid}}` on the screen and the bare
-// path `lead.utm_params.gclid` in the definition. The braces exist only for the person typing; the API keeps `from: 'path'`
-// and the bare path. A path is a plain lookup of a value of the record (no formula, no script), so one `{{...}}` is the
-// whole value: text around it is not a path. Pure functions, no React, no network, no i18n (the words are in words.ts).
+// The text of a path in the automation builder (M16-08d, plan 5.2): `{{lead.utm_params.gclid}}`. The definition holds it with
+// its braces in the param `path` beside `from: 'path'` (the server reads it with the same shape: one pair of braces, no space,
+// no control character, at most 200 characters, lower case). A path is a plain lookup of a value of the record (no formula,
+// no script), so one `{{...}}` is the whole value: text around it is not a path. Pure functions, no React, no network, no
+// i18n (the words are in words.ts).
+//
+// The braces are built from parts (`OPEN`, `CLOSE`): the production build refuses a string that looks like an ICU argument
+// outside a message, and a path shown on the screen is not a message.
 
-/** One part of a path: lower case, digits and underscores, starting with a letter. */
-const SEGMENT = /^[a-z][a-z0-9_]*$/;
-/** The longest path the builder takes (the same size the server gives a fact reference). */
-export const PATH_MAX = 160;
-/** The most parts one path may have (`lead.first_utm_params.utm_source` has three). */
-export const PATH_SEGMENTS_MAX = 6;
+/** The two braces that open and close a path, built from parts. */
+export const OPEN = '{'.repeat(2);
+export const CLOSE = '}'.repeat(2);
 
-/** A path as the definition holds it: at least two parts, joined by dots. */
+/** The longest path a step may hold, braces included (the server's `LEAD_PATH_MAX`). */
+export const PATH_MAX = 200;
+/** What the inside of a path may be: no brace, no space, no control character (the server's shape). */
+const INNER = /^[^{}\s\p{Cc}]+$/u;
+
+/** The inside of a path (`lead.utm_params.gclid`), as a step holds it between the braces. */
 export function isPath(path: string): boolean {
-  if (path.length === 0 || path.length > PATH_MAX) return false;
-  const parts = path.split('.');
-  return parts.length >= 2 && parts.length <= PATH_SEGMENTS_MAX && parts.every((p) => SEGMENT.test(p));
+  return INNER.test(path) && [...path].length + OPEN.length + CLOSE.length <= PATH_MAX;
 }
 
-/** The path as the screen shows it. */
-export const pathToText = (path: string): string => `{{${path}}}`;
+/** The path as the screen shows it and as the definition holds it: with its braces, in lower case. */
+export const pathToText = (path: string): string => `${OPEN}${path.toLowerCase()}${CLOSE}`;
 
 export type PathReadError =
   /** nothing was typed */
@@ -39,14 +43,16 @@ export type PathReading = { ok: true; path: string } | { ok: false; reason: Path
 export function textToPath(text: string): PathReading {
   const t = text.trim();
   if (t.length === 0) return { ok: false, reason: 'empty' };
-  if (!t.includes('{{') && !t.includes('}}')) {
-    return isPath(t) ? { ok: true, path: t } : { ok: false, reason: 'not_a_path' };
+  if (!t.includes(OPEN) && !t.includes(CLOSE)) {
+    return isPath(t.toLowerCase())
+      ? { ok: true, path: t.toLowerCase() }
+      : { ok: false, reason: 'not_a_path' };
   }
-  if (!t.startsWith('{{')) return { ok: false, reason: 'extra_text' };
-  if (!t.endsWith('}}')) return { ok: false, reason: t.includes('}}') ? 'extra_text' : 'unclosed' };
+  if (!t.startsWith(OPEN)) return { ok: false, reason: 'extra_text' };
+  if (!t.endsWith(CLOSE)) return { ok: false, reason: t.includes(CLOSE) ? 'extra_text' : 'unclosed' };
   const inner = t.slice(2, -2);
-  if (inner.includes('{{') || inner.includes('}}')) return { ok: false, reason: 'extra_text' };
-  const path = inner.trim();
+  if (inner.includes(OPEN) || inner.includes(CLOSE)) return { ok: false, reason: 'extra_text' };
+  const path = inner.trim().toLowerCase();
   return isPath(path) ? { ok: true, path } : { ok: false, reason: 'not_a_path' };
 }
 
@@ -56,7 +62,7 @@ export function textToPath(text: string): PathReading {
  */
 export function modeOfTyped(text: string): { mode: 'path'; path: string } | { mode: 'value' } {
   const t = text.trim();
-  if (!t.startsWith('{{')) return { mode: 'value' };
+  if (!t.startsWith(OPEN)) return { mode: 'value' };
   const read = textToPath(t);
   return read.ok ? { mode: 'path', path: read.path } : { mode: 'value' };
 }
@@ -67,26 +73,33 @@ export function modeOfTyped(text: string): { mode: 'path'; path: string } | { mo
  */
 export function openPathQuery(text: string, caret: number): { start: number; query: string } | null {
   const before = text.slice(0, caret);
-  const start = before.lastIndexOf('{{');
+  const start = before.lastIndexOf(OPEN);
   if (start < 0) return null;
   const inside = before.slice(start + 2);
-  if (inside.includes('}}')) return null;
+  if (inside.includes(CLOSE)) return null;
   return { start, query: inside.trim() };
 }
 
-/** The text with the open `{{...` at the caret replaced by the chosen path, and where the caret goes. */
-export function insertPath(text: string, caret: number, path: string): { text: string; caret: number } {
+/** What a step holds for a typed text: the path with its braces, or null when the text is not one path. */
+export function storedPath(text: string): string | null {
+  const read = textToPath(text);
+  return read.ok ? pathToText(read.path) : null;
+}
+
+/** The text with the open `{{...` at the caret replaced by the chosen path (as the list gives it, braces included). */
+export function insertPath(text: string, caret: number, stored: string): { text: string; caret: number } {
   const open = openPathQuery(text, caret);
   const start = open ? open.start : caret;
   const after = text.slice(caret);
   // an existing closing pair right after the caret belongs to the same path
-  const rest = open && after.startsWith('}}') ? after.slice(2) : after;
-  const inserted = pathToText(path);
+  const rest = open && after.startsWith(CLOSE) ? after.slice(CLOSE.length) : after;
+  const inserted = stored;
   return { text: text.slice(0, start) + inserted + rest, caret: start + inserted.length };
 }
 
-/** One value of the record a step may copy, as the catalogue lists it. */
+/** One value of the record a step may copy, as `GET /v1/workflow-action-fields` lists it. */
 export interface PathEntry {
+  /** as a step holds it, braces included */
   path: string;
   label: string;
   group: string;
@@ -112,5 +125,5 @@ export function groupPaths(
 }
 
 /** Whether the catalogue lists the path. An unknown one is only a warning: the step is skipped when the value is empty. */
-export const isKnownPath = (path: string, paths: readonly PathEntry[]): boolean =>
-  paths.some((p) => p.path === path);
+export const isKnownPath = (stored: string, paths: readonly PathEntry[]): boolean =>
+  paths.some((p) => p.path === stored);

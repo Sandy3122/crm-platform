@@ -1,4 +1,4 @@
-// The path text of the builder: `{{...}}` on the screen, the bare path in the definition (M16-08d, plan 5.2). Rules only.
+// The path text of the builder: a step holds `{{path}}` with its braces, in lower case (M16-08d, plan 5.2). Rules only.
 import { describe, expect, it } from 'vitest';
 import {
   groupPaths,
@@ -8,6 +8,7 @@ import {
   modeOfTyped,
   openPathQuery,
   pathToText,
+  storedPath,
   textToPath,
 } from './paths';
 
@@ -26,10 +27,21 @@ describe('a path and its text', () => {
     expect(textToPath('{{lead.utm_params.gclid')).toEqual({ ok: false, reason: 'unclosed' });
     expect(textToPath('call {{lead.utm_params.gclid}}')).toEqual({ ok: false, reason: 'extra_text' });
     expect(textToPath('{{lead.a}} {{lead.b}}')).toEqual({ ok: false, reason: 'extra_text' });
-    expect(textToPath('{{Lead.UTM}}')).toEqual({ ok: false, reason: 'not_a_path' });
-    expect(textToPath('{{lead}}')).toEqual({ ok: false, reason: 'not_a_path' });
-    expect(textToPath('{{lead..x}}')).toEqual({ ok: false, reason: 'not_a_path' });
+    // the server's shape: no space, no brace, no control character; capitals are made small
+    expect(textToPath('{{Lead.UTM}}')).toEqual({ ok: true, path: 'lead.utm' });
+    expect(textToPath('{{lead utm}}')).toEqual({ ok: false, reason: 'not_a_path' });
+    expect(textToPath('{{}}')).toEqual({ ok: false, reason: 'not_a_path' });
     expect(isPath(`lead.${'a'.repeat(200)}`)).toBe(false);
+    // 200 characters in all, the braces included
+    expect(isPath('a'.repeat(196))).toBe(true);
+    expect(isPath('a'.repeat(197))).toBe(false);
+  });
+
+  it('holds a typed or picked path with its braces, or nothing', () => {
+    expect(storedPath(' {{ Lead.utm_params.gclid }} ')).toBe('{{lead.utm_params.gclid}}');
+    expect(storedPath('lead.utm_params.gclid')).toBe('{{lead.utm_params.gclid}}');
+    expect(storedPath('call {{lead.x}}')).toBeNull();
+    expect(storedPath('')).toBeNull();
   });
 
   it('tells a typed value from a path: only a whole {{path}} is a path', () => {
@@ -49,20 +61,20 @@ describe('typing {{ opens the picker', () => {
   });
 
   it('puts the chosen path in place of what was typed, closing braces included', () => {
-    expect(insertPath('{{lead.ut', 9, 'lead.utm_params.gclid')).toEqual({
+    expect(insertPath('{{lead.ut', 9, '{{lead.utm_params.gclid}}')).toEqual({
       text: '{{lead.utm_params.gclid}}',
       caret: 25,
     });
-    expect(insertPath('{{lead.ut}}', 9, 'lead.utm_params.gclid').text).toBe('{{lead.utm_params.gclid}}');
-    expect(insertPath('', 0, 'lead.stage')).toEqual({ text: '{{lead.stage}}', caret: 14 });
+    expect(insertPath('{{lead.ut}}', 9, '{{lead.utm_params.gclid}}').text).toBe('{{lead.utm_params.gclid}}');
+    expect(insertPath('', 0, '{{lead.stage}}')).toEqual({ text: '{{lead.stage}}', caret: 14 });
   });
 });
 
 describe('searching the paths', () => {
   const paths = [
-    { path: 'lead.utm_params.gclid', label: 'Google click id', group: 'Click ids', type: 'text' },
-    { path: 'lead.utm_params.utm_source', label: 'Source', group: 'URL values', type: 'text' },
-    { path: 'lead.utm_params.utm_campaign', label: 'Campaign', group: 'URL values', type: 'text' },
+    { path: '{{lead.utm_params.gclid}}', label: 'Google click id', group: 'Click ids', type: 'text' },
+    { path: '{{lead.utm_params.utm_source}}', label: 'Source', group: 'URL values', type: 'text' },
+    { path: '{{lead.utm_params.utm_campaign}}', label: 'Campaign', group: 'URL values', type: 'text' },
   ];
   it('keeps the groups and the order, and finds by label, path or group', () => {
     expect(groupPaths(paths, '').map((g) => [g.group, g.paths.length])).toEqual([
@@ -72,7 +84,7 @@ describe('searching the paths', () => {
     expect(groupPaths(paths, 'camp').flatMap((g) => g.paths.map((p) => p.label))).toEqual(['Campaign']);
     expect(groupPaths(paths, 'URL VALUES')[0]?.paths).toHaveLength(2);
     expect(groupPaths(paths, 'nothing')).toEqual([]);
-    expect(isKnownPath('lead.utm_params.gclid', paths)).toBe(true);
-    expect(isKnownPath('lead.utm_params.other', paths)).toBe(false);
+    expect(isKnownPath('{{lead.utm_params.gclid}}', paths)).toBe(true);
+    expect(isKnownPath('{{lead.utm_params.other}}', paths)).toBe(false);
   });
 });

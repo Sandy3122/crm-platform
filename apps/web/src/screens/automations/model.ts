@@ -18,7 +18,7 @@
 //
 // It does not import the types of the generated API client: the contract it reads is written below (`CatalogueIn`,
 // `ConditionFieldIn`, `RefusalIn`), so it can be built against the contract and tested on its own.
-import { isKnownPath, isPath, type PathEntry } from './paths';
+import { storedPath } from './paths';
 
 /* ---- the contract it reads ---- */
 
@@ -30,7 +30,7 @@ export const OLD_FORM_SETUP_ID = 'setup_1';
 /** The id pattern the server holds every Setup, condition and step id to. */
 export const ID_PATTERN = /^[a-z][a-z0-9_.]{0,63}$/;
 
-/** The limits of the new form. The catalogue gives them (`limitsFromCaps`); these are the values of today's server. */
+/** The limits of the new form: `setup_limits` of `GET /v1/workflow-choices` and `caps.max_steps` of the catalogue (`limitsFrom`). */
 export interface Limits {
   setups: number;
   stepsPerSetup: number;
@@ -50,27 +50,33 @@ export const DEFAULT_LIMITS: Limits = {
   oldFormSteps: 20,
 };
 
-/** `caps` of GET /v1/workflow-catalogue. Every key is optional: a missing one keeps the default above. */
-export interface CapsIn {
-  max_steps?: number;
-  max_setups?: number;
-  max_steps_per_setup?: number;
-  max_steps_in_all?: number;
-  max_conditions_per_setup?: number;
-  max_title_chars?: number;
+/** `setup_limits` of `GET /v1/workflow-choices`. */
+export interface SetupLimitsIn {
+  setups: number;
+  steps_per_setup: number;
+  steps_in_all: number;
+  conditions_per_setup: number;
+  title_chars: number;
 }
 
 const positive = (n: unknown, fallback: number): number =>
   typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : fallback;
 
-export function limitsFromCaps(caps: CapsIn | null | undefined): Limits {
+/**
+ * The limits from what the API says. Either part may be missing (the choices are still being read): a missing number keeps the
+ * value of today's server, so the screen never has no limit at all.
+ */
+export function limitsFrom(
+  setupLimits: Partial<SetupLimitsIn> | null | undefined,
+  maxSteps?: number | null,
+): Limits {
   return {
-    setups: positive(caps?.max_setups, DEFAULT_LIMITS.setups),
-    stepsPerSetup: positive(caps?.max_steps_per_setup, DEFAULT_LIMITS.stepsPerSetup),
-    stepsInAll: positive(caps?.max_steps_in_all, DEFAULT_LIMITS.stepsInAll),
-    conditionsPerSetup: positive(caps?.max_conditions_per_setup, DEFAULT_LIMITS.conditionsPerSetup),
-    titleChars: positive(caps?.max_title_chars, DEFAULT_LIMITS.titleChars),
-    oldFormSteps: positive(caps?.max_steps, DEFAULT_LIMITS.oldFormSteps),
+    setups: positive(setupLimits?.setups, DEFAULT_LIMITS.setups),
+    stepsPerSetup: positive(setupLimits?.steps_per_setup, DEFAULT_LIMITS.stepsPerSetup),
+    stepsInAll: positive(setupLimits?.steps_in_all, DEFAULT_LIMITS.stepsInAll),
+    conditionsPerSetup: positive(setupLimits?.conditions_per_setup, DEFAULT_LIMITS.conditionsPerSetup),
+    titleChars: positive(setupLimits?.title_chars, DEFAULT_LIMITS.titleChars),
+    oldFormSteps: positive(maxSteps, DEFAULT_LIMITS.oldFormSteps),
   };
 }
 
@@ -80,7 +86,7 @@ export interface CatalogueIn {
   actions: readonly { kind: string; entity_types: readonly string[] }[];
 }
 
-/** One entry of GET /v1/workflow-condition-fields. `plain_numbers` is asked of B1 (see the report): absent means false. */
+/** One entry of GET /v1/workflow-condition-fields. */
 export interface ConditionFieldIn {
   id: string;
   entity_type: string;
@@ -88,7 +94,6 @@ export interface ConditionFieldIn {
   label: string;
   operators: readonly string[];
   options_from: string | null;
-  plain_numbers?: boolean;
 }
 
 /** One error or warning of the server, with where it is (B1 adds `setup_id` and `row_id`; 08c names a row `step_id`). */
@@ -693,10 +698,22 @@ export const canRemoveSetup = (doc: EditorDoc): boolean => doc.setups.length > 1
 export const setupHasContent = (s: EditorSetup): boolean =>
   s.title !== '' || s.conditions.length > 0 || s.steps.length > 0;
 
-/** Removes a Setup. Its ids stay remembered. The caller moves the focus to the neighbour (`neighbourOf`). */
-export function removeSetup(doc: EditorDoc, setupId: string): EditorDoc {
+/**
+ * Removes a Setup. Its ids stay remembered. The caller moves the focus to the neighbour (`neighbourOf`).
+ *
+ * When one Setup is left and its id was never published (`publishedIds` is every id a published version had; without it nothing is renamed), it takes `setup_1`
+ * again: that is the id of the one Setup of the old form, and the waiting runs of an automation hang on it (one per record and
+ * Setup), so an automation that is back to one Setup must not carry a new name for it.
+ */
+export function removeSetup(doc: EditorDoc, setupId: string, publishedIds?: ReadonlySet<string>): EditorDoc {
   if (!canRemoveSetup(doc) || !doc.setups.some((s) => s.id === setupId)) return doc;
-  return { ...doc, setups: doc.setups.filter((s) => s.id !== setupId) };
+  const next = { ...doc, setups: doc.setups.filter((s) => s.id !== setupId) };
+  const only = next.setups[0];
+  if (!publishedIds || next.setups.length !== 1 || !only || only.id === OLD_FORM_SETUP_ID) return next;
+  if (publishedIds.has(only.id)) return next;
+  const rows = [...only.conditions, ...only.steps].map((r) => r.id);
+  if (rows.includes(OLD_FORM_SETUP_ID)) return next;
+  return { ...next, setups: [{ ...only, id: OLD_FORM_SETUP_ID }] };
 }
 
 /** Where the focus goes after a removal: the Setup that now stands at that place, else the one before, else null (the add button). */
@@ -743,6 +760,33 @@ export function addRow(
     };
   });
   return { ...next, usedIds: remember(next, [row.id]) };
+}
+
+/**
+ * Puts a removed row back where it was ("Undo"). The row keeps its own id, which the automation remembers having used, so this is
+ * the one way a remembered id comes back, and only for the row that had it. Refused at the limit or when the id is in use.
+ */
+export function restoreRow(
+  doc: EditorDoc,
+  setupId: string,
+  section: Section,
+  row: EditorStep,
+  at: number,
+  env: Pick<Env, 'limits'>,
+): EditorDoc {
+  const what =
+    section === 'steps' ? ({ add: 'step', setupId } as const) : ({ add: 'condition', setupId } as const);
+  if (limitReason(doc, env.limits, what)) return doc;
+  if (idsOfSetups(doc.setups).includes(row.id)) return doc;
+  return mapSetup(doc, setupId, (s) => {
+    const list = [...s[section]];
+    list.splice(Math.max(0, Math.min(at, list.length)), 0, row);
+    return {
+      ...s,
+      [section]: list,
+      mode: section === 'conditions' && s.mode === 'none' ? 'all' : s.mode,
+    };
+  });
 }
 
 export function replaceRow(doc: EditorDoc, setupId: string, section: Section, row: EditorStep): EditorDoc {
@@ -793,9 +837,19 @@ export function newAction(doc: EditorDoc, action: string, env: Pick<Env, 'random
     type: 'action',
     action,
     guards: [],
-    params: {},
+    params: { ...defaultParams(action) },
     extra: {},
   };
+}
+
+/**
+ * The settings an action must hold that the screen shows as already chosen: what is shown is what is stored, never a default the
+ * server would not see. A message is about a booking (`transactional`) until marketing is chosen; a tag is put on until "take off".
+ */
+export function defaultParams(action: string): Record<string, string> {
+  if (action === 'send_message') return { category: 'transactional' };
+  if (action === 'tag_or_list') return { op: 'add' };
+  return {};
 }
 
 const DAY_MS = 86_400_000;
@@ -949,17 +1003,34 @@ export function setParam(step: ActionStep, key: string, value: string | undefine
 
 /** Another action: the settings of one action do not belong to another (the server refuses them), so they start empty. */
 export function setActionKind(step: ActionStep, action: string): ActionStep {
-  return { ...step, action, params: {}, guards: [] };
+  return { ...step, action, params: { ...defaultParams(action) }, guards: [] };
 }
 
 export type ValueMode = 'value' | 'path';
 /** "Type a value" or "Use a value from the lead": `from` is `path` for the second, else a typed or chosen value. */
 export const valueModeOf = (step: ActionStep): ValueMode => (step.params.from === 'path' ? 'path' : 'value');
 
-/** Another mode clears the value: a typed value is not a path and the other way round. */
+/**
+ * Another mode clears what the other held: a typed value is not a path and the other way round (the server refuses a step that
+ * holds both). In path mode the step holds `from: 'path'` and the path with its braces in `path`; the other mode takes `from` away.
+ */
 export function setValueMode(step: ActionStep, mode: ValueMode): ActionStep {
   if (valueModeOf(step) === mode) return step;
-  return setParam(setParam(step, 'value', undefined), 'from', mode === 'path' ? 'path' : undefined);
+  const cleared = setParam(setParam(step, 'value', undefined), 'path', undefined);
+  return setParam(cleared, 'from', mode === 'path' ? 'path' : undefined);
+}
+
+/**
+ * Puts what was typed or picked into a step in path mode. A whole path is held as the definition holds it (braces, lower
+ * case). Anything else is kept as typed, so typing never loses work: the row then says what is wrong (`path_invalid`).
+ */
+export function setPathParam(step: ActionStep, text: string): ActionStep {
+  const typed = text.trim();
+  return setParam(
+    setParam(step, 'from', 'path'),
+    'path',
+    typed === '' ? undefined : (storedPath(typed) ?? typed),
+  );
 }
 
 /* ---- what a record type allows ---- */
@@ -981,13 +1052,13 @@ export const actionsFor = <A extends { kind: string; entity_types: readonly stri
 ): A[] => actions.filter((a) => actionFits(a, entity));
 
 /**
- * Which kinds of condition fit a record type. Mirrors the server's ports: office hours only for a booking (the one record with a
- * Location here), the person's tags and visits where a person can be found (contact, lead, booking). A field or a fact is
- * offered for its own record type only (its `entity_type`). Unknown record type: fields and facts only.
+ * Which kinds of condition fit a record type. Mirrors the server's ports: office hours where the record has a Location (a booking
+ * and a lead), the person's tags and visits where a person can be found (contact, lead, booking). A field or a fact is offered
+ * for its own record type only (its `entity_type`). Unknown record type: fields and facts only.
  */
 export function conditionKindsFor(entity: string | undefined): ConditionKind[] {
   const kinds: ConditionKind[] = ['field', 'fact'];
-  if (entity === 'booking') kinds.push('business_hours');
+  if (entity === 'booking' || entity === 'inquiry') kinds.push('business_hours');
   if (entity === 'booking' || entity === 'inquiry' || entity === 'contact')
     kinds.push('contact_tag', 'visit');
   return kinds;
@@ -998,9 +1069,6 @@ export const conditionFieldsFor = <F extends { entity_type: string }>(
   fields: readonly F[],
   entity: string | undefined,
 ): F[] => (entity === undefined ? [] : fields.filter((f) => f.entity_type === entity));
-
-/** The operators of a field that fit a typed value of its kind (click ids offer only "has a value" and "is empty"). */
-export const operatorsOf = (field: Pick<ConditionFieldIn, 'operators'>): readonly string[] => field.operators;
 
 /* ---- what is missing, what a record type refuses ---- */
 
@@ -1027,8 +1095,11 @@ function missingOfAction(step: ActionStep): string | null {
   switch (step.action) {
     case 'change_field':
       if (!p.field) return 'field_required';
-      if (!p.value) return 'value_required';
-      return p.from === 'path' && !isPath(p.value) ? 'path_invalid' : null;
+      if (p.from === 'path') {
+        if (!p.path) return 'path_required';
+        return storedPath(p.path) === p.path ? null : 'path_invalid';
+      }
+      return p.value ? null : 'value_required';
     case 'change_stage':
       return p.stage_id ? null : 'stage_required';
     case 'change_location':
@@ -1036,10 +1107,11 @@ function missingOfAction(step: ActionStep): string | null {
     case 'assign':
       return p.role_id || p.membership_id ? null : 'person_required';
     case 'create_task':
-      return p.type_code ? null : 'task_type_required';
+      return null; // no kind chosen is a plain follow-up: the server's own default
     case 'notify_staff':
       return p.notice ? null : 'notice_required';
     case 'tag_or_list':
+      if (!p.op) return 'op_required';
       return p.tag_id ? null : 'tag_required';
     case 'send_message':
       if (!p.template) return 'template_required';
@@ -1195,18 +1267,10 @@ export function positionOf(doc: EditorDoc, r: RowRef): { setup: number; row: num
   return { setup: setupIndex + 1, row: rowIndex < 0 ? null : rowIndex + 1 };
 }
 
-/** The Setups that have a mistake, for the mark on their tab. */
-export const setupsWithProblems = (problems: readonly RowRef[]): Set<string> =>
-  new Set(problems.flatMap((p) => (p.setupId === null ? [] : [p.setupId])));
-
 /* ---- warnings: they never stop a save ---- */
 
-export type WarningCode =
-  | 'marketing_within_hour'
-  | 'retired_stage'
-  | 'retired_option'
-  | 'unknown_path'
-  | 'plain_digits';
+/** The warnings this file can tell by itself; the server tells the rest (`placeCheck`: `path_unknown`, `plain_number`, ...). */
+export type WarningCode = 'marketing_within_hour' | 'retired_stage' | 'retired_option';
 export interface Warning extends RowRef {
   code: WarningCode;
   /** `note` is advice beside a value; `warning` is something that may go wrong */
@@ -1216,8 +1280,6 @@ export interface Warning extends RowRef {
 /** What the warnings need to know besides the automation. Every part is optional: what is not given is not judged. */
 export interface WarningContext {
   fields?: readonly ConditionFieldIn[];
-  /** the paths the catalogue lists; absent: no path is judged */
-  paths?: readonly PathEntry[];
   /** ids of retired stages and options (from the choice lists) */
   retiredIds?: ReadonlySet<string>;
 }
@@ -1278,8 +1340,6 @@ export function exclusiveSetups(a: EditorSetup, b: EditorSetup): boolean {
   return false;
 }
 
-const digitsOnly = (v: string): boolean => /^\p{Nd}{7,}$/u.test(v.trim());
-
 /**
  * What the person should be told and may ignore. Two marketing messages that can go within an hour (in one Setup, or in two
  * Setups that can both fit: the second may be left out); a retired stage or option; a path nobody has seen yet; and, as a
@@ -1320,14 +1380,6 @@ export function warningsOf(doc: EditorDoc, ctx: WarningContext = {}): Warning[] 
               out.push({ ...at, code: 'retired_option', severity: 'warning' });
           }
           if (row.action === 'change_field') {
-            if (
-              p.from === 'path' &&
-              p.value &&
-              ctx.paths !== undefined &&
-              isPath(p.value) &&
-              !isKnownPath(p.value, ctx.paths)
-            )
-              out.push({ ...at, code: 'unknown_path', severity: 'warning' });
             if (p.from !== 'path' && p.value && retired?.has(p.value))
               out.push({ ...at, code: 'retired_option', severity: 'warning' });
           }
@@ -1340,8 +1392,6 @@ export function warningsOf(doc: EditorDoc, ctx: WarningContext = {}): Warning[] 
               code: field?.options_from === 'inquiry_stages' ? 'retired_stage' : 'retired_option',
               severity: 'warning',
             });
-          if (field?.plain_numbers === true && operands.some((v) => typeof v === 'string' && digitsOnly(v)))
-            out.push({ ...at, code: 'plain_digits', severity: 'note' });
         }
       }
   return out;

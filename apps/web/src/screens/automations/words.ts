@@ -10,12 +10,11 @@
 //   * `{{...}}` is ICU syntax too, so an example path comes in as a {placeholder}.
 // Earlier words are reused, not copied: the step, duration and refusal words of today's editor and the trigger words.
 import { i18n } from '@lingui/core';
-import { listWords } from '@/lib/format';
+import { listWords, zoneLabel } from '@/lib/format';
+import { ENTITY_DEFAULTS, type EntityKey } from '@/nav/entities';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
 import { bookingWord } from '../settings/attention-words';
-import { definitionErrorWords, durationWords, taskTypeWords } from '../settings/automations-steps';
-import { readable, triggerWord } from '../settings/automations-words';
 import type {
   ActionStep,
   ConditionFieldIn,
@@ -26,13 +25,19 @@ import type {
   Problem,
   RowRef,
   SetupMode,
-  Warning,
   WarningCode,
 } from './model';
-import type { PathReadError } from './paths';
+import { type PathReadError, pathToText } from './paths';
+import { readable, triggerWord } from './run-words';
+import { definitionErrorWords, durationWords, taskTypeWords } from './step-words';
 
 const leadWord = (): string => lower(entityLabel('inquiry', 'one'));
 const taskWord = (): string => lower(entityLabel('task', 'one'));
+/** The word of the record an automation starts from; the lead's when the record type is not known (yet). */
+export const recordWord = (entity?: string): string =>
+  entity !== undefined && entity in ENTITY_DEFAULTS
+    ? lower(entityLabel(entity as EntityKey, 'one'))
+    : leadWord();
 const contactWord = (): string => lower(entityLabel('contact', 'one'));
 
 export { triggerWord };
@@ -45,6 +50,8 @@ export const setupsHelp = (): string =>
 
 export const emptySetupWords = (): string => t('builder.setup.empty', 'Add what should happen.');
 export const advancedStepWords = (): string => t('builder.step.advanced', 'Advanced step, kept as it is');
+export const advancedConditionWords = (): string =>
+  t('builder.condition.advanced', 'Advanced condition, kept as it is');
 export const advancedStepHint = (): string =>
   t(
     'builder.step.advancedHint',
@@ -58,20 +65,30 @@ export function setupTabName(position: number, title: string): string {
     : t('builder.setup.titled', '{n} {title}', { n: position, title });
 }
 
-/** The name of a Setup in a sentence: "Setup 2". The title is not used there, so a long title cannot fill a message. */
-export const setupNumberWords = (position: number): string =>
-  t('builder.setup.number', 'Setup {n}', { n: position });
-
 export function modeWords(mode: SetupMode): string {
   switch (mode) {
     case 'all':
-      return t('builder.mode.all', 'All of these');
+      return t('builder.mode.all', 'All of these are true');
     case 'any':
-      return t('builder.mode.any', 'Any of these');
+      return t('builder.mode.any', 'Any one of these is true');
     case 'none':
-      return t('builder.mode.none', 'No conditions');
+      return noneModeWords();
   }
 }
+
+/** What a Setup without conditions says: it runs every time, and how to narrow it. */
+export const noneModeWords = (entity?: string): string =>
+  t('builder.mode.none', 'Runs for every {record}. Add a condition to narrow it.', {
+    record: recordWord(entity),
+  });
+
+/** The same for a person who can only look: nothing to add. */
+export const noneModeViewWords = (entity?: string): string =>
+  t('builder.mode.noneView', 'Runs for every {record}.', { record: recordWord(entity) });
+
+/** A phrase as the start of a line: the first letter in capitals (the phrases are made to follow other words). */
+export const capital = (text: string): string =>
+  `${text.charAt(0).toLocaleUpperCase(i18n.locale || undefined)}${text.slice(1)}`;
 
 export const onlyIfWords = (): string => t('builder.mode.onlyIf', 'Only if');
 export const doThisWords = (): string => t('builder.steps.doThis', 'Do this');
@@ -103,7 +120,13 @@ export const announce = {
   added: (position: number): string => t('builder.announce.added', 'Setup {position} added.', { position }),
   rowMoved: (position: number, total: number): string =>
     t('builder.announce.rowMoved', 'Moved to place {position} of {total}.', { position, total }),
-  rowRemoved: (): string => t('builder.announce.rowRemoved', 'Removed.'),
+  rowRemoved: (): string => t('builder.announce.rowRemoved', 'Removed. You can undo it.'),
+  mistakes: (count: number): string =>
+    t(
+      'builder.announce.mistakes',
+      '{count, plural, one {# thing needs} other {# things need}} fixing before this can be saved.',
+      { count },
+    ),
 } as const;
 
 /** The message of an add button that cannot add (the button stays focusable and says it). */
@@ -156,6 +179,14 @@ export function stepTitle(step: EditorStep): string {
   }
 }
 
+/** An action that is on but not for this record type: its name and the record types it is for (nothing is hidden without a word). */
+export function onlyForWords(kind: string, entityTypes: readonly string[]): string {
+  const types = listWords(
+    entityTypes.map((e) => (e in ENTITY_DEFAULTS ? lower(entityLabel(e as EntityKey, 'many')) : e)),
+  );
+  return t('builder.action.onlyFor', '{action} (only for {types})', { action: actionTitle(kind), types });
+}
+
 export function actionTitle(kind: string): string {
   switch (kind) {
     case 'change_field':
@@ -167,7 +198,7 @@ export function actionTitle(kind: string): string {
     case 'assign':
       return t('builder.action.assign', 'Assign to a person or a role');
     case 'create_task':
-      return t('builder.action.createTask', 'Create a {task}', { task: taskWord() });
+      return t('builder.action.createTask', 'Create {task}', { task: taskWord() });
     case 'notify_staff':
       return t('builder.action.notify', 'Tell the staff');
     case 'tag_or_list':
@@ -221,7 +252,7 @@ export const valueModeWords = {
 
 /** Why what was typed is not a path. */
 export function pathErrorWords(reason: PathReadError): string {
-  const example = '{{lead.utm_params.gclid}}';
+  const example = pathToText('lead.utm_params.gclid');
   switch (reason) {
     case 'empty':
       return t('builder.path.empty', 'Pick a value from the list, or type a path such as {example}.', {
@@ -331,11 +362,27 @@ function conditionPhrase(c: EditorStep, names: SummaryNames): string {
   const show = (v: string | number | boolean): string => {
     if (typeof v === 'boolean') return v ? t('builder.summary.yes', 'yes') : t('builder.summary.no', 'no');
     if (typeof v === 'number') return String(v);
-    return type === 'choice' || type === 'reference' ? (names.optionLabel(c.target, v) ?? gone()) : v;
+    if (type === 'choice' || type === 'reference') return names.optionLabel(c.target, v) ?? gone();
+    // a value that holds a comma is quoted, so a list reads as the list it is ("Smith, John" is one value)
+    return /[,"]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
   };
   const values = c.values ?? (c.value === undefined ? [] : [c.value]);
   if (values.length === 0) return `${field} ${op}`;
   return `${field} ${op} ${listWords(values.map(show))}`;
+}
+
+/** The date a wait counts from, as a phrase after "before" or "after": the visit's own times, or a date field of the record. */
+export function anchorWords(anchor: string, names: Pick<SummaryNames, 'fieldLabel'>): string {
+  switch (anchor) {
+    case 'booking.starts_at':
+      return t('builder.anchor.starts', 'the {booking} starts', { booking: bookingWord() });
+    case 'booking.ends_at':
+      return t('builder.anchor.ends', 'the {booking} ends', { booking: bookingWord() });
+    case 'booking_attendee.attended_at':
+      return t('builder.anchor.attended', 'the {booking} is marked as attended', { booking: bookingWord() });
+    default:
+      return names.fieldLabel(anchor) ?? gone();
+  }
 }
 
 function stepPhrase(step: EditorStep, names: SummaryNames): string {
@@ -344,18 +391,20 @@ function stepPhrase(step: EditorStep, names: SummaryNames): string {
       return t('builder.summary.advanced', 'an advanced step');
     case 'wait':
       return t('builder.summary.wait', 'wait {time}', { time: durationWords(step.durationMs) });
-    case 'wait_anchor':
+    case 'wait_anchor': {
+      const anchor = anchorWords(step.anchor, names);
       return step.offsetMs === 0
-        ? t('builder.summary.waitAtStart', 'wait until the {booking} starts', { booking: bookingWord() })
+        ? t('builder.summary.waitAtStart', 'wait until {anchor}', { anchor })
         : step.offsetMs < 0
-          ? t('builder.summary.waitBefore', 'wait until {time} before the {booking} starts', {
+          ? t('builder.summary.waitBefore', 'wait until {time} before {anchor}', {
               time: durationWords(step.offsetMs),
-              booking: bookingWord(),
+              anchor,
             })
-          : t('builder.summary.waitAfter', 'wait until {time} after the {booking} starts', {
+          : t('builder.summary.waitAfter', 'wait until {time} after {anchor}', {
               time: durationWords(step.offsetMs),
-              booking: bookingWord(),
+              anchor,
             });
+    }
     case 'wait_event':
       return t('builder.summary.waitEvent', 'wait for something to happen');
     case 'condition':
@@ -383,7 +432,7 @@ function actionPhrase(step: ActionStep, names: SummaryNames): string {
         ? t('builder.summary.assignPerson', 'assign to a person')
         : t('builder.summary.assignRole', 'assign to a role');
     case 'create_task':
-      return t('builder.summary.createTask', 'create a {task}', { task: taskWord() });
+      return t('builder.summary.createTask', 'create {task}', { task: taskWord() });
     case 'notify_staff':
       return t('builder.summary.notify', 'tell the staff');
     case 'tag_or_list':
@@ -424,6 +473,8 @@ export function setupSummary(setup: EditorSetup, names: SummaryNames): string {
 /** What is missing, as the end of a sentence: "choose a person or a role". Codes of `incompleteProblems` and `misfitProblems`. */
 function missingPhrase(code: string): string | null {
   switch (code) {
+    case 'entry_unreadable':
+      return t('builder.missing.entry', 'fix what you typed, it cannot be read yet');
     case 'person_required':
       return t('builder.missing.person', 'choose a person or a role');
     case 'field_required':
@@ -444,6 +495,8 @@ function missingPhrase(code: string): string | null {
       return t('builder.missing.taskType', 'choose the kind of {task}', { task: taskWord() });
     case 'notice_required':
       return t('builder.missing.notice', 'choose what the staff are told');
+    case 'op_required':
+      return t('builder.missing.op', 'say whether the tag is put on or taken off');
     case 'tag_required':
       return t('builder.missing.tag', 'choose a tag');
     case 'template_required':
@@ -529,20 +582,55 @@ export function warningWords(code: WarningCode): string {
       return t('builder.warning.retiredStage', 'This stage was retired.');
     case 'retired_option':
       return t('builder.warning.retiredOption', 'This option was retired.');
-    case 'unknown_path':
-      return t(
-        'builder.warning.unknownPath',
-        'We have not seen this value yet. The step is skipped when it is empty.',
-      );
-    case 'plain_digits':
-      return t(
-        'builder.warning.plainDigits',
-        'A long number is fine for an id, such as a campaign. A phone number typed here is not recognised, so do not type one.',
-      );
   }
 }
 
-export const warningLine = (w: Pick<Warning, 'code'>): string => warningWords(w.code);
+/**
+ * The warnings of the server (`POST /v1/workflow-checks`, `GET /v1/workflows/{id}/warnings`): codes only. They never stop a
+ * save or a publish. An unknown path, a hidden one and a misspelt one share one sentence on purpose: the answer must not tell
+ * whether a field with a special right exists.
+ */
+export function checkWarningWords(code: string): string {
+  switch (code) {
+    case 'path_unknown':
+      return t(
+        'builder.check.pathUnknown',
+        'We do not know this value. When it is empty, the step is skipped and the field stays as it was.',
+      );
+    case 'path_personal':
+      return t(
+        'builder.check.pathPersonal',
+        'This name usually holds a person. It is not read, so the step will be skipped.',
+      );
+    case 'path_click_id_kept':
+      return t(
+        'builder.check.pathClickIdKept',
+        'The field keeps this click id for good. The click id itself is deleted after 90 days.',
+      );
+    case 'path_never_fits':
+      return t(
+        'builder.check.pathNeverFits',
+        'This value never fits this field, so the step will always be skipped. Choose another field or another value.',
+      );
+    case 'plain_number':
+      return t(
+        'builder.check.plainNumber',
+        'A long number is fine for an id, such as a campaign. A phone number typed here is not recognised, so do not type one.',
+      );
+    case 'unique_field':
+      return t(
+        'builder.check.uniqueField',
+        'No two {lead} may hold the same value in this field. When one already does, the step is skipped.',
+        { lead: leadWord() },
+      );
+    case 'marketing_within_hour':
+      return warningWords('marketing_within_hour');
+    default:
+      return t('builder.check.other', 'The system has a note about this step: {code}.', {
+        code: code.replace(/_/g, ' '),
+      });
+  }
+}
 
 /* ---- what the server refused ---- */
 
@@ -555,6 +643,22 @@ function paramCodeWords(code: string): string | null {
       return t('builder.refusal.valueRequired', 'A step that changes a field needs a value.');
     case 'value_not_allowed':
       return t('builder.refusal.valueNotAllowed', 'This value cannot be saved in this field.');
+    case 'path_required':
+      return t('builder.refusal.pathRequired', 'A step that uses a value of the {lead} needs the value.', {
+        lead: leadWord(),
+      });
+    case 'path_invalid':
+      return t(
+        'builder.refusal.pathInvalid',
+        'A path must be one value in double braces, with no text around it and no formula.',
+      );
+    case 'value_personal':
+      return t(
+        'builder.refusal.valuePersonal',
+        'A value looks like an e-mail address or a phone number. Personal details cannot be saved here.',
+      );
+    case 'param_unknown':
+      return t('builder.refusal.paramUnknown', 'A step has a setting that does not belong to it.');
     case 'path_not_available':
       return t('builder.refusal.pathNotAvailable', 'Using a value from the {lead} is not available yet.', {
         lead: leadWord(),
@@ -682,6 +786,18 @@ export function refusalWords(field: string, code: string): string {
     case 'triggerFilter.changedField:wrong_entity':
     case 'triggerFilter:not_available':
       return t('builder.refusal.startSetting', 'A setting of what starts this automation is not allowed.');
+    case 'setups:not_yet':
+      return t(
+        'builder.refusal.notYet',
+        'Publishing an automation with several Setups, or with conditions, is not open yet. You can save it as a draft.',
+      );
+    case 'publish:forbidden':
+      return t('builder.refusal.publishForbidden', 'You may save drafts here, but not publish them.');
+    case 'allow_chained:forbidden':
+      return t(
+        'builder.refusal.chainedForbidden',
+        'Letting this automation start from another automation needs a right you do not have.',
+      );
     case 'emits:cycle':
       return t(
         'builder.refusal.cycle',
@@ -725,3 +841,91 @@ export function refusalLine(
 
 /** Re-exported so a screen takes its words from one place. */
 export { durationWords, taskTypeWords };
+
+/* ---- the path picker ---- */
+
+/** The heading of a group of values a step may copy (`group` of `GET /v1/workflow-action-fields`). */
+export function pathGroupWords(group: string): string {
+  switch (group) {
+    case 'lead':
+      return t('builder.pathGroup.lead', 'The {lead}', { lead: leadWord() });
+    case 'latest_visit':
+      return t('builder.pathGroup.latestVisit', 'How the latest visit came in');
+    case 'first_visit':
+      return t('builder.pathGroup.firstVisit', 'How the first visit came in');
+    case 'click_id':
+      return t('builder.pathGroup.clickId', 'Click ids');
+    case 'field':
+      return t('builder.pathGroup.field', 'Fields of the {lead}', { lead: leadWord() });
+    default:
+      return readable(group);
+  }
+}
+
+/** The ready-made field "Working source" says what it is for (M16-08c). Shown beside it in a list of fields. */
+export const workingSourceHint = (): string =>
+  t(
+    'builder.workingSource.hint',
+    'A ready-made field for the source you work with. A step can set it from the {lead}, for example from a value of the web address.',
+    { lead: leadWord() },
+  );
+
+/** The person in a pick list: the sign-in e-mail when the route gave one, else a short id. Never a guessed name. */
+export function personWords(label: string | null, id: string): string {
+  return label && label.trim() !== ''
+    ? label
+    : t('builder.person.short', 'Person {id}', { id: id.replace(/-/g, '').slice(0, 6) });
+}
+
+export const pathFieldWords = {
+  label: (): string => t('builder.value.pathLabel', 'Value from the {lead}', { lead: leadWord() }),
+  help: (): string =>
+    t(
+      'builder.value.pathHelp',
+      'Pick it from the list, or type its name between double braces. The step copies it when it runs.',
+    ),
+  nothingFound: (): string => t('builder.value.nothingFound', 'No value like that.'),
+} as const;
+
+/** One row as a short phrase (the line a folded card shows). */
+export const rowPhrase = (row: EditorStep, names: SummaryNames): string =>
+  row.type === 'condition' ? conditionPhrase(row, names) : stepPhrase(row, names);
+
+/** What a row still needs, as a sentence of its own for the note under the row ("Choose a person or a role."). */
+export function rowProblemWords(code: string): string {
+  const what = missingPhrase(code);
+  if (!what) return readable(code);
+  return `${what.charAt(0).toLocaleUpperCase(i18n.locale || undefined)}${what.slice(1)}.`;
+}
+
+/** What is said beside a typed value that does not read (entry.tsx). */
+export const entryWords = {
+  number: (): string => t('builder.entry.number', 'Enter a number, such as 5, -2.5 or 0.75.'),
+  date: (): string => t('builder.entry.date', 'Enter a real date.'),
+  datetime: (): string => t('builder.entry.datetime', 'Enter a real date and time.'),
+  zone: (zone: string | null): string =>
+    t(
+      'builder.entry.zone',
+      'Typed on the clock of {zone}, the zone of your first Location. It is kept as one exact moment, the same for every Location. If the clock goes back and this time comes twice, the later one is used.',
+      { zone: zoneLabel(zone) },
+    ),
+  days: (): string => t('builder.entry.days', 'Enter a whole number of days, 0 or more.'),
+  hours: (max: number): string =>
+    t('builder.entry.hours', 'Enter a whole number of hours from 0 to {max}.', { max }),
+  list: (): string =>
+    t(
+      'builder.entry.listHelp',
+      'Separate the values with commas. Put a value that holds a comma in double quotes.',
+    ),
+  length: (reason: 'not_a_number' | 'too_short' | 'too_long', min: string, max: string): string =>
+    reason === 'not_a_number'
+      ? t('builder.entry.lengthNumber', 'Enter a number, such as 2 or 1.5.')
+      : reason === 'too_short'
+        ? t('builder.entry.lengthShort', 'That is too short. The shortest is {min}.', { min })
+        : t('builder.entry.lengthLong', 'That is too long. The longest is {max}.', { max }),
+  stillTyped: (): string =>
+    t(
+      'builder.entry.stillTyped',
+      'Some of what you typed cannot be read yet. Fix the fields that say so, then save.',
+    ),
+} as const;

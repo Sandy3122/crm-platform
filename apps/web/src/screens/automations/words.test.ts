@@ -79,7 +79,7 @@ describe('the line that sums up a Setup', () => {
     });
     // the record word of the last step is the business's own (a "task" may be called an "activity"), so only its start is fixed
     expect(setupSummary(s, NAMES)).toMatch(
-      /^If Source is Google and Campaign contains implant: set Product, assign to a person, wait 1 day, create an? [a-z]+\.$/,
+      /^If Source is Google and Campaign contains implant: set Product, assign to a person, wait 1 day, create [a-z]+\.$/,
     );
   });
 

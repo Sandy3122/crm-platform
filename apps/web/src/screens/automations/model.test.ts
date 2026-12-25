@@ -25,7 +25,7 @@ import {
   idsOfDefinition,
   incompleteProblems,
   limitReason,
-  limitsFromCaps,
+  limitsFrom,
   locateRefusal,
   misfitProblems,
   moveRow,
@@ -43,6 +43,7 @@ import {
   removeSetup,
   renameSetup,
   replaceRow,
+  restoreRow,
   setActionKind,
   setConditionOperator,
   setConditionTarget,
@@ -50,6 +51,7 @@ import {
   setConditionValues,
   setMode,
   setParam,
+  setPathParam,
   setValueMode,
   valueModeOf,
   warningsOf,
@@ -418,11 +420,11 @@ describe('copy, rename, move, remove', () => {
 
 describe('limits', () => {
   it('refuses a Setup, a step, a condition and a copy past the limits the catalogue gave, and says which', () => {
-    const limits = limitsFromCaps({
-      max_setups: 2,
-      max_steps_per_setup: 2,
-      max_steps_in_all: 3,
-      max_conditions_per_setup: 1,
+    const limits = limitsFrom({
+      setups: 2,
+      steps_per_setup: 2,
+      steps_in_all: 3,
+      conditions_per_setup: 1,
     });
     expect(limits).toMatchObject({
       setups: 2,
@@ -465,10 +467,11 @@ describe('limits', () => {
     expect(limitReason(doc, limits, { add: 'condition', setupId: 'setup_1' })).toBe('conditions_per_setup');
   });
 
-  it('takes the limits of today from a catalogue that does not give them', () => {
-    expect(limitsFromCaps(undefined)).toEqual(DEFAULT_LIMITS);
-    expect(limitsFromCaps({ max_steps: 20 })).toEqual(DEFAULT_LIMITS);
-    expect(limitsFromCaps({ max_setups: 0 }).setups).toBe(10);
+  it('takes the limits of today while the choices are not read, and the old form limit from the catalogue', () => {
+    expect(limitsFrom(undefined)).toEqual(DEFAULT_LIMITS);
+    expect(limitsFrom(null, 20)).toEqual(DEFAULT_LIMITS);
+    expect(limitsFrom({ setups: 0 }).setups).toBe(10);
+    expect(limitsFrom(undefined, 12).oldFormSteps).toBe(12);
   });
 });
 
@@ -579,7 +582,8 @@ describe('the record type limits conditions and actions', () => {
       'send_message',
       'create_task',
     ]);
-    expect(conditionKindsFor('inquiry')).not.toContain('business_hours');
+    // a lead has a Location, so the opening hours can be asked of it as of a booking
+    expect(conditionKindsFor('inquiry')).toContain('business_hours');
     expect(conditionKindsFor('booking')).toContain('business_hours');
     expect(conditionKindsFor('task')).toEqual(['field', 'fact']);
     expect(conditionFieldsFor(fields, 'inquiry').map((f) => f.id)).toEqual(['inquiry.stage']);
@@ -608,7 +612,8 @@ describe('the record type limits conditions and actions', () => {
       ],
     });
     const onLead = misfitProblems(doc, 'inquiry', catalogue, fields).map((p) => `${p.rowId}:${p.code}`);
-    expect(onLead).toEqual(['c_hours:not_for_this_record', 'zap:action_unknown']);
+    // a lead has a Location too, so its opening hours fit; only the action nobody knows is marked
+    expect(onLead).toEqual(['zap:action_unknown']);
     const onBooking = misfitProblems(doc, 'booking', catalogue, fields).map((p) => `${p.rowId}:${p.code}`);
     // the lead's stage, the lead's field change; the field the list does not know is left to the server
     expect(onBooking).toEqual([
@@ -635,7 +640,7 @@ describe('what is not complete', () => {
               id: 'b',
               type: 'action',
               action: 'change_field',
-              params: { field: FIELD, from: 'path', value: 'not a path' },
+              params: { field: FIELD, from: 'path', path: 'lead.x' },
             },
           ],
         },
@@ -701,9 +706,66 @@ describe('what is not complete', () => {
     const path = setValueMode(step, 'path');
     expect(path.params).toEqual({ field: FIELD, from: 'path' });
     expect(valueModeOf(path)).toBe('path');
+    // a path is held with its braces, in lower case, in `path` (never in `value`)
+    expect(setPathParam(path, 'lead.UTM_params.gclid').params).toEqual({
+      field: FIELD,
+      from: 'path',
+      path: '{{lead.utm_params.gclid}}',
+    });
+    expect(setPathParam(setPathParam(path, '{{ lead.stage }}'), '').params).toEqual({
+      field: FIELD,
+      from: 'path',
+    });
+    expect(setValueMode(setPathParam(path, 'lead.stage'), 'value').params).toEqual({ field: FIELD });
     expect(setValueMode(path, 'value').params).toEqual({ field: FIELD });
     // another action: the settings of one do not belong to another
     expect(setActionKind(step, 'change_stage').params).toEqual({});
+  });
+
+  it('stores what the screen shows as chosen: a message about a booking, a tag that is put on', () => {
+    const doc = read({ steps: [] });
+    expect(newAction(doc, 'send_message').params).toEqual({ category: 'transactional' });
+    expect(newAction(doc, 'tag_or_list').params).toEqual({ op: 'add' });
+    expect(newAction(doc, 'assign').params).toEqual({});
+    expect(setActionKind(newAction(doc, 'assign'), 'tag_or_list').params).toEqual({ op: 'add' });
+  });
+
+  it('lets a task have no kind: the server makes it a plain follow-up', () => {
+    const doc = read({
+      steps: [{ id: 'task_1', type: 'action', action: 'create_task', params: { due_in_hours: '4' } }],
+    });
+    expect(incompleteProblems(doc).map((p) => p.code)).not.toContain('task_type_required');
+  });
+});
+
+describe('a Setup back to the only one', () => {
+  const two = () =>
+    read({
+      setups: [
+        { id: 'setup_aaaaaaaaaaaa', title: '', mode: 'none', conditions: [], steps: [] },
+        { id: 'setup_bbbbbbbbbbbb', title: 'Second', mode: 'none', conditions: [], steps: [] },
+      ],
+    });
+  it('takes setup_1 again when its id was never published', () => {
+    const again = removeSetup(two(), 'setup_aaaaaaaaaaaa', new Set()).setups;
+    expect(again.map((x) => x.id)).toEqual([OLD_FORM_SETUP_ID]);
+    expect(again[0]?.title).toBe('Second');
+  });
+  it('keeps an id that a published version had, since a waiting run hangs on it', () => {
+    const kept = removeSetup(two(), 'setup_aaaaaaaaaaaa', new Set(['setup_bbbbbbbbbbbb'])).setups;
+    expect(kept.map((x) => x.id)).toEqual(['setup_bbbbbbbbbbbb']);
+  });
+});
+
+describe('put a removed row back', () => {
+  it('puts it where it was, with its own id, and not twice', () => {
+    const doc = read({ steps: [SET_FIELD, { id: 'odd', type: 'wait', durationMs: 60_000 }] });
+    const gone = removeRow(doc, 'setup_1', 'steps', 'set_1');
+    const row = setupAt(doc, 0).steps[0];
+    if (!row) throw new Error('no row');
+    const back = restoreRow(gone, 'setup_1', 'steps', row, 0, ENV);
+    expect(setupAt(back, 0).steps.map((x) => x.id)).toEqual(['set_1', 'odd']);
+    expect(restoreRow(back, 'setup_1', 'steps', row, 0, ENV)).toBe(back);
   });
 });
 
@@ -806,7 +868,7 @@ describe('warnings never stop a save', () => {
     expect(warningsOf(plain).map((w) => w.rowId)).toEqual([]);
   });
 
-  it('warns about a retired stage or option, a path nobody has seen and, as a note, plain digits in a URL value', () => {
+  it('warns about a retired stage or option on a condition and a step, and nothing it is not told about', () => {
     const doc = read({
       setups: [
         {
@@ -845,13 +907,13 @@ describe('warnings never stop a save', () => {
               id: 's_path',
               type: 'action',
               action: 'change_field',
-              params: { field: FIELD, from: 'path', value: 'lead.utm_params.gclid' },
+              params: { field: FIELD, from: 'path', path: '{{lead.utm_params.gclid}}' },
             },
             {
               id: 's_known',
               type: 'action',
               action: 'change_field',
-              params: { field: FIELD, from: 'path', value: 'lead.utm_params.utm_source' },
+              params: { field: FIELD, from: 'path', path: '{{lead.utm_params.utm_source}}' },
             },
           ],
         },
@@ -873,20 +935,13 @@ describe('warnings never stop a save', () => {
         label: 'Campaign',
         operators: ['eq', 'contains'],
         options_from: null,
-        plain_numbers: true,
       },
     ];
     const out = warningsOf(doc, {
       fields,
       retiredIds: new Set([STAGE]),
-      paths: [{ path: 'lead.utm_params.utm_source', label: 'Source', group: 'URL values', type: 'text' }],
     }).map((w) => `${w.rowId}:${w.code}:${w.severity}`);
-    expect(out).toEqual([
-      'c_stage:retired_stage:warning',
-      'c_campaign:plain_digits:note',
-      's_stage:retired_stage:warning',
-      's_path:unknown_path:warning',
-    ]);
+    expect(out).toEqual(['c_stage:retired_stage:warning', 's_stage:retired_stage:warning']);
     // nothing given, nothing judged
     expect(warningsOf(doc)).toEqual([]);
   });
