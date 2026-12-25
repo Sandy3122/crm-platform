@@ -115,7 +115,7 @@ export async function listAdResultSettings(tx: TenantTx): Promise<AdResultSettin
 }
 
 /** The row of the platform, made when missing, locked until commit (one writer of a setting at a time). */
-async function lockSetting(c: AdResultCtx, platform: AdPlatform): Promise<AdResultSetting> {
+export async function lockSetting(c: AdResultCtx, platform: AdPlatform): Promise<AdResultSetting> {
   const now = c.clock.now();
   const made = await c.tx.db
     .insertInto('adresult.setting')

@@ -45,7 +45,7 @@ export interface AdResultLogRow {
   finishedAt: Date | null;
   /** when the sender tries next; only for a waiting row, otherwise null */
   nextAttemptAt: Date | null;
-  /** it happened before the platform's last go-live (or the platform never went live): the sender never sends such a row */
+  /** the platform is live and it happened before that go-live: the sender never sends such a row */
   beforeLive: boolean;
   /** null when the viewer may not see that lead */
   leadId: string | null;
@@ -254,7 +254,7 @@ async function present(
       createdAt: new Date(r.created_at),
       finishedAt: r.finished_at === null ? null : new Date(r.finished_at),
       nextAttemptAt: r.state === 'waiting' && r.next_attempt_at !== null ? new Date(r.next_attempt_at) : null,
-      beforeLive: beforeLive(occurredAt, liveSince),
+      beforeLive: liveSince !== null && beforeLive(occurredAt, liveSince),
       leadId: sees ? r.inquiry_id : null,
       valueSent: money && r.value_sent !== null ? String(r.value_sent) : null,
       currencySent: money ? r.currency_sent : null,

@@ -46,7 +46,7 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { newSecretRef, SecretError, type SecretRef, type SecretStore } from '../../platform/secrets/index.ts';
-import { getAdResultSetting, setAdResultMode } from './settings.ts';
+import { getAdResultSetting, lockSetting, setAdResultMode } from './settings.ts';
 import { type AdChannel, type AdMode, type AdPlatform, type AdResultCtx, isAdPlatform } from './types.ts';
 
 export const AD_CONNECTION_PURPOSES = ['results', 'test', 'whatsapp'] as const;
@@ -522,7 +522,8 @@ export async function removeAdConnection(
   // only a working connection sends, and only the one its way sends over in the mode now: the main way's -> the platform goes off
   // (and its rows end); WhatsApp's -> its own rows end. With the platform off, the rows of `results` and `whatsapp` still end.
   let ends = false;
-  let mode = (await getAdResultSetting(c.tx, cur.platform)).mode;
+  // locked: a mode changed at the same moment is seen here, or waits for this
+  let mode = (await lockSetting(c, cur.platform)).mode;
   if (cur.status === 'active') {
     const channel = channelOf(cur.purpose);
     ends = mode === 'off' ? cur.purpose !== 'test' : purposeFor(cur.platform, channel, mode) === cur.purpose;

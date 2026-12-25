@@ -14,9 +14,9 @@
 //   PATCH  /v1/ad-results/rules/:id                          manage   If-Match
 //   DELETE /v1/ad-results/rules/:id                          manage   If-Match   200 { id }
 //   GET    /v1/ad-results?platform=&state=&reason=&cursor=&limit=   view   200 { data: [log row], next_cursor }; a row has
-//          `before_live` (from before the platform's last go-live, or it never went live) and `next_attempt_at` (waiting rows only)
+//          `before_live` (the platform is live and the result is from before it went live) and `next_attempt_at` (waiting rows only)
 //   POST   /v1/ad-results/:id/send-again                     manage   200 { id, state, can_send_again } (nothing a right shapes);
-//          400 field `state` code not_refused | too_old | restored | not_live | before_live | not_connected (restored and
+//          400 field `state` code not_refused | too_old | restored | not_live | before_live | switched_off | not_connected (restored and
 //          before_live by the sender's own rules, checks.ts `beforeRestore` / `beforeLive`; the log's can_send_again uses them too)
 //   PUT    /v1/ad-results/connections/meta/:purpose          manage   person only, fresh second factor; If-Match "<version>" of the
 //          connection people see (active, or needs_token: entering the token again is this Swap) on a Swap, none on the first
