@@ -41,12 +41,16 @@ import {
 import {
   type ActionStep,
   APPROVED_VARIABLE_FIELDS,
+  actionKindOf,
   DAY_MS,
   definitionErrorWords,
+  draftBody,
+  EDITABLE_ACTIONS,
   type EditorStep,
   guardWords,
   HOUR_MS,
   hasSetups,
+  isFieldCondition,
   MESSAGE_CATEGORIES,
   moveStep,
   type NewStepKind,
@@ -64,7 +68,6 @@ import {
   TASK_TYPES,
   taskTypeWords,
   variableWords,
-  withSteps,
   writeSteps,
 } from './automations-steps';
 import { actionWord } from './automations-words';
@@ -288,7 +291,15 @@ function ActionParams({ step, onChange }: { step: ActionStep; onChange: (s: Edit
         <FormField
           name={`${step.id}.due_in_hours`}
           label={t('automations.edit.task.due', 'Due in hours')}
-          description={t('automations.edit.task.dueHelp', 'Leave it empty when there is no due time.')}
+          description={
+            step.params.due_in_working_days !== undefined
+              ? t(
+                  'automations.edit.task.dueDaysKept',
+                  'Due in {count} working days. That is kept as it is; hours cannot be added as well.',
+                  { count: step.params.due_in_working_days },
+                )
+              : t('automations.edit.task.dueHelp', 'Leave it empty when there is no due time.')
+          }
           value={step.params.due_in_hours ?? ''}
           onChange={(v) => setParam('due_in_hours', v)}
           inputMode="numeric"
@@ -490,7 +501,7 @@ function StepCard({
         <p className={QUIET}>
           {t(
             'automations.edit.rawStep',
-            'This screen cannot show this step yet. It is kept exactly as it is and still runs; it cannot be changed here.',
+            'This step cannot be changed here. It is kept exactly as it is and still runs. You can move it or remove it.',
           )}
         </p>
       ) : step.type === 'wait_anchor' ? (
@@ -512,7 +523,9 @@ function StepCard({
             name={`${step.id}.action`}
             label={t('automations.edit.action', 'What this step does')}
             value={step.action}
-            options={[...new Set(actions.map((a) => a.kind))].map((k) => ({ id: k, label: actionWord(k) }))}
+            options={[...new Set(actions.map((a) => a.kind))]
+              .filter((k) => EDITABLE_ACTIONS.includes(k))
+              .map((k) => ({ id: k, label: actionWord(k) }))}
             onChange={(v) =>
               // another action takes other parameters: the old ones would be refused, so they go
               onChange({ ...step, action: v, params: {} })
@@ -553,9 +566,11 @@ function StepCard({
 export function permissionsNeeded(steps: readonly EditorStep[], catalogue: Catalogue | undefined): string[] {
   const needed = new Set<string>();
   for (const step of steps) {
-    if (step.type !== 'action') continue;
+    // a step this screen only keeps still runs, so the rights it needs count too
+    const kind = actionKindOf(step);
+    if (kind === undefined) continue;
     for (const a of catalogue?.actions ?? []) {
-      if (a.kind === step.action) for (const p of a.permissions) needed.add(p);
+      if (a.kind === kind) for (const p of a.permissions) needed.add(p);
     }
   }
   return [...needed].sort();
@@ -578,7 +593,7 @@ function PublishDialog({
   const publish = useAutomationWrite({ call: publishWorkflow(workflow.id), also: alsoKeys(workflow.id) });
   const permissions = permissionsNeeded(steps, catalogue);
   const caps = catalogue?.caps;
-  const fieldConditions = steps.filter((s) => s.type === 'condition' && s.kind === 'field').length;
+  const fieldConditions = steps.filter(isFieldCondition).length;
   return (
     <ConfirmDialog
       open={open}
@@ -706,7 +721,8 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
   const inSetups = hasSetups(stored);
   const shown = editing ? steps : draft;
   const max = catalogue.data?.caps?.max_steps ?? 20;
-  const firstAction = catalogue.data?.actions[0]?.kind ?? 'create_task';
+  const firstAction =
+    catalogue.data?.actions.find((a) => EDITABLE_ACTIONS.includes(a.kind))?.kind ?? 'create_task';
 
   const start = () => {
     setSteps(draft);
@@ -786,18 +802,12 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
             <Button
               isPending={save.pending}
               onPress={() =>
-                void save
-                  .submit({
-                    trigger_event: workflow.draft?.trigger_event ?? workflow.trigger_event,
-                    allow_chained: workflow.draft?.allow_chained ?? workflow.allow_chained,
-                    definition: withSteps(stored, steps),
-                  })
-                  .then((done) => {
-                    if (done) {
-                      setEditing(false);
-                      toast(t('automations.steps.saved', 'Draft saved'));
-                    }
-                  })
+                void save.submit(draftBody(workflow, steps)).then((done) => {
+                  if (done) {
+                    setEditing(false);
+                    toast(t('automations.steps.saved', 'Draft saved'));
+                  }
+                })
               }
             >
               {t('automations.steps.save', 'Save draft')}
@@ -872,6 +882,14 @@ export function StepsSection({ workflow }: { workflow: Workflow }) {
                   {t('automations.edit.stepOf', 'Step {n} of {total}', { n: index + 1, total: shown.length })}
                 </p>
                 <p className="min-w-0 break-words text-[var(--color-ink)]">{stepLine(step, names)}</p>
+                {step.type === 'raw' ? (
+                  <p className={QUIET}>
+                    {t(
+                      'automations.read.rawStep',
+                      'Its details are kept and still run, but this screen cannot show them.',
+                    )}
+                  </p>
+                ) : null}
               </li>
             ),
           )}

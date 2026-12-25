@@ -2045,7 +2045,7 @@ describe('a booking of two people, and records that are not there (review round)
 
 // =================================================================================================================================
 describe('run history: a run of a Setup with a condition the viewer may not read is not in the list, and its own address answers 404', () => {
-  it('completed, exited and waiting runs are left out of the list, the single run answers like an unknown id, `some_hidden` says so, the counts stay; a viewer with the right sees all of it', async () => {
+  it('completed, exited and waiting runs are left out of the list, the single run answers like an unknown id, `some_hidden` says so, the counts count only what the viewer may see; a viewer with the right sees all of it', async () => {
     const w = await world('hidden record');
     const secret = await newField(w, 'secret', 'text', { classification: 'sensitive' });
     const score = await newField(w, 'score', 'number');
@@ -2127,15 +2127,21 @@ describe('run history: a run of a Setup with a condition the viewer may not read
             expect(await one.text()).toBe(await unknown.clone().text());
           } else expect(one.status, `${who}: shown run ${name}`).toBe(200);
         }
-        // the counts per state of the workflow itself do not change with what the viewer may see
-        const counts = async (c: string) =>
-          ((await (await httpGet(c, `/v1/workflows/${wf}`)).json()) as Json).run_counts;
+        // the counts per state count exactly the runs this viewer may see (a count that moves tells what the list hides)
+        const counted = async (c: string) =>
+          Object.values(
+            ((await (await httpGet(c, `/v1/workflows/${wf}`)).json()) as Json).run_counts as Record<
+              string,
+              number
+            >,
+          ).reduce((sum, n) => sum + n, 0);
         const sightedCookie = await sessionFor(w, [
           'workflows.view',
           'inquiries.view',
           'sensitive_data.view',
         ]);
-        expect(await counts(cookie), `${who}: counts of ${name}`).toEqual(await counts(sightedCookie));
+        expect(await counted(cookie), `${who}: counts of ${name}`).toBe(expected.length);
+        expect(await counted(sightedCookie), `counts of ${name} with the right`).toBe(mine.length);
       }
     }
     // a viewer with the right sees every run and never `some_hidden`
