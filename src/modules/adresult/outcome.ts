@@ -17,12 +17,13 @@ import {
   CHECK_AFTER_MS,
   CHECK_SPREAD,
   nextCheckAt,
+  SEND_GAP_MS,
   safeRefusalCode,
 } from '../../platform/adresults/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
-import { setAdConnectionHealth } from './connections.ts';
+import { setAdConnectionHealth, turnAdConnection } from './connections.ts';
 import { queueAdResultConnectionNotice } from './notice.ts';
 import { lockAdResultSettingRow } from './settings.ts';
 import { type AdResultTurn, noAnswerAgainAt } from './turn.ts';
@@ -55,7 +56,7 @@ export function questionsAsked(takenAt: Date, now: Date): number {
 /** The slow-down before this busy answer, worked out from the pace columns (no column of its own; `next_send_at` = sent + 3 s). */
 function lastSlowMs(slowUntil: Date | null, nextSendAt: Date | null): number | null {
   if (!slowUntil || !nextSendAt) return null;
-  const sentAt = nextSendAt.getTime() - 3_000;
+  const sentAt = nextSendAt.getTime() - SEND_GAP_MS;
   return slowUntil.getTime() > sentAt ? slowUntil.getTime() - sentAt : null;
 }
 
@@ -69,9 +70,15 @@ export async function recordAdResultAnswer(
   const { now } = c;
   const random = c.random ?? Math.random;
   const setting = await lockAdResultSettingRow(tx, now, turn.platform);
+  // Is this answer about what sends now? The connection of the turn is still the active one (no swap, Disconnect or restore during
+  // the call) and the platform is still in the mode of the turn (no test -> live during the call). Only then does the answer touch
+  // the connection's health, the platform's pace, the administrators and the other rows; otherwise it is recorded on its own row
+  // only (fenced as always). The pace is one per business and platform (the platforms limit per business and app, not per
+  // account), so an old connection's busy never slows the new one.
+  const current = setting.mode === turn.mode && (await turnAdConnection(tx, turn.connectionId)) !== undefined;
   const told: Recorded['told'] = [];
   const health = async (h: 'ok' | 'access_expired' | 'blocked', code: string | null = null) =>
-    setAdConnectionHealth(tx, now, turn.connectionId, h, code);
+    current && (await setAdConnectionHealth(tx, now, turn.connectionId, h, code));
   const tell = async (code: 'ad_results_access_expired' | 'ad_results_blocked') => {
     if (
       await queueAdResultConnectionNotice(tx, c.registry, c.clock, {
@@ -83,6 +90,7 @@ export async function recordAdResultAnswer(
       told.push(code);
   };
   const slowDown = async (retryAt: Date | null): Promise<Date> => {
+    if (!current) return new Date(Math.max(retryAt?.getTime() ?? 0, now.getTime()));
     const s = busySlowdown({ now, retryAt, lastSlowMs: lastSlowMs(setting.slowUntil, setting.nextSendAt) });
     await tx.db
       .updateTable('adresult.setting')
@@ -92,9 +100,10 @@ export async function recordAdResultAnswer(
     return s.slowUntil;
   };
   // the platform side first (true whatever happened to the row)
+  let blocked = false;
   switch (answer.kind) {
     case 'accepted':
-      if (turn.mode === 'live')
+      if (turn.mode === 'live' && current)
         await tx.db
           .updateTable('adresult.setting')
           .set({ last_accepted_at: now })
@@ -106,7 +115,8 @@ export async function recordAdResultAnswer(
       if (await health('access_expired', answer.code ?? null)) await tell('ad_results_access_expired');
       break;
     case 'blocked':
-      if (await health('blocked')) await tell('ad_results_blocked');
+      blocked = await health('blocked');
+      if (blocked) await tell('ad_results_blocked');
       break;
     default:
       break;
@@ -115,7 +125,8 @@ export async function recordAdResultAnswer(
     turn.kind === 'send'
       ? await recordSend(tx, c, turn, answer, slowDown, random)
       : await recordCheck(tx, c, turn, answer, slowDown, random);
-  if (answer.kind === 'blocked') await endChannelBlocked(tx, now, turn);
+  // only a block of the connection that sends now ends the other open rows (never those meant for its successor)
+  if (blocked) await endChannelBlocked(tx, now, turn);
   return { recorded: n, told };
 }
 
@@ -218,10 +229,13 @@ async function recordCheck(
       return run(
         sql`state = 'waiting', next_attempt_at = ${new Date(Math.max(answer.retryAt.getTime(), now.getTime()))}`,
       );
-    case 'refused':
+    case 'refused': {
+      // `refused` only when the taken request was the row's only try; an earlier try without an answer may have been counted
+      const state = turn.attemptsBefore > 1 ? 'unknown' : 'refused';
       return run(
-        sql`state = 'refused', reason = 'platform_refused', provider_code = ${safeRefusalCode(answer.code)}, ${ended}`,
+        sql`state = ${state}, reason = 'platform_refused', provider_code = ${safeRefusalCode(answer.code)}, ${ended}`,
       );
+    }
     case 'access_expired':
       // the question waits for the reconnect, at the time it was due
       return run(sql`next_attempt_at = ${turn.dueAt ?? now}`);
@@ -244,10 +258,15 @@ async function lastAttemptOf(tx: TenantTx, turn: AdResultTurn): Promise<Date | n
 
 /** A blocked platform: the other waiting rows of that platform and channel end the same way (tried before: `unknown`). */
 async function endChannelBlocked(tx: TenantTx, now: Date, turn: AdResultTurn): Promise<number> {
+  // SKIP LOCKED: the sender never waits for a row while it holds the setting row (the one lock order); a row another transaction
+  // holds now stays open and waits, since its channel cannot send until a reconnect
   const r = await sql`
     update adresult.ad_result
-       set state = case when attempts > 0 then 'unknown' else 'not_sent' end, reason = 'platform_blocked',
-           finished_at = ${now}, lease_until = null, next_attempt_at = null
-     where platform = ${turn.platform} and channel = ${turn.channel} and state = 'waiting'`.execute(tx.db);
+       set state = case when state = 'checking' or attempts > 0 then 'unknown' else 'not_sent' end,
+           reason = 'platform_blocked', finished_at = ${now}, lease_until = null, next_attempt_at = null
+     where id in (select id from adresult.ad_result
+                   where platform = ${turn.platform} and channel = ${turn.channel} and state in ('waiting', 'checking')
+                   order by id
+                   for update skip locked)`.execute(tx.db);
   return Number(r.numAffectedRows ?? 0n);
 }

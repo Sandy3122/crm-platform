@@ -27,9 +27,12 @@ import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { inquiryResultNumber } from '../inquiry/index.ts';
 import { type CheckDeps, checkBeforeSending, endOpenResult, type SendFacts } from './checks.ts';
 import { type AdConnectionPurpose, activeAdConnection } from './connections.ts';
-import { adResultValue, buildAdResultMessage, PLATFORM_ID_KIND_OF } from './message.ts';
+import { adResultValue, buildAdResultMessage, misfitReason, PLATFORM_ID_KIND_OF } from './message.ts';
 import { lockAdResultSettingRow } from './settings.ts';
 import { AD_CHANNELS, type AdChannel, type AdMode, type AdPlatform } from './types.ts';
+
+/** A message whose target, time or value does not fit waits this long; operations are told each time (it ends too_old at the latest). */
+export const MISFIT_WAIT_MS = 3_600_000;
 
 /** Longer than one request can take (15 s) and the reads around it. */
 export const AD_RESULT_LEASE_MS = 60_000;
@@ -157,10 +160,14 @@ export async function endLeaseExpired(
     select id, channel, attempts, first_attempt_at, last_attempt_at from adresult.ad_result
      where platform = ${platform} and state = 'sending' and lease_until <= ${now}
      order by lease_until, id limit 50
-     for update`.execute(tx.db);
+     for update skip locked`.execute(tx.db);
   for (const r of rows.rows) {
+    // T1 empties last_attempt_at of a row never counted; T2 writes it right before the request. Empty here: T2 never happened
+    // (the worker died or lost its claim between T1 and T2), nothing left, the attempt is given back. A row tried before keeps
+    // its old last_attempt_at, so for it the two cannot be told apart: it is handled as a request that may have left (safe side).
+    // The lease (60 s) is longer than a call (at most 15 s) by 45 s, more than any clock difference between two copies.
     const first = r.first_attempt_at ?? r.last_attempt_at;
-    if (first === null) {
+    if (r.last_attempt_at === null || first === null) {
       await sql`
         update adresult.ad_result
            set state = 'waiting', lease_until = null, attempts = greatest(attempts - 1, 0), next_attempt_at = ${now}
@@ -299,14 +306,21 @@ export async function takeAdResultTurn(
     message = buildAdResultMessage(facts, number);
   } catch (e) {
     if (!isAdResultsError(e)) throw e;
-    await endOpenResult(tx, now, row.id, 'no_click_id');
+    const reason = misfitReason(facts, number);
+    if (reason) await endOpenResult(tx, now, row.id, reason);
+    else
+      await sql`
+        update adresult.ad_result set next_attempt_at = ${new Date(now.getTime() + MISFIT_WAIT_MS)}
+         where id = ${row.id} and state = 'waiting'`.execute(tx.db);
     return { kind: 'invalid_message' };
   }
   const turn = row.turn + 1;
   const made = await sql`
     update adresult.ad_result
        set state = 'sending', turn = ${turn}, attempts = attempts + 1,
-           lease_until = ${new Date(now.getTime() + AD_RESULT_LEASE_MS)}
+           lease_until = ${new Date(now.getTime() + AD_RESULT_LEASE_MS)},
+           -- an old attempt time of a try the platform did not count (a 429, later) must not look like this turn's request
+           last_attempt_at = case when first_attempt_at is null then null else last_attempt_at end
      where id = ${row.id} and state = 'waiting' and turn = ${row.turn}`.execute(tx.db);
   if (made.numAffectedRows !== 1n) return { kind: 'ended' };
   await tx.db
