@@ -556,6 +556,61 @@ export function restoreWorlds(
     const leads = (await q('select id from inquiry.inquiry where tenant_id = $1 order by id', [])).rows.map(
       (r) => r.id as string,
     );
+    // M16-11b (format 14): the rules and settings of sharing results with ad platforms, a Location switch each, and a send record in
+    // three states. Three rules and three records, so a load can stop inside a second batch (restore-stopped.test.ts); the settings
+    // and the switches are one per platform, so they stay in one batch
+    const stageWon = (await q('select id from inquiry.stage where tenant_id = $1 order by id limit 1', []))
+      .rows[0].id as string;
+    const place = (await q('select id from platform.location where tenant_id = $1 order by id limit 1', []))
+      .rows[0].id as string;
+    const ruleIds = [uuidv7(), uuidv7(), uuidv7()];
+    for (const [n, rule] of ruleIds.entries())
+      await q(
+        `insert into adresult.rule (tenant_id, id, platform, channel, location_id, event, stage_id, target, wait_minutes, value_mode, enabled, on_since, version, created_at, updated_at)
+         values ($1, $2, 'meta', 'main', $3, $4, $5, $6, 60, 'none', true, $7, 1, $7, $7)`,
+        [
+          rule,
+          n === 0 ? place : null,
+          n === 1 ? 'stage_entered' : 'won',
+          n === 1 ? stageWon : null,
+          ['Lead', 'Purchase', 'Won'][n],
+          at,
+        ],
+      );
+    for (const platform of ['meta', 'google'])
+      await q(
+        `insert into adresult.setting (tenant_id, platform, mode, live_since, automation_stages, version, created_at, updated_at)
+         values ($1, $2, 'live', $3, false, 1, $3, $3)`,
+        [platform, at],
+      );
+    for (const platform of ['meta', 'google'])
+      await q(
+        `insert into adresult.location_switch (tenant_id, platform, location_id, enabled, changed_at) values ($1, $2, $3, false, $4)`,
+        [platform, place, at],
+      );
+    for (const [n, [lead, target, state]] of [
+      [leads[0], 'Lead', 'accepted'],
+      [leads[0], 'Purchase', 'waiting'],
+      [leads[1], 'Lead', 'sending'],
+    ].entries()) {
+      await q(
+        `insert into adresult.ad_result (tenant_id, id, inquiry_id, platform, channel, target, event, rule_id, occurred_at, event_id, state, attempts, next_attempt_at, lease_until, request_id, created_at, finished_at)
+         values ($1, $2, $3, 'meta', 'main', $4, 'lead_received', $5, $6, $7, $8, 1, $9, $10, $11, $6, $12)`,
+        [
+          uuidv7(),
+          lead,
+          target,
+          ruleIds[n],
+          at,
+          `${s.tag}${n}`.padEnd(64, 'c'),
+          state,
+          state === 'waiting' ? at : null,
+          state === 'sending' ? new Date(at.getTime() + 300_000) : null,
+          state === 'sending' ? `req-${s.tag}` : null,
+          state === 'accepted' ? at : null,
+        ],
+      );
+    }
     for (const l of leads)
       for (const kind of ['first', 'latest']) {
         await q(
