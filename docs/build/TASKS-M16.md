@@ -481,6 +481,15 @@ Steps: screens 1 to 4 with every state listed; permission `tracking.manage`; rai
 - [ ] The JavaScript stays in its limit.
 Reviewers: ui-reviewer, isolation-auditor.
 
+**M16-07, incoming webhooks screen: done 2026-12-25 (Claude Code; branch `m16-07-webhook-settings`; ui-reviewer, security audit).** Page Integrations > Incoming webhooks and a tab "Leads not added yet" on Needs attention. The Websites and URL values part is on branch `m16-07-websites` with its own text. The task stays in progress until that part is merged.
+- [x] An incoming webhook is added, its secret is shown once with a copy button, and it is in no address, title or storage, and not on the page after Done or a reload. (`tests/incoming-webhooks.spec.ts`: "adds an incoming webhook…", "a new secret is shown once…", "a create that is answered again…")
+- [x] A wrong-secret delivery and the warnings are said in words and never block switching on; a stale page is told. (`tests/incoming-webhooks.spec.ts`: "a delivery with a wrong secret…")
+- [x] The fields of a test are matched to a contact field, a lead field, a Location, consent or the ad and website details; hidden names are counted and a name can be typed; a save goes against the map's own version and keeps another person's matching. (`tests/incoming-webhooks.spec.ts`: "matches fields…", `src/screens/integrations/incoming-rules.test.ts`)
+- [x] The leads that did not arrive are in one place with both lists; the time a delivery is kept, Dismiss (also when the content is deleted) and Try again are said in words. (`tests/incoming-webhooks.spec.ts`: "leads not added yet…", `tests/reports-more.spec.ts`: the queue link)
+- [x] A person who may not read is told in words (the list read). (`tests/incoming-webhooks.spec.ts`: "a person who may not look…")
+- [ ] A refused write by a person without `integrations.manage` is shown in words: not tested here (the server refuses; the screen shows the refusal like the other Integrations pages).
+Known: stuck Facebook and form leads can only be read here (the API has no retry or dismiss for them); at most 100 stuck deliveries are listed (the page says so); the address shown uses the app's own host (the deployment must set the API host if it differs); everybody sees the buttons and people without the right get "not permitted" (the browser has no list of rights). Size: this part alone adds 22.6 kB gzip (all JavaScript 591.91 of 600 kB on its own); with the Websites part the total must be checked before merge.
+
 ## The automation builder: rules for M16-08a1 to M16-08e
 
 - **A Setup** has a mode (all, any, or no conditions: always runs), conditions, and actions with waits. An automation made before M16 is read as one Setup without conditions, with its steps unchanged. The old format stays

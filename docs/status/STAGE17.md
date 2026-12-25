@@ -805,6 +805,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-08c part 1 done 2026-12-25:** an automation can set a field, the stage and the Location of a lead and assign it to a named person, and can start when a lead's stage changes. A target that is gone stops the Setup with a notice. Release the workers before the API.
 **M16-08c part 2 done 2026-12-25:** an automation can copy a value by path, such as `{{lead.utm_params.gclid}}`, into a field; an unknown path is a warning, never a block. Saving an automation no longer drops settings.
 **M16-09 part 1 done 2026-12-24 (migration 000089):** the campaign report counts leads, qualified, booked, visited and customers per campaign, source or medium. Its screen comes with M16-07.
+**M16-07 incoming webhooks screen done 2026-12-25 (branch `m16-07-webhook-settings`):** staff add an incoming webhook, copy its secret once, see the state in words, match the fields of a test, switch it on, and work through the leads that did not arrive (new tab on Needs attention). The Websites and URL values part is on its own branch; M16-07 stays in progress until it is merged. Known: Facebook and form stuck leads are read only; at most 100 stuck deliveries are listed; the shown address uses the app's own host.
 **M16-07a done 2026-12-24:** Automations, Products, Team and Developers have their own entry in the side menu; old addresses still open the right page. A new page a business works with goes into the side menu, not into Settings.
 
 ## Environment notes
