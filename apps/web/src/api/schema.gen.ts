@@ -272,6 +272,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workflow-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Every mistake and warning of a definition, at its Setup and row
+         * @description Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish by this caller (the rights their actions need, the fields this caller may read, what is still there, and `setups` `not_yet` while several Setups cannot be published, `publish` `forbidden` without `workflows.publish`, and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits` `cycle` when it would close a loop with the live chained automations, leaving out the one named by `workflow_id`); `warnings` never refuse anything (for example `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form) and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given. Ids and codes only: never a value, never a Setup's title.
+         */
+        post: operations["checkWorkflowDefinition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflow-choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The choices of the builder's pickers, for this caller
+         * @description Needs `workflows.manage`; neither `members.manage` nor `custom_fields.manage`. Tenant data, never cached. `lists`: the list of each choice a condition or action may name (`options_from` of `GET /v1/workflow-condition-fields`: `inquiry_stages`, `inquiry_lost_reasons`, `inquiry_sources`, `locations`, `memberships`, and the fixed codes `source_categories` and `customer_kinds`, whose `label` is null), each only when this caller may read that fact. `locations` holds only the Locations this caller holds `locations.view` for (as `GET /v1/locations` answers; none, an empty list). A person is active staff: the `label` is the person's sign-in e-mail when this caller holds `members.manage` tenant-wide (the same that GET /v1/members shows them; null when none is on file), and null for every other caller. The e-mail is in this answer only, never in a log, an audit row or an error. `fields`: the options of each active choice custom field of the record types automations are about, only when this caller may read the field (a sensitive or health field, or one with any right of its own, only for a caller who holds that right). Retired choices are listed and marked. `list` narrows the answer to one list (`field_definition`: the fields only); a list that is not there is 404, one whose fact this caller may not read is 403. `field` narrows it to one field; a field that is not there, archived, another tenant's or not readable by this caller is 404. `setup_limits` are the platform's limits of an automation made of Setups, the same for every tenant: at most `setups` Setups, `steps_per_setup` steps in one Setup and `steps_in_all` in all, `conditions_per_setup` conditions in one Setup, and a title of `title_chars` characters (the older form keeps `max_steps` of the catalogue).
+         */
+        get: operations["listWorkflowChoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflows": {
         parameters: {
             query?: never;
@@ -305,7 +345,7 @@ export interface paths {
         };
         /**
          * One workflow, with its draft and its run counts
-         * @description Needs `workflows.view`. `definition` is what the runs follow and is null while nothing was ever published; `draft` is the version being written, or null. `run_counts` is how many runs are in each state.
+         * @description Needs `workflows.view`. `definition` is what the runs follow and is null while nothing was ever published; `draft` is the version being written, or null. `run_counts` is how many runs are in each state. A definition made of Setups comes back here exactly as it was saved; its full shape is described by `GET /v1/workflows/{id}/draft`, which the builder reads. The `ETag` is the version an editor sends back as `If-Match` on a draft save or a rename: made of the name, the published `version` and the draft, it moves with every draft save, rename and publish (also one that clears the draft), and with nothing else (a pause does not move it).
          */
         get: operations["getWorkflow"];
         put?: never;
@@ -313,7 +353,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change the workflow's name
+         * @description Needs `workflows.manage` and `If-Match`, the ETag of `GET /v1/workflows/{id}` (428 without, 412 `precondition_failed` when another save, rename or publish came first). The checks of a new workflow: a name already used in the tenant is 400 (`errors[].code` `duplicate`), a name beginning `notification:` is 400 `name_reserved`. A protected system workflow (`system_workflow`) and an archived one (`archived`) refuse it. The new version is the `ETag` of the answer.
+         */
+        patch: operations["renameWorkflow"];
         trace?: never;
     };
     "/v1/workflows/{id}/warnings": {
@@ -343,10 +387,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * What the editor opens, in either form
+         * @description Needs `workflows.view`. The draft when there is one (`from: draft`), else the published definition (`published`); `none` only for a workflow that has neither. The definition is the older form (`steps`) or the form made of Setups (`setups`), exactly as it was saved. The `ETag` is the same as that of `GET /v1/workflows/{id}`: send it back as `If-Match` on the next draft save.
+         */
+        get: operations["getWorkflowDraft"];
         /**
          * Write the draft
-         * @description Needs `workflows.manage`. Replaces the whole draft; it never touches what a running workflow reads. There is no `If-Match`: the version number counts PUBLISHED versions and does not move when a draft changes, so an ETag on it would promise a staleness check it cannot make. An archived workflow refuses the edit (400).
+         * @description Needs `workflows.manage`. Replaces the whole draft; it never touches what a running workflow reads. The definition is the older form (`steps`) or the form made of Setups (`setups`, M16-08d); what is sent is kept as it is. `If-Match` is the ETag of `GET /v1/workflows/{id}`: with it, a save after another save, a rename or a publish is 412 `precondition_failed` and changes nothing, so of two saves of the same version one wins. Without it a draft of the older form (`steps`) is replaced as before, but a stored draft made of Setups is not: that save is 428 `precondition_required` and changes nothing (an older screen or client cannot replace what the builder wrote). The new version is the `ETag` of the answer. An archived workflow refuses the edit (400). A refusal names the first mistake by `field` and `code`; `POST /v1/workflow-checks` names every one at its Setup and row.
          */
         put: operations["putWorkflowDraft"];
         post?: never;
@@ -9346,11 +9394,12 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
-        /** @description A definition as it is sent (create and draft save). The keys below are kept unchanged on save, read and publish; any other key is refused (400), never dropped. Several Setups (`setups`) are not offered here yet and are refused (`definition.setups`, `not_available`). The rules of the steps are those of `WorkflowDefinition`. */
+        /** @description A definition as it is sent (create, draft save and check). Exactly one of `steps` (the older form: one list of steps) and `setups` (M16-08d: Setups that run from first to last, each with its conditions and its steps); else 400 (`steps` `required`, or `definition` `invalid` for both). The keys below are kept unchanged on save, read and publish; any other key is refused (400), never dropped. The rules of the steps are those of `WorkflowDefinition`; the limits of Setups are the `setup_limits` of `GET /v1/workflow-choices`. Publishing more than one Setup, or a Setup with conditions, is refused for now (400 `setups` `not_yet`). */
         WorkflowDefinitionInput: {
-            steps: {
+            steps?: {
                 [key: string]: unknown;
             }[];
+            setups?: components["schemas"]["WorkflowSetup"][];
             /** @description A run started by a sync waits this long (milliseconds), then exits if the record was rebooked. */
             syncGraceMs?: number;
             /** @description The event types the steps cause, for the check against loops at publish. */
@@ -9359,6 +9408,91 @@ export interface components {
             triggerFilter?: {
                 changedField: string;
             };
+        };
+        /** @description One Setup. `id` names it for good (`setup_1` is the one Setup of an older automation; a new or copied Setup gets an id never used before in that automation). `title` is the business's own name for it (at most 80 characters, may be empty): shown to staff, never in a log, audit entry, notice, error or run history. `mode`: `all` (every condition true), `any` (one true) or `none` (no conditions: it always runs). `conditions` are condition steps, judged when the Setup starts; `steps` are actions and waits, in order. */
+        WorkflowSetup: {
+            id: string;
+            title: string;
+            /** @enum {string} */
+            mode: "all" | "any" | "none";
+            conditions: {
+                [key: string]: unknown;
+            }[];
+            steps: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** @description A definition as it is read back (`GET /v1/workflows/{id}/draft`): the older form (`steps`) or the form made of Setups (`setups`), with the keys it was saved with, unchanged. */
+        WorkflowDefinitionRead: {
+            steps?: {
+                [key: string]: unknown;
+            }[];
+            setups?: components["schemas"]["WorkflowSetup"][];
+            syncGraceMs?: number;
+            emits?: string[];
+            triggerFilter?: {
+                changedField: string;
+            };
+        };
+        WorkflowDraftView: {
+            /**
+             * @description The draft, else the published version; `none` for a workflow that has neither.
+             * @enum {string}
+             */
+            from: "draft" | "published" | "none";
+            trigger_event: string;
+            allow_chained: boolean;
+            definition: components["schemas"]["WorkflowDefinitionRead"] | null;
+            /**
+             * Format: date-time
+             * @description When the draft was saved; null otherwise.
+             */
+            updated_at: string | null;
+        };
+        WorkflowRename: {
+            name: string;
+        };
+        WorkflowCheck: {
+            errors: components["schemas"]["WorkflowCheckItem"][];
+            publish_errors: components["schemas"]["WorkflowCheckItem"][];
+            warnings: components["schemas"]["WorkflowCheckItem"][];
+        };
+        WorkflowCheckItem: {
+            /** @description The Setup it is about, by its id; null when it is about the whole definition. */
+            setup_id: string | null;
+            /** @description The condition or step it is about, by its id; null when it is about the Setup or the whole. */
+            row_id: string | null;
+            /** @description As in a refusal (`steps.params`, `setups.mode` ...), or the field a warning is about. */
+            field: string;
+            /** @description The code a save or publish would answer, or a warning code. Never a value. */
+            code: string;
+        };
+        WorkflowChoice: {
+            /** @description What a definition holds: an id, or a fixed code. */
+            id: string;
+            /** @description The tenant's own word for it; for a person the sign-in e-mail, only for a caller who holds `members.manage`, else null; null for a fixed code (the screen words it). */
+            label: string | null;
+            retired: boolean;
+        };
+        WorkflowChoices: {
+            setup_limits: components["schemas"]["WorkflowSetupLimits"];
+            lists: {
+                /** @description The `options_from` code. */
+                list: string;
+                choices: components["schemas"]["WorkflowChoice"][];
+            }[];
+            fields: {
+                /** @description The custom field, `<entity>.cf_<32 hex>`. */
+                field: string;
+                choices: components["schemas"]["WorkflowChoice"][];
+            }[];
+        };
+        WorkflowSetupLimits: {
+            setups: number;
+            steps_per_setup: number;
+            steps_in_all: number;
+            conditions_per_setup: number;
+            title_chars: number;
         };
         WorkflowSummary: {
             /** Format: uuid */
@@ -10565,6 +10699,75 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    checkWorkflowDefinition: {
+        parameters: {
+            query?: {
+                /** @description The automation being edited, when it is saved already; its live copy is left out of the loop check. */
+                workflow_id?: string;
+            };
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowDraftInput"];
+            };
+        };
+        responses: {
+            /** @description The mistakes and warnings, possibly none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowCheck"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWorkflowChoices: {
+        parameters: {
+            query?: {
+                list?: string;
+                /** @description A custom field, `<entity>.cf_<32 hex>`. */
+                field?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowChoices"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     listWorkflows: {
         parameters: {
             query?: {
@@ -10648,6 +10851,8 @@ export interface operations {
             /** @description The workflow */
             200: {
                 headers: {
+                    /** @description The version of the name, the published version and the draft, for `If-Match`. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -10657,6 +10862,48 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    renameWorkflow: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowRename"];
+            };
+        };
+        responses: {
+            /** @description Renamed. */
+            204: {
+                headers: {
+                    /** @description The new version, for the next `If-Match`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
@@ -10688,10 +10935,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    getWorkflowDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The definition to edit */
+            200: {
+                headers: {
+                    /** @description The version of the name, the published version and the draft, for `If-Match`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDraftView"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     putWorkflowDraft: {
         parameters: {
             query?: never;
             header: {
+                "If-Match"?: string;
                 /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
                 "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
                 /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
@@ -10711,6 +10988,8 @@ export interface operations {
             /** @description Saved. */
             204: {
                 headers: {
+                    /** @description The new version, for the next `If-Match`. Not sent on a replay. */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -10720,7 +10999,9 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

@@ -45,6 +45,7 @@ import {
   pauseWorkflow,
   publishDraft,
   resumeWorkflow,
+  workflowEtagOf,
 } from '../src/platform/automation/lifecycle.ts';
 import { AutomationRegistry } from '../src/platform/automation/registry.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -904,16 +905,40 @@ describe('isolation: a draft in the new form belongs to its tenant', () => {
         () => 'accepted',
         (e) => (e instanceof ProblemError ? e.code : 'other'),
       );
-    expect(
-      await code(
-        inTenantAs(b.tenant, b.full, (tx, access) =>
-          editDraft(tx, { access, automation }, clock, idA, {
-            triggerEvent: INQ,
-            definition: asDefinition(draftB),
-          }),
+    // the version of A's draft, as A's editor would hold it
+    const versionOf = async (fx: Fx, id: string) => {
+      const row = await t.db.withTenant(fx.tenant.tenantId, async ({ db }) =>
+        db
+          .selectFrom('platform.workflow')
+          .select(['name', 'version', 'draft_updated_at'])
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow(),
+      );
+      return workflowEtagOf({
+        name: row.name,
+        version: row.version,
+        draftUpdatedAt: row.draft_updated_at === null ? null : new Date(row.draft_updated_at),
+      });
+    };
+    // B gets "not found" for A's draft without a version, with A's real version and with one made up: never 428 (a version is
+    // required) and never 412 (the version does not match), which would say that the draft is there
+    for (const [what, expectedEtag] of [
+      ['no version', undefined],
+      ["A's own version", await versionOf(a, idA)],
+      ['a version made up', 'not-a-version'],
+    ] as const)
+      expect(
+        await code(
+          inTenantAs(b.tenant, b.full, (tx, access) =>
+            editDraft(tx, { access, automation }, clock, idA, {
+              triggerEvent: INQ,
+              definition: asDefinition(draftB),
+              ...(expectedEtag === undefined ? {} : { expectedEtag }),
+            }),
+          ),
         ),
-      ),
-    ).toBe('not_found');
+        what,
+      ).toBe('not_found');
     expect(
       await code(
         inTenantAs(b.tenant, b.full, (tx, access) =>
@@ -925,10 +950,13 @@ describe('isolation: a draft in the new form belongs to its tenant', () => {
     // B's own draft in the new form is there and can be edited: the test cannot pass by seeing nothing
     expect((await storedOf(b.tenant.tenantId, idB))?.draft_definition).toEqual(draftB);
     const edited = oneSetup([act('b_act'), act('b_more')]);
+    // a draft of Setups is replaced only with the version the editor read
+    const versionB = await versionOf(b, idB);
     await inTenantAs(b.tenant, b.full, (tx, access) =>
       editDraft(tx, { access, automation }, clock, idB, {
         triggerEvent: INQ,
         definition: asDefinition(edited),
+        expectedEtag: versionB,
       }),
     );
     expect((await storedOf(b.tenant.tenantId, idB))?.draft_definition).toEqual(edited);

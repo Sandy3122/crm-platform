@@ -12,12 +12,18 @@
    A record made before you chose to wait stays there, unused, until the visitor agrees (it is then replaced) or refuses (it is
    deleted).
 
+A fifth thing, if the business has a WhatsApp button: when a customer taps it, the message the customer is about to send gets a
+short reference code on its last line (for example `Ref: K7M2Q-9XWRT`). The customer can delete the code before sending; then the
+message still arrives, but without the campaign it came from. The code only joins the message to the visit and is worthless after
+that.
+
 Everything below is **for your web developer**.
 
 ## What is live, and where the website key is
 
 Live with M16-04: the script (`/t/v1.js`), its settings address (`GET /v1/public/websites/{key}/tracking`), the optional `visit` on
-`POST /v1/public/forms/{form_key}/submissions` and `POST /v1/form-submissions`, and the copied form code.
+`POST /v1/public/forms/{form_key}/submissions` and `POST /v1/form-submissions`, the copied form code, and with M16-06 the WhatsApp
+button of the script (section 5; its address is `POST /v1/public/websites/{key}/whatsapp-taps`) and "Link to a lead" in the inbox.
 Not built yet: the screen that shows the website key. It will be under Ads, Websites. Until it exists the app cannot fill the key
 into the copied form code, so the script line below has to be written with the key you were given.
 
@@ -105,7 +111,63 @@ the browser. After `consent(false)` it gives `null`.
 A hidden form field named like a click id (for example `gclid`) is moved into the visit by the server and is not kept among the
 answers unless your form map uses it.
 
-## 5. Limits to know
+## 5. The WhatsApp button
+
+Mark the business's own WhatsApp link with `data-crm-whatsapp`. Only marked links are changed, so a share button or somebody else's
+number is never touched:
+
+```html
+<a href="https://wa.me/971500000000?text=Hello%20there" data-crm-whatsapp>Chat with us on WhatsApp</a>
+```
+
+What happens when a visitor clicks it (also with the keyboard or a middle click; "open in a new tab" from the right-click menu carries no code):
+
+- The script makes a random code in the browser (`XXXXX-XXXXX`, 10 signs without I, L, O and U) and adds it to the message as a new
+  last line: the text `Hello there` becomes `Hello there`, a line break and `Ref: K7M2Q-9XWRT`. Text you wrote in the link stays, and so does the
+  rest of the address. A link with no text gets only the reference line. If the address has a `text` written another way
+  (`te%78t=`, `TEXT=`) and no plain `text=`, the link is left as it was written. With two `text=` the line goes to the first.
+- The code is in the opened address only. The script gives the link its own address back right after the click (a moment later,
+  before anyone can look at it), so "copy link address" and "open in a new tab" give the clean address. A right click changes nothing.
+- At the same moment the script sends the code and the visit to the CRM in the background (`keepalive`, no cookie, no `Referer`).
+  The link never waits for it and is never stopped: WhatsApp opens at once.
+- The CRM keeps the visit for at most 7 days under the code's fingerprint (never the code itself). When the customer's message
+  with that code arrives, the visit joins that conversation, once. Only the names the business keeps are stored.
+- The same page makes one code: a second tap, or a second marked link, uses it again and sends nothing more. A page left open for
+  more than a day makes a new code at the next tap and sends it. A visit is used only inside its limits (90 days after the last page
+  view, 13 months after the first visit, click ids 90 days after the click), also on a page that stays open.
+- A visitor who refuses (`consent(false)`) after a tap: the script forgets the code, and the visit already on the server stays there
+  for up to 7 days. It is used only if that message is sent. After a new consent the next tap makes a new code.
+- People who share one browser share its visit: the script cannot tell them apart.
+- Accepted addresses: `https://wa.me/...`, `https://api.whatsapp.com/...`, `https://web.whatsapp.com/...` and `whatsapp://...`.
+  Anything else opens unchanged.
+
+For a button the script cannot reach (a button that opens WhatsApp from your own code), ask for the address instead:
+
+```js
+var url = window.crmTracking ? window.crmTracking.whatsapp('https://wa.me/971500000000?text=Hello') : 'https://wa.me/971500000000?text=Hello';
+window.open(url, '_blank', 'noopener');
+```
+
+`whatsapp(url)` gives the address with the code at once, or the same address when anything is missing. Use it also when your page stops
+the click and opens the link itself a moment later ("count the click, then go"): by then the link has its clean address again.
+
+When there is **no code**, the link opens exactly as before: the script is blocked or broken, the settings did not load, the business
+waits for consent and the page has not given it (section 3), there is no visit, the browser has no secure random source, the address is
+not a WhatsApp address, or the random source is broken (ten equal bytes). A request that cannot be made or fails later (the server is
+down) changes nothing for the customer: the code is in the message and joins nothing.
+
+A customer who deletes or changes the code arrives **without the campaign**. The conversation works as usual. The campaign can still
+be linked later by staff: in the conversation, More actions, "Link to a lead" fills the lead's empty campaign details from the
+conversation when the conversation already has them (for example from an ad click). It never overwrites what the lead has and never
+changes its first source. A person who may not change leads gets the link only.
+
+Say to your customers what the code is: the message will hold a short reference code, and the customer can delete it.
+
+Not proven yet: how reliably a phone finishes the background request while it switches to the WhatsApp app. Test it once on a real
+iPhone and a real Android phone before relying on the numbers. Whether Gallabox passes on the ad data of a click-to-WhatsApp ad is
+unproven until a real ad click.
+
+## 6. Limits to know
 
 - A page that changes its address without loading (a single-page app) is read once, at load.
 - The settings request carries an `Origin` header only when the page is on another origin than the CRM. Host your pages on your own
