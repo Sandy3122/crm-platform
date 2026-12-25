@@ -574,3 +574,11 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - The staff app cannot read a website key before a route lists websites (M16-03b or M16-07), so the copied code has no script line yet; that criterion of M16-04 stays open.
 - Source: project code. Licence: project code. Dependencies added: none. Bundle cost of the app: 0 (the script is outside `dist/assets`).
 - Tests: `src/tracking-script.test.ts` (the script on a fake page), `lead-forms-rules.test.ts` (the copied code with and without the script).
+
+## Production message step (M16-07s)
+
+- New files: `apps/web/build/messages.ts` (a Vite plugin, build only; not shipped), wired in `vite.config.ts`. Tests: `src/lib/production-messages.test.ts` (every message of the source read in the production form and in the development form, `en` and `ar`; the failures with file and line; the catalogue re-keying), `tests/production-build.spec.ts` (four pages of the built app; for the milestone close).
+- Why: `@lingui/core` compiles an ICU message at run time only outside production. The production build used to show raw `{count, plural, ...}` and `{contact}` text for every message that is not plain. The plugin compiles each message at build time with lingui's own compiler (`@lingui/message-utils`, build time only) and writes the compiled form into the code; a plain text stays a plain string. The runtime gets `i18n.setMessagesCompiler((m) => m)` (appended to `lib/i18n.ts` in the build only), so there is no parser in the bundle and no "Uncompiled message" warning.
+- The ids of `t('id', ...)` calls get a short name in the build (`a`, `b`, ... `aa`), the same table renames the keys of `src/locales/*/messages.ts`; the table is a build-time value and does not reach the bundle. An id with two different texts, and the ids of descriptors (`{ id, message }`, the keys of a business's own words), keep their long names.
+- The build stops with file and line for a string with ICU text that is not in a message place, and for a message the compiler refuses. Source files, `lingui extract` and the development server are not changed.
+- Source: project code. Licence: project code. Dependencies added: none (`typescript` and `@lingui/message-utils` are already installed; both are used at build time only). Bundle effect: all JavaScript 570.2 to 562.8 kB gzip, start page about the same.
