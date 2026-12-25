@@ -261,7 +261,7 @@ export interface paths {
         };
         /**
          * The fields a "set a field" step may name, for this viewer
-         * @description Needs `workflows.view`. Tenant data, never cached: the tenant's custom fields an automation may set (active, of the normal class, owned by no other system, not a reference), each only when this viewer can read it. Name, phone, e-mail, consent, first source and notes are no custom fields and are never listed; nor are sensitive and health fields. Never a value of a record. `paths` lists the values of a lead a step may copy; it is empty for now.
+         * @description Needs `workflows.view`. Tenant data, never cached: the tenant's custom fields an automation may set (active, of the normal class, owned by no other system, not a reference), each only when this viewer can read it. Name, phone, e-mail, consent, first source and notes are no custom fields and are never listed; nor are sensitive and health fields. Never a value of a record. `paths` lists the values of a lead a step may copy (`from: path`), such as `{{lead.utm_params.gclid}}`: the kept URL values of the latest and the first visit, every click id, the fixed facts of a lead and the ordinary custom fields without a special right. Names and labels only.
          */
         get: operations["listWorkflowActionFields"];
         put?: never;
@@ -9188,11 +9188,14 @@ export interface components {
                 /** @description For a choice, `field_definition` (its options are the field's own). Null otherwise. */
                 options_from: string | null;
             }[];
-            /** @description The values of a lead a step may copy into a field. Empty for now. */
+            /** @description The values of a lead a step may copy into a field. A path that is not listed (unknown, ignored, a field with a special right, a name that usually carries a person) gives a warning at its step and never a value. */
             paths: {
+                /** @description What a step holds as `path`, for example `{{lead.utm_params.gclid}}`. */
                 path: string;
                 label: string;
+                /** @description `lead`, `latest_visit`, `first_visit`, `click_id` or `field`. */
                 group: string;
+                /** @description The type of the value: `text`, `number`, `boolean`, `date` or `datetime`. */
                 type: string;
             }[];
         };
