@@ -376,7 +376,12 @@ export function registerWorkflowRoutes(
                   trigger_event: w.draft.triggerEvent,
                   allow_chained: w.draft.allowChained,
                 },
-          run_counts: await runCountsOfWorkflow(p.tx, w.id),
+          // only the runs this viewer may see are counted (the same rule as the run list)
+          run_counts: await runCountsOfWorkflow(
+            p.tx,
+            w.id,
+            await visibleRunsOf(p.tx, p.access, automation, w.id),
+          ),
         };
       });
       return reply.header('cache-control', 'no-store').send(body);

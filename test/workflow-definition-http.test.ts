@@ -50,8 +50,8 @@ const PERMS = [
   'inquiries.view',
   'locations.view',
 ];
-const cookieOf = async (w: World): Promise<string> =>
-  makeSession(lab.t.db, w.tenant.tenantId, (await w.member([])).id, lab.clock.now(), PERMS);
+const cookieOf = async (w: World, extra: string[] = []): Promise<string> =>
+  makeSession(lab.t.db, w.tenant.tenantId, (await w.member([])).id, lab.clock.now(), [...PERMS, ...extra]);
 const send = (cookie: string, method: 'POST' | 'PUT' | 'GET', path: string, body?: unknown) =>
   fetch(`${http.base}${path}`, {
     method,
@@ -243,5 +243,73 @@ describe('an unknown key, and `setups` for now, are refused with 400 and nothing
       204,
     );
     expect(await draftOf(cookie, id), 'the control: a good edit is saved').toEqual(edited);
+  });
+});
+
+describe('an automation whose start filter names a field with a right: who sees its runs (audit)', () => {
+  it('a viewer without the right gets the run left out of the list (some_hidden) and 404 for the single run; a viewer with the right sees both; a filter on an open field is shown to both', async () => {
+    const w = await world(lab, 'http-filter-runs');
+    const secret = await w.newField('secret_x', { permission: 'contacts.view' });
+    const open = await w.newField('open_x');
+    const publisher = await cookieOf(w, ['contacts.view']); // holds the right, so may publish a filter on the field
+    const blind = await cookieOf(w);
+    const sighted = await cookieOf(w, ['contacts.view']);
+    const make = async (field: typeof secret, target: string) => {
+      const created = await readJson(
+        await send(publisher, 'POST', '/v1/workflows', {
+          name: `filter runs ${uuidv7().slice(-6)}`,
+          trigger_event: TRIGGER,
+          definition: {
+            steps: [
+              step('s1', 'change_field', {
+                field: catalogueId(w.field(target)),
+                from: 'value',
+                value: 'seen',
+              }),
+            ],
+            triggerFilter: { changedField: catalogueId(field) },
+          },
+        }),
+        201,
+      );
+      const id = created.id as string;
+      await readJson(await send(publisher, 'POST', `/v1/workflows/${id}/publish`, {}), 200);
+      return id;
+    };
+    const onSecret = await make(secret, 'note_a');
+    const onOpen = await make(open, 'note_b');
+    const lead = await w.lead();
+    await w.write(lead, [[secret, 'hidden value']], ['locations.view', 'contacts.view']);
+    await w.write(lead, [[open, 'open value']]);
+    await w.drain();
+    const secretRun = (await w.runs(onSecret, lead))[0]?.id as string;
+    const openRun = (await w.runs(onOpen, lead))[0]?.id as string;
+    expect(secretRun, 'the control: the run exists').toBeDefined();
+    expect(openRun).toBeDefined();
+
+    const list = async (cookie: string, wf: string) =>
+      readJson(await send(cookie, 'GET', `/v1/workflows/${wf}/runs`), 200);
+    const ids = (b: Json) => (b.data as { id: string }[]).map((r) => r.id);
+    const single = async (cookie: string, wf: string, run: string) =>
+      (await send(cookie, 'GET', `/v1/workflows/${wf}/runs/${run}`)).status;
+
+    const hidden = await list(blind, onSecret);
+    expect(ids(hidden), 'left out of the list').toEqual([]);
+    expect(hidden.some_hidden).toBe(true);
+    expect(await single(blind, onSecret, secretRun), 'the single run is 404').toBe(404);
+    // the same answer as a run that does not exist
+    expect(await single(blind, onSecret, uuidv7())).toBe(404);
+
+    const seen = await list(sighted, onSecret);
+    expect(ids(seen)).toEqual([secretRun]);
+    expect(seen.some_hidden).toBeUndefined();
+    expect(await single(sighted, onSecret, secretRun)).toBe(200);
+
+    for (const cookie of [blind, sighted]) {
+      const b = await list(cookie, onOpen);
+      expect(ids(b), 'a filter on an open field is shown to both').toEqual([openRun]);
+      expect(b.some_hidden).toBeUndefined();
+      expect(await single(cookie, onOpen, openRun)).toBe(200);
+    }
   });
 });
