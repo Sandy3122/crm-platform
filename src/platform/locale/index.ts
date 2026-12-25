@@ -35,6 +35,7 @@ export {
   type FieldError,
   getLocationLocale,
   insertSeededLocale,
+  isCurrencyCode,
   isTimeZone,
   type LocaleSettings,
   LocaleValidationError,
