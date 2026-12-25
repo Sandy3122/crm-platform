@@ -498,6 +498,8 @@ restore of the new format; (4) publishing more than one Setup stays refused unti
 - [x] A message, field or anchor that is only in Setup 2 gets the same refusals as in a straight automation: rights, consent, anchor, loop. (`test/workflow-setups.test.ts`)
 - [x] No code reads a definition's steps past the one function (a test looks for it). (`src/platform/automation/setups.ts`, `test/workflow-steps-reader.test.ts`; server only: the editor screen reads the new form from M16-08d)
 - [x] Every automation test that exists today passes unchanged.
+Base built 2026-12-24 (branch `m16-07p0-base`), before the screens: the limit for all JavaScript is 600 kB (decision 5); `tracking.manage` is in the role templates Marketing and Clinic admin (choice of the plan, on the owner list with the screens), and older businesses get it through the operator's backfill (runbook step B11a), also a Clinic admin that already got an earlier addition; a role a person changed is only reported.
+Known: no screen or route adds this right to a role a business changed or made itself; there only the Tenant admin manages tracking. It belongs to the role screen (M16-07 or a follow-up).
 Isolation cases: a definition of another tenant answers 404.
 Added after the reviews: an active definition that needs Setups, or that cannot be read, starts nothing: a `blocked` run with a reason code and one staff notice; resume and publish refuse a definition that cannot be read.
 Note for M16-08a2: every reader of `stepsOfOnlySetup` moves to "Setup and step"; the two reason codes `blocked_needs_setups` and `blocked_unreadable` stay for old workers.
