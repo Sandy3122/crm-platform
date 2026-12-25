@@ -140,6 +140,18 @@ export function guessWebsite<W extends { id: string; allowed_origins: readonly s
   return shared.length === 1 ? (shared[0] ?? null) : null;
 }
 
+/**
+ * Whether the page of a form can be on this website: the form's allowed addresses and the website's are both written as
+ * the server writes them (`scheme://host[:port]`, exact), so they are compared as they are. A form with no address of its
+ * own says nothing, so it counts as matching.
+ */
+export function formIsOnWebsite(
+  website: { allowed_origins: readonly string[] },
+  formOrigins: readonly string[],
+): boolean {
+  return formOrigins.length === 0 || website.allowed_origins.some((o) => formOrigins.includes(o));
+}
+
 /** Rows whose text contains the search text (case does not matter); an empty search keeps every row. */
 export function matching<T>(rows: readonly T[], query: string, text: (row: T) => string): T[] {
   const q = query.trim().toLocaleLowerCase();

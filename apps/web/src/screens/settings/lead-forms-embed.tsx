@@ -14,7 +14,8 @@ import { NONE, SelectField } from '@/records/form-fields';
 import { textLink } from '@/records/link-style';
 import { t } from '@/records/t';
 import { useWebsites } from '../ads/data';
-import { guessWebsite, WEBSITES_PATH } from '../ads/rules';
+import { formIsOnWebsite, guessWebsite, WEBSITES_PATH } from '../ads/rules';
+import { formNotOnWebsite } from '../ads/words';
 import type { HostedForm } from './lead-forms-data';
 import { embedSnippet } from './lead-forms-rules';
 
@@ -56,10 +57,12 @@ const BLOCK =
 function WebsiteChoice({
   query,
   chosen,
+  formOrigins,
   onChange,
 }: {
   query: ReturnType<typeof useWebsites>;
   chosen: string;
+  formOrigins: readonly string[];
   onChange: (id: string) => void;
 }) {
   const sites = query.data ?? [];
@@ -119,6 +122,16 @@ function WebsiteChoice({
               {without}
             </p>
           )}
+          {site && !formIsOnWebsite(site, formOrigins) ? (
+            <p
+              role="status"
+              className="flex items-start gap-2 text-[length:var(--text-sm)] text-[var(--color-warning)]"
+              data-website-mismatch
+            >
+              <Icon icon={TriangleAlert} name="TriangleAlert" className="mt-0.5 size-4 shrink-0" />
+              {formNotOnWebsite()}
+            </p>
+          ) : null}
           {site?.status === 'paused' ? (
             <p
               role="status"
@@ -161,7 +174,12 @@ export function EmbedSheetBody({ form, onClose }: { form: HostedForm; onClose: (
         </pre>
         <CopyButton text={form.form_key} label={t('leadForms.embed.copyKey', 'Copy key')} />
       </section>
-      <WebsiteChoice query={websites} chosen={chosen} onChange={setPicked} />
+      <WebsiteChoice
+        query={websites}
+        chosen={chosen}
+        formOrigins={form.allowed_origins}
+        onChange={setPicked}
+      />
       <section className="flex flex-col gap-2" aria-labelledby="code-h">
         <h3 id="code-h" className="font-medium text-[var(--color-ink)]">
           {t('leadForms.embed.code', 'Embed code')}

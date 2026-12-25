@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkUrlName,
   checkWebsite,
+  formIsOnWebsite,
   guessWebsite,
   isWebsiteId,
   matching,
@@ -90,6 +91,17 @@ describe('which website a form sits on', () => {
     expect(guessWebsite([a, b], ['https://a.example.test', 'https://b.example.test'])).toBeNull();
     expect(guessWebsite([a, b], ['https://none.example.test'])).toBeNull();
     expect(guessWebsite([], ['https://a.example.test'])).toBeNull();
+  });
+});
+
+describe('the form and the website', () => {
+  const a = { allowed_origins: ['https://a.example.test', 'https://www.a.example.test'] };
+  it('a form is on a website when they share an address, exactly; no address of its own says nothing', () => {
+    expect(formIsOnWebsite(a, ['https://www.a.example.test'])).toBe(true);
+    expect(formIsOnWebsite(a, ['https://other.example.test', 'https://a.example.test'])).toBe(true);
+    expect(formIsOnWebsite(a, ['https://other.example.test'])).toBe(false);
+    expect(formIsOnWebsite(a, ['http://a.example.test'])).toBe(false);
+    expect(formIsOnWebsite(a, [])).toBe(true);
   });
 });
 
