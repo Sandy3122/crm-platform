@@ -63,6 +63,8 @@ export type InquiryCtx = ContactCtx & {
   bus?: EventBus;
   /** set only by automation actions: the run's chain depth, carried on every event this write publishes */
   chainDepth?: number;
+  /** set only by automation actions (M16-08c): the event that started the run, as the cause of every event published */
+  causationId?: string;
   reporting?: Reporting;
   /** the composition root's one inactivity config (seeding parameter version 1); default: the dental template */
   inactivity?: InactivityConfig;
@@ -320,6 +322,7 @@ async function emit(
     entityId: id,
     entityVersion: version,
     correlationId: c.actor.correlationId,
+    ...(c.causationId ? { causationId: c.causationId } : {}),
     chainDepth: c.chainDepth ?? c.events?.chainDepth ?? 0,
     ...(data ? { data } : {}),
   });
@@ -352,18 +355,42 @@ async function lockInquiryAndContact(
   id: string,
   expectedVersion?: number,
   extraContacts: string[] = [],
+  opts: { noWait?: boolean } = {},
 ) {
   const seen = isUuid(id)
     ? await c.tx.db.selectFrom('inquiry.inquiry').select('contact_id').where('id', '=', id).executeTakeFirst()
     : undefined;
   if (!seen) throw new ProblemError('not_found');
   for (const contactId of [...new Set([seen.contact_id, ...extraContacts])].sort())
-    await lockContactShared(c, contactId);
+    await lockContactShared(c, contactId, opts);
   const cur = await lockInquiry(c, id, expectedVersion);
   // a merge moved it to another Contact between the read and the lock
   if (cur.contact_id !== seen.contact_id) throw new ProblemError('not_found');
   return cur;
 }
+
+/**
+ * M16-08c: the lock an automation action takes before it reads what it will decide on: the Contact first (a merged one
+ * answers 409, an erased one 410 or 404), then the lead, exactly as every command of this module locks. The commands that
+ * write afterwards take the same locks again in the same transaction, which costs nothing. Returns the lead as it is now.
+ */
+export async function lockInquiryForChange(
+  c: InquiryCtx,
+  id: string,
+  /** M16-08c: do not wait for the Contact's lock (see `lockContactShared`); the caller holds a savepoint */
+  opts: { noWait?: boolean } = {},
+): Promise<InquiryRecord> {
+  await lockInquiryAndContact(c, id, undefined, [], opts);
+  return (await getInquiry(c.tx, id)) as InquiryRecord;
+}
+
+/**
+ * M16-08c (PADR-101 amendment): a field, stage or Location changed by an automation is not activity of the business, so it
+ * leaves the inactivity clock alone; otherwise an automation that touches leads would keep dead leads open for ever. An
+ * assignment counts as activity whatever made it (by role or a named person), as it always did, and so does a REOPEN (a
+ * closed lead moved to an open stage), or the inactivity rule and an automation would close and reopen it every day.
+ */
+const isAutomation = (c: InquiryCtx): boolean => c.origin === 'automation';
 
 /** The row, locked for a change; not_found like an unknown one. */
 async function lockInquiry(c: InquiryCtx, id: string, expectedVersion?: number) {
@@ -828,6 +855,11 @@ export async function moveStage(
     expectedVersion?: number;
     /** bulk: a record already in the target stage throws InquiryAlreadyInStage (under the lock, nothing written) */
     skipIfAlready?: boolean;
+    /**
+     * M16-08c: the move is a step of this automation version: a closing stage records the reason `automation` with both
+     * ids (the lost and outcome reports read them), never `explicit` as staff work. Staff and bulk moves leave it out.
+     */
+    automation?: { workflowId: string; workflowVersion: number };
   },
 ): Promise<InquiryRecord> {
   const cur = await lockInquiryAndContact(c, id, input.expectedVersion);
@@ -836,6 +868,7 @@ export async function moveStage(
   const lostReasonId = stage.lostReasonId;
   const now = c.clock.now();
   const open = stage.category === 'open';
+  const reason: OutcomeReason = input.automation ? 'automation' : 'explicit';
   const version = cur.version + 1;
   await c.tx.db
     .updateTable('inquiry.inquiry')
@@ -843,13 +876,15 @@ export async function moveStage(
       stage_id: stage.id,
       outcome: stage.category,
       closed_at: open ? null : now,
-      outcome_reason: open ? null : 'explicit',
+      outcome_reason: open ? null : reason,
       lost_reason_id: lostReasonId,
       outcome_rule_version: null,
       outcome_rule_value: null,
-      outcome_workflow_id: null,
-      outcome_workflow_version: null,
-      last_activity_at: now,
+      outcome_workflow_id: open ? null : (input.automation?.workflowId ?? null),
+      outcome_workflow_version: open ? null : (input.automation?.workflowVersion ?? null),
+      // a reopen (a closed lead to an open stage) is activity whoever made it, or the inactivity rule would close the
+      // lead again the next day, and an automation would reopen it, for ever (M16-08c review)
+      last_activity_at: isAutomation(c) && !(cur.outcome !== 'open' && open) ? cur.last_activity_at : now,
       version,
       updated_at: now,
     })
@@ -862,7 +897,7 @@ export async function moveStage(
       from_stage_id: cur.stage_id,
       to_stage_id: stage.id,
       outcome: stage.category,
-      outcome_reason: open ? null : 'explicit',
+      outcome_reason: open ? null : reason,
       lost_reason_id: lostReasonId,
       origin: c.origin,
       membership_id: membershipOf(c),
@@ -1109,7 +1144,9 @@ export async function updateInquiry(
       assignee_membership_id:
         input.assigneeMembershipId === undefined ? cur.assignee_membership_id : input.assigneeMembershipId,
       custom_values: JSON.stringify(custom) as never,
-      last_activity_at: now,
+      // an automation's field or Location change is no activity; an assignment is, whoever made it (M16-08c)
+      last_activity_at:
+        isAutomation(c) && input.assigneeMembershipId === undefined ? cur.last_activity_at : now,
       version,
       updated_at: now,
     })
