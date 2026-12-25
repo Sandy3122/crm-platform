@@ -9,10 +9,11 @@
 //     the platform can register a new action or a new reason without this screen going blank.
 //   * Nothing here reads a name, a number or any message text: codes and whole numbers only.
 import { i18n } from '@lingui/core';
-import { codeLabel } from '@/lib/code-label';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
-import { bookingWord } from './attention-words';
+import { bookingWord } from '../settings/attention-words';
+
+const leadWord = (): string => lower(entityLabel('inquiry', 'one'));
 
 const i18nLocale = (): string | undefined => i18n.locale || undefined;
 
@@ -130,29 +131,6 @@ export function triggerWord(eventType: string): string {
 
 /* ---- actions ---- */
 
-const ACTIONS: Record<string, () => string> = {
-  create_task: () =>
-    t('automations.action.create_task', 'Open a staff {task}', {
-      task: lower(entityLabel('task', 'one')),
-    }),
-  assign: () => t('automations.action.assign', 'Give it to someone'),
-  change_stage: () => t('automations.action.change_stage', 'Move it to another stage'),
-  change_field: () => t('automations.action.change_field', 'Set a field'),
-  change_location: () => t('automations.action.change_location', 'Set the Location'),
-  send_message: () =>
-    t('automations.action.send_message', 'Send a message to the {contact}', {
-      contact: lower(entityLabel('contact', 'one')),
-    }),
-  notify_staff: () => t('automations.action.notify_staff', 'Tell the staff'),
-  tag_or_list: () => t('automations.action.tag_or_list', 'Add a tag'),
-  exit: () => t('automations.action.exit', 'Stop here'),
-};
-
-export function actionWord(kind: string): string {
-  const known = ACTIONS[kind];
-  return known ? known() : codeLabel(kind);
-}
-
 /* ---- runs ---- */
 
 export type RunState = 'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked';
@@ -212,6 +190,17 @@ const REASONS: Record<string, () => string> = {
       'automations.reason.blocked_needs_setups',
       'this automation used several Setups, which could not run at that time',
     ),
+  blocked_stage: () =>
+    t('automations.reason.blocked_stage', 'the stage the step names is gone or does not fit this {lead}', {
+      lead: leadWord(),
+    }),
+  blocked_lost_reason: () =>
+    t('automations.reason.blocked_lost_reason', 'the reason for losing that the step names is gone'),
+  blocked_location: () => t('automations.reason.blocked_location', 'the Location the step names is gone'),
+  blocked_target_field: () =>
+    t('automations.reason.blocked_target_field', 'the field the step changes is gone or cannot be changed'),
+  blocked_option: () =>
+    t('automations.reason.blocked_option', 'an option the step names is gone from its list'),
 };
 
 /** One line for a run: its state, and why when the run says why. */
@@ -248,6 +237,25 @@ const OUTCOMES: Record<string, () => string> = {
       booking: bookingWord(),
     }),
   guard_failed: () => t('automations.outcome.guard_failed', 'A check before the step said no'),
+  no_value: () =>
+    t('automations.outcome.no_value', 'There was no value to copy, so the field stayed as it was'),
+  value_does_not_fit: () =>
+    t(
+      'automations.outcome.value_does_not_fit',
+      'The value did not fit the field, so the field stayed as it was',
+    ),
+  value_duplicate: () =>
+    t(
+      'automations.outcome.value_duplicate',
+      'Another record already has this value, so the field stayed as it was',
+    ),
+  record_closed: () =>
+    t('automations.outcome.record_closed', 'The {lead} was already closed, so nothing was changed', {
+      lead: leadWord(),
+    }),
+  field_filled: () =>
+    t('automations.outcome.field_filled', 'The field already had a value, so it was left as it was'),
+  record_gone: () => t('automations.outcome.record_gone', 'The record is no longer there'),
 };
 
 export function outcomeWord(code: string): string {
