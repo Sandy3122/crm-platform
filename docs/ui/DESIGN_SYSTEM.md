@@ -75,10 +75,11 @@ motion. No entrance animations, parallax or decorative motion.
 ```
 
 - **Sidebar** (M16-07a): two sections, "Main" (Today, Inbox, Calendar, Contacts, Companies, Leads, Deals, Activities,
-  Reports, Automations, Products; Ads joins with its first page) and "Admin" (Team, Integrations, Developers, Settings).
+  Reports, Automations, Ads, Products) and "Admin" (Team, Integrations, Developers, Settings). Ads (M16-07) lists Websites and
+  URL values; its other pages join the entry when they are built.
   A fixed order, counts only where someone must act (unread inbox, needs-attention queue). Each entry is one line of
   36 px with one Lucide icon (16 px) and a short name; the open entry is tinted with the accent. An entry with pages
-  (Automations, Team, Integrations, Developers) opens its pages under it while one of them is open; Settings keeps its
+  (Automations, Ads, Team, Integrations, Developers) opens its pages under it while one of them is open; Settings keeps its
   pages in a panel beside the screen. The list scrolls inside the menu on a short screen, while Lock and the collapse
   button stay fixed at the bottom. Collapsed, it shows only the icons (64 px) and each one shows its name on hover and
   on keyboard focus; the icon of an entry with pages opens a small menu beside it with the entry's name and its pages,
