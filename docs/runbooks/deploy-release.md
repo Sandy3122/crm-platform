@@ -263,6 +263,17 @@ finds nobody and says 0. In the rehearsal there was nobody to clear, so it only 
 (`docs/runbooks/partner-sandbox.md`, section 6). A clinic in maintenance is skipped and named: repeat the command when it is open again. Exit code 3: some clinics
 failed; run the same command again. Both can be repeated.
 
+**B11a. The right `tracking.manage` for older businesses (M16-07).** [never] Once, after B10, when the new worker has started: the worker gives each Tenant admin
+role the new right first, and until then a Tenant admin cannot give or take away a role that holds it. Run the same backfill as in B11 (dry run, read it, then `--yes`;
+with B11 one run does both). It adds `tracking.manage` to the roles "Marketing" and "Clinic admin" of every older business. A "Clinic admin" that already got
+`roles.assign` and `forms.submit` (M10-20) gains `tracking.manage` too. The dry run names the roles it leaves alone ("differs from the template: NOT changed"): a
+role a person changed, or one whose right someone switched off by hand. Do not change those yourself; tell the business. Today no screen or route adds this
+right to a role (`/v1/roles/{id}/field-visibility` takes only the field tiers and emergency access), so in such a business only its Tenant admin manages tracking
+until that exists. Exit code 3 and maintenance: as in B11.
+Before `--yes`, look at the API keys the dry run counts per role ("N people, M API keys would gain ..."): with the business, check each such key under API clients
+(the screen of `service_clients.manage`); a key that should not manage tracking gets another role first, then run the dry run again.
+After a restore or a move of a business that brought back roles from before this release, run the backfill again for it (dry run first): it is safe to repeat.
+
 **B12. Watch for one hour.** [never] Sign in once, read one clinic's calendar, look for `work.item_never_saved`, `work.poll_failed` and `work.outcome_not_saved`
 (`docs/runbooks/work-queue.md`). After a start many small jobs are due at once, and an export can wait behind them: [Mac] with 2,000 made-up clinics it was still waiting after
 two minutes. That is slow, not broken (follow-up M12-24-F1).
