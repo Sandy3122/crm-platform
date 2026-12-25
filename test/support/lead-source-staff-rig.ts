@@ -22,7 +22,7 @@ import { createLogger } from '../../src/platform/log/index.ts';
 import type { Runtime } from '../../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../../src/platform/secrets/index.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
-import { makeSession, withSession } from './api.ts';
+import { grantPermissions, makeSession, withSession } from './api.ts';
 import { createTestDb, makeTenant, type TestDb } from './db.ts';
 import { testKeys } from './identity.ts';
 import { recordLog } from './telemetry-capture.ts';
@@ -50,6 +50,7 @@ export const marker = (tag: string): string => `${tag}${randomBytes(5).toString(
 export interface Who {
   cookie: string;
   tenant: Tenant;
+  membershipId?: string;
 }
 export interface Answer {
   status: number;
@@ -75,6 +76,10 @@ export interface StaffRig {
   viewerA: Who;
   /** `integrations.view` only: reads names, never a person's values */
   viewOnlyA: Who;
+  /** `integrations.view`, `integrations.manage` and `contacts.view`, all three at ONE Location only (not the whole business) */
+  oneLocationA: Who;
+  /** view and manage for the whole business, `contacts.view` at one Location only */
+  contactsAtOneA: Who;
   /** neither of the integrations permissions */
   nobodyA: Who;
   /** `integrations.view` + `integrations.manage` but no `contacts.view` */
@@ -207,7 +212,15 @@ export async function startStaffRig(): Promise<StaffRig> {
         where tenant_id = $1 and membership_id = $3`,
       [tenant.tenantId, clock.now(), m.membershipId],
     );
-    return { cookie, tenant };
+    return { cookie, tenant, membershipId: m.membershipId };
+  }
+  /** a person whose permissions are given as (permission list, Location or null for the whole business) */
+  async function staffScoped(tenant: Tenant, grants: [string[], string | null][]): Promise<Who> {
+    const w = await staff(tenant, []);
+    const m = w.membershipId as string;
+    for (const [perms, loc] of grants)
+      await grantPermissions(t.db, tenant.tenantId, { kind: 'membership', id: m }, perms, loc ?? undefined);
+    return w;
   }
   const ALL = ['integrations.view', 'integrations.manage', 'contacts.view', 'reports.view'];
   const managerA = await staff(A, ALL);
@@ -215,6 +228,13 @@ export async function startStaffRig(): Promise<StaffRig> {
   const viewerA = await staff(A, ['integrations.view', 'contacts.view']);
   const viewOnlyA = await staff(A, ['integrations.view']);
   const nobodyA = await staff(A, ['locations.view']);
+  const oneLocationA = await staffScoped(A, [
+    [['integrations.view', 'integrations.manage', 'contacts.view'], A.locationIds[0] as string],
+  ]);
+  const contactsAtOneA = await staffScoped(A, [
+    [['integrations.view', 'integrations.manage'], null],
+    [['contacts.view'], A.locationIds[0] as string],
+  ]);
   const noContactsA = await staff(A, ['integrations.view', 'integrations.manage']);
 
   const rig: StaffRig = {
@@ -230,6 +250,8 @@ export async function startStaffRig(): Promise<StaffRig> {
     managerB,
     viewerA,
     viewOnlyA,
+    oneLocationA,
+    contactsAtOneA,
     nobodyA,
     noContactsA,
     logLines,

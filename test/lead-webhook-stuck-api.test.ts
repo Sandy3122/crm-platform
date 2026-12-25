@@ -531,6 +531,70 @@ describe('reading one stuck lead', () => {
   });
 });
 
+describe('a person limited to one Location (audit point L3)', () => {
+  it('view, manage and contacts.view at ONE Location only: 403 on the list of sources, one source, a change, the stuck list, one stuck lead, "Try again" and "Dismiss"; nothing changes', async () => {
+    const m = await broken(rig.managerA);
+    const e = await stick(m);
+    const who = rig.oneLocationA;
+    const before = (await rig.call(rig.managerA, 'GET', `${BASE}/${m.id}`)).json;
+    const calls: [string, string, Json?][] = [
+      ['GET', BASE],
+      ['GET', `${BASE}/${m.id}`],
+      ['PATCH', `${BASE}/${m.id}`, { name: 'Taken by a branch person' }],
+      ['GET', LIST],
+      ['GET', `${ATTENTION}/${e.inboxId}`],
+      ['POST', `${ATTENTION}/${e.inboxId}/retry`],
+      ['POST', `${ATTENTION}/${e.inboxId}/dismiss`],
+    ];
+    for (const [method, path, payload] of calls) {
+      const r = await rig.call(who, method, path, {
+        ...(payload === undefined ? {} : { body: payload }),
+        etag: `"${before.version}"`,
+      });
+      expect(r.status, `${method} ${path}: ${r.text}`).toBe(403);
+    }
+    await repair(rig.managerA, m);
+    await rig.drain();
+    const after = (await rig.call(rig.managerA, 'GET', `${BASE}/${m.id}`)).json;
+    expect(after.name, 'not renamed').toBe(before.name);
+    expect(
+      (await rig.inbox(m.id)).find((x) => x.id === e.inboxId)?.processed,
+      'not dismissed, not retried',
+    ).toBe(false);
+    expect(await items(e.inboxId), 'no new item').toBe(1);
+    // control: the reads answer a person of the whole business
+    for (const path of [BASE, `${BASE}/${m.id}`, LIST, `${ATTENTION}/${e.inboxId}`])
+      expect((await rig.call(rig.managerA, 'GET', path)).status, `control ${path}`).toBe(200);
+  });
+
+  it('view and manage for the whole business but contacts.view at one Location only: names and no values, in the last test and in a stuck lead', async () => {
+    const who = rig.contactsAtOneA;
+    const m = await broken(rig.managerA);
+    const mark = marker('Scoped');
+    const phone = phoneAE();
+    const e = await stick(m, phone, { note: mark });
+    const stuck = await rig.call(who, 'GET', `${ATTENTION}/${e.inboxId}`);
+    expect(stuck.status, stuck.text).toBe(200);
+    expect(stuck.text, 'the names').toContain('lead.mobile');
+    expect(stuck.text).not.toContain(mark);
+    expect(stuck.text).not.toContain(phone);
+    // the last test of a source in testing
+    const t = await rig.call(rig.managerA, 'POST', BASE, {
+      body: { name: 'Scoped test', location_id: rig.A.locationIds[0] },
+    });
+    const test = { id: t.json.source.id, publicId: t.json.source.public_id, secret: t.json.secret };
+    const tmark = marker('Tested');
+    expect((await send(test, { event: { id: eventId() }, note: tmark })).status).toBe(202);
+    const seen = await rig.call(rig.managerA, 'GET', `${BASE}/${test.id}/last-test`);
+    expect(seen.text, 'control: a reader of every Contact sees the value').toContain(tmark);
+    const names = await rig.call(who, 'GET', `${BASE}/${test.id}/last-test`);
+    expect(names.status, names.text).toBe(200);
+    expect(names.text, 'the names').toContain('note');
+    expect(names.text).not.toContain(tmark);
+    expect(names.json.values_shown).toBe(false);
+  });
+});
+
 describe('what the buttons leave behind', () => {
   it('logs, audit rows, work items and events hold no body, phone, name, secret or public id', async () => {
     const m = await broken(rig.managerA);
