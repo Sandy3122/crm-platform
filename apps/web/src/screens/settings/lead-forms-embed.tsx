@@ -64,15 +64,23 @@ function WebsiteChoice({
 }) {
   const sites = query.data ?? [];
   const site = sites.find((w) => w.id === chosen);
+  const question = t('leadForms.embed.website.title', 'Which website is this form on?');
   const without = t(
     'leadForms.embed.website.without',
     'Without a website the form works, but the ad is not saved.',
   );
   return (
-    <section className="flex flex-col gap-2" aria-labelledby="website-h" data-website-choice>
-      <h3 id="website-h" className="font-medium text-[var(--color-ink)]">
-        {t('leadForms.embed.website.title', 'Which website is this form on?')}
-      </h3>
+    <section
+      className="flex flex-col gap-2"
+      {...(sites.length > 0 ? {} : { 'aria-labelledby': 'website-h' })}
+      data-website-choice
+    >
+      {/* with websites the question is the label of the choice below; the heading is only for the states without one */}
+      {sites.length > 0 ? null : (
+        <h3 id="website-h" className="font-medium text-[var(--color-ink)]">
+          {question}
+        </h3>
+      )}
       {query.status === 'pending' ? (
         <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t('leadForms.embed.website.loading', 'Loading your websites…')}
@@ -94,7 +102,7 @@ function WebsiteChoice({
         <>
           <SelectField
             name="website"
-            label={t('leadForms.embed.website.label', 'Website')}
+            label={question}
             description={t(
               'leadForms.embed.website.help',
               'The code then starts with one line for your website. It saves which ad the visitor came from.',
