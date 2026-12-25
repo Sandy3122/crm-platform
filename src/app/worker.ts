@@ -551,6 +551,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
     );
     // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
     const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
+    let adResultsWithoutSender = 0;
     for (const t of tenants) {
       const correlationId = uuidv7();
       try {
@@ -682,7 +683,11 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       }
       // M16-12a: a sender of ad results that died or was lost is woken again; waiting results too old for the platform end
       try {
-        await db.withTenant(t.id, (tx) => ensureAdResultSenders(tx, registry, clock, correlationId));
+        await db.withTenant(t.id, (tx) =>
+          ensureAdResultSenders(tx, registry, clock, correlationId, {
+            noSender: () => adResultsWithoutSender++,
+          }),
+        );
       } catch (e) {
         baseLog
           .with({ tenantId: t.id, correlationId })
@@ -712,6 +717,8 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
       }
     }
+    // M16-12a: businesses with ad results waiting while this process has no sender (production until M16-13a): one count an hour
+    if (adResultsWithoutSender > 0) log.warn('ad_results.no_sender', { count: adResultsWithoutSender });
     // M12-07: a clinic that was moved out still owes the 30-day clearing while it is being offboarded
     for (const id of await offboardingTenantIds(db)) {
       await armRawMessagePurge(db, registry, id, uuidv7(), baseLog);

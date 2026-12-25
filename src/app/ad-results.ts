@@ -70,7 +70,10 @@ export function registerAdResults(
 ): void {
   const { registry, bus } = runtime;
   const { clock } = deps;
-  registry.register(adResultEventKind({ clock, wake: adResultWakeOf(() => registry, clock) }));
+  // no sender in this process (the API; production until M16-13a): new rows wake nothing, the hourly check counts them
+  registry.register(
+    adResultEventKind({ clock, wake: deps.simulator ? adResultWakeOf(() => registry, clock) : undefined }),
+  );
   registry.register(
     adResultNoticeKind({
       clock,

@@ -45,12 +45,16 @@ import {
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { uuidv7 } from '../../platform/ids.ts';
+import type { SecretRef } from '../../platform/secrets/index.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { enqueue, type WorkContext, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { AD_RESULT_LIMITS, type CheckDeps, stillGoes } from './checks.ts';
+import { turnAdConnection } from './connections.ts';
+import { misfitReason } from './message.ts';
 import { recordAdResultAnswer } from './outcome.ts';
 import {
   type AdResultTurn,
+  MISFIT_WAIT_MS,
   nextAdResultTurnAt,
   noAnswerStreak,
   type TakeResult,
@@ -118,7 +122,22 @@ export function adResultWakeOf(registry: () => WorkRegistry, clock: Clock): AdRe
   return (tx, platform, at) => wakeAdResultSender(tx, registry(), clock, platform, at);
 }
 
+/** The send kinds made with a sender (`openSender`): production has none today, and then nothing is woken for it. */
+const WITH_SENDER = new WeakSet<WorkKind>();
+
+/** Does this registry's sender of ad results have a sender at all (the simulator outside production; none in production today)? */
+export function adResultSendersIn(registry: WorkRegistry): boolean {
+  const kind = registry.all().find((k) => k.name === AD_RESULTS_SEND_KIND);
+  return kind !== undefined && WITH_SENDER.has(kind);
+}
+
 export function adResultSendKind(deps: AdResultSendDeps): WorkKind {
+  const kind = makeSendKind(deps);
+  if (deps.openSender) WITH_SENDER.add(kind);
+  return kind;
+}
+
+function makeSendKind(deps: AdResultSendDeps): WorkKind {
   return {
     name: AD_RESULTS_SEND_KIND,
     pool: 'c', // a platform that hangs never takes a place from a customer's message; at most half of pool c (KIND_GROUP_CAP)
@@ -141,28 +160,51 @@ export function adResultSendKind(deps: AdResultSendDeps): WorkKind {
       const { correlationId } = await ctx.details();
       const sender = deps.openSender?.({ tenantId: ctx.item.tenantId, platform });
       if (!sender) {
-        // no row is touched; the hourly check comes back
-        deps.ops?.({ tenantId: ctx.item.tenantId, platform, code: 'no_sender' });
+        // no row is touched; the hourly check comes back. No sender in this process at all (production today): said once an hour
+        // by the hourly check as a count, not here per business
+        if (deps.openSender) deps.ops?.({ tenantId: ctx.item.tenantId, platform, code: 'no_sender' });
         return ctx.inTenant(async (tx) => {
           await ctx.completeIn(tx);
           return { status: 'done' as const };
         });
       }
       const run = new Run(ctx, deps, sender, platform, correlationId);
-      const again = await run.sendWhatIsDue();
+      const end = await run.sendWhatIsDue();
       await ctx.inTenant(async (tx) => {
         if (!(await ctx.stillClaimedIn(tx))) return; // the pool records "fenced"
-        const now = deps.clock.now();
-        const next = await nextAdResultTurnAt(tx, platform, now, sender);
-        const at = [next, again]
-          .filter((d): d is Date => d !== null)
-          .sort((a, b) => a.getTime() - b.getTime())[0];
+        const at =
+          end.kind === 'none'
+            ? null
+            : nextWake(
+                await nextAdResultTurnAt(tx, platform, deps.clock.now(), sender),
+                end,
+                deps.clock.now(),
+              );
         if (at) await wakeAdResultSender(tx, deps.registry(), deps.clock, platform, at, correlationId);
         await ctx.completeIn(tx);
       });
       return { status: 'done' };
     },
   };
+}
+
+/**
+ * How a claim ends. The one rule of the wake: every stop of a run names its next time or `none`, and the end of the run uses only
+ * that.
+ *   none   nobody is woken: a business that is not open (moved out, closing; also a lead held for a move), the claim lost. Whoever
+ *          opens the business again, the hourly check, or the holder of the claim wakes it.
+ *   next   the earliest due row of a channel that can send (`nextAdResultTurnAt`), never before `notBefore` (the pace of the
+ *          platform, a place in this process's minute, a minute after our own fault). No row a channel can send: no wake (a
+ *          reconnect or a healthy connection wakes it).
+ * A wake at a time <= now only when this run took or closed at least one row (`progressed`); otherwise a minute later at the earliest.
+ */
+export type RunEnd = { kind: 'none' } | { kind: 'next'; notBefore: Date | null; progressed: boolean };
+
+export function nextWake(next: Date | null, end: Extract<RunEnd, { kind: 'next' }>, now: Date): Date | null {
+  if (next === null) return null;
+  let at = Math.max(next.getTime(), end.notBefore?.getTime() ?? 0);
+  if (at <= now.getTime() && !end.progressed) at = now.getTime() + AD_RESULT_RETRY_MS;
+  return new Date(at);
 }
 
 const platformOfKey = (key: string | null): AdPlatform | null => {
@@ -214,40 +256,50 @@ class Run {
     }
   }
 
-  /** The turns of this claim. Answers an extra time to come back (the pace of this process, a given-back attempt), or null. */
-  async sendWhatIsDue(): Promise<Date | null> {
+  /** The turns of this claim, and how it ends (`RunEnd`: the next time, or none). */
+  async sendWhatIsDue(): Promise<RunEnd> {
     const started = performance.now();
     let requests = 0;
     let ended = 0;
     let first = true;
+    let progressed = false;
+    const next = (notBefore: Date | null = null): RunEnd => ({ kind: 'next', notBefore, progressed });
     while (requests < this.#maxRequests && ended < RUN_ENDED) {
-      if (this.#stop.aborted || performance.now() - started > AD_RESULT_RUN_MS) return null;
+      // the process stops or the claim's time is up: the rows say when
+      if (this.#stop.aborted || performance.now() - started > AD_RESULT_RUN_MS) return next();
       const take = await this.#take(first);
       first = false;
-      if (take === null) return null; // the claim is not ours any more
+      if (take === null) return { kind: 'none' }; // the claim is not ours any more
       switch (take.kind) {
-        case 'stop':
-        case 'none':
-          return null;
-        case 'wait':
-          return take.at;
+        case 'stop': // the business is not open, or the lead is held for a move
+          return { kind: 'none' };
+        case 'none': // no due row of a channel that can send (no sender for it, no connection, not healthy)
+          return next();
+        case 'wait': // the pace of the platform or of this process
+          return next(take.at);
         case 'ended':
+          progressed = true;
           ended++;
           continue;
         case 'not_supported':
         case 'invalid_message':
           this.#ops(take.kind);
+          progressed = true;
           ended++;
           continue;
         case 'retry':
-          return new Date(this.deps.clock.now().getTime() + AD_RESULT_RETRY_MS);
-        case 'request':
+          // the row moved a minute ahead (T2r): the others may go now
+          progressed = true;
+          return next();
+        case 'request': {
+          progressed = true;
           requests++;
-          if (!(await this.#request(take.turn)))
-            return new Date(this.deps.clock.now().getTime() + AD_RESULT_RETRY_MS);
+          const after = await this.#request(take.turn);
+          if (after) return next(after);
+        }
       }
     }
-    return null;
+    return next(); // 10 requests or 100 rows closed in this claim
   }
 
   /** T1, fenced by the claim. A `retry` rolls it back, and the attempt is given back in a new transaction (T2r). */
@@ -299,8 +351,8 @@ class Run {
     return r.rows[0]?.waits === true;
   }
 
-  /** T2, the call, T3. Answers false when the run should stop (our own fault). */
-  async #request(turn: AdResultTurn): Promise<boolean> {
+  /** T2, the call, T3. Answers null to go on, or the time before which this sender must not come back (the run stops). */
+  async #request(turn: AdResultTurn): Promise<Date | null> {
     const { ctx, deps } = this;
     if (turn.kind === 'check' && !this.sender.check) {
       // a sender without questions cannot learn the result: unknown, and operations are told
@@ -311,7 +363,7 @@ class Run {
            where id = ${turn.resultId} and state = 'checking' and turn = ${turn.turn}`.execute(tx.db),
       );
       this.#ops('no_check');
-      return true;
+      return null;
     }
     // a place in this process's minute first (T1 saw one free; another sender of this process may have taken it since)
     if (deps.rate && !deps.rate.take(this.platform, deps.clock.now())) {
@@ -323,40 +375,31 @@ class Run {
             tx.db,
           );
       });
-      return false;
+      return deps.rate.freeAt(this.platform, deps.clock.now());
     }
-    if (turn.kind === 'send') {
-      let goes: boolean;
-      try {
-        goes = await ctx.inTenant(async (tx) => {
-          if (!(await ctx.stillClaimedIn(tx))) return false;
-          if (!turn.facts || !(await stillGoes(tx, turn.facts, deps.check))) {
-            await this.#giveBack(tx, turn, deps.clock.now());
-            return false;
-          }
-          const r = await sql`
-            update adresult.ad_result set last_attempt_at = ${deps.clock.now()}
-             where id = ${turn.resultId} and state = 'sending' and turn = ${turn.turn}`.execute(tx.db);
-          return r.numAffectedRows === 1n;
-        });
-      } catch {
-        // T2 failed (a database error in the read of the answer to sharing, or at commit) and was rolled back. The request is made
-        // only after T2 returned, so it is certain that nothing left: the attempt is given back in a NEW transaction (the old one
-        // is dead), fenced by this turn, and the row goes again later. A failure here too: the lease ends and the next turn takes
-        // the row back (it has no attempt time, so its attempt is given back there).
-        deps.rate?.giveBack(this.platform);
-        const later = new Date(deps.clock.now().getTime() + AD_RESULT_RETRY_MS);
-        await ctx.inTenant((tx) => this.#giveBack(tx, turn, later));
-        return false;
-      }
-      if (!goes) {
-        deps.rate?.giveBack(this.platform);
-        return true;
-      }
+    // T2, for a send and for a question: right before the request, nothing open during it
+    let goes: { id: string; secretRef: SecretRef } | null;
+    try {
+      goes = await ctx.inTenant((tx) => this.#t2(tx, turn));
+    } catch {
+      // T2 failed (a database error in a read, or at commit) and was rolled back. The request is made only after T2 returned, so
+      // it is certain that nothing left: the attempt is given back in a NEW transaction (the old one is dead), fenced by this
+      // turn, and the row goes again later. A failure here too: the lease ends and the next turn takes the row back (it has no
+      // attempt time, so its attempt is given back there). A question simply comes back after its lease.
+      deps.rate?.giveBack(this.platform);
+      const later = new Date(deps.clock.now().getTime() + AD_RESULT_RETRY_MS);
+      if (turn.kind === 'send') await ctx.inTenant((tx) => this.#giveBack(tx, turn, later));
+      return later;
     }
+    if (!goes) {
+      // not sent: the row was given back (the next turn reads it again), or the claim is lost (the next turn sees that)
+      deps.rate?.giveBack(this.platform);
+      return null;
+    }
+    const connection = goes;
     let answer: Awaited<ReturnType<AdResultSender['send']>>;
     try {
-      answer = await this.#call(turn);
+      answer = await this.#call(turn, connection);
     } catch (e) {
       return this.#ourFault(turn, e);
     }
@@ -374,11 +417,14 @@ class Run {
         answer,
       ),
     );
-    return true;
+    return null;
   }
 
   /** The request, with no transaction open. A claim that somebody else took over stops it. */
-  async #call(turn: AdResultTurn): Promise<Awaited<ReturnType<AdResultSender['send']>>> {
+  async #call(
+    turn: AdResultTurn,
+    connection: { id: string; secretRef: SecretRef },
+  ): Promise<Awaited<ReturnType<AdResultSender['send']>>> {
     const beat = setInterval(() => {
       this.ctx.heartbeat().then(
         (ours) => (ours ? undefined : this.#lost.abort()),
@@ -390,7 +436,7 @@ class Run {
       AbortSignal.timeout(this.deps.requestMs ?? AD_RESULT_REQUEST_MS),
     ]);
     try {
-      const o = { mode: turn.mode, signal };
+      const o = { mode: turn.mode, signal, connection };
       if (turn.kind === 'check')
         return await (this.sender.check as NonNullable<AdResultSender['check']>)(turn.requestId as string, o);
       if (!turn.message) throw new Error('ad results: a send without a message');
@@ -400,32 +446,100 @@ class Run {
     }
   }
 
-  /** The sender threw (our own fault, never the platform's answer): the row goes back or ends; operations get the code only. */
-  async #ourFault(turn: AdResultTurn, e: unknown): Promise<boolean> {
+  /**
+   * The sender threw: never the platform's answer. Operations get the code only.
+   *   invalid_message, not_supported (refused before anything left): this row alone ends `no_click_id`, the sender goes on;
+   *   any other AdResultsError (unusable, refused_in_production: refused before anything left): the attempt is given back, the run
+   *   stops for a minute;
+   *   any error that is not an AdResultsError: it is NOT certain that nothing left, so the attempt counts and the row follows the
+   *   rules of no answer.
+   */
+  async #ourFault(turn: AdResultTurn, e: unknown): Promise<Date | null> {
     const { ctx, deps } = this;
     const code = isAdResultsError(e) ? e.code : 'our_error';
     const now = deps.clock.now();
+    const later = new Date(now.getTime() + AD_RESULT_RETRY_MS);
     if (turn.kind === 'send' && (code === 'invalid_message' || code === 'not_supported')) {
-      // nothing left us: this row alone ends `no_click_id` (tried before: `unknown`), the sender goes on
-      await ctx.inTenant((tx) =>
-        sql`
-          update adresult.ad_result
-             set attempts = greatest(attempts - 1, 0),
-                 state = case when attempts - 1 > 0 then 'unknown' else 'not_sent' end, reason = 'no_click_id',
-                 finished_at = ${now}, lease_until = null, next_attempt_at = null
-           where id = ${turn.resultId} and state = 'sending' and turn = ${turn.turn}`.execute(tx.db),
-      );
+      // the adapter refused before anything left: not_supported is an id kind it does not carry (no_click_id); a message it
+      // refused gets the truthful reason, or, when its target, time or value is the problem, waits an hour (too_old at the latest)
+      const reason =
+        code === 'not_supported'
+          ? 'no_click_id'
+          : turn.facts
+            ? misfitReason(turn.facts, turn.value?.value ?? null)
+            : null;
+      await ctx.inTenant(async (tx) => {
+        if (reason)
+          await sql`
+            update adresult.ad_result
+               set attempts = greatest(attempts - 1, 0),
+                   state = case when attempts - 1 > 0 then 'unknown' else 'not_sent' end, reason = ${reason},
+                   finished_at = ${now}, lease_until = null, next_attempt_at = null
+             where id = ${turn.resultId} and state = 'sending' and turn = ${turn.turn}`.execute(tx.db);
+        else await this.#giveBack(tx, turn, new Date(now.getTime() + MISFIT_WAIT_MS));
+      });
       this.#ops(code === 'invalid_message' ? 'invalid_message' : 'not_supported');
-      return true;
+      return null;
     }
     await ctx.inTenant(async (tx) => {
-      if (turn.kind === 'send') await this.#giveBack(tx, turn, new Date(now.getTime() + AD_RESULT_RETRY_MS));
-      else
-        await sql`update adresult.ad_result set next_attempt_at = ${new Date(now.getTime() + AD_RESULT_RETRY_MS)}
+      if (turn.kind === 'check')
+        await sql`update adresult.ad_result set next_attempt_at = ${later}
                    where id = ${turn.resultId} and state = 'checking' and turn = ${turn.turn}`.execute(tx.db);
+      else if (isAdResultsError(e)) await this.#giveBack(tx, turn, later);
+      else
+        await recordAdResultAnswer(
+          tx,
+          {
+            now,
+            clock: deps.clock,
+            registry: deps.registry(),
+            correlationId: this.correlationId,
+            random: deps.random,
+          },
+          turn,
+          { kind: 'no_answer' },
+        );
     });
     this.#ops(code === 'unusable' ? 'unusable' : 'our_error');
-    return false;
+    return later;
+  }
+
+  /**
+   * T2: the claim is still ours, the business open, the connection of this turn still active (its token reference goes with the
+   * request), and the row still this turn's: a send is read again (`stillGoes`) and gets its attempt time; a question needs its row
+   * still `checking` with its request id. Answers the connection, or null (a send that does not go is given back here).
+   */
+  async #t2(tx: TenantTx, turn: AdResultTurn): Promise<{ id: string; secretRef: SecretRef } | null> {
+    const { ctx, deps } = this;
+    if (!(await ctx.stillClaimedIn(tx))) return null;
+    const now = deps.clock.now();
+    const back = async () => {
+      if (turn.kind === 'send') await this.#giveBack(tx, turn, now);
+      return null;
+    };
+    if (!(await tenantOpenIn(tx)).open) return back();
+    const connection = await turnAdConnection(tx, turn.connectionId);
+    if (!connection) return back();
+    // the connection is checked again in the LAST statement of T2 (a new snapshot): a swap, Disconnect or restore that committed
+    // while T2 waited in a read stops the request; nothing is locked over the call
+    const stillActive = sql`exists (select 1 from adresult.connection c
+                                     where c.id = ${connection.id} and c.status = 'active'
+                                       and c.secret_ref = ${connection.secretRef})`;
+    if (turn.kind === 'check') {
+      const r = await sql<{ ok: boolean }>`
+        select (exists (select 1 from adresult.ad_result
+                         where id = ${turn.resultId} and state = 'checking' and turn = ${turn.turn}
+                           and request_id is not null) and ${stillActive}) as ok`.execute(tx.db);
+      return r.rows[0]?.ok ? connection : null;
+    }
+    if (!turn.facts || !(await stillGoes(tx, turn.facts, deps.check))) return back();
+    const r = await sql`
+      update adresult.ad_result set last_attempt_at = ${now}
+       where id = ${turn.resultId} and state = 'sending' and turn = ${turn.turn} and ${stillActive}`.execute(
+      tx.db,
+    );
+    // no row changed: the connection went, or the row is not this turn's any more; no request (a row still ours is given back)
+    return r.numAffectedRows === 1n ? connection : back();
   }
 
   /** Nothing left us for this turn: back to `waiting`, the attempt given back. */
@@ -447,18 +561,22 @@ export async function ensureAdResultSenders(
   registry: WorkRegistry,
   clock: Clock,
   correlationId: string,
+  o: { noSender?: (() => void) | undefined } = {},
 ): Promise<number> {
   const now = clock.now();
+  // a business that is not open is never woken: whoever opens it again, or this check after that, does
   if (!(await tenantOpenIn(tx)).open) return 0;
+  // SKIP LOCKED: a row a sender turn or an erasure holds now is ended next hour (never a wait between two row lockers)
   for (const platform of AD_PLATFORMS)
     await sql`
       update adresult.ad_result
          set state = case when attempts > 0 then 'unknown' else 'not_sent' end, reason = 'too_old',
              finished_at = ${now}, lease_until = null, next_attempt_at = null
-       where platform = ${platform} and state = 'waiting'
-         and occurred_at < ${new Date(now.getTime() - AD_RESULT_LIMITS[platform].eventMaxAgeMs)}`.execute(
-      tx.db,
-    );
+       where id in (select id from adresult.ad_result
+                     where platform = ${platform} and state = 'waiting'
+                       and occurred_at < ${new Date(now.getTime() - AD_RESULT_LIMITS[platform].eventMaxAgeMs)}
+                     order by id
+                     for update skip locked)`.execute(tx.db);
   const r = await sql<{ platform: AdPlatform }>`
     select p.platform from (values ('meta'), ('google')) as p (platform)
      where exists (select 1 from adresult.ad_result r
@@ -467,6 +585,12 @@ export async function ensureAdResultSenders(
                         where w.kind = ${AD_RESULTS_SEND_KIND} and w.ordering_key = 'ad_results:' || p.platform
                           and w.state in ('ready', 'claimed'))
      order by 1`.execute(tx.db);
+  if (r.rows.length === 0) return 0;
+  if (!adResultSendersIn(registry)) {
+    // no sender in this process (production until M16-13a and M16-14a): nothing is woken; the caller counts it for operations
+    o.noSender?.();
+    return 0;
+  }
   for (const { platform } of r.rows)
     await wakeAdResultSender(tx, registry, clock, platform, now, correlationId);
   return r.rows.length;
