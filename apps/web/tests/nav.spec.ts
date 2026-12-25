@@ -18,7 +18,7 @@ test.describe('sidebar', () => {
   test('shows the generic record words and none of the old healthcare ones', async ({ page }) => {
     await page.goto('/today', { waitUntil: 'networkidle' });
     const nav = page.getByRole('navigation', { name: 'Main' }).first();
-    for (const name of ['Today', 'Inbox', 'Calendar', 'Contacts', 'Companies', 'Leads', 'Deals', 'Activities', 'Reports', 'Automations', 'Products', 'Team', 'Integrations', 'Developers', 'Settings']) {
+    for (const name of ['Today', 'Inbox', 'Calendar', 'Contacts', 'Companies', 'Leads', 'Deals', 'Activities', 'Reports', 'Automations', 'Ads', 'Products', 'Team', 'Integrations', 'Developers', 'Settings']) {
       await expect(nav.getByRole('link', { name, exact: true }), name).toBeVisible();
     }
     await expect(nav.getByRole('link', { name: /patients|enquiries|roles/i })).toHaveCount(0);

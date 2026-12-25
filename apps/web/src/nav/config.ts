@@ -19,6 +19,7 @@ import {
   LayoutDashboard,
   ListChecks,
   type LucideIcon,
+  Megaphone,
   Package,
   Plug,
   Settings,
@@ -211,6 +212,21 @@ export const NAV: NavItem[] = [
         m('nav.automationsStandardMessages', 'Standard messages'),
         'workflows.view',
       ),
+    ],
+  },
+  {
+    id: 'ads',
+    label: m('nav.ads', 'Ads'),
+    icon: Megaphone,
+    iconName: 'Megaphone',
+    path: 'ads',
+    section: 'main',
+    children: [
+      {
+        ...page('ads-websites', 'websites', m('nav.adsWebsites', 'Websites'), 'tracking.manage'),
+        inPlace: 'website',
+      },
+      page('ads-url-values', 'url-values', m('nav.adsUrlValues', 'URL values'), 'tracking.manage'),
     ],
   },
   {

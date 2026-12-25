@@ -222,7 +222,13 @@ const minus = (a: Held, before: Held): Held =>
   Object.fromEntries(Object.entries(a).map(([e, rows]) => [e, rows.filter((r) => !before[e]?.includes(r))]));
 
 /** of the types M12-06a and M12-06b added: one row for each clinic, so there is no second batch to stop in. Many older types have one batch too */
-const ONE_BATCH = ['field_settings', 'sign_in_policy', 'unite_connections'];
+const ONE_BATCH = [
+  'ad_result_location_switches',
+  'ad_result_settings',
+  'field_settings',
+  'sign_in_policy',
+  'unite_connections',
+];
 /** in no load: they are only compared, because a load cannot make a connection (M12-06b). The disaster leaves them */
 const COMPARED = ['unite_connections', 'unite_locations'];
 const ADDED = EXPORTED_SINCE.filter((c) => c.since >= 5).flatMap((c) => c.tables);
