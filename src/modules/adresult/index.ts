@@ -37,12 +37,14 @@ export {
   type ConnectionRun,
   cleanUpAdConnections,
   connectAdPlatform,
+  currentAdConnection,
   disconnectAdPlatform,
   endEveryAdConnection,
   forgetAdConnectionSecrets,
   getAdConnection,
   listAdConnections,
   purgeGoogleSignIns,
+  purposeFor,
   removeAdConnection,
   reserveAdConnection,
   setAdConnectionHealth,
@@ -92,7 +94,7 @@ export {
   queueAdResultNotice,
 } from './notice.ts';
 export { AD_RESULTS_MANAGE, AD_RESULTS_VIEW } from './permissions.ts';
-export { purposeFor, sendAdResultAgain } from './resend.ts';
+export { sendAdResultAgain } from './resend.ts';
 export {
   type AdResultRecord,
   adResultsOfInquiry,

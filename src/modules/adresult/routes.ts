@@ -13,13 +13,22 @@
 //   POST   /v1/ad-results/rules                              manage   201 rule + ETag "<version>"
 //   PATCH  /v1/ad-results/rules/:id                          manage   If-Match
 //   DELETE /v1/ad-results/rules/:id                          manage   If-Match   200 { id }
-//   GET    /v1/ad-results?platform=&state=&reason=&cursor=&limit=   view   200 { data: [log row], next_cursor }
-//   POST   /v1/ad-results/:id/send-again                     manage   200 { id, state, can_send_again } (nothing a right shapes)
-//   PUT    /v1/ad-results/connections/meta/:purpose          manage   person only, fresh second factor; If-Match "<active version>" on a
-//          Swap, none on the first Connect; body { account_id, wa_account_id?, token }   200 connection + ETag + warnings
-//   DELETE /v1/ad-results/connections/:id                    manage   person only, fresh second factor; If-Match   200 { removed, results_ended }
-//   Warning `whatsapp_after_restore` (go-live answer and GET platforms, Meta): the business has a last restore and WhatsApp is
-//   connected or has an enabled rule.
+//   GET    /v1/ad-results?platform=&state=&reason=&cursor=&limit=   view   200 { data: [log row], next_cursor }; a row has
+//          `before_live` (from before the platform's last go-live, or it never went live) and `next_attempt_at` (waiting rows only)
+//   POST   /v1/ad-results/:id/send-again                     manage   200 { id, state, can_send_again } (nothing a right shapes);
+//          400 field `state` code not_refused | too_old | restored | not_live | before_live | not_connected (restored and
+//          before_live by the sender's own rules, checks.ts `beforeRestore` / `beforeLive`; the log's can_send_again uses them too)
+//   PUT    /v1/ad-results/connections/meta/:purpose          manage   person only, fresh second factor; If-Match "<version>" of the
+//          connection people see (active, or needs_token: entering the token again is this Swap) on a Swap, none on the first
+//          Connect; body { account_id, wa_account_id?, token }   200 connection + ETag + warnings; a connection has
+//          `connected_at`; 412 `connection: connect_ended` when the clean-up or another Connect ended this one meanwhile
+//   DELETE /v1/ad-results/connections/:id                    manage   person only, fresh second factor; If-Match
+//          200 { removed, results_ended, mode } (the mode after it; Meta's `results` removed in test mode leaves test on)
+//   Platform warnings: `no_connection_main` / `no_connection_whatsapp` when a switched-on rule of that way has no connection to
+//   send over in the mode (main: results, or Meta's test one in test mode); `no_rule` when the platform is on and no rule is
+//   switched on; `whatsapp_after_restore` (Meta) for 30 days after a restore or move in, when WhatsApp is connected or has a
+//   switched-on rule. Rule warnings: `target_looks_contact` never for Google or a target of digits alone;
+//   `whatsapp_event_not_named` for a Meta WhatsApp rule whose event is not lead_received or stage_entered (PADR-101 point 7).
 //
 // Every write needs an Idempotency-Key and is refused while the business is suspended or in maintenance (as webhooks). Errors:
 // 400 bad_request { errors: [{ field, code }] }, 403, 404 (another business's record too), 412, 428, 503 database_unavailable (no
@@ -43,8 +52,8 @@ import {
   AdConnectionNotStored,
   type AdConnectionPurpose,
   activateAdConnection,
-  activeAdConnection,
   adConnectionMovedOn,
+  currentAdConnection,
   forgetAdConnectionSecrets,
   getAdConnection,
   listAdConnections,
@@ -115,6 +124,7 @@ const CONNECTION_FIELDS = {
   health: S,
   health_code: NS,
   health_changed_at: NS,
+  connected_at: S,
   token_set: B,
   version: I,
 };
@@ -171,6 +181,8 @@ const logSchema = obj({
   occurred_at: S,
   created_at: S,
   finished_at: NS,
+  next_attempt_at: NS,
+  before_live: B,
   lead_id: NS,
   value_sent: NS,
   currency_sent: NS,
@@ -205,6 +217,8 @@ const presentConnection = (c: AdConnection) => ({
   health: c.health,
   health_code: c.healthCode,
   health_changed_at: iso(c.healthChangedAt),
+  // the row is made when the token is entered (a swap makes a new one), so its making is when this connection was made
+  connected_at: c.createdAt.toISOString(),
   token_set: c.hasSecret,
   version: c.version,
 });
@@ -247,6 +261,8 @@ const presentLog = (r: AdResultLogRow) => ({
   occurred_at: r.occurredAt.toISOString(),
   created_at: r.createdAt.toISOString(),
   finished_at: iso(r.finishedAt),
+  next_attempt_at: iso(r.nextAttemptAt),
+  before_live: r.beforeLive,
   lead_id: r.leadId,
   value_sent: r.valueSent,
   currency_sent: r.currencySent,
@@ -258,6 +274,7 @@ async function platformAnswer(
   tx: TenantTx,
   platform: AdPlatform,
   sendingAvailable: boolean,
+  now: Date,
   s?: AdResultSetting,
 ) {
   const setting = s ?? (await getAdResultSetting(tx, platform));
@@ -294,8 +311,9 @@ async function platformAnswer(
     sending_available: sendingAvailable,
     warnings: platformWarnings(platform, setting, connections, {
       sendingAvailable,
-      restored: (await tenantOpenIn(tx)).lastRestoreAt !== null,
-      whatsappRule: (await listAdRules(tx, { platform })).some((r) => r.channel === 'whatsapp' && r.enabled),
+      lastRestoreAt: (await tenantOpenIn(tx)).lastRestoreAt,
+      now,
+      rules: await listAdRules(tx, { platform }),
     }),
   };
 }
@@ -436,7 +454,8 @@ export function registerAdResultRoutes(
       const body = await pipeline.run(req, async (p) => {
         await p.access.require(VIEW);
         const data: PlatformBody[] = [];
-        for (const platform of AD_PLATFORMS) data.push(await platformAnswer(p.tx, platform, sends(platform)));
+        for (const platform of AD_PLATFORMS)
+          data.push(await platformAnswer(p.tx, platform, sends(platform), clock.now()));
         return { data };
       });
       return reply.header('cache-control', 'no-store').send(body);
@@ -514,7 +533,7 @@ export function registerAdResultRoutes(
             { expectedVersion },
           ),
         );
-        return { status: 200, body: await platformAnswer(p.tx, platform, sends(platform), s) };
+        return { status: 200, body: await platformAnswer(p.tx, platform, sends(platform), clock.now(), s) };
       });
       return send(reply, r, r.body.version);
     },
@@ -545,7 +564,7 @@ export function registerAdResultRoutes(
         if (req.body?.confirmed !== true) throw bad('confirmed', 'required');
         const expectedVersion = ifMatch(req);
         const s = await goLiveAdResults(ctx(req, p), platform, { expectedVersion });
-        return { status: 200, body: await platformAnswer(p.tx, platform, sends(platform), s) };
+        return { status: 200, body: await platformAnswer(p.tx, platform, sends(platform), clock.now(), s) };
       });
       return send(reply, r, r.body.version);
     },
@@ -760,7 +779,8 @@ export function registerAdResultRoutes(
         let waAccountId: string | null = null;
         if (purpose === 'whatsapp') waAccountId = typedAdId('wa_account_id', 'meta', b.wa_account_id);
         else if (b.wa_account_id != null) throw bad('wa_account_id', 'whatsapp_only');
-        const before = (await activeAdConnection(p.tx, 'meta', purpose))?.connection;
+        // the connection people see: working, or waiting for its token to be entered again (re-entering it is a Swap with its version)
+        const before = await currentAdConnection(p.tx, 'meta', purpose);
         // a Swap names the connection the person saw (checked again under the lock); a first Connect names none
         let replaces: { id: string; version: number } | null = null;
         if (before) {
@@ -831,20 +851,26 @@ export function registerAdResultRoutes(
 
   app.delete<{ Params: { id: string } }>(
     `${BASE}/connections/:id`,
-    { schema: { response: { 200: obj({ removed: B, results_ended: I }) } } },
+    { schema: { response: { 200: obj({ removed: B, results_ended: I, mode: S }) } } },
     async (req, reply) => {
-      const r = await pipeline.runWrite<{ removed: boolean; results_ended: number }>(req, async (p) => {
-        await writer(req, p);
-        await stepUp(req, p);
-        if (!isUuid(req.params.id)) throw new ProblemError('not_found');
-        const expectedVersion = ifMatch(req);
-        // unknown first, then a stale version (checked again under the lock)
-        const cur = await getAdConnection(p.tx, req.params.id);
-        if (!cur) throw new ProblemError('not_found');
-        if (cur.version !== expectedVersion) throw new ProblemError('precondition_failed');
-        const out = await removeAdConnection(ctx(req, p), req.params.id, { expectedVersion });
-        return { status: 200, body: { removed: out.removed, results_ended: out.resultsEnded } };
-      });
+      const r = await pipeline.runWrite<{ removed: boolean; results_ended: number; mode: string }>(
+        req,
+        async (p) => {
+          await writer(req, p);
+          await stepUp(req, p);
+          if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+          const expectedVersion = ifMatch(req);
+          // unknown first, then a stale version (checked again under the lock)
+          const cur = await getAdConnection(p.tx, req.params.id);
+          if (!cur) throw new ProblemError('not_found');
+          if (cur.version !== expectedVersion) throw new ProblemError('precondition_failed');
+          const out = await removeAdConnection(ctx(req, p), req.params.id, { expectedVersion });
+          return {
+            status: 200,
+            body: { removed: out.removed, results_ended: out.resultsEnded, mode: out.mode },
+          };
+        },
+      );
       // the secret: now, or by the hourly clean-up when the store fails now
       if (deps.secrets && !r.replayed)
         await forgetAdConnectionSecrets({ run: runIn(req), secrets: deps.secrets, clock }).catch(
