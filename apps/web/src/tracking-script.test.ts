@@ -1,174 +1,20 @@
-// M16-04b: the tracking script (public/t/v1.js) run against a small fake browser, as lead-forms-rules.test.ts runs the
-// copied form code. One `Site` is one visitor's browser on one website: its storage, its clock and its cookies are shared by
-// every page it opens; `open()` runs the script on one page. Made-up addresses, names and values only. No real browser here
-// (Playwright runs at the milestone close).
-import { readFileSync } from 'node:fs';
+// M16-04b: the tracking script (public/t/v1.js) run against a small fake browser (tracking-harness.ts), as
+// lead-forms-rules.test.ts runs the copied form code. Made-up addresses, names and values only. No real browser here.
 import { describe, expect, it } from 'vitest';
-
-const SCRIPT = readFileSync(new URL('../public/t/v1.js', import.meta.url), 'utf8');
-const ORIGIN = 'https://crm.example';
-const KEY = 'SITEKEY_TEST_1';
-const STORE = 'crm_tracking';
-const MIN = 60_000;
-const DAY = 86_400_000;
-
-interface Touch {
-  at: string;
-  page?: string;
-  referrer?: string;
-  values?: Record<string, string>;
-}
-interface Visit {
-  visitor_id?: string;
-  first?: Touch;
-  latest?: Touch;
-  click_ids?: Record<string, string>;
-  clicked_at?: string;
-}
-interface Tracking {
-  version: number;
-  getVisit(): Visit | null;
-  consent(yes: unknown): void;
-}
-interface Settings {
-  consent: string;
-  values: string[];
-  clicks: string[];
-}
-type Answer = Settings | 'down' | 'hang' | 'bad-json' | number;
-
-const IMMEDIATE: Settings = {
-  consent: 'immediate',
-  values: ['utm_source', 'utm_medium', 'utm_campaign'],
-  clicks: ['gclid', 'fbclid'],
-};
-const WAIT: Settings = { ...IMMEDIATE, consent: 'wait' };
-// as the server lists them (keptTrackingNames): the standard names; fbc and fbp are never in `clicks`
-const SERVER: Settings = {
-  consent: 'immediate',
-  values: ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'],
-  clicks: ['gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid'],
-};
-
-class Site {
-  data = new Map<string, string>();
-  now = Date.UTC(2026, 11, 1, 10, 0, 0);
-  cookies = '';
-  blocked = false;
-  full = false;
-  reads = 0;
-  writes = 0;
-  removes = 0;
-  cookieReads = 0;
-  get touched(): number {
-    return this.reads + this.writes + this.removes;
-  }
-}
-
-interface Page {
-  win: { crmTracking?: Tracking; crmTrackingConsent?: boolean };
-  sent: { url: string; init: Record<string, unknown> }[];
-  tracking: Tracking;
-  visit(): Visit | null;
-  /** the stored record, parsed */
-  record(): Record<string, unknown> | undefined;
-}
-
-const settle = () => new Promise<void>((r) => setTimeout(r, 0));
-
-/** Opens one page of the website and lets the script's settings request finish. */
-async function open(
-  site: Site,
-  url: string,
-  opts: {
-    referrer?: string;
-    answer?: Answer;
-    consentFlag?: boolean;
-    consentOff?: boolean;
-    key?: string | null;
-    win?: Page['win'];
-    wait?: boolean;
-  } = {},
-): Promise<Page> {
-  const sent: Page['sent'] = [];
-  const RealDate = Date;
-  class FakeDate extends RealDate {
-    constructor(...a: [] | [number | string]) {
-      super(a.length > 0 ? (a[0] as number) : site.now);
-    }
-    static override now() {
-      return site.now;
-    }
-  }
-  const storage = {
-    getItem: (k: string) => {
-      site.reads++;
-      if (site.blocked) throw new DOMException('denied', 'SecurityError');
-      return site.data.get(k) ?? null;
-    },
-    setItem: (k: string, v: string) => {
-      site.writes++;
-      if (site.blocked || site.full) throw new DOMException('full', 'QuotaExceededError');
-      site.data.set(k, v);
-    },
-    removeItem: (k: string) => {
-      site.removes++;
-      if (site.blocked) throw new DOMException('denied', 'SecurityError');
-      site.data.delete(k);
-    },
-  };
-  const win = (opts.win ?? {}) as Page['win'] & Record<string, unknown>;
-  win.crypto = globalThis.crypto;
-  win.btoa = globalThis.btoa;
-  Object.defineProperty(win, 'localStorage', {
-    configurable: true,
-    get() {
-      if (site.blocked) throw new DOMException('denied', 'SecurityError');
-      return storage;
-    },
-  });
-  if (opts.consentFlag) win.crmTrackingConsent = true;
-  if (opts.consentOff) win.crmTrackingConsent = false;
-  const key = opts.key === undefined ? KEY : opts.key;
-  const doc = {
-    currentScript: {
-      getAttribute: (n: string) => (n === 'data-website' ? key : null),
-      src: `${ORIGIN}/t/v1.js`,
-    },
-    querySelector: () => null,
-    referrer: opts.referrer ?? '',
-    get cookie() {
-      site.cookieReads++;
-      return site.cookies;
-    },
-  };
-  const answer = opts.answer ?? IMMEDIATE;
-  const fakeFetch = (u: string, init: Record<string, unknown>) => {
-    sent.push({ url: u, init });
-    if (answer === 'down') return Promise.reject(new TypeError('network'));
-    if (answer === 'hang') return new Promise(() => {});
-    if (typeof answer === 'number') return Promise.resolve({ ok: false, status: answer });
-    if (answer === 'bad-json')
-      return Promise.resolve({ ok: true, json: () => Promise.reject(new SyntaxError('x')) });
-    return Promise.resolve({ ok: true, json: () => Promise.resolve(answer) });
-  };
-  const loc = new URL(url);
-  // the script must never throw into the page, whatever happens inside it
-  new Function('window', 'document', 'location', 'fetch', 'Date', SCRIPT)(win, doc, loc, fakeFetch, FakeDate);
-  await settle();
-  return {
-    win,
-    sent,
-    get tracking() {
-      return win.crmTracking as Tracking;
-    },
-    visit: () => (win.crmTracking as Tracking).getVisit(),
-    record: () => {
-      const raw = site.data.get(STORE);
-      return raw ? (JSON.parse(raw) as Record<string, unknown>) : undefined;
-    },
-  };
-}
+import {
+  type Answer,
+  DAY,
+  KEY,
+  MIN,
+  ORIGIN,
+  open,
+  SCRIPT,
+  SERVER,
+  type Settings,
+  Site,
+  STORE,
+  WAIT,
+} from './tracking-harness';
 
 describe('one visitor, two pages of one website', () => {
   it('keeps the first page’s campaign values and click id for a form sent from the second page', async () => {
