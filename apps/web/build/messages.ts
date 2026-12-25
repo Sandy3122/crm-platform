@@ -1,60 +1,61 @@
-// The production build's message step (M16-07s). It runs only in `vite build`; source code, `lingui extract` and the unit
-// tests do not change.
+// The production build's message step (M16-17). It runs only in `vite build`; source code, `lingui extract` and the
+// development server do not change.
 //
 // Why it exists. `@lingui/core` compiles an ICU message ("{count, plural, one {# day} other {# days}}") at run time only
 // outside production, so a production build that ships plain strings would show the raw ICU text on screen. This step
-// compiles every message with the very function the development build uses (`compileMessage`), once, at build time, and
-// puts the compiled form in the code. The runtime then needs no parser (`i18n.setMessagesCompiler` is an identity, see
-// `compilerHook`). It also gives the ids of `t('...')` calls a short name, and renames the keys of the translated
-// catalogues the same way (`rekeyCatalogue`). Nothing of the table of short ids reaches the bundle.
+// compiles every message with the function the development build uses (`@lingui/message-utils`), once, at build time, and
+// writes the compiled form into the code. The runtime then needs no parser (`i18n.setMessagesCompiler` is an identity, see
+// `compilerHook`). A text without ICU stays the plain string it was. Ids are not changed.
 //
-// What it understands (and what it refuses). A message is a string literal in one of these places:
-//   * `t(id, 'text', ...)` and the local helpers of the same shape (`MESSAGE_CALLEES`), the id a literal or a template
+// What it recognises. A message is a string literal in one of these places:
+//   * `t(id, 'text', ...)` and its helpers: `t` imported from `records/t`, `isolated` imported from `reports/isolated`, and
+//     a local function whose first two parameters are `id` and `message` and whose body reaches `i18n._`, another helper,
+//     or builds a `{ id, message }` object (`HELPER_IMPORTS`, `localHelpers`). The name alone is not enough.
 //   * `i18n._(id, values, { message: 'text' })` and `i18n._({ id, message: 'text' })`
-//   * an object `{ id: '...', message: 'text' }` (a message descriptor: `msg({...})`, tables of them)
-// Any other string that holds an ICU placeholder (`{name}`, `{n, plural, ...}`) or an ICU escape (`''`, `'{'`) is a
-// message this step did not find: the build stops and names the file and line, so a raw message can never be shipped
-// unseen. A message that cannot be compiled stops the build in the same way.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+//   * an object `{ id: 'dotted.id', message: 'text' }`: a message descriptor (`msg({...})`, tables of them)
+// Any other string that holds an ICU placeholder (`{name}`, `{0}`, `{first-name}`, `{n, plural, ...}`) stops the build with
+// file and line: make it a message, or mark it as not a message with a `/* not-a-message */` comment in front of it.
+// Harmless text is let through: an address or path (starting with `/` or `https://`, no spaces), `{{ }}`, JSON, CSS.
+// A message the compiler refuses, a catalogue it cannot read, a file the step did not write and a step that did nothing
+// also stop the build (`verify`).
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { posix } from 'node:path';
 import { compileMessageOrThrow } from '@lingui/message-utils/compileMessage';
 import ts from 'typescript';
-import type { Plugin } from 'vite';
+import { normalizePath, type Plugin } from 'vite';
 
-/** Functions whose second argument is a message and whose first is its id (all forward to `i18n._`). */
-export const MESSAGE_CALLEES: ReadonlySet<string> = new Set([
-  't', // records/t.ts and the local copies of it
-  'm', // nav/config.ts: builds a message descriptor
-  'named', // lead-forms-meta.tsx
-  'title', // router.tsx: builds a route title descriptor
-  'isolated', // screens/reports/isolated.tsx
-  'kind', // screens/settings/webhooks-words.ts
-]);
-/** Only calls of these have ids that are looked up and nothing else; the ids of descriptors are keys of tenant words. */
-export const SHORTENED_CALLEES: ReadonlySet<string> = new Set(['t']);
+/** The comment that marks a string as not being a message. */
+export const NOT_A_MESSAGE = 'not-a-message';
+
+/** A name imported from one of these modules (paths below `src`, no extension) is a message function. */
+export const HELPER_IMPORTS: Readonly<Record<string, readonly string[]>> = {
+  t: ['records/t'],
+  isolated: ['screens/reports/isolated'],
+};
 
 /** What marks a text that needs compiling: ICU braces, or an apostrophe (ICU quoting). A text without them is itself. */
 const NEEDS_COMPILE = /[{}']/;
 /** A text the runtime would read as an escape sequence if it stayed a string (lingui core: ESCAPE_SEQUENCE_REGEX). */
 const ESCAPES = /\\u[a-fA-F0-9]{4}|\\x[a-fA-F0-9]{2}/;
-/** An ICU argument or an ICU escape inside a string that is not in a message place. */
-/** An API path such as `/v1/contacts/{id}`: its braces are the path template of the typed client, not a message. */
-const URL_PATH = /^\/[\w\-./{}:]*$/;
-const ICU_LOOKING = /\{\s*[A-Za-z_]\w*\s*(?:,|\})|''|'[{}]/;
-
-export type Compiled = string | readonly unknown[];
+/** An ICU argument: `{name}`, `{0}`, `{first-name}`, `{n, plural, ...}`. Not `{{x}}`, `\{x\}` or `{ "json": 1 }`. */
+const PLACEHOLDER = /(?<![{\\])\{\s*[\p{L}\p{N}_$.-]+\s*(?:,|\})(?!\})/u;
+/** An address or a path, one word: its braces are a template of the typed client or of a URL, not a message. */
+const ADDRESS = /^(?:[a-z][a-z0-9+.-]*:)?\/\/\S*$|^\/\S*$/i;
+/** The id convention of the app: `area.name` and deeper. */
+const DOTTED_ID = /^[a-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_:-]+)+$/;
+const DOTTED_HEAD = /^[a-z][A-Za-z0-9_-]*\.[A-Za-z0-9_:-]*$/;
 
 export interface Site {
   file: string;
   line: number;
   /** the id as written, null when it is not a literal */
   id: string | null;
+  /** the text as written in the source; empty when the code holds a compiled message (see `compiled`) */
   message: string;
-  /** where the id and the message sit in the source text */
-  idRange: [number, number] | null;
+  /** a message already in its compiled form, read from code this step wrote */
+  compiled?: readonly unknown[];
+  /** where the message sits in the text, to replace it */
   messageRange: [number, number];
-  /** the id may be shortened here */
-  shortenId: boolean;
 }
 export interface Problem {
   file: string;
@@ -68,67 +69,170 @@ export interface Scan {
 
 const isText = (n: ts.Node | undefined): n is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral =>
   n !== undefined && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n));
+const isFunction = (n: ts.Node): n is ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration | ts.MethodDeclaration =>
+  ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n);
+const propOf = (o: ts.ObjectLiteralExpression, name: string): ts.Expression | undefined => {
+  for (const p of o.properties) {
+    if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === name) {
+      return p.initializer;
+    }
+  }
+  return undefined;
+};
+const hasProp = (o: ts.ObjectLiteralExpression, name: string): boolean =>
+  o.properties.some(
+    (p) =>
+      (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+      (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+      p.name.text === name,
+  );
+const isI18nCall = (c: ts.Expression): boolean =>
+  ts.isPropertyAccessExpression(c) && c.name.text === '_' && ts.isIdentifier(c.expression) && c.expression.text === 'i18n';
 
-/** Every message of one file, and every string with ICU in a place this step does not know. */
+/** The module an import points to, as a path below `src` without its extension. */
+function importedModule(file: string, spec: string): string | null {
+  const path = spec.startsWith('@/') ? spec.slice(2) : spec.startsWith('.') ? posix.join(posix.dirname(file), spec) : null;
+  return path === null ? null : posix.normalize(path).replace(/\.(tsx?|jsx?)$/, '');
+}
+
+/**
+ * The names in one file that are message functions: imported from a known module, or declared here with `(id, message, ...)`
+ * and a body that reaches `i18n._`, a helper, or builds an `{ id, message }` object. Not recognised by name alone.
+ */
+export function localHelpers(sf: ts.SourceFile, file: string): Set<string> {
+  const helpers = new Set<string>();
+  const declared: { name: string; fn: ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration }[] = [];
+  for (const st of sf.statements) {
+    if (
+      ts.isImportDeclaration(st) &&
+      ts.isStringLiteral(st.moduleSpecifier) &&
+      st.importClause?.namedBindings &&
+      ts.isNamedImports(st.importClause.namedBindings)
+    ) {
+      const module = importedModule(file, st.moduleSpecifier.text);
+      for (const el of st.importClause.namedBindings.elements) {
+        if (module !== null && HELPER_IMPORTS[(el.propertyName ?? el.name).text]?.includes(module)) helpers.add(el.name.text);
+      }
+    }
+  }
+  const collect = (n: ts.Node): void => {
+    if (ts.isFunctionDeclaration(n) && n.name) declared.push({ name: n.name.text, fn: n });
+    else if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.initializer &&
+      (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+    ) {
+      declared.push({ name: n.name.text, fn: n.initializer });
+    }
+    ts.forEachChild(n, collect);
+  };
+  collect(sf);
+  const shaped = declared.filter(({ fn }) => {
+    const [a, b] = fn.parameters;
+    return a && b && ts.isIdentifier(a.name) && a.name.text === 'id' && ts.isIdentifier(b.name) && b.name.text === 'message';
+  });
+  const reaches = (fn: ts.Node): boolean => {
+    let found = false;
+    const look = (n: ts.Node): void => {
+      if (found) return;
+      if (ts.isCallExpression(n) && (isI18nCall(n.expression) || (ts.isIdentifier(n.expression) && helpers.has(n.expression.text)))) {
+        found = true;
+      } else if (ts.isObjectLiteralExpression(n) && hasProp(n, 'id') && hasProp(n, 'message')) found = true;
+      else ts.forEachChild(n, look);
+    };
+    look(fn);
+    return found;
+  };
+  for (let again = true; again; ) {
+    again = false;
+    for (const { name, fn } of shaped) {
+      if (!helpers.has(name) && fn.body && reaches(fn.body)) {
+        helpers.add(name);
+        again = true;
+      }
+    }
+  }
+  return helpers;
+}
+
+/** Every message of one file, and every string with an ICU placeholder that is not in a message place. */
 export function scanFile(file: string, code: string): Scan {
-  const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, /\.tsx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?jsx?$/.test(file) ? (file.endsWith('x') ? ts.ScriptKind.JSX : ts.ScriptKind.JS) : ts.ScriptKind.TS);
   const sites: Site[] = [];
   const problems: Problem[] = [];
   const known = new Set<ts.Node>(); // string nodes that are messages
+  const helpers = localHelpers(sf, file);
   const lineOf = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
-  const range = (n: ts.Node): [number, number] => [n.getStart(sf), n.getEnd()];
-  const site = (idNode: ts.Node | undefined, msg: ts.StringLiteral | ts.NoSubstitutionTemplateLiteral, shortenId: boolean) => {
+  const site = (idNode: ts.Node | undefined, msg: ts.Expression): void => {
+    const id = isText(idNode) ? idNode.text : null;
     known.add(msg);
-    sites.push({
-      file,
-      line: lineOf(msg),
-      id: isText(idNode) ? idNode.text : null,
-      message: msg.text,
-      idRange: isText(idNode) ? range(idNode) : null,
-      messageRange: range(msg),
-      shortenId: shortenId && isText(idNode),
-    });
-  };
-  const prop = (o: ts.ObjectLiteralExpression, name: string): ts.Expression | undefined => {
-    for (const p of o.properties) {
-      if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === name) {
-        return p.initializer;
+    if (isText(msg)) {
+      sites.push({ file, line: lineOf(msg), id, message: msg.text, messageRange: [msg.getStart(sf), msg.getEnd()] });
+    } else if (ts.isArrayLiteralExpression(msg)) {
+      // code this step already wrote: the compiled form, read back for the tests
+      try {
+        const compiled = JSON.parse(msg.getText(sf)) as unknown;
+        if (Array.isArray(compiled)) {
+          sites.push({ file, line: lineOf(msg), id, message: '', compiled, messageRange: [msg.getStart(sf), msg.getEnd()] });
+        }
+      } catch {
+        // not a compiled message: not ours
       }
     }
-    return undefined;
   };
+  const shadowed: string[][] = []; // parameter names of the functions around the node being visited
+  const isShadowed = (name: string) => shadowed.some((names) => names.includes(name));
   const visit = (n: ts.Node): void => {
+    const fn = isFunction(n);
+    if (fn) shadowed.push(n.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : [])));
     if (ts.isCallExpression(n)) {
       const callee = n.expression;
       const [a0, a1, a2] = n.arguments;
-      if (ts.isIdentifier(callee) && MESSAGE_CALLEES.has(callee.text) && isText(a1)) {
-        site(a0, a1, SHORTENED_CALLEES.has(callee.text));
-      } else if (
-        ts.isPropertyAccessExpression(callee) &&
-        callee.name.text === '_' &&
-        ts.isIdentifier(callee.expression) &&
-        callee.expression.text === 'i18n'
-      ) {
+      if (ts.isIdentifier(callee) && helpers.has(callee.text) && !isShadowed(callee.text) && a1) {
+        site(a0, a1);
+      } else if (isI18nCall(callee)) {
         if (a0 && ts.isObjectLiteralExpression(a0)) {
-          const message = prop(a0, 'message');
-          if (isText(message)) site(prop(a0, 'id'), message, false);
+          const message = propOf(a0, 'message');
+          if (message) site(propOf(a0, 'id'), message);
         } else if (a2 && ts.isObjectLiteralExpression(a2)) {
-          const message = prop(a2, 'message');
-          if (isText(message)) site(a0, message, false);
+          const message = propOf(a2, 'message');
+          if (message) site(a0, message);
         }
       }
     } else if (ts.isObjectLiteralExpression(n)) {
-      const message = prop(n, 'message');
-      const id = prop(n, 'id');
-      if (isText(message) && id !== undefined && !known.has(message)) site(id, message, false);
+      const message = propOf(n, 'message');
+      const id = propOf(n, 'id');
+      const dotted = isText(id)
+        ? DOTTED_ID.test(id.text)
+        : id !== undefined && ts.isTemplateExpression(id) && DOTTED_HEAD.test(id.head.text);
+      if (message && dotted && !known.has(message)) site(id, message);
     }
     ts.forEachChild(n, visit);
+    if (fn) shadowed.pop();
   };
   visit(sf);
-  // a string with an ICU placeholder or escape that is not a message place: a message this step did not find
+  // a string with an ICU placeholder that is not in a message place: a message this step did not find
+  const marked = (n: ts.Node): boolean => {
+    const owner = ts.isTemplateHead(n) ? n.parent : ts.isTemplateMiddle(n) || ts.isTemplateTail(n) ? n.parent.parent : n;
+    const start = owner.getStart(sf);
+    const startLine = sf.getLineAndCharacterOfPosition(start).line;
+    // only an exact block comment directly before the string, ending on the line where the string starts: not a line
+    // comment, not a comment that merely contains the words, not one that stands further up
+    const comments = [...(ts.getLeadingCommentRanges(code, owner.pos) ?? []), ...(ts.getTrailingCommentRanges(code, owner.pos) ?? [])];
+    return comments.some(
+      (c) =>
+        c.kind === ts.SyntaxKind.MultiLineCommentTrivia &&
+        code.slice(c.pos, c.end).replace(/^\/\*\s*|\s*\*\/$/g, '') === NOT_A_MESSAGE &&
+        code.slice(c.end, start).trim() === '' &&
+        sf.getLineAndCharacterOfPosition(c.end).line === startLine,
+    );
+  };
   const strays = (n: ts.Node): void => {
     if ((isText(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) && !known.has(n)) {
-      if (ICU_LOOKING.test(n.text) && !URL_PATH.test(n.text)) problems.push({ file, line: lineOf(n), text: n.text.slice(0, 80) });
+      if (PLACEHOLDER.test(n.text) && !ADDRESS.test(n.text) && !marked(n)) {
+        problems.push({ file, line: lineOf(n), text: n.text.slice(0, 80) });
+      }
     }
     ts.forEachChild(n, strays);
   };
@@ -136,34 +240,48 @@ export function scanFile(file: string, code: string): Scan {
   return { sites, problems };
 }
 
-/** Every `.ts`/`.tsx` file of the app that is not a test (the gallery is development only and never built). */
+/** What to tell somebody whose build stopped on these. Names both ways out. */
+export function describeProblems(problems: readonly Problem[]): string {
+  const lines = problems.slice(0, 30).map((p) => `  ${p.file}:${p.line}  ${JSON.stringify(p.text)}`);
+  return (
+    `Messages the production build cannot ship (${problems.length}).\n${lines.join('\n')}\n` +
+    `A string with an ICU placeholder ({name}, {0}, {n, plural, ...}) must be a message the build step knows: write it as ` +
+    `t('id', 'text') (imported from records/t), i18n._({ id, message }) or a { id: 'area.name', message } object, or mark it ` +
+    `as not a message with /* ${NOT_A_MESSAGE} */ in front of the string. A message the compiler refuses must be fixed. (apps/web/build/messages.ts)`
+  );
+}
+
+/** Every `.ts`/`.tsx` file of the app that is not a test (the gallery is development only and never built), posix paths. */
 export function sourceFiles(dir: string): string[] {
   const out: string[] = [];
   const walk = (d: string) => {
     for (const name of readdirSync(d)) {
-      const p = join(d, name);
+      const p = `${d}/${name}`;
       if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) && !/\.d\.ts$/.test(name) && !/\.gen\.ts$/.test(name)) out.push(p);
+      else if (/\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) && !/\.(d|gen)\.ts$/.test(name)) out.push(p);
     }
   };
-  walk(dir);
+  walk(normalizePath(dir));
   return out.filter((f) => !f.includes('/gallery/'));
 }
 
 export function scanApp(srcDir: string): Scan {
+  const root = normalizePath(srcDir);
   const all: Scan = { sites: [], problems: [] };
-  for (const f of sourceFiles(srcDir)) {
-    const s = scanFile(relative(srcDir, f), readFileSync(f, 'utf8'));
+  for (const f of sourceFiles(root)) {
+    const s = scanFile(posix.relative(root, f), readFileSync(f, 'utf8'));
     all.sites.push(...s.sites);
     all.problems.push(...s.problems);
   }
   return all;
 }
 
+export type Compiled = string | readonly unknown[];
+
 /** A message as the production code holds it: the text itself, or the compiled form when the text needs one. */
 export function compile(message: string): Compiled {
   if (!NEEDS_COMPILE.test(message) && !ESCAPES.test(message)) return message;
-  // the throwing form: `compileMessage` of lingui logs a bad message and hands the raw text back, which is the fault itself
+  // the throwing form: lingui's `compileMessage` logs a bad message and hands the raw text back, which is the fault itself
   const compiled = compileMessageOrThrow(message) as readonly unknown[];
   // text that only had an ICU quote ("It''s") is plain once unquoted: ship the string, not an array of one string
   const only = compiled.length === 1 ? compiled[0] : undefined;
@@ -174,51 +292,31 @@ export function compile(message: string): Compiled {
 export function uncompilable(sites: readonly Site[]): Problem[] {
   const out: Problem[] = [];
   for (const s of sites) {
+    if (s.compiled) continue;
     try {
       compile(s.message);
     } catch (error) {
-      out.push({ file: s.file, line: s.line, text: `cannot be compiled: ${JSON.stringify(s.message.slice(0, 60))} (${(error as Error).message})` });
+      out.push({
+        file: s.file,
+        line: s.line,
+        text: `cannot be compiled: ${JSON.stringify(s.message.slice(0, 60))} (${(error as Error).message})`,
+      });
     }
   }
   return out;
 }
 
-/**
- * The ids that get a short name, one each (a, b, ..., Z, aa, ...). Built from the scan, so stable in one build only.
- * An id is left as it is when any place that uses it must keep it (a descriptor: the tenant's own words are keyed by it)
- * or when it has two different texts (shortening could not mix them, but a catalogue entry under one name could).
- */
-export function shortIds(sites: readonly Site[]): Map<string, string> {
-  const unsafe = new Set<string>();
-  const texts = new Map<string, Set<string>>();
-  for (const s of sites) {
-    if (s.id === null) continue;
-    if (!s.shortenId) unsafe.add(s.id);
-    texts.set(s.id, (texts.get(s.id) ?? new Set()).add(s.message));
-  }
-  const ids = [...texts.keys()].filter((id) => !unsafe.has(id) && (texts.get(id)?.size ?? 0) === 1).sort();
-  const A = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const table = new Map<string, string>();
-  ids.forEach((id, i) => {
-    let n = i;
-    let s = '';
-    do {
-      s = A[n % A.length] + s;
-      n = Math.floor(n / A.length) - 1;
-    } while (n >= 0);
-    table.set(id, s);
-  });
-  return table;
-}
-
-/** The same id with two different texts, and two ids with one text (the first is a conflict, the second only a note). */
-export function duplicates(sites: readonly Site[]): { sameIdOtherText: [string, string[]][]; sameTextOtherId: [string, string[]][] } {
+/** The same id with two different texts (a catalogue holds one text for an id), and two ids with one text (harmless). */
+export function duplicates(sites: readonly Site[]): {
+  sameIdOtherText: [string, string[]][];
+  sameTextOtherId: [string, string[]][];
+} {
   const byId = new Map<string, Set<string>>();
   const byText = new Map<string, Set<string>>();
   for (const s of sites) {
-    if (s.id === null) continue;
-    (byId.get(s.id) ?? byId.set(s.id, new Set()).get(s.id))?.add(s.message);
-    (byText.get(s.message) ?? byText.set(s.message, new Set()).get(s.message))?.add(s.id);
+    if (s.id === null || s.compiled) continue;
+    byId.set(s.id, (byId.get(s.id) ?? new Set()).add(s.message));
+    byText.set(s.message, (byText.get(s.message) ?? new Set()).add(s.id));
   }
   return {
     sameIdOtherText: [...byId].filter(([, v]) => v.size > 1).map(([k, v]) => [k, [...v]]),
@@ -226,16 +324,22 @@ export function duplicates(sites: readonly Site[]): { sameIdOtherText: [string, 
   };
 }
 
-/** One file of the app with its messages compiled and its shortened ids renamed. Same text back when nothing changes. */
-export function transformFile(file: string, code: string, table: ReadonlyMap<string, string>, scan?: Scan): string {
+/**
+ * One file of the app with its messages compiled. A plain text is left as the author wrote it. The newlines of a replaced
+ * text are kept after it, so every line of the output is the line of the source (the source map stays right by line).
+ */
+export function transformFile(file: string, code: string, scan?: Scan): string {
   const { sites } = scan ?? scanFile(file, code);
   const edits: { range: [number, number]; text: string }[] = [];
   for (const site of sites) {
-    // a plain string is left as the author wrote it (its quotes and escapes); only a compiled message is replaced
+    if (site.compiled) continue;
     const compiled = compile(site.message);
-    if (typeof compiled !== 'string') edits.push({ range: site.messageRange, text: JSON.stringify(compiled) });
-    const short = site.shortenId && site.id !== null ? table.get(site.id) : undefined;
-    if (short !== undefined && site.idRange) edits.push({ range: site.idRange, text: JSON.stringify(short) });
+    if (typeof compiled === 'string') continue;
+    const [from, to] = site.messageRange;
+    edits.push({
+      range: site.messageRange,
+      text: JSON.stringify(compiled) + '\n'.repeat(code.slice(from, to).split('\n').length - 1),
+    });
   }
   let out = code;
   for (const e of edits.sort((a, b) => b.range[0] - a.range[0])) out = out.slice(0, e.range[0]) + e.text + out.slice(e.range[1]);
@@ -243,66 +347,168 @@ export function transformFile(file: string, code: string, table: ReadonlyMap<str
 }
 
 /**
- * The production runtime has no ICU parser: every message reaches it compiled or plain, so its "compiler" returns a plain
- * string as it is. It is appended to `lib/i18n.ts` by the plugin (the source file does not change).
+ * The production runtime has no ICU parser: every message reaches it compiled or plain, so its "compiler" returns what it
+ * is given. It is appended to `lib/i18n.ts` by the plugin (the source file does not change).
  */
 export const compilerHook = '\ni18n.setMessagesCompiler((message) => message as never);\n';
+export const HOOK_FILE = 'lib/i18n.ts';
 
-/** A translated catalogue (`export const messages = {...}` or `= JSON.parse("...")`) with its shortened ids renamed. */
-export function rekeyCatalogue(code: string, table: ReadonlyMap<string, string>): string {
+/**
+ * A translated catalogue (`export const messages = {...}` or `= JSON.parse("...")`) with its text messages compiled. A
+ * catalogue that is already compiled (what `lingui compile` writes) comes back as null: nothing to do. A file that is not
+ * that shape stops the build.
+ */
+export function compileCatalogue(file: string, code: string): string | null {
   const head = /export\s+const\s+messages\s*=\s*/.exec(code);
-  if (!head) throw new Error('a catalogue must be `export const messages = ...`');
+  if (!head) throw new Error(`${file}: a catalogue must be \`export const messages = ...\``);
   const expr = code.slice(head.index + head[0].length).replace(/;\s*$/, '');
-  const messages = new Function(`return (${expr});`)() as Record<string, unknown>;
+  let messages: Record<string, unknown>;
+  try {
+    messages = new Function(`return (${expr});`)() as Record<string, unknown>;
+  } catch (error) {
+    throw new Error(`${file}: the catalogue cannot be read (${(error as Error).message})`);
+  }
+  let changed = false;
   const out: Record<string, unknown> = {};
-  for (const [id, value] of Object.entries(messages)) out[table.get(id) ?? id] = value;
-  return `${code.slice(0, head.index)}export const messages = ${JSON.stringify(out)};\n`;
+  for (const [id, value] of Object.entries(messages)) {
+    if (typeof value === 'string' && (NEEDS_COMPILE.test(value) || ESCAPES.test(value))) {
+      try {
+        out[id] = compile(value);
+      } catch (error) {
+        throw new Error(`${file}: the text of "${id}" cannot be compiled (${(error as Error).message})`);
+      }
+      changed = true;
+    } else out[id] = value;
+  }
+  return changed ? `${code.slice(0, head.index)}export const messages = ${JSON.stringify(out)};\n` : null;
 }
 
-/** The Vite plugin: only in `vite build`; `srcDir` is the app's `src`. */
-export function productionMessages(srcDir: string): Plugin {
-  let table = new Map<string, string>();
-  const scans = new Map<string, { code: string; scan: Scan }>();
-  const here = (id: string) => id.startsWith(`${srcDir}/`) && !id.includes('?');
+const isCatalogue = (file: string) => /(^|\/)locales\/[^/]+\/messages\.ts$/.test(file);
+
+/** The step without Vite: the plugin calls these, and the tests call them the same way. */
+export function createMessageStep(srcDir: string) {
+  const root = normalizePath(srcDir);
+  const scans = new Map<string, { code: string; scan: Scan }>(); // by absolute posix path
+  const written = new Set<string>(); // absolute posix paths the transform wrote (or checked)
+  let hookAdded = false;
+  const relOf = (id: string): string | null => {
+    const path = normalizePath(id.split('?')[0] ?? id);
+    return path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null;
+  };
   return {
-    name: 'production-messages',
-    apply: 'build',
-    enforce: 'pre',
-    // the scan runs when the settings are resolved, before any other step of the build: a failure here is the only
-    // message on the screen (a failure inside the build is followed by the PWA step, which complains about the missing files)
-    configResolved(config) {
+    /** Reads the whole source before the build: the problems that stop it, and the sites (to report an id with two texts). */
+    start(): { problems: Problem[]; sites: Site[] } {
       const all: Scan = { sites: [], problems: [] };
-      for (const f of sourceFiles(srcDir)) {
+      scans.clear();
+      written.clear();
+      hookAdded = false;
+      for (const f of sourceFiles(root)) {
+        const file = posix.relative(root, f);
         const code = readFileSync(f, 'utf8');
-        const scan = scanFile(relative(srcDir, f), code);
+        if (isCatalogue(file)) {
+          // a catalogue holds translated texts, not source messages: it is compiled, not scanned for strays
+          try {
+            compileCatalogue(file, code);
+          } catch (error) {
+            all.problems.push({ file, line: 1, text: (error as Error).message });
+          }
+          continue;
+        }
+        const scan = scanFile(file, code);
         scans.set(f, { code, scan });
         all.sites.push(...scan.sites);
         all.problems.push(...scan.problems);
       }
       all.problems.push(...uncompilable(all.sites));
-      if (all.problems.length > 0) {
-        const lines = all.problems.slice(0, 30).map((p) => `  ${p.file}:${p.line}  ${JSON.stringify(p.text)}`);
-        throw new Error(
-          `Messages the production build cannot ship (${all.problems.length}). A string with an ICU placeholder or escape must be ` +
-            `a message the build step knows: t('id', 'text'), i18n._(...), or { id, message } (apps/web/build/messages.ts).\n${lines.join('\n')}`,
+      return { problems: all.problems, sites: all.sites };
+    },
+    /** The Vite `transform`: null when the file is not ours or nothing changes. */
+    transform(code: string, id: string): { code: string; map: null } | null {
+      const file = relOf(id);
+      if (file === null) return null;
+      const abs = `${root}/${file}`;
+      if (isCatalogue(file)) {
+        written.add(abs);
+        const out = compileCatalogue(file, code);
+        return out === null ? null : { code: out, map: null };
+      }
+      if (!/\.(ts|tsx)$/.test(file) || /\.(test|d|gen)\.tsx?$/.test(file) || file.includes('gallery/')) return null;
+      const cached = scans.get(abs);
+      const scan = cached && cached.code === code ? cached.scan : scanFile(file, code);
+      written.add(abs);
+      let out = transformFile(file, code, scan);
+      if (file === HOOK_FILE) {
+        out += compilerHook;
+        hookAdded = true;
+      }
+      return out === code ? null : { code: out, map: null };
+    },
+    /** At the end of the build: the step must have done its work, or the app would ship with raw texts unseen. */
+    verify(loadedIds: Iterable<string>): string[] {
+      const problems: string[] = [];
+      const loaded = new Set<string>();
+      for (const id of loadedIds) {
+        const file = relOf(id);
+        if (file !== null) loaded.add(`${root}/${file}`);
+      }
+      const withSites = [...scans].filter(([, v]) => v.scan.sites.length > 0);
+      const found = withSites.reduce((n, [, v]) => n + v.scan.sites.length, 0);
+      const wrote = withSites.filter(([abs]) => written.has(abs)).reduce((n, [, v]) => n + v.scan.sites.length, 0);
+      if (found > 0 && wrote === 0) problems.push(`the step found ${found} messages and wrote none: no file of the build matched ${root}/`);
+      const missed = withSites.filter(([abs]) => loaded.has(abs) && !written.has(abs)).map(([abs]) => abs.slice(root.length + 1));
+      if (missed.length > 0) problems.push(`${missed.length} files are in the build and were not written: ${missed.slice(0, 5).join(', ')}`);
+      if (!hookAdded) problems.push(`${HOOK_FILE} was not found in the build: the production runtime has no compiler hook`);
+      // a module of the build the step did not look at (outside src, or a .js file in src) must hold no message and no ICU text
+      const seen = new Set<string>();
+      for (const id of loadedIds) {
+        const path = normalizePath(id.split('?')[0] ?? id);
+        if (seen.has(path)) continue;
+        seen.add(path);
+        const abs = path;
+        if (id.startsWith('\0') || path.includes('/node_modules/') || !/\.[cm]?[jt]sx?$/.test(path) || /\.d\.ts$/.test(path)) continue;
+        if (scans.has(abs) || written.has(abs) || isCatalogue(posix.relative(root, path))) continue; // looked at
+        if (path.startsWith(`${root}/`) && /\.(test|gen)\.tsx?$|\/gallery\//.test(path)) continue; // left out on purpose
+        if (!existsSync(path)) continue; // a virtual module
+        const found = scanFile(posix.relative(root, path), readFileSync(path, 'utf8'));
+        if (found.sites.length > 0 || found.problems.length > 0) {
+          problems.push(
+            `${posix.relative(root, path)} is in the build, was not looked at by the step (outside src, or not .ts/.tsx) and holds ` +
+              `${found.sites.length > 0 ? 'a message' : 'ICU text'} (line ${found.sites[0]?.line ?? found.problems[0]?.line}): move it into src as .ts or .tsx`,
+          );
+        }
+      }
+      return problems;
+    },
+  };
+}
+
+/** The Vite plugin: only in `vite build`; `srcDir` is the app's `src`. */
+export function productionMessages(srcDir: string): Plugin {
+  const step = createMessageStep(srcDir);
+  let log: (text: string) => void = () => undefined;
+  const stop = (text: string): never => {
+    log(text); // the PWA step, which runs after a failed build, would otherwise hide this message
+    throw new Error(text);
+  };
+  return {
+    name: 'production-messages',
+    apply: 'build',
+    enforce: 'pre',
+    // the scan runs when the settings are resolved, before any other step of the build
+    configResolved(config) {
+      log = (text) => config.logger.error(text);
+      const { problems, sites } = step.start();
+      if (problems.length > 0) stop(describeProblems(problems));
+      for (const [id, texts] of duplicates(sites).sameIdOtherText) {
+        config.logger.warn(
+          `message id "${id}" has ${texts.length} different texts: ${texts.map((x) => JSON.stringify(x.slice(0, 50))).join(' | ')}`,
         );
       }
-      table = shortIds(all.sites);
-      for (const [id, texts] of duplicates(all.sites).sameIdOtherText) {
-        // not mixed: such an id keeps its long name here, but a translated catalogue holds one text for it
-        config.logger.warn(`message id "${id}" has ${texts.length} different texts: ${texts.map((x) => JSON.stringify(x.slice(0, 50))).join(' | ')}`);
-      }
     },
-    transform(code, id) {
-      if (!here(id)) return null;
-      const file = relative(srcDir, id);
-      if (/(^|\/)locales\/[^/]+\/messages\.ts$/.test(file)) return { code: rekeyCatalogue(code, table), map: null };
-      if (!/\.(ts|tsx)$/.test(id) || /\.(test|gen)\.tsx?$/.test(id)) return null;
-      const cached = scans.get(id);
-      const scan = cached && cached.code === code ? cached.scan : scanFile(file, code);
-      let out = transformFile(file, code, table, scan);
-      if (file === 'lib/i18n.ts') out += compilerHook;
-      return out === code ? null : { code: out, map: null };
+    transform: (code, id) => step.transform(code, id),
+    generateBundle() {
+      const problems = step.verify(this.getModuleIds());
+      if (problems.length > 0) stop(`The production message step did not do its work:\n  ${problems.join('\n  ')}`);
     },
   };
 }
