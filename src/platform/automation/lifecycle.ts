@@ -27,6 +27,7 @@ import {
 } from './publish-check.ts';
 import { endWaitingRuns } from './records.ts';
 import type { AutomationRegistry } from './registry.ts';
+import { assertSetupIdsNotReused } from './setup-ids.ts';
 import {
   assertDefinitionReadable,
   assertSetupsPublishable,
@@ -351,6 +352,8 @@ export async function publishDraft(
       { name: row.name, triggerEvent, definition },
       { id: workflowId },
     );
+  // M16-08d B4: a Setup id a later version dropped does not come back as another Setup while runs of it are kept
+  await assertSetupIdsNotReused(tx, workflowId, definition);
   // M16-08a1: last, so a draft that is wrong in another way is told that first
   assertSetupsPublishable(definition);
 
