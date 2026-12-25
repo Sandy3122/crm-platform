@@ -5,6 +5,7 @@
 import type { ApiError } from '@/api/errors';
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
+import { changedFirstWords } from '@/records/conflict-words';
 import { lower, t } from '@/records/t';
 import { isolate } from '../settings/lead-forms-meta-words';
 import {
@@ -304,6 +305,10 @@ export function sourceFieldWords(field: string, code: string): string | null {
   return null;
 }
 
+/** A webhook that somebody else removed while a sheet or a dialog was open. */
+export const removedWords = (): string =>
+  t('incoming.error.removed', 'Someone removed this incoming webhook. Close this to go back to the list.');
+
 export function sourceRefusal(error: ApiError): string | null {
   if (error.status === 404) {
     return t('incoming.error.gone', 'This could not be found. The page now shows the latest state.');
@@ -311,12 +316,7 @@ export function sourceRefusal(error: ApiError): string | null {
   if (error.status === 409 && error.code === 'key_overlap_active') {
     return t('incoming.error.overlap', 'A replaced secret still works. Stop it first, then make a new one.');
   }
-  if (error.status === 412) {
-    return t(
-      'incoming.error.conflict',
-      'Someone changed this first. The page now shows the latest state; try again.',
-    );
-  }
+  if (error.status === 412) return changedFirstWords();
   return null;
 }
 

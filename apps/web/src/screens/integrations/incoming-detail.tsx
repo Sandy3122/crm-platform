@@ -6,7 +6,8 @@
 // the server decides every write, and a refusal is said in words.
 import { CircleCheck, KeyRound, Pause, Pencil, Play, RotateCw, Trash2 } from 'lucide-react';
 import { type RefObject, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { ApiError } from '@/api/errors';
 import { VersionConflict } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -220,6 +221,7 @@ function Loaded({
   source,
   headingRef,
   stale,
+  removed,
   stopped,
   onCheckAgain,
 }: {
@@ -227,6 +229,8 @@ function Loaded({
   headingRef: RefObject<HTMLHeadingElement | null>;
   /** the last read of this page failed: what shows is the last one that worked */
   stale: { retry: () => void } | null;
+  /** the last read answered 404: somebody removed this webhook, and what shows is the last version read */
+  removed: boolean;
   /** the 30 minutes of asking for a first test are over */
   stopped: boolean;
   onCheckAgain: () => void;
@@ -351,7 +355,20 @@ function Loaded({
           })}
         </p>
       </section>
-      {stale ? (
+      {removed ? (
+        <p role="status" data-state="removed" className={`${QUIET} flex flex-wrap items-center gap-2`}>
+          {t(
+            'incoming.removed',
+            'Someone removed this incoming webhook. What you see is the last version read.',
+          )}
+          <Link
+            to={INCOMING_PATH}
+            className="rounded-[var(--radius-control)] font-medium text-[var(--color-accent)] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+          >
+            {t('incoming.removed.back', 'Back to the list')}
+          </Link>
+        </p>
+      ) : stale ? (
         <p role="status" data-state="stale" className={`${QUIET} flex flex-wrap items-center gap-2`}>
           {t('incoming.stale', 'We could not refresh this page. What you see may be out of date.')}
           <Button variant="ghost" size="sm" onPress={stale.retry}>
@@ -536,6 +553,7 @@ export function SourceView({
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const { query, stopped, checkAgain } = useSource(id);
+  const gone = query.isError && query.error instanceof ApiError && query.error.status === 404;
   // a read that fails after one worked keeps the page (a secret on screen must not vanish): the last data stays, with a note
   if (!query.data) {
     return (
@@ -556,7 +574,8 @@ export function SourceView({
     <Loaded
       source={query.data}
       headingRef={headingRef}
-      stale={query.isError ? { retry: () => void query.refetch() } : null}
+      stale={query.isError && !gone ? { retry: () => void query.refetch() } : null}
+      removed={gone}
       stopped={stopped}
       onCheckAgain={() => {
         checkAgain();

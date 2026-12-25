@@ -63,6 +63,9 @@ export function SourceForm({
   const [base, setBase] = useState<SourceValues>(
     source ? valuesOfSource(source) : { ...EMPTY, rate: String(DEFAULT_RATE) },
   );
+  // the version the person started from: it moves on only at Reload, never because the page read the source again (that
+  // would let a save overwrite a colleague's change of the same field without a 412)
+  const [version, setVersion] = useState(source?.version);
   const [values, setValues] = useState<SourceValues>(base);
   const { name, category, idPath, rate } = values;
   const set = (change: Partial<SourceValues>) => {
@@ -80,7 +83,8 @@ export function SourceForm({
     inSheet: true,
   });
   const change = useSourceWrite<Parameters<ReturnType<typeof changeSource>>[0], Source>({
-    ...(source ? { id: source.id, version: source.version } : {}),
+    ...(source ? { id: source.id } : {}),
+    ...(version !== undefined ? { version } : {}),
     send: changeSource(source?.id ?? ''),
     inSheet: true,
   });
@@ -151,6 +155,7 @@ export function SourceForm({
     const fresh = valuesOfSource(latest);
     setValues((typed) => mergeReloadedSource(typed, base, fresh));
     setBase(fresh);
+    setVersion(latest.version);
   };
 
   return (

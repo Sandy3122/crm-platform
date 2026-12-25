@@ -4,13 +4,14 @@
 // a path or a value. A secret is not read here at all: it is in the answer of the write that made it, and the page keeps it
 // in its own state until the person has copied it. A test's values live in a query that is dropped as soon as the page leaves
 // it (gcTime 0). Every write goes through useWrite: one Idempotency-Key per submit, If-Match on a change.
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, type QueryClient, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, unwrap } from '@/api/client';
+import { ApiError } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { useWrite, type WriteHeaders } from '@/records/write';
 import { etagOf, MAX_SOURCES, POLL_STOP_MS, pollDelay } from './incoming-rules';
-import { sourceFieldWords, sourceRefusal } from './incoming-words';
+import { removedWords, sourceFieldWords, sourceRefusal } from './incoming-words';
 
 type S = components['schemas'];
 export type Source = S['LeadSource'];
@@ -50,6 +51,8 @@ export function useSource(id: string) {
     queryKey: [ROOT, id],
     retry: false,
     refetchInterval: (q) => {
+      // a webhook somebody removed answers 404: asking again every 5 seconds would only repeat it
+      if (q.state.error instanceof ApiError && q.state.error.status === 404) return false;
       const s = q.state.data;
       return pollDelay(Boolean(s && s.status === 'testing' && s.tests_received === 0), Date.now() - since);
     },
@@ -80,6 +83,16 @@ export function useSourceMap(id: string, stamp: string) {
     queryFn: async () =>
       unwrap(await api().GET('/v1/integrations/lead-sources/{id}/field-map', { params: { path: { id } } })),
   });
+}
+
+/** The newest field map this page has read for a source (the key holds a test stamp that moves on, so the newest is taken). */
+export function latestMap(client: QueryClient, id: string): SourceMap | undefined {
+  const reads = client
+    .getQueryCache()
+    .findAll({ queryKey: [ROOT, id, 'map'] })
+    .filter((q) => q.state.data !== undefined)
+    .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
+  return reads[0]?.state.data as SourceMap | undefined;
 }
 
 /** Webhook leads that did not become a lead. Ids, codes and times only; at most 100, `total` counts all of them. */
@@ -200,7 +213,10 @@ export function useSourceWrite<B extends object, W>(opts: {
     place: (field) => (SOURCE_FIELDS.includes(field) ? (PLACES[field] ?? null) : null),
     fieldWords: (field, code) => opts.fieldWords?.(field, code) ?? sourceFieldWords(field, code),
     send: opts.send,
-    messageFor: sourceRefusal,
+    // a source that somebody removed answers 404 to a write on it: read-only, with words that say so
+    ...(opts.id !== undefined ? { goneOn404: true } : {}),
+    messageFor: (error) =>
+      error.status === 404 && opts.id !== undefined ? removedWords() : sourceRefusal(error),
   });
 }
 
