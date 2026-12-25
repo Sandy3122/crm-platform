@@ -47,8 +47,10 @@ import {
   connectRoute,
   createWhatsAppConnection,
   isOptedOut,
+  optOut,
   registerTemplate,
   storeInboxEntry,
+  upsertConversation,
 } from '../src/platform/inbound/index.ts';
 import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from '../src/platform/inbound/process.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
@@ -638,6 +640,57 @@ describe('criterion 1: what keeps going and what stops', () => {
     await inbound(active, `97150000${phone++}`, 'Hello?');
     expect(textsSent(active)).toEqual([]);
     expect(await eventCount(active, 'message.received')).toBe(1);
+  });
+});
+
+describe('M16-08f: a person who says STOP to a suspended business gets no holding reply', () => {
+  it('a STOP gets no holding reply, an ordinary message from another person still does, and the STOP is recorded', async () => {
+    const w = await world('holding-stop');
+    const stopper = `97150000${phone++}`;
+    const other = `97150000${phone++}`;
+    await suspend(w);
+    await inbound(w, stopper, 'STOP');
+    expect(await t.db.withTenant(w.tenantId, (tx) => isOptedOut(tx, w.connection, stopper))).toBe(true);
+    expect(textsSent(w), 'a STOP is answered with nothing').toEqual([]);
+    // the control: an ordinary message to the same suspended business is answered, so "nothing" is not "never"
+    await inbound(w, other, 'Hello, is anyone there?');
+    expect(textsSent(w)).toHaveLength(1);
+    expect(textsSent(w)[0]?.replace(/\s/g, '')).toContain(CLINIC_PHONE);
+    // a day later the same person says STOP again: still no holding reply (the once-a-day limit is not what holds it back)
+    clock.advance(25 * HOUR);
+    await inbound(w, stopper, 'STOP');
+    expect(textsSent(w), 'a second STOP is not answered either').toHaveLength(1);
+  });
+  it("a person who said STOP once to this number and once to the business's other number gets no holding reply to a later ordinary message; another person still does", async () => {
+    const w = await world('holding-stop-earlier');
+    const x = `97150000${phone++}`;
+    const y = `97150000${phone++}`;
+    await suspend(w);
+    // STOP to this number, through the real inbound path
+    await inbound(w, x, 'STOP');
+    // STOP to the business's other number (a second connection of the same business)
+    const other = await t.db.withConnector(w.tenantId, async (tx) => {
+      const rid = await connectRoute(tx, 'gallabox', `digest-susp-other-${uuidv7()}`);
+      return createWhatsAppConnection(tx, {
+        routeId: rid,
+        phoneNumberId: `pn_susp_other_${++seq}`.slice(0, 60),
+        displayPhone: '+971500000001',
+        wabaId: `waba_susp_other_${seq}`.slice(0, 60),
+      });
+    });
+    await t.db.withTenant(w.tenantId, async (tx) => {
+      await upsertConversation(tx, other, x, clock);
+      await optOut(tx, other, x, clock);
+    });
+    expect(textsSent(w), 'the STOP itself was not answered').toEqual([]);
+    // a day later the same person writes an ordinary message (not the keyword): still no holding reply
+    clock.advance(25 * HOUR);
+    await inbound(w, x, 'Hello, can someone call me back?');
+    expect(textsSent(w), 'an earlier STOP, to any number, is not answered with a holding reply').toEqual([]);
+    // the control: another person writing the same kind of message is answered
+    await inbound(w, y, 'Hello, can someone call me back?');
+    expect(textsSent(w)).toHaveLength(1);
+    expect(textsSent(w)[0]?.replace(/\s/g, '')).toContain(CLINIC_PHONE);
   });
 });
 

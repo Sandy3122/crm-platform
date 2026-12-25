@@ -10,12 +10,15 @@ import type { Database, TenantTx } from '../src/platform/db/index.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
+import { HOUR, insertConnection } from './support/ad-connection.ts';
+import { SpyStore } from './support/ad-connection-rig.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 
 const RAW_PURGE = 'inbound.raw_message_purge_arm_failed';
 const CLICK_PURGE = 'inquiry.click_id_purge_arm_failed';
 const CHAT_CLICK_PURGE = 'conversation.click_id_purge_arm_failed'; // M16-06a
 const TAP_PURGE = 'inbound.whatsapp_tap_purge_arm_failed'; // M16-06a
+const CONNECTION_CLEANUP = 'ad_results.connection_cleanup_failed'; // M16 C0
 /** one code for each check of a clinic: a check added to the worker is added here */
 const CHECKS = [
   'access.admin_role_topup_failed',
@@ -41,6 +44,7 @@ const CHECKS = [
   'company.search_rebuild_arm_failed',
   'inquiry.search_rebuild_arm_failed',
   'messaging.checks_arm_failed',
+  CONNECTION_CLEANUP,
 ];
 const LAST = 'messaging.checks_arm_failed';
 
@@ -141,5 +145,122 @@ it('each check runs at the start and an hour later, and goes on after an error: 
     expect(asked).toBe(CHECKS.length);
   } finally {
     clearInterval(timer);
+  }
+}, 60_000);
+
+// M16 C0: the check that ends the connections nobody finishes and deletes the tokens nobody uses. The test above shows that it RUNS for every
+// clinic and says so by its code when it fails; this one shows what it DOES, in the worker's own timer, on the real store.
+it('the hourly clean-up of ad connections deletes the token of a removed or never finished connection, says so when the store is down, and tries again an hour later', async () => {
+  const { tenantId: one } = await makeTenant(t.db, 'Hourly ad connection one', 'AE');
+  const { tenantId: two } = await makeTenant(t.db, 'Hourly ad connection two', 'AE');
+  const store = new SpyStore();
+  const old = new Date(clock.now().getTime() - 2 * HOUR);
+  const seed = async (tenantId: string, o: Parameters<typeof insertConnection>[2]) => {
+    const row = await insertConnection(root, tenantId, o);
+    if (row.secretRef) await store.putAt(tenantId, row.secretRef as never, `tok${tenantId.slice(0, 8)}`);
+    return row;
+  };
+  const removed = await seed(one, {
+    platform: 'meta',
+    purpose: 'results',
+    status: 'removed',
+    createdAt: old,
+  });
+  const stale = await seed(one, { platform: 'meta', purpose: 'test', status: 'pending', createdAt: old });
+  const young = await seed(one, {
+    platform: 'google',
+    purpose: 'results',
+    status: 'pending',
+    // being made when the second round runs (the clock is moved an hour and a minute before it)
+    createdAt: new Date(clock.now().getTime() + HOUR),
+  });
+  const working = await seed(one, {
+    platform: 'meta',
+    purpose: 'whatsapp',
+    status: 'active',
+    createdAt: clock.now(),
+  });
+  const other = await seed(two, { platform: 'meta', purpose: 'results', status: 'removed', createdAt: old });
+  const refOf = async (id: string) =>
+    (await root.query('select secret_ref, status from adresult.connection where id = $1', [id])).rows[0] as {
+      secret_ref: string | null;
+      status: string;
+    };
+  const lines: { level: string; event: string; tenant_id: string; error_code?: string }[] = [];
+  const baseLog = createLogger({
+    clock,
+    destination: { write: (l: string) => lines.push(JSON.parse(l)) > 0 } as never,
+  });
+  const { registry } = composeWorkerRuntime({
+    config: loadConfig({ ...process.env, CRM_HTTP_PORT: '0' }),
+    db: t.db,
+    clock,
+    logger: baseLog,
+  });
+  const until = async (what: () => Promise<boolean>, why: string) => {
+    for (let i = 0; i < 400; i++) {
+      if (await what()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`never: ${why}`);
+  };
+  const cleanupLines = (tenantId: string) =>
+    lines.filter((l) => l.event === CONNECTION_CLEANUP && l.tenant_id === tenantId);
+
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  // a store that is down: the token stays, the reference stays, the line has a code and no reference or token
+  store.before.remove = () => Promise.reject(new Error(`store down near ${removed.secretRef}`));
+  const down = startHourlySweeps({
+    db: t.db,
+    registry,
+    catalogue: platformPermissions(),
+    clock,
+    log: baseLog.with({ tenantId: 'platform', correlationId: 'test' }),
+    baseLog,
+    secrets: store,
+  });
+  try {
+    await until(async () => cleanupLines(one).length > 0, 'the clean-up said the store is down');
+    expect(cleanupLines(one)[0]?.error_code).toEqual(expect.any(String));
+    expect(JSON.stringify(lines)).not.toContain(removed.secretRef as string);
+    expect(store.live.has(removed.secretRef as string), 'the token is still there').toBe(true);
+    expect((await refOf(removed.id)).secret_ref, 'and its row still names it').toBe(removed.secretRef);
+  } finally {
+    clearInterval(down);
+  }
+  // the store is back; an hour later the same worker's next round deletes it, secret first and then the reference
+  store.heal();
+  clock.advance(HOUR + 60_000);
+  const up = startHourlySweeps({
+    db: t.db,
+    registry,
+    catalogue: platformPermissions(),
+    clock,
+    log: baseLog.with({ tenantId: 'platform', correlationId: 'test' }),
+    baseLog,
+    secrets: store,
+  });
+  try {
+    await until(
+      async () => (await refOf(removed.id)).secret_ref === null,
+      'the removed one forgot its token',
+    );
+    await until(async () => (await refOf(stale.id)).secret_ref === null, 'the stale pending one ended');
+    expect(await refOf(stale.id)).toMatchObject({ status: 'removed', secret_ref: null });
+    await until(
+      async () => (await refOf(other.id)).secret_ref === null,
+      "the other business's removed one too",
+    );
+    expect(store.live.has(removed.secretRef as string)).toBe(false);
+    expect(store.live.has(stale.secretRef as string)).toBe(false);
+    expect(store.live.has(other.secretRef as string)).toBe(false);
+    // what is working or being made now is left alone, with its token
+    expect(await refOf(working.id)).toMatchObject({ status: 'active', secret_ref: working.secretRef });
+    expect(await refOf(young.id)).toMatchObject({ secret_ref: young.secretRef });
+    expect(store.live.has(working.secretRef as string)).toBe(true);
+    expect(store.live.has(young.secretRef as string)).toBe(true);
+  } finally {
+    clearInterval(up);
+    vi.useRealTimers();
   }
 }, 60_000);
