@@ -16,9 +16,9 @@
 import { audit } from '../audit/index.ts';
 import {
   ATTENTION_HOLD_KINDS,
+  DAY_KEY,
   type HandOn,
   SETUP_NOT_MATCHED,
-  SETUPS_NOT_STARTED,
   type Step,
 } from '../automation/engine.ts';
 import {
@@ -127,7 +127,13 @@ export type NotifyAdmins = (
   alert: { code: string; key: string; correlationId?: string },
 ) => Promise<void>;
 
-/** The reason in the key of that Task: visits a quiet poll made after the opening, whose other Setups did not start. */
+/**
+ * The fixed code (the Task's title) of that Task: visits a quiet poll made after the opening, whose Setups that are not
+ * reminders did not start. Its own code, not the engine's `automation.setups_not_started`: no run and no history line
+ * stands for these visits, so the staff words must not send anyone to the run history.
+ */
+export const NEW_VISITS_NOT_STARTED = 'automation.new_visits_not_started';
+/** The reason in that Task's key (`wf_setups_not_started:<automation>:<reason>:<day>`, the engine's key shape). */
 export const NEW_VISITS_AFTER_OPENING = 'new_visits_after_opening';
 
 /**
@@ -1130,11 +1136,11 @@ export async function remindNewVisits(
       correlationId,
       data: { setups: [...l.setups].sort(), visits: l.visits.size },
     });
-    // and the administrators get one Task per automation and day (the engine's notice when later Setups do not start), so
-    // the audit row is not the only trace. Its title is the fixed code; the key keeps a second poll that day from adding one
+    // and the administrators get one Task per automation and day (`NEW_VISITS_NOT_STARTED`), so the audit row is not the
+    // only trace. Its title is the fixed code; the key keeps a second poll that day from adding one
     await deps.notifyAdmins?.(tx, {
-      code: SETUPS_NOT_STARTED,
-      key: `wf_setups_not_started:${workflowId}:${NEW_VISITS_AFTER_OPENING}:${now.toISOString().slice(0, 10)}`,
+      code: NEW_VISITS_NOT_STARTED,
+      key: `wf_setups_not_started:${workflowId}:${NEW_VISITS_AFTER_OPENING}:${DAY_KEY(now)}`,
       correlationId,
     });
   }
