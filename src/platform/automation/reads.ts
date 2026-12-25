@@ -10,7 +10,7 @@ import { settableProblem } from '../fields/fit.ts';
 import { catalogueFor, catalogueId, listFieldDefinitions } from '../fields/index.ts';
 import type { Access, FieldCatalogue } from '../policy/index.ts';
 import { type ConditionStep, type FieldOperator, operatorsFor, parseFieldRef } from './conditions.ts';
-import type { ActionDef, AutomationRegistry, TriggerDef } from './registry.ts';
+import type { ActionDef, AutomationRegistry, RecordPath, TriggerDef } from './registry.ts';
 import { allStepsOf, setupsOf } from './setups.ts';
 
 export type WorkflowStatus = 'draft' | 'active' | 'paused' | 'archived';
@@ -504,6 +504,32 @@ export async function actionFieldsFor(
       });
     }
   }
+  return out;
+}
+
+/**
+ * The paths (`{{lead....}}`) a "set a field" step may copy, for THIS viewer (M16-08c part 2): of the record types a
+ * registered `change_field` action serves, what each record type's paths port lists. Names and labels only, never a value.
+ */
+export async function actionPathsFor(
+  tx: TenantTx,
+  access: Access,
+  automation: AutomationRegistry,
+  entityType?: string,
+): Promise<RecordPath[]> {
+  const entities = [
+    ...new Set(
+      automation
+        .actions()
+        .filter((a) => a.kind === 'change_field')
+        .flatMap((a) => [...(a.entityTypes ?? [])]),
+    ),
+  ]
+    .filter((e) => entityType === undefined || e === entityType)
+    .sort();
+  const out: RecordPath[] = [];
+  for (const entity of entities)
+    out.push(...((await automation.recordPaths(entity)?.paths(tx, access)) ?? []));
   return out;
 }
 

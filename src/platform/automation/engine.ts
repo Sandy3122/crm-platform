@@ -414,11 +414,12 @@ const ID_PARAMS: readonly string[] = [
   'location_id',
 ];
 /**
- * M16-08c: the one param that may hold a TYPED value: `value` of `change_field`, 1 to 200 characters, no control character.
- * Whether it fits the field (and, for text, that it does not look like a phone number or an e-mail) needs the field, so the
- * action's own draft and publish checks judge it (`checkDraft`, `checkParamsLive`).
+ * M16-08c: the params that may hold TYPED text: `value` of `change_field` and (part 2) its `path` (`{{lead....}}`), 1 to 200
+ * characters, no control character. Whether a value fits the field (and, for text, that it does not look like a phone
+ * number or an e-mail), and whether a path is one, needs the action, so its own checks judge it (`checkParams`,
+ * `checkDraft`, `checkParamsLive`).
  */
-const TYPED_PARAM = { action: 'change_field', key: 'value' } as const;
+const TYPED_PARAM = { action: 'change_field', keys: ['value', 'path'] as readonly string[] } as const;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 // the shape only (a value of spaces, a look-alike, a word for a number: the action's draft check answers `value_not_allowed`)
@@ -554,7 +555,7 @@ export function validateDefinition(
             NUMBER.test(v) ||
             (k === 'language' && LANGUAGE.test(v)) ||
             (ID_PARAMS.includes(k) && UUID.test(v)) ||
-            (s.action === TYPED_PARAM.action && k === TYPED_PARAM.key && typedParamOk(v))
+            (s.action === TYPED_PARAM.action && TYPED_PARAM.keys.includes(k) && typedParamOk(v))
           )
         )
           bad('steps.params', 'invalid');
