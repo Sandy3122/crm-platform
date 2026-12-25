@@ -11,13 +11,19 @@ import {
   isSourceId,
   isTruncated,
   lastRefusal,
+  mappingKey,
   mappingsAfter,
+  mergeReloadedSource,
   ofSource,
+  patchOfSource,
+  pathChangedMeanwhile,
   pathOfRefusal,
   pollDelay,
+  type SourceValues,
   secretsOf,
   sourceState,
   testStamp,
+  valuesOfSource,
   warningKind,
 } from './incoming-rules';
 
@@ -160,5 +166,59 @@ describe('what the page keeps, asks and names', () => {
     expect(pathOfRefusal('mappings/3/target/location_id', sent)).toBe('d');
     expect(pathOfRefusal('mappings/9', sent)).toBeNull();
     expect(pathOfRefusal('name', sent)).toBeNull();
+  });
+});
+
+describe('the edit sheet and a colleague who changed the source meanwhile', () => {
+  const opened: SourceValues = {
+    name: 'Website builder',
+    location: 'loc-1',
+    category: 'website',
+    idPath: '',
+    rate: '600',
+  };
+
+  it('sends only what the person changed from what the sheet opened with, never a copy of the live record', () => {
+    expect(patchOfSource({ ...opened, name: ' Renamed ' }, opened)).toEqual({ name: 'Renamed' });
+    expect(patchOfSource(opened, opened)).toBeNull();
+    expect(patchOfSource({ ...opened, idPath: 'data.id', rate: '700' }, opened)).toEqual({
+      id_path: 'data.id',
+      rate_limit_per_minute: 700,
+    });
+    expect(patchOfSource({ ...opened, idPath: '  ' }, { ...opened, idPath: 'data.id' })).toEqual({
+      id_path: null,
+    });
+  });
+
+  it('after Reload keeps what was typed and takes the newest value of what was not touched', () => {
+    const typed = { ...opened, name: 'Mine' };
+    const fresh = { ...opened, name: 'Theirs', location: 'loc-2', rate: '900' };
+    expect(mergeReloadedSource(typed, opened, fresh)).toEqual({ ...fresh, name: 'Mine' });
+    // the save after that holds only the name, from the new base
+    expect(patchOfSource(mergeReloadedSource(typed, opened, fresh), fresh)).toEqual({ name: 'Mine' });
+  });
+
+  it('reads a source the same way the sheet shows it', () => {
+    expect(
+      valuesOfSource({
+        name: 'A',
+        location_id: 'l',
+        source_category: 'meta_ads',
+        id_path: null,
+        rate_limit_per_minute: 5,
+      }),
+    ).toEqual({ name: 'A', location: 'l', category: 'meta_ads', idPath: '', rate: '5' });
+  });
+
+  it('knows a matching that changed since the sheet showed it, whatever the order of its keys', () => {
+    const a = { kind: 'consent' as const, target: { channel: 'whatsapp', purpose: 'marketing' } };
+    const same = { kind: 'consent' as const, target: { purpose: 'marketing', channel: 'whatsapp' } };
+    expect(mappingKey(a)).toBe(mappingKey(same));
+    const seen = { 'a.b': mappingKey(a), 'c.d': '' };
+    expect(pathChangedMeanwhile([{ path: 'a.b', ...same }], 'a.b', seen)).toBe(false);
+    expect(pathChangedMeanwhile([{ path: 'a.b', kind: 'ignore', target: {} }], 'a.b', seen)).toBe(true);
+    // a path that was unmatched and still is: no change; matched by a colleague meanwhile: change
+    expect(pathChangedMeanwhile([], 'c.d', seen)).toBe(false);
+    expect(pathChangedMeanwhile([{ path: 'c.d', kind: 'ignore', target: {} }], 'c.d', seen)).toBe(true);
   });
 });

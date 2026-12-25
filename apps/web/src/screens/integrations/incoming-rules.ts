@@ -2,6 +2,8 @@
 // (incoming-rules.test.ts). They follow the API of lead sources (api/openapi.yaml, tag Integrations); the server decides.
 // Nothing here holds a lead's value: a field path, a count, a code and a time at most.
 
+import type { components } from '../../api/schema.gen';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** `?source=` is an id and nothing else: anything else is ignored and the list is shown. */
 export const isSourceId = (value: string | null | undefined): value is string =>
@@ -174,6 +176,32 @@ export function mappingsAfter(
   return next ? [...others, { path, kind: next.kind, target: next.target }] : others;
 }
 
+/** A matching as one string that does not depend on the order of its keys, to tell whether it is still the one that was seen. */
+export function mappingKey(m: { kind: string; target?: unknown } | null | undefined): string {
+  if (!m) return '';
+  const stable = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(stable)
+      : v !== null && typeof v === 'object'
+        ? Object.fromEntries(
+            Object.entries(v as Record<string, unknown>)
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([k, x]) => [k, stable(x)]),
+          )
+        : v;
+  return JSON.stringify({ kind: m.kind, target: stable(m.target ?? {}) });
+}
+
+/**
+ * A save of one path replaces the matching of that path. It may do so unannounced only when the path still holds what the
+ * sheet showed: a colleague who matched the same field meanwhile is told about, never overwritten in silence.
+ */
+export const pathChangedMeanwhile = (
+  map: readonly Mapping[],
+  path: string,
+  seen: Readonly<Record<string, string>>,
+): boolean => (seen[path] ?? '') !== mappingKey(map.find((m) => m.path === path));
+
 export type BodyState = 'kept' | 'unreadable' | 'deleted';
 
 export type EntryStatus = 'needs_action' | 'waiting' | 'in_progress' | 'unknown';
@@ -222,4 +250,74 @@ export function pathOfRefusal(field: string, sent: readonly { path: string }[]):
   const m = /^mappings\/(\d+)(?:\/|$)/.exec(field);
   if (!m) return null;
   return sent[Number(m[1])]?.path ?? null;
+}
+
+/* ---- the edit sheet: what the person started from, what they typed, what a colleague changed meanwhile ---- */
+
+/** The five fields of the edit sheet as text, the way the inputs hold them. */
+export interface SourceValues {
+  name: string;
+  location: string;
+  category: SourceCategory;
+  idPath: string;
+  rate: string;
+}
+export type SourceCategory = components['schemas']['LeadSource']['source_category'];
+
+export interface SourcePatch {
+  name?: string;
+  location_id?: string;
+  source_category?: SourceCategory;
+  id_path?: string | null;
+  rate_limit_per_minute?: number;
+}
+
+export const valuesOfSource = (s: {
+  name: string;
+  location_id: string;
+  source_category: SourceCategory;
+  id_path: string | null;
+  rate_limit_per_minute: number;
+}): SourceValues => ({
+  name: s.name,
+  location: s.location_id,
+  category: s.source_category,
+  idPath: s.id_path ?? '',
+  rate: String(s.rate_limit_per_minute),
+});
+
+/**
+ * What a save sends: only the fields the person changed from `base` (the values the sheet was opened with, or the ones
+ * read at the last Reload), never from the live record, so a field a colleague changed meanwhile is not put back to an
+ * old value. None changed: null (nothing is sent).
+ */
+export function patchOfSource(next: SourceValues, base: SourceValues): SourcePatch | null {
+  const patch: SourcePatch = {};
+  if (next.name.trim() !== base.name.trim()) patch.name = next.name.trim();
+  if (next.location !== base.location) patch.location_id = next.location;
+  if (next.category !== base.category) patch.source_category = next.category;
+  if (next.idPath.trim() !== base.idPath.trim()) {
+    patch.id_path = next.idPath.trim() === '' ? null : next.idPath.trim();
+  }
+  if (Number(next.rate) !== Number(base.rate)) patch.rate_limit_per_minute = Number(next.rate);
+  return Object.keys(patch).length === 0 ? null : patch;
+}
+
+/**
+ * After Reload (a 412: a colleague saved first): what the person typed stays, and a field they did not touch takes the
+ * newest value. `base` is what they started from, `latest` what was just read.
+ */
+export function mergeReloadedSource(
+  typed: SourceValues,
+  base: SourceValues,
+  latest: SourceValues,
+): SourceValues {
+  const same = (a: string, b: string) => a.trim() === b.trim();
+  return {
+    name: same(typed.name, base.name) ? latest.name : typed.name,
+    location: typed.location === base.location ? latest.location : typed.location,
+    category: typed.category === base.category ? latest.category : typed.category,
+    idPath: same(typed.idPath, base.idPath) ? latest.idPath : typed.idPath,
+    rate: Number(typed.rate) === Number(base.rate) ? latest.rate : typed.rate,
+  };
 }
