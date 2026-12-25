@@ -9,6 +9,7 @@
 //     the platform can register a new action or a new reason without this screen going blank.
 //   * Nothing here reads a name, a number or any message text: codes and whole numbers only.
 import { i18n } from '@lingui/core';
+import { codeLabel } from '@/lib/code-label';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
 import { bookingWord } from './attention-words';
@@ -137,6 +138,7 @@ const ACTIONS: Record<string, () => string> = {
   assign: () => t('automations.action.assign', 'Give it to someone'),
   change_stage: () => t('automations.action.change_stage', 'Move it to another stage'),
   change_field: () => t('automations.action.change_field', 'Set a field'),
+  change_location: () => t('automations.action.change_location', 'Set the Location'),
   send_message: () =>
     t('automations.action.send_message', 'Send a message to the {contact}', {
       contact: lower(entityLabel('contact', 'one')),
@@ -148,7 +150,7 @@ const ACTIONS: Record<string, () => string> = {
 
 export function actionWord(kind: string): string {
   const known = ACTIONS[kind];
-  return known ? known() : readable(kind);
+  return known ? known() : codeLabel(kind);
 }
 
 /* ---- runs ---- */
