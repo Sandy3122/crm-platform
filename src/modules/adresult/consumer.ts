@@ -51,7 +51,7 @@ import {
   type NewAdResult,
   type PutAdResultOutcome,
   putAdResult,
-  undoneAt,
+  reopenEntries,
 } from './results.ts';
 import { type AdRule, rulesInForce } from './rules.ts';
 import { type AdResultSetting, adResultLocationOn, getAdResultSetting } from './settings.ts';
@@ -114,6 +114,8 @@ export function startOf(i: {
 /** A visit seat as the decision needs it. */
 export interface DecisionVisit {
   attendeeId: string;
+  /** the seat is still held: neither the seat nor the visit is cancelled */
+  active: boolean;
   attended: boolean;
   attendedAt: Date | null;
 }
@@ -127,10 +129,11 @@ export interface AdResultDecisionInput {
   location: { changedAt: Date | null };
   lastRestoreAt: Date | null;
   /**
-   * When the row of this target ended `corrected` without ever being tried: only what happened after that moment can open it
-   * again, and its time is the new one (a real win next week is sent with next week's time, not the mistaken one's).
+   * When the row of this target ended `corrected` without ever being tried: only these stage entries (positions in
+   * `facts.stageEntries`, see `reopenEntries`) can open it again, and its time is the new one (a real win next week is sent with
+   * next week's time, not the mistaken one's). Null or absent: no limit (also always for visit events).
    */
-  reopenAfter?: Date | null;
+  reopenEntries?: readonly number[] | null;
 }
 
 /** A stage move counts when a person, an integration or the system made it; the four origins that are never events count for nothing. */
@@ -144,7 +147,7 @@ export function decideAdResult(i: AdResultDecisionInput): NewAdResult | null {
   const start = startOf(i);
   if (start === null) return null;
   // the moments the event happened, oldest first, with who made a stage move
-  let moments: { at: Date; byAutomation: boolean }[];
+  let moments: { at: Date; byAutomation: boolean; entry?: number }[];
   switch (rule.event) {
     case 'lead_received':
       moments = [{ at: facts.createdAt, byAutomation: false }];
@@ -152,13 +155,19 @@ export function decideAdResult(i: AdResultDecisionInput): NewAdResult | null {
     case 'stage_entered':
     case 'won':
       moments = facts.stageEntries
-        .filter((e) => counts(e.origin))
-        .filter((e) => (rule.event === 'won' ? e.outcome === 'won' : e.toStageId === rule.stageId))
-        .map((e) => ({ at: e.changedAt, byAutomation: e.origin === 'automation' }));
+        .map((e, entry) => ({ e, entry }))
+        .filter(({ e }) => counts(e.origin))
+        .filter(({ e }) => (rule.event === 'won' ? e.outcome === 'won' : e.toStageId === rule.stageId))
+        .map(({ e, entry }) => ({ at: e.changedAt, byAutomation: e.origin === 'automation', entry }));
       break;
-    case 'visit_booked':
-      moments = facts.links.map((l) => ({ at: l.linkedAt, byAutomation: false }));
+    case 'visit_booked': {
+      // only a link whose seat is still held counts: a cancelled seat, or one the EMR took back, is not a booked visit
+      const held = new Set(i.visits.filter((v) => v.active).map((v) => v.attendeeId));
+      moments = facts.links
+        .filter((l) => held.has(l.attendeeId))
+        .map((l) => ({ at: l.linkedAt, byAutomation: false }));
       break;
+    }
     case 'visit_attended': {
       const linked = new Set(facts.links.map((l) => l.attendeeId));
       const times = i.visits
@@ -194,8 +203,9 @@ export function decideAdResult(i: AdResultDecisionInput): NewAdResult | null {
       i.lastRestoreAt !== null && first.at < i.lastRestoreAt ? 'restored' : 'before_live',
     );
   // a row that ended corrected opens again only for what happened after it ended
-  const after = i.reopenAfter ?? null;
-  const fresh = after === null ? moments : moments.filter((m) => m.at > after);
+  const allowed = i.reopenEntries ?? null;
+  const fresh =
+    allowed === null ? moments : moments.filter((m) => m.entry !== undefined && allowed.includes(m.entry));
   if (fresh.length === 0) return null;
   const counted = fresh.find((m) => !m.byAutomation || setting.automationStages);
   if (!counted) return notSent((fresh[0] as { at: Date }).at, 'automation_stage');
@@ -211,17 +221,17 @@ export function decideAdResult(i: AdResultDecisionInput): NewAdResult | null {
 }
 
 /**
- * A row of this target that ended `corrected` without ever being tried opens again only for what happened after the move that
- * undid the event (null: no such row).
+ * A row of this target that ended `corrected` without ever being tried opens again only for the stage entries after the move that
+ * undid the event (null: no such row, or a visit event, which has no limit: its moments are only what is true now).
  */
-const reopenAfterOf = (
+const reopenEntriesOf = (
   rows: readonly AdResultRecord[],
   facts: InquiryResultFacts,
   rule: AdRule,
-): Date | null => {
+): number[] | null => {
   const r = rows.find((x) => x.platform === rule.platform && x.target === rule.target);
   return r && r.state === 'not_sent' && r.reason === 'corrected' && r.firstAttemptAt === null && r.finishedAt
-    ? undoneAt(facts, rule, r.finishedAt)
+    ? reopenEntries(facts, rule, r.finishedAt)
     : null;
 };
 
@@ -267,7 +277,7 @@ export async function fillAdResults(
     );
     if (rules.length === 0) continue;
     tenant ??= await tenantOpenIn(tx);
-    if (rules.some((r) => r.event === 'visit_attended'))
+    if (rules.some((r) => r.event === 'visit_attended' || r.event === 'visit_booked'))
       visits ??= await visitsOfSeats(
         tx,
         facts.links.map((l) => l.attendeeId),
@@ -294,7 +304,7 @@ export async function fillAdResults(
             setting,
             location: { changedAt: location.changedAt },
             lastRestoreAt: tenant?.lastRestoreAt ?? null,
-            reopenAfter: reopenAfterOf(existing ?? [], facts, rule),
+            reopenEntries: reopenEntriesOf(existing ?? [], facts, rule),
           }),
         )
         .filter((d): d is NewAdResult => d !== null);

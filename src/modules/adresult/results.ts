@@ -126,26 +126,32 @@ export type NewAdResult = {
 } & ({ state: 'waiting'; nextAttemptAt: Date } | { state: 'not_sent'; reason: AdResultReason });
 
 /**
- * The moment a result that ended `corrected` was undone: a win or a stage result is undone by the last move, up to the moment the
- * row ended, that is not in the event any more (after the lead was in it). Only what happens AFTER this moment may open the row
- * again: a real win 300 ms before the sender noticed the mistake (the staff's command read the clock first) is after the move back
- * and opens it; the mistaken win is before it and never does. Visits have no move to find: the moment the row ended.
+ * Which stage entries (by position in `stageEntries`, oldest first, by time and then id) may open a row that ended `corrected`: the
+ * entries of the event that come AFTER the last move out of it up to the moment the row ended. Compared by position, not by time
+ * alone, so a real win in the same millisecond as the move back still counts, and the mistaken win before it never does; a real win
+ * 300 ms before the sender noticed the mistake (the staff's command read the clock first) is after the move back and opens it.
+ * When no move out is found: the entries after the moment the row ended. Visit events (booked, attended) have no such limit: their
+ * moments come only from what is true now (an attended seat, a seat still held), so this answers null for them.
  */
-export function undoneAt(
+export function reopenEntries(
   facts: Pick<InquiryResultFacts, 'stageEntries'>,
   rule: { event: AdRuleEvent; stageId?: string | null },
   endedAt: Date,
-): Date {
-  if (rule.event !== 'won' && rule.event !== 'stage_entered') return endedAt;
+): number[] | null {
+  if (rule.event !== 'won' && rule.event !== 'stage_entered') return null;
   const inEvent = (e: { toStageId: string; outcome: string }): boolean =>
     rule.event === 'won' ? e.outcome === 'won' : e.toStageId === rule.stageId;
   let seen = false;
-  let undone: Date | null = null;
-  for (const e of facts.stageEntries) {
+  let undone = -1;
+  facts.stageEntries.forEach((e, i) => {
     if (inEvent(e)) seen = true;
-    else if (seen && e.changedAt <= endedAt) undone = e.changedAt;
-  }
-  return undone ?? endedAt;
+    else if (seen && e.changedAt <= endedAt) undone = i;
+  });
+  const out: number[] = [];
+  facts.stageEntries.forEach((e, i) => {
+    if (inEvent(e) && (undone >= 0 ? i > undone : e.changedAt > endedAt)) out.push(i);
+  });
+  return out;
 }
 
 export interface PutAdResultOutcome {
@@ -225,10 +231,16 @@ export async function putAdResult(tx: TenantTx, now: Date, r: NewAdResult): Prom
     // a decision made before the row ended brings nothing back: only a moment after the undoing move may open a corrected row
     if (cur.reason === 'corrected' && cur.finished_at !== null) {
       const facts = await inquiryResultFacts(tx, r.inquiryId);
-      const after = facts
-        ? undoneAt(facts, { event: r.event, stageId: r.stageId ?? null }, new Date(cur.finished_at))
-        : new Date(cur.finished_at);
-      if (r.occurredAt <= after) return kept;
+      const allowed = facts
+        ? reopenEntries(facts, { event: r.event, stageId: r.stageId ?? null }, new Date(cur.finished_at))
+        : [];
+      // visit events: null, no limit here (the check before sending reads what is true now); stage events: only a later entry
+      if (
+        allowed !== null &&
+        r.occurredAt <= new Date(cur.finished_at) &&
+        !allowed.some((i) => facts?.stageEntries[i]?.changedAt.getTime() === r.occurredAt.getTime())
+      )
+        return kept;
     }
     // the same ending again changes nothing
     if (want.state === 'not_sent' && cur.reason === want.reason) return kept;

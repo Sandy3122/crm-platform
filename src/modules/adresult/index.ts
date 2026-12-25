@@ -52,7 +52,7 @@ export {
   type NewAdResult,
   type PutAdResultOutcome,
   putAdResult,
-  undoneAt,
+  reopenEntries,
 } from './results.ts';
 export {
   AD_RULE_TARGET_MAX,
