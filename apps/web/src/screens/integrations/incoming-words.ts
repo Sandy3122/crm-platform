@@ -38,6 +38,8 @@ export function stateName(state: SourceState): string {
       return t('incoming.state.waiting', 'Waiting for a test');
     case 'needs_mapping':
       return t('incoming.state.mapping', 'Needs matching');
+    case 'ready':
+      return t('incoming.state.ready', 'Ready to switch on');
     case 'active':
       return t('incoming.state.active', 'Active');
     case 'paused':
@@ -56,6 +58,10 @@ export function stateSentence(state: SourceState, lastReceivedAt: string | null)
       );
     case 'needs_mapping':
       return t('incoming.state.mapping.text', 'We received a test. Now match its fields.');
+    case 'ready':
+      return t('incoming.state.ready.text', 'The test looks complete. Switch this on to receive {leads}.', {
+        leads: leadsWord(),
+      });
     case 'active':
       return lastReceivedAt
         ? t('incoming.state.active.text', 'Active. Last {lead} {when}.', {
@@ -171,7 +177,7 @@ export function automaticWords(automatic: string): string {
 export function hiddenFieldsWords(count: number): string {
   return t(
     'incoming.hidden',
-    '{count, plural, one {# field name is} other {# field names are}} not shown because it looks like a phone number or an e-mail address. To match one, type its path.',
+    '{count, plural, one {# field name is} other {# field names are}} not shown because it looks like a phone number or an e-mail address. To match one, type its name.',
     { count },
   );
 }
@@ -200,7 +206,7 @@ export function entryStatusWords(status: EntryStatus): string {
 }
 
 /** Why a delivery is here, in plain words, with what to do. A code this version does not know gets one general line. */
-export function entryReasonWords(reason: string | null): string {
+export function entryReasonWords(reason: string | null, system?: string): string {
   switch (reason) {
     case 'lead_not_identified':
       return t(
@@ -218,10 +224,18 @@ export function entryReasonWords(reason: string | null): string {
         'The same id came again with other content. It is kept for you to decide: try again to use it, or dismiss it.',
       );
     case 'route_disconnected':
-      return t(
-        'incoming.reason.disconnected',
-        'The Facebook Page was disconnected before this was read. Reconnect it to receive new ones.',
-      );
+      return system === 'meta_leadgen'
+        ? t(
+            'incoming.reason.disconnected',
+            'The Facebook Page was disconnected before this was read. Reconnect it to receive new ones.',
+          )
+        : system === 'hosted_form'
+          ? t(
+              'incoming.reason.formDisconnected',
+              'The form was disconnected from where its {leads} go before this was read. Connect it again in the form settings.',
+              { leads: leadsWord() },
+            )
+          : t('incoming.reason.routeGone', 'Where this was going was disconnected before it was read.');
     case 'connection_missing':
       return t('incoming.reason.connection', 'The connection it came through is gone.');
     case null:
@@ -326,5 +340,44 @@ export function categoryWords(category: string): string {
       return t('incoming.category.social', 'Social media');
     default:
       return t('incoming.category.other', 'Other');
+  }
+}
+
+/** A refused whole-map save, told for the mapping it is about (named by its path from the list that was sent). */
+export function mapRefusalWords(path: string, code: string): string {
+  return code === 'not_writable' || code === 'unknown'
+    ? t(
+        'incoming.map.refused.target',
+        'The matching of {path} was not saved: where it goes is no longer available (a Location that was removed, for example). Change it, or remove it.',
+        { path: isolate(path) },
+      )
+    : t('incoming.map.refused', 'The matching of {path} was not saved. Check where it goes and try again.', {
+        path: isolate(path),
+      });
+}
+
+/** What Dismiss takes away, said before it is done; when the content is already deleted, only that it leaves the list. */
+export const dismissWords = (contentGone: boolean): string =>
+  contentGone
+    ? t('incoming.dismiss.gone', 'It leaves this list. What it held was already deleted.')
+    : t(
+        'incoming.dismiss.description',
+        'The {lead} in this delivery is not added, and what it holds is deleted now. This cannot be undone. To keep it, match the missing field and press Try again instead.',
+        { lead: leadWord() },
+      );
+
+/** The answer of Retry or Dismiss, in words; `already_done` is never worded as if this press did it. */
+export function actionResultWords(result: string): string {
+  switch (result) {
+    case 'queued':
+      return t('incoming.retry.queued', 'It will be tried again in a moment.');
+    case 'already_queued':
+      return t('incoming.retry.already', 'It is already waiting to be tried again.');
+    case 'dismissed':
+      return t('incoming.dismiss.done', 'Delivery dismissed');
+    default:
+      return t('incoming.retry.done', 'It is already done: it became a {lead} or was dismissed.', {
+        lead: leadWord(),
+      });
   }
 }

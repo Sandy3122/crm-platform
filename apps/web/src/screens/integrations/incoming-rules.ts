@@ -8,9 +8,10 @@ export const isSourceId = (value: string | null | undefined): value is string =>
   typeof value === 'string' && UUID.test(value);
 
 export const SOURCE_PARAM = 'source';
-export const TAB_PARAM = 'tab';
 export const INCOMING_PATH = '/integrations/incoming';
-export const ATTENTION_TAB = 'attention';
+/** The one place of the leads that did not arrive: the Needs attention page, its "leads" tab. */
+export const ATTENTION_PATH = '/integrations/attention';
+export const LEADS_TAB = 'leads';
 export const MAX_SOURCES = 100;
 export const MAX_PATH = 200;
 export const MAX_MAPPINGS = 300;
@@ -26,6 +27,7 @@ export interface SourceFacts {
   last_received_at: string | null;
   last_refused_at: string | null;
   last_refused_code: string | null;
+  warnings?: readonly string[];
 }
 
 /** The ETag of a lead source is its version in quotes. */
@@ -33,19 +35,28 @@ export const etagOf = (version: number): string => `"${version}"`;
 
 /** The address a tool sends to: this app's own address, then the route and the public id. */
 export const addressOf = (origin: string, publicId: string): string =>
-  `${origin}/v1/public/lead-sources/${encodeURIComponent(publicId)}`;
+  // a repeated create may answer with an empty public id: there is no address to show then
+  publicId === '' ? '' : `${origin}/v1/public/lead-sources/${encodeURIComponent(publicId)}`;
 
-export type SourceState = 'waiting_for_test' | 'needs_mapping' | 'active' | 'paused' | 'paused_no_secret';
+export type SourceState =
+  | 'waiting_for_test'
+  | 'needs_mapping'
+  | 'ready'
+  | 'active'
+  | 'paused'
+  | 'paused_no_secret';
 
 /**
- * What the person is told about a source. `testing` with no test yet waits for one; with a test it needs its map.
+ * What the person is told about a source. `testing` with no test yet waits for one; with a test and a warning it needs its
+ * map; with a test and no warning it is ready to switch on.
  * A paused source with no secret is one that came back from a restore or a move (they come back paused, without a
  * secret): a new secret is made before it is switched on.
  */
 export function sourceState(s: SourceFacts): SourceState {
   if (s.status === 'active') return 'active';
   if (s.status === 'paused') return s.secrets.length === 0 ? 'paused_no_secret' : 'paused';
-  return s.tests_received === 0 ? 'waiting_for_test' : 'needs_mapping';
+  if (s.tests_received === 0) return 'waiting_for_test';
+  return (s.warnings ?? []).length === 0 ? 'ready' : 'needs_mapping';
 }
 
 export type Refusal = 'wrong_secret' | 'paused' | 'too_large' | 'other';
@@ -167,8 +178,11 @@ export type BodyState = 'kept' | 'unreadable' | 'deleted';
 
 export type EntryStatus = 'needs_action' | 'waiting' | 'in_progress' | 'unknown';
 export const ENTRY_STATUSES: readonly EntryStatus[] = ['needs_action', 'waiting', 'in_progress', 'unknown'];
-export const entryStatus = (value: string): EntryStatus =>
-  ENTRY_STATUSES.find((s) => s === value) ?? 'unknown';
+export const entryStatus = (value: string, reason?: string | null): EntryStatus =>
+  // a repeat with other content waits for a person's decision: it is "Needs you", whatever the queue calls it
+  reason === 'repeat_with_other_content'
+    ? 'needs_action'
+    : (ENTRY_STATUSES.find((s) => s === value) ?? 'unknown');
 
 /** The days left before a kept delivery is deleted (rounded up), 0 when it is today, null when it is gone. */
 export function daysKept(keptUntil: string | null, now: number): number | null {
@@ -183,4 +197,29 @@ export function ofSource<T extends { lead_source_id: string | null }>(
   sourceId: string | null,
 ): T[] {
   return sourceId === null ? [...rows] : rows.filter((r) => r.lead_source_id === sourceId);
+}
+
+/** More deliveries wait than the list read (the API gives at most 100 over all incoming webhooks): one source's may be missing. */
+export const isTruncated = (list: { data: readonly unknown[]; total: number } | undefined): boolean =>
+  list !== undefined && list.total > list.data.length;
+
+/** The key part of the last test's read: a new test makes a new read of its fields and of the map. */
+export const testStamp = (s: { tests_received: number; last_test_at: string | null }): string =>
+  `${s.tests_received}:${s.last_test_at ?? ''}`;
+
+/** The first-test refresh stops after this long (30 minutes) and offers "Check again". */
+export const POLL_STOP_MS = 30 * 60_000;
+
+/** How long until the next ask for a first test: every POLL_MS while it waits and the window is open, else never. */
+export const pollDelay = (waiting: boolean, sinceMs: number): number | false =>
+  waiting && sinceMs < POLL_STOP_MS ? POLL_MS : false;
+
+/**
+ * A refused whole-map save names the mapping it is about by its place in the list that was sent (`mappings/3/target`):
+ * the path of that mapping, or null when the field does not point into the list.
+ */
+export function pathOfRefusal(field: string, sent: readonly { path: string }[]): string | null {
+  const m = /^mappings\/(\d+)(?:\/|$)/.exec(field);
+  if (!m) return null;
+  return sent[Number(m[1])]?.path ?? null;
 }

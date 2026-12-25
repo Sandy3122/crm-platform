@@ -6,13 +6,18 @@ import {
   addressOf,
   checkPath,
   daysKept,
+  entryStatus,
   fieldRows,
   isSourceId,
+  isTruncated,
   lastRefusal,
   mappingsAfter,
   ofSource,
+  pathOfRefusal,
+  pollDelay,
   secretsOf,
   sourceState,
+  testStamp,
   warningKind,
 } from './incoming-rules';
 
@@ -28,7 +33,8 @@ const base = {
 describe('the state of a source', () => {
   it('waits for a test, then needs its fields matched, then is active', () => {
     expect(sourceState(base)).toBe('waiting_for_test');
-    expect(sourceState({ ...base, tests_received: 2 })).toBe('needs_mapping');
+    expect(sourceState({ ...base, tests_received: 2, warnings: ['no_contact_field'] })).toBe('needs_mapping');
+    expect(sourceState({ ...base, tests_received: 2, warnings: [] })).toBe('ready');
     expect(sourceState({ ...base, status: 'active', tests_received: 2 })).toBe('active');
   });
   it('a paused source with no secret came back from a restore and needs a new secret first', () => {
@@ -124,5 +130,35 @@ describe('addresses and ids', () => {
     expect(checkUrlValueName('UTM')).toBe('format');
     expect(checkUrlValueName('gclid')).toBe('click_id');
     expect(checkUrlValueName(' ')).toBe('required');
+  });
+});
+
+describe('what the page keeps, asks and names', () => {
+  it('a repeat with other content needs a person, whatever the queue calls it', () => {
+    expect(entryStatus('waiting', 'repeat_with_other_content')).toBe('needs_action');
+    expect(entryStatus('waiting', 'lead_not_identified')).toBe('waiting');
+  });
+  it('has no address for an empty public id, and says when the list read is cut short', () => {
+    expect(addressOf('https://crm.example.test', '')).toBe('');
+    expect(isTruncated({ data: [1, 2], total: 3 })).toBe(true);
+    expect(isTruncated({ data: [1, 2], total: 2 })).toBe(false);
+    expect(isTruncated(undefined)).toBe(false);
+  });
+  it('a new test makes a new key for the fields and the map', () => {
+    expect(testStamp({ tests_received: 0, last_test_at: null })).not.toBe(
+      testStamp({ tests_received: 1, last_test_at: '2030-03-10T08:00:00.000Z' }),
+    );
+  });
+  it('asks for a first test every 5 seconds for 30 minutes, then stops', () => {
+    expect(pollDelay(true, 0)).toBe(5000);
+    expect(pollDelay(true, 29 * 60_000)).toBe(5000);
+    expect(pollDelay(true, 30 * 60_000)).toBe(false);
+    expect(pollDelay(false, 0)).toBe(false);
+  });
+  it('names the mapping a refusal is about by its place in the list that was sent', () => {
+    const sent = [{ path: 'a' }, { path: 'b' }, { path: 'c' }, { path: 'd' }];
+    expect(pathOfRefusal('mappings/3/target/location_id', sent)).toBe('d');
+    expect(pathOfRefusal('mappings/9', sent)).toBeNull();
+    expect(pathOfRefusal('name', sent)).toBeNull();
   });
 });
