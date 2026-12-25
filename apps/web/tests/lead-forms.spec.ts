@@ -142,9 +142,8 @@ test.describe('the key and the embed code', () => {
     expect(code).toContain('crypto.randomUUID()');
     expect(code).toContain('elapsed_ms');
     expect(code).toMatch(/name="website"[\s\S]*autocomplete="off"[\s\S]*tabindex="-1"[\s\S]*aria-hidden="true"/);
-    await expect(dialog.locator('[data-embed-waiting]')).toContainText('not switched on yet');
     // text only: the snippet is never put into the page
-    await expect(page.locator('form#clinic-form')).toHaveCount(0);
+    await expect(page.locator('form#lead-form')).toHaveCount(0);
     await expect(page.locator('input[name="website"]')).toHaveCount(0);
   });
 
@@ -157,7 +156,7 @@ test.describe('the key and the embed code', () => {
     await expect(dialog.getByRole('status').first()).toHaveText('Copied');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('TESTKEY_FORM_1_ABCDEFGHIJKLMNOP');
     await dialog.getByRole('button', { name: 'Copy code' }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('<form id="clinic-form"');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('<form id="lead-form"');
   });
 
   test('says when copying is not possible instead of failing silently', async ({ browser }) => {

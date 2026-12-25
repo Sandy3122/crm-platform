@@ -122,16 +122,35 @@ export function parsePairs(text: string): { pairs: Record<string, string>; badLi
   return { pairs, badLine };
 }
 
+const attribute = (v: string) =>
+  v
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/'/g, '&#39;');
+
 /**
- * The snippet a clinic pastes on its own page. Text only: the page shows it in a code block and never runs it.
+ * The snippet a business pastes on its own page. Text only: the page shows it in a code block and never runs it.
  * Its body is our own contract (hosted-submission.ts): `fields` are string arrays (a repeated name keeps every answer),
  * consent boxes (marked `data-consent`) go in `consents` as true or false and never in `fields`; every other tick box is
  * an answer and stays in `fields` (a group of boxes with one name keeps every ticked value), `submission_id` and `elapsed_ms` are always sent,
  * and `website` is the honeypot, always empty for a person.
+ * The visit (M16-04) is optional, see docs/runbooks/website-tracking.md: the form asks the tracking script for it inside a `try`,
+ * and sends it only when there is one, so a missing, blocked or broken script leaves the body exactly as it was. With a website key the code starts with
+ * the script line for every page of the website; without one (the staff app cannot list websites yet) it has no script line.
  */
-export function embedSnippet(formKey: string, origin: string): string {
-  const url = `${origin}/v1/public/forms/${encodeURIComponent(formKey)}/submissions`;
-  return `<form id="clinic-form">
+export function embedSnippet(formKey: string, origin: string, websiteKey?: string): string {
+  // the address sits in a single-quoted string below: encodeURIComponent leaves an apostrophe as it is
+  const url = `${origin}/v1/public/forms/${encodeURIComponent(formKey).replace(/'/g, '%27')}/submissions`;
+  const script =
+    websiteKey === undefined
+      ? ''
+      : `<!-- Put this line on every page of your website, not only on the page with the form. The first page's
+     campaign values are lost if it is missing there. -->
+<script async src="${origin}/t/v1.js" data-website="${attribute(websiteKey)}" referrerpolicy="no-referrer"></script>
+`;
+  return `${script}<form id="lead-form">
   <label>Full name <input name="full_name" required></label>
   <label>Phone <input name="phone" type="tel" required></label>
   <!-- A consent box: mark it data-consent; its name is the key you map as consent. Other tick boxes are answers.
@@ -143,7 +162,7 @@ export function embedSnippet(formKey: string, origin: string): string {
 </form>
 <script>
 (function () {
-  var form = document.getElementById('clinic-form');
+  var form = document.getElementById('lead-form');
   var shownAt = Date.now();
   var submissionId = crypto.randomUUID();
   form.addEventListener('submit', function (event) {
@@ -158,16 +177,23 @@ export function embedSnippet(formKey: string, origin: string): string {
       if (key === '${HONEYPOT}' || key in consents) return;
       (fields[key] = fields[key] || []).push(String(value));
     });
+    var body = {
+      submission_id: submissionId,
+      elapsed_ms: Date.now() - shownAt,
+      ${HONEYPOT}: form.elements.${HONEYPOT}.value,
+      fields: fields,
+      consents: consents
+    };
+    try {
+      // Optional: the visit from the CRM tracking script, if it is on this page (see the website tracking guide).
+      // The form is sent the same without it.
+      var visit = window.crmTracking.getVisit();
+      if (visit) body.visit = visit;
+    } catch (e) {}
     fetch('${url}', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        submission_id: submissionId,
-        elapsed_ms: Date.now() - shownAt,
-        ${HONEYPOT}: form.elements.${HONEYPOT}.value,
-        fields: fields,
-        consents: consents
-      })
+      body: JSON.stringify(body)
     }).then(function (response) {
       if (response.ok) {
         // Show your own thank-you message here.
