@@ -197,6 +197,17 @@ export async function activeAdConnection(
   return r?.secret_ref ? { connection: toConnection(r), secretRef: r.secret_ref as SecretRef } : undefined;
 }
 
+/**
+ * M16-12b: an id as people type it: spaces and dashes go (a Google customer id is shown as 123-456-7890), then the form of C0 (a
+ * Meta dataset or WhatsApp account 1 to 20 digits, a Google customer or login id exactly 10). A wrong one names the field, never
+ * the value.
+ */
+export function typedAdId(field: string, platform: AdPlatform, text: unknown): string {
+  const v = typeof text === 'string' ? text.replace(/[\s-]/g, '') : '';
+  if (!(platform === 'google' ? /^[0-9]{10}$/ : /^[0-9]{1,20}$/).test(v)) bad(field, 'invalid');
+  return v;
+}
+
 const DIGITS = (max: number) => new RegExp(`^[0-9]{1,${max}}$`);
 const TEN = /^[0-9]{10}$/;
 
@@ -261,6 +272,30 @@ export async function reserveAdConnection(
     .returning('id')
     .executeTakeFirstOrThrow();
   return { id: r.id, secretRef };
+}
+
+/**
+ * M16-12b: after a Connect whose token was not kept, whether somebody else connected the same platform and purpose meanwhile:
+ * another row is being made, or the working connection is not the one the person saw (then their view is old, 412).
+ */
+export async function adConnectionMovedOn(
+  tx: TenantTx,
+  platform: AdPlatform,
+  purpose: AdConnectionPurpose,
+  ownId: string,
+  seen: Pick<AdConnection, 'id' | 'version'> | undefined,
+): Promise<boolean> {
+  const other = await tx.db
+    .selectFrom('adresult.connection')
+    .select('id')
+    .where('platform', '=', platform)
+    .where('purpose', '=', purpose)
+    .where('status', '=', 'pending')
+    .where('id', '!=', ownId)
+    .executeTakeFirst();
+  if (other) return true;
+  const now = (await activeAdConnection(tx, platform, purpose))?.connection;
+  return now?.id !== seen?.id || now?.version !== seen?.version;
 }
 
 /** Is the reserved row still being made, with this reference? */
@@ -335,6 +370,7 @@ export async function storeAdConnectionToken(
 export async function activateAdConnection(
   c: AdResultCtx,
   id: string,
+  o: { replaces?: { id: string; version: number } | null } = {},
 ): Promise<{ connection: AdConnection; replaced: string[] }> {
   if (!isUuid(id)) throw new ProblemError('not_found');
   const cur = await c.tx.db
@@ -345,6 +381,23 @@ export async function activateAdConnection(
     .executeTakeFirst();
   if (!cur) throw new ProblemError('not_found');
   if (cur.status !== 'pending') throw new ProblemError('request_in_progress');
+  if (o.replaces !== undefined) {
+    // M16-12b: a Swap replaces exactly the connection the person saw (412 when another was made or changed meanwhile); a first
+    // Connect (`null`) finds none
+    const active = await c.tx.db
+      .selectFrom('adresult.connection')
+      .select(['id', 'version'])
+      .where('platform', '=', cur.platform)
+      .where('purpose', '=', cur.purpose)
+      .where('status', '=', 'active')
+      .forUpdate()
+      .executeTakeFirst();
+    const same =
+      o.replaces === null
+        ? active === undefined
+        : active !== undefined && active.id === o.replaces.id && active.version === o.replaces.version;
+    if (!same) throw new ProblemError('precondition_failed');
+  }
   const now = c.clock.now();
   const replaced = await c.tx.db
     .updateTable('adresult.connection')
@@ -352,8 +405,10 @@ export async function activateAdConnection(
     .where('platform', '=', cur.platform)
     .where('purpose', '=', cur.purpose)
     .where('status', 'in', ['active', 'needs_token'])
-    .returning('id')
+    .returning(['id', 'version'])
     .execute();
+  // M16-12b: the new connection's version is above the one it replaced, so its ETag never equals one a person read before
+  const above = Math.max(0, ...replaced.map((x) => x.version));
   const r = await c.tx.db
     .updateTable('adresult.connection')
     .set((eb) => ({
@@ -362,7 +417,7 @@ export async function activateAdConnection(
       health_code: null,
       health_changed_at: now,
       checked_at: now,
-      version: eb('version', '+', 1),
+      version: sql<number>`greatest(${eb.ref('version')} + 1, ${above + 1})`,
       updated_at: now,
     }))
     .where('id', '=', id)
@@ -408,15 +463,19 @@ const channelOf = (purpose: AdConnectionPurpose): AdChannel => (purpose === 'wha
 export async function removeAdConnection(
   c: AdResultCtx,
   id: string,
+  o: { expectedVersion?: number } = {},
 ): Promise<{ removed: boolean; resultsEnded: number }> {
   if (!isUuid(id)) throw new ProblemError('not_found');
   const cur = await c.tx.db
     .selectFrom('adresult.connection')
-    .select(['id', 'platform', 'purpose', 'status'])
+    .select(['id', 'platform', 'purpose', 'status', 'version'])
     .where('id', '=', id)
     .forUpdate()
     .executeTakeFirst();
   if (!cur) throw new ProblemError('not_found');
+  // M16-12b: a connection somebody changed since it was read is not removed (412)
+  if (o.expectedVersion !== undefined && cur.version !== o.expectedVersion)
+    throw new ProblemError('precondition_failed');
   if (cur.status === 'removed') return { removed: false, resultsEnded: 0 };
   const now = c.clock.now();
   await c.tx.db
