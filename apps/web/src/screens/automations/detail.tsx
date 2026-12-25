@@ -405,6 +405,7 @@ export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<H
         }
       >
         <Builder
+          key={w.id}
           workflow={w}
           headingRef={headingRef}
           stateActions={<StateButtons workflow={w} />}
