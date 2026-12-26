@@ -11,6 +11,7 @@ import {
 import { AutomationRegistry } from '../automation/registry.ts';
 import { reservationExpireKind } from '../booking/expiry.ts';
 import type { Clock } from '../clock/index.ts';
+import type { WorkerPoolName } from '../config/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { EventBus } from '../events/index.ts';
 import { feedSequencerKind } from '../feed/index.ts';
@@ -230,12 +231,30 @@ export const KIND_GROUP_CAP: Partial<Record<Pool, KindGroupCap>> = {
   c: { has: (kind) => kind.startsWith('ad_results.'), cap: Math.floor(POOL_CONCURRENCY.c / 2) },
 };
 
+/**
+ * M15 C4 (PADR-055 A: pool b carries "the scheduler that creates periodic work items"): the process that runs this pool also runs
+ * the loops tied to no pool: the reporting arms and queue samplers below, and the worker's hourly checks (src/app/worker.ts).
+ * Every one of them is safe when several processes run it (dedupe keys, idempotent writes); none runs in a process without b.
+ */
+export const SCHEDULER_POOL: Pool = 'b';
+
+// the pool names of the configuration and of the work queue are the same set (a compile error otherwise)
+const poolNamesAgree: [Pool, WorkerPoolName] extends [WorkerPoolName, Pool] ? true : never = true;
+void poolNamesAgree;
+
 export interface RunningWorkers {
   metrics: MetricsRegistry;
+  /** M15 C4: the pools this process claims work for (only pools with a registered kind), in name order */
+  pools: readonly Pool[];
+  /** M15 C4: whether this process runs the scheduler (it runs SCHEDULER_POOL) */
+  scheduler: boolean;
   stop(): Promise<void>;
 }
 
-/** Starts one WorkerPool per pool that has at least one registered kind, with the queue metrics attached. */
+/**
+ * Starts one WorkerPool per pool that has at least one registered kind (only the `pools` named, when given), with the queue
+ * metrics attached. The loops tied to no pool run only with SCHEDULER_POOL; a process without it says so at its start.
+ */
 export function startWorkers(
   db: Database,
   runtime: Runtime,
@@ -251,11 +270,19 @@ export function startWorkers(
      * every kind that declares none is unaffected.
      */
     holdsPermission?: PermissionAtFence;
+    /** M15 C4: the pools to run (config `workerPools`); absent = every pool with a registered kind */
+    pools?: readonly Pool[] | undefined;
   },
 ): RunningWorkers {
   const metrics = new MetricsRegistry();
   const wm = workMetrics(metrics, runtime.registry, clock, opts.log);
-  const pools = [...new Set(runtime.registry.all().map((k) => k.pool))].map(
+  const withKinds = new Set(runtime.registry.all().map((k) => k.pool));
+  const wanted = opts.pools ?? [...withKinds];
+  // a named pool with no kind (pool e while AI is off) runs nothing: said, so an empty deployment is not mistaken for a working one
+  for (const pool of wanted) if (!withKinds.has(pool)) opts.log?.warn('worker.pool_without_kinds', { pool });
+  const running = wanted.filter((p) => withKinds.has(p)).sort();
+  const scheduler = wanted.includes(SCHEDULER_POOL);
+  const pools = running.map(
     (pool) =>
       new WorkerPool(db, runtime.registry, clock, {
         pool,
@@ -273,6 +300,18 @@ export function startWorkers(
       }),
   );
   for (const p of pools) p.start();
+  if (!scheduler) {
+    // the hourly checks, reporting arms and queue samplers run in the deployment of pool b: if none runs it, they run nowhere
+    opts.log?.warn('worker.scheduler_elsewhere', { pool: SCHEDULER_POOL, reason_code: 'pool_not_here' });
+    return {
+      metrics,
+      pools: running,
+      scheduler,
+      async stop() {
+        await Promise.all(pools.map((p) => p.stop()));
+      },
+    };
+  }
   // Every tenant gets its nightly and weekly reporting rebuilds (the items re-arm themselves, so this only fills in new
   // tenants).
   const ensureNightly = () => armReportingSchedules(db, runtime.reporting, opts.log);
@@ -290,6 +329,8 @@ export function startWorkers(
   timer.unref();
   return {
     metrics,
+    pools: running,
+    scheduler,
     async stop() {
       clearInterval(timer);
       await Promise.all(pools.map((p) => p.stop()));
