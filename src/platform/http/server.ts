@@ -45,6 +45,7 @@ import { opsCloseRoutes } from './ops/close-routes.ts';
 import { type OpsHealthDeps, opsHealthRoutes } from './ops/health-routes.ts';
 import { opsPeopleRoutes } from './ops/people-routes.ts';
 import { opsPlanRoutes } from './ops/plan-routes.ts';
+import { opsNoticeRoutes } from './ops/notice-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
 import { opsStateRoutes } from './ops/state-routes.ts';
 import { opsTeamRoutes } from './ops/team-routes.ts';
@@ -60,6 +61,7 @@ import { registerInviteRoutes } from './routes/invites.ts';
 import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
+import { registerNoticeRoutes } from './routes/notices.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
 import { registerOperatorViewRoutes } from './routes/operator-view.ts';
@@ -458,6 +460,8 @@ export function buildServer(deps: {
   registerSignInPolicyRoutes(app, { pipeline, clock });
   // M11-04: the plan's limits, this month's usage and WhatsApp volume (usage.view)
   registerUsageRoutes(app, { pipeline, clock });
+  // M17-22: the platform notices our team wrote for this business, and dismissing one (per person)
+  registerNoticeRoutes(app, { pipeline, clock });
   // M11-06: the bundle, days left and the invoice records (billing.view)
   // M17-14: "Pay now" and automatic renewal (billing.pay); links and renewals are queued through the work registry
   registerBillingRoutes(app, { pipeline, clock, ...(deps.registry ? { registry: deps.registry } : {}) });
@@ -554,6 +558,8 @@ export function buildServer(deps: {
           opsHealthRoutes(deps.ops.health),
           opsPeopleRoutes,
           opsTeamRoutes,
+          // M17-22: notices to businesses (owner and support)
+          opsNoticeRoutes(),
           ...(deps.ops.routes ?? []),
         ],
       )

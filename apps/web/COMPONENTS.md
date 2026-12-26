@@ -854,3 +854,31 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   its zone, a link to the System health page
 - Gallery: none (console) · Tests: `apps/ops/tests/health.spec.ts` (milestone close)
 - Used in: `apps/ops/src/pages/business.tsx`
+
+### NoticeForm and the Notices page (console, M17-22)
+- Source: project (on `FormField`, `Textarea`, `RadioGroup`, `Checkbox`, `LabelledSelect`, `FormErrorSummary`, `Badge`,
+  `PageStates`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: one lazy page chunk (`notices-*.js`)
+- Adaptations: a notice from the platform team to businesses: title and plain text (no markup, said under the field),
+  start and end in the operator's own zone (the zone is in the label), who sees it (every business, by plan, by country,
+  chosen businesses through a search picker), the optional e-mail to business admins and a reason (never chosen in
+  advance); the number of businesses it reaches is asked as the audience changes and read out through one live status
+  mounted before any number; End now in the edit form; the list is a keyboard-scrollable table with a caption, state
+  badges in words and dates in `<bdi>`; focus goes to the first wrong field, the result or the error, and back to the
+  opener on Cancel; buttons are aria-disabled while saving. Error and empty states are apart (`PageStates`).
+- Gallery: none (console) · Tests: `apps/ops/src/lib/notice-form.test.ts`, `apps/ops/tests/notices.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/notices.tsx` (route `/notices`, owner and support)
+
+### PlatformNotices (CRM shell, M17-22)
+- Source: project (on the shared `Banner`, new tone `platform`; `Button`, `Icon`) · URL: n/a · Date: 2026-12-27
+- Licence: project code · Dependencies added: none · Bundle cost: in the shell, under 1 kB gzip
+- Adaptations: the platform team's notices for this business above every page, under the standing banners, in the Banner's
+  `platform` tone (neutral surface, accent edge, Info icon), so it is never read as the business's own warning or the
+  operator-view bar. The area stays small: one notice's text is cut to three lines with Show more; two or more fold into one
+  row ("3 notices from the platform team") whose Show all opens a list capped at 40dvh, scrollable and reachable by keyboard.
+  Title in `<bdi dir="auto">`, text `dir="auto"`, the end time from `formatDateTime` in `<bdi>`. A polite live region is
+  mounted before any notice and says how many came; a failed dismissal is an alert outside it and keeps the notice. Each
+  person dismisses a notice for themselves (POST with an Idempotency-Key; nothing in browser storage or the address); focus
+  moves to the next notice's Dismiss or to `#main`. A list that cannot be read shows nothing. Usable at 390 px.
+- Gallery: none · Tests: `apps/web/tests/platform-notices.spec.ts` (milestone close)
+- Used in: `apps/web/src/components/layout/app-shell.tsx`

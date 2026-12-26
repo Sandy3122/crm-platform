@@ -481,3 +481,12 @@ the pipeline; a sweep of every read with the look session writes no row in the b
 `xmin`), adds no audit row and logs each admitted read first. A1 rows of the new tables `platform.founder_look`,
 `platform.operator_handoff`, `platform.operator_look_read`: `test/proofs/a1-m17-founder-look.test.ts` (6 passed: no tenant_id,
 exact grants, the read log add-only even for the owner role, ended stays ended, other roles refused, no code in plain text).
+
+### M17-22 (not closed, 2026-12-27): A1 rows of the notice tables
+
+Run on `m17-22-notices`, PostgreSQL 18, `--maxWorkers=2`, one run. No label changes: A1 stays PARTIAL (its coverage closes at the M17 exit).
+
+| Check | Result | Evidence |
+|---|---|---|
+| A1, `platform.ops_notice` (a platform table: no `tenant_id`, the app's rights listed per column, no delete) and the two tenant tables `platform.ops_notice_dismissal`, `platform.ops_notice_mail` (forced RLS, the standard policy, `tenant_id` in every key, select and insert only, B cannot write for A) | 5 of 5 passed, 2026-12-27 (after the merge with the M17 branch; NULL list elements refused) | `test/proofs/a1-m17-notices.test.ts` |
+| The notice routes and banner isolation (by plan, country, chosen businesses; dismissal per person; roles; e-mail once) | 10 of 10 passed, 2026-12-27 | `test/notices.test.ts`; contract rows for `/v1/notices` in `test/proofs/a1-m12-contract.test.ts` |

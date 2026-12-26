@@ -174,6 +174,16 @@ export const SYSTEM_MAILS: readonly { kind: SystemMailKind; group: SystemMailGro
     group: 'lifecycle' as const,
     sample: { kind, to: SAMPLE_TO, facts: { link: SAMPLE_LINK } },
   })),
+  // M17-22: a notice our team wrote in the console, to a business's admins (sample text is synthetic)
+  {
+    kind: 'platform_notice',
+    group: 'lifecycle',
+    sample: {
+      kind: 'platform_notice',
+      to: SAMPLE_TO,
+      facts: { title: 'Planned work on Sunday', text: 'The CRM is read-only from 02:00 to 03:00.', link: SAMPLE_LINK },
+    },
+  },
   ...(
     [
       'webhook_failing',

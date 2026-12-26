@@ -75,6 +75,9 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'each signed provider callback once per provider event id (PADR-097 amendment 1, M17-12): ids and amount, never the payload',
   'platform.payment_attention':
     'payments that need a decision (PADR-097 point 6, M17-12/13): the decision-due list; never changes a business state',
+  // M17-22 (PADR-102; the owner's standing permission for M17 of 2026-12-26)
+  'platform.ops_notice':
+    'notices our team shows to businesses (PADR-102, M17-22): plain text, a time window and an audience of plan codes, country codes or business ids; no personal data',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).

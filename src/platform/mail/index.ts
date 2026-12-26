@@ -19,6 +19,8 @@ export type {
   OperatorSignInMail,
   OpsDecisionDueMail,
   PaymentNoticeKind,
+  PlatformNoticeFacts,
+  PlatformNoticeKind,
   RenewalNoticeFacts,
   RenewalNoticeKind,
   SecondFactorChangedMail,

@@ -48,7 +48,10 @@ export type AdResultNoticeKind =
   | 'ad_results_none_accepted';
 /** M17-13 (PADR-097 amendment 1): an automatic renewal charge did not go through (a link only) */
 export type PaymentNoticeKind = 'payment_failed';
+/** M17-22 (PADR-102): a notice our team wrote in the operator console, to the admins of the businesses it is for */
+export type PlatformNoticeKind = 'platform_notice';
 export type AdminNoticeKind =
+  | PlatformNoticeKind
   | PaymentNoticeKind
   | UsageNoticeKind
   | RenewalNoticeKind
@@ -93,7 +96,19 @@ export interface AdResultNoticeFacts {
   link: string;
 }
 
+/**
+ * M17-22: the words OUR team typed in the console (plain text, checked there: no HTML, no control characters) and a link.
+ * Never anything a business or a customer typed, never a person.
+ */
+export interface PlatformNoticeFacts {
+  title: string;
+  text: string;
+  /** where an administrator signs in (the staff web app) */
+  link: string;
+}
+
 export type AdminNoticeFacts =
+  | PlatformNoticeFacts
   | UsageNoticeFacts
   | RenewalNoticeFacts
   | LifecycleNoticeFacts
@@ -104,6 +119,7 @@ export type AdminNoticeFacts =
 type About = { businessId?: string };
 export type AdminNoticeMail = About &
   (
+    | { to: string; kind: PlatformNoticeKind; facts: PlatformNoticeFacts }
     | { to: string; kind: PaymentNoticeKind; facts: LifecycleNoticeFacts }
     | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
     | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }

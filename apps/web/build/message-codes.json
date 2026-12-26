@@ -4913,5 +4913,16 @@
   "billing.renewal.pastDue": "3sf",
   "billing.renewal.requested": "3sg",
   "billing.renewal.switch": "3sh",
-  "billing.renewal.terms": "3si"
+  "billing.renewal.terms": "3si",
+  "notices.count": "3sj",
+  "notices.dismiss": "3sk",
+  "notices.dismissFailedNamed": "3sl",
+  "notices.dismissNamed": "3sm",
+  "notices.from": "3sn",
+  "notices.hideAll": "3so",
+  "notices.region": "3sp",
+  "notices.showAll": "3sq",
+  "notices.showLess": "3sr",
+  "notices.showMore": "3ss",
+  "notices.untilLabel": "3st"
 }

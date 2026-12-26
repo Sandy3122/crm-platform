@@ -26,6 +26,8 @@ const MoneyPage = lazy(() => import('@ops/pages/money'));
 const PlatformPaymentsPage = lazy(() => import('@ops/pages/platform-payments'));
 // M17-19: system health, loaded on first visit
 const HealthPage = lazy(() => import('@ops/pages/health'));
+// M17-22
+const NoticesPage = lazy(() => import('@ops/pages/notices'));
 const later = (page: ReactNode) => (
   <Suspense fallback={<LoadingState variant="table" rows={6} />}>{page}</Suspense>
 );
@@ -48,6 +50,7 @@ export const routes: RouteObject[] = [
       { path: 'businesses/:businessId', element: <BusinessPage /> },
       { path: 'people', element: <PeoplePage /> },
       { path: 'money', element: later(<MoneyPage />) },
+      { path: 'notices', element: later(<NoticesPage />) },
       { path: 'team', element: <TeamPage /> },
       // M17-20 / M17-21: the Platform pages (owners)
       { path: 'platform', element: <PlatformIndexPage /> },

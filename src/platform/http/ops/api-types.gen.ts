@@ -1513,10 +1513,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The notices, newest first (at most 200), each with its state now
+         * @description `state` is worked out from the platform clock: `scheduled` (starts later), `live` (shown now) or `ended` (its end passed or it was ended early). Plan codes, country codes and business ids only: never a person.
+         */
+        get: operations["opsListNotices"];
+        put?: never;
+        /**
+         * Make a notice (shown in the CRM from its start to its end)
+         * @description Plain text only: a title or text with an HTML tag is refused (`html_not_allowed`), and so are control characters (new lines are allowed in the text). The end must be after the start (`before_start`) and still ahead (`in_past`). The audience's plan codes, country codes or business ids must exist (`unknown`). With `emailAdmins`, the admins of every business it is for get it by e-mail once, when it starts (queued at once when it already runs). 422 `validation_failed` with the fields and codes.
+         */
+        post: operations["opsCreateNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notices/audience-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * How many businesses an audience reaches now (nothing is saved)
+         * @description Counts the businesses that run (active or suspended). For plans and countries each business's own plan and country are read; one that cannot be read just now is counted in `unreadable`. A read with a body (the chosen businesses' ids can be many), so it carries the CSRF header like a write.
+         */
+        post: operations["opsCountNoticeAudience"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notices/{noticeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One notice */
+        get: operations["opsGetNotice"];
+        put?: never;
+        /**
+         * Change a notice that has not ended
+         * @description The same checks as making one. 409 `conflict` with `notice_ended` once it ended. An e-mail already queued for a business is not sent again.
+         */
+        post: operations["opsEditNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notices/{noticeId}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a notice now (a scheduled one never shows)
+         * @description The notice is kept (never deleted). 409 `conflict` with `notice_ended` when it already ended.
+         */
+        post: operations["opsEndNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        NoticeAudience: {
+            /** @enum {string} */
+            audience: "all" | "plan" | "country" | "businesses";
+            /** @description For `plan` only. */
+            planCodes?: string[];
+            /** @description For `country` only. */
+            countryCodes?: string[];
+            /** @description For `businesses` only. */
+            businessIds?: string[];
+        };
+        Notice: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            text: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: string;
+            /** @enum {string} */
+            audience: "all" | "plan" | "country" | "businesses";
+            planCodes: string[];
+            countryCodes: string[];
+            businessIds: string[];
+            emailAdmins: boolean;
+            /** @enum {string} */
+            state: "scheduled" | "live" | "ended";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            endedAt: string | null;
+        };
         /** @description Limit name to a whole number. */
         LimitValues: {
             [key: string]: number;
@@ -2257,6 +2376,22 @@ export interface components {
         };
     };
     responses: {
+        /** @description The notice. The read of one notice also names its chosen businesses (`businessNames`); a business that is gone or cannot be read is left out. */
+        OneNotice: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    notice: components["schemas"]["Notice"];
+                    businessNames?: {
+                        /** Format: uuid */
+                        id: string;
+                        name: string;
+                    }[];
+                };
+            };
+        };
         /** @description The plan (`created` true for a new one). */
         PlanSaved: {
             headers: {
@@ -2340,6 +2475,7 @@ export interface components {
         };
     };
     parameters: {
+        NoticeId: string;
         /** @description The business id (never its name). */
         BusinessId: string;
         /** @description The plan code (lower case, digits, underscore). */
@@ -2356,6 +2492,23 @@ export interface components {
         Csrf: string;
     };
     requestBodies: {
+        NoticeWrite: {
+            content: {
+                "application/json": components["schemas"]["NoticeAudience"] & {
+                    /** @description Plain text, one line. */
+                    title: string;
+                    /** @description Plain text; new lines are kept. */
+                    text: string;
+                    /** Format: date-time */
+                    startsAt: string;
+                    /** Format: date-time */
+                    endsAt: string;
+                    /** @default false */
+                    emailAdmins?: boolean;
+                    reason: components["schemas"]["ReasonCode"];
+                };
+            };
+        };
         PlanEdit: {
             content: {
                 "application/json": {
@@ -5254,6 +5407,154 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             503: components["responses"]["Problem"];
+        };
+    };
+    opsListNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notices. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Notice"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsCreateNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["NoticeWrite"];
+        responses: {
+            201: components["responses"]["OneNotice"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsCountNoticeAudience: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoticeAudience"];
+            };
+        };
+        responses: {
+            /** @description The count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        businesses: number;
+                        unreadable: number;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsGetNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noticeId: components["parameters"]["NoticeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["OneNotice"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsEditNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                noticeId: components["parameters"]["NoticeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["NoticeWrite"];
+        responses: {
+            200: components["responses"]["OneNotice"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsEndNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                noticeId: components["parameters"]["NoticeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: components["schemas"]["ReasonCode"];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["OneNotice"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
         };
     };
 }

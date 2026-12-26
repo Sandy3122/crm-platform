@@ -10,6 +10,7 @@ export type MenuKey =
   | 'businesses'
   | 'people'
   | 'money'
+  | 'notices'
   | 'team'
   | 'platform'
   | 'health'
@@ -33,6 +34,8 @@ export const MENU: readonly MenuEntry[] = [
   { key: 'people', path: '/people', roles: ['owner', 'support'] },
   // bundles, payments, invoices, payment links
   { key: 'money', path: '/money', roles: ['owner', 'billing'] },
+  // M17-22: notices to businesses (planned work, new features): owner and support
+  { key: 'notices', path: '/notices', roles: ['owner', 'support'] },
   // invite, disable, change roles: owners only
   { key: 'team', path: '/team', roles: ['owner'] },
   // settings, keys, maintenance, health, notices

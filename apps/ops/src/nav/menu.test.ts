@@ -12,6 +12,7 @@ describe('ops menu by role', () => {
       'businesses',
       'people',
       'money',
+      'notices',
       'team',
       'platform',
       'health',
@@ -19,8 +20,8 @@ describe('ops menu by role', () => {
     ]);
   });
 
-  it('support: businesses, people and system health, no money, team, platform or activity log', () => {
-    expect(keys('support')).toEqual(['home', 'businesses', 'people', 'health']);
+  it('support: businesses, people, notices and system health, no money, team, platform or activity log', () => {
+    expect(keys('support')).toEqual(['home', 'businesses', 'people', 'notices', 'health']);
   });
 
   it('billing: businesses and money, no people, team, platform or activity log', () => {
@@ -36,6 +37,7 @@ describe('ops menu by role', () => {
     expect(canOpen('support', 'money')).toBe(false);
     expect(canOpen('billing', 'people')).toBe(false);
     expect(canOpen('billing', 'team')).toBe(false);
+    expect(canOpen('billing', 'notices')).toBe(false);
     expect(canOpen('billing', 'health')).toBe(false);
     expect(canOpen('support', 'activity')).toBe(false);
     expect(canOpen('owner', 'activity')).toBe(true);

@@ -111,7 +111,9 @@
 // does not have (42P01 on 103).
 // M17-08/09/10: both move to 105. The worker's daily decision mail reads and writes platform.ops_daily_mail (42P01 on 104),
 // and the plan editor writes platform.plan as crm_provisioner, which has no write grant on 104 (42501 on 104).
-export const SUPPORTED_SCHEMA = { min: 105, latest: 105 } as const;
+// M17-22: both move to 106. The notice routes, the CRM banner read and the notice mail kind read and write
+// platform.ops_notice, ops_notice_dismissal and ops_notice_mail, which schema 105 does not have (42P01 on 105).
+export const SUPPORTED_SCHEMA = { min: 106, latest: 106 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

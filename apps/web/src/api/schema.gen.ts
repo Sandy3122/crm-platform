@@ -3036,6 +3036,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The platform team's notices for this business that run now
+         * @description Needs a staff session (a service client is 403 `forbidden`); no permission beyond being a member. The caller's own tenant only: which notices it gets is decided from the tenant of the session (its plan and country), never from the request. Notices the caller dismissed are left out; at most 20, the newest start first. Plain text: show the title and text as text, never as markup. Never cached.
+         */
+        get: operations["listPlatformNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notices/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss a notice for yourself
+         * @description Needs a staff session (a service client is 403 `forbidden`). Hides the notice for the signed-in person in this tenant only; everyone else still sees it. Only a notice the caller is shown now can be dismissed: another tenant's notice, a scheduled or ended one, an unknown and a malformed id all answer the same 404. Dismissing it again is 204 too. A repeat with the same `Idempotency-Key` returns the first answer.
+         */
+        post: operations["dismissPlatformNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing": {
         parameters: {
             query?: never;
@@ -8173,6 +8213,20 @@ export interface components {
         };
         BillingRenewalAnswer: {
             renewal: components["schemas"]["BillingRenewal"] | null;
+        };
+        PlatformNoticeList: {
+            items: {
+                /** Format: uuid */
+                id: string;
+                /** @description Plain text, one line. */
+                title: string;
+                /** @description Plain text; new lines are kept. */
+                text: string;
+                /** Format: date-time */
+                starts_at: string;
+                /** Format: date-time */
+                ends_at: string;
+            }[];
         };
         Usage: {
             /** @description The tenant's plan code, for example `plan1`. */
@@ -17692,6 +17746,62 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listPlatformNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notices. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformNoticeList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    dismissPlatformNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dismissed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

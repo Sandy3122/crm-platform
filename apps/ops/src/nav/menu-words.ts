@@ -7,6 +7,7 @@ import {
   HeartPulse,
   House,
   type LucideIcon,
+  Megaphone,
   ScrollText,
   Server,
   ShieldCheck,
@@ -61,6 +62,16 @@ export function menuWords(key: MenuKey): MenuWords {
         emptyDescription: t(
           'ops.money.empty.description',
           'Bundles, payments, invoices and payment links for every business will be listed here.',
+        ),
+      };
+    case 'notices':
+      return {
+        label: t('ops.menu.notices', 'Notices'),
+        icon: Megaphone,
+        emptyTitle: t('ops.notices.empty.title', 'No notices yet'),
+        emptyDescription: t(
+          'ops.notices.empty.description',
+          'Tell businesses about planned work or a new feature. A notice shows as a banner in their CRM.',
         ),
       };
     case 'team':
