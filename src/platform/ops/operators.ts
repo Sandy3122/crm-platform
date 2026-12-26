@@ -10,11 +10,11 @@
 import type { Clock } from '../clock/index.ts';
 import { type Database, type PlatformTx, sql } from '../db/index.ts';
 import { mac } from '../identity/codes.ts';
-import { type IdentityKeys, normalizeEmail } from '../identity/index.ts';
+import { CONSOLE_OPERATOR_ISSUER, type IdentityKeys, normalizeEmail } from '../identity/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { open, seal } from '../security/seal.ts';
 
-export const OPERATOR_ISSUER = 'crm-ops';
+export const OPERATOR_ISSUER = CONSOLE_OPERATOR_ISSUER;
 export const OPERATOR_ROLES = ['owner', 'support', 'billing'] as const;
 export type OperatorRole = (typeof OPERATOR_ROLES)[number];
 export const OPERATOR_ACTION_RESULTS = ['attempted', 'done', 'refused', 'failed', 'preview'] as const;
