@@ -171,6 +171,9 @@ export default function LinkLeadDialog({
             'Linking records which {lead} this conversation is about. The {lead} gets its empty ad and website visit details from it. Nothing it has is overwritten and its source does not change. If you may not change {leads}, only the link is made.',
             { lead, leads },
           )}
+          {linkedId
+            ? ` ${t('inbox.link.keepsValues', 'Changing the link does not take back what was already filled in: those values stay on the {lead}.', { lead })}`
+            : null}
         </DialogDescription>
       </DialogHeader>
       <div className="flex flex-col gap-3 px-6 pt-4">
