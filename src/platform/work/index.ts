@@ -274,6 +274,8 @@ export interface WorkerPoolOptions {
   onPollFailed?: (pool: Pool, errorCode: string) => void;
   /** called when `item` went back to waiting and the newer waiting item with its dedupe key was merged into it */
   onMerged?: (item: ClaimedItem) => void;
+  /** M15-B1: called when a stop gave `item` back because it ran longer than the stop's grace time (see WorkerPool.stop) */
+  onGivenBack?: (item: ClaimedItem) => void;
   /** PADR-074 Decision 3: re-checks a kind's declared permission at the delivery fence (see PermissionAtFence) */
   holdsPermission?: PermissionAtFence;
   /**
@@ -299,6 +301,7 @@ type OptionalHooks =
   | 'onLeftToLease'
   | 'onPollFailed'
   | 'onMerged'
+  | 'onGivenBack'
   | 'holdsPermission';
 
 /** An item went back to `ready` while another one with its dedupe key waits (at most one may). */
@@ -338,6 +341,8 @@ export class WorkerPool {
   #running = false;
   #abandoned = false;
   readonly #stopping = new AbortController();
+  /** the items this process is working on now, each with the signal its handler gets (aborted when it is given back) */
+  readonly #handling = new Map<string, { item: ClaimedItem; ac: AbortController }>();
   #loop: Promise<void> | undefined;
 
   constructor(db: Database, registry: WorkRegistry, clock: Clock, o: WorkerPoolOptions) {
@@ -453,12 +458,63 @@ export class WorkerPool {
     })();
   }
 
-  /** Graceful stop: no new claims; in-flight items finish and record their outcome. */
-  async stop(): Promise<void> {
+  /**
+   * Graceful stop: no new claims; in-flight items finish and record their outcome. Without `graceMs` it waits for them as
+   * long as they take. With it (M15-B1; the platform stops a process hard after its own limit), an item still running after
+   * `graceMs` is given back: its handler's signal is aborted, this process records nothing more for it, and its lease ends
+   * now, so another worker takes it at once (attempt + 1, `reclaimed`) instead of after the lease. That is the same path as
+   * a worker that died, so every kind's rule for it holds unchanged: a kind that was speaking to an outside system finds
+   * its own record of that on the next attempt and answers `outcome_unknown` or reconciles, never sends twice; and the old
+   * attempt is fenced out of every write the moment the new one is claimed. Resolves with the number of items given back.
+   */
+  async stop(o: { graceMs?: number } = {}): Promise<number> {
     this.#running = false;
     this.#stopping.abort();
     await this.#loop;
-    await Promise.all(this.#inFlight);
+    if (o.graceMs === undefined) {
+      await Promise.allSettled([...this.#inFlight]);
+      return 0;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const inTime = await Promise.race([
+      Promise.allSettled([...this.#inFlight]).then(() => true),
+      new Promise<boolean>((r) => {
+        timer = setTimeout(() => r(false), Math.max(0, o.graceMs ?? 0));
+      }),
+    ]);
+    clearTimeout(timer);
+    if (inTime) return 0;
+    const given = await this.#giveBack();
+    await Promise.allSettled([...this.#inFlight]);
+    return given;
+  }
+
+  /** M15-B1: see stop. Nothing more is recorded by this process; a database error leaves that item to its lease, as before. */
+  async #giveBack(): Promise<number> {
+    this.#abandoned = true;
+    const items = [...this.#handling.values()];
+    for (const { ac } of items) ac.abort(new Error('stopping'));
+    let given = 0;
+    for (const { item } of items) {
+      try {
+        const r = await this.#db.withTenant(item.tenantId, (tx) =>
+          tx.db
+            .updateTable('platform.work_item')
+            .set({ lease_until: new Date(this.#clock.now().getTime() - 1) })
+            .where('id', '=', item.id)
+            .where('attempt', '=', item.attempt)
+            .where('state', '=', 'claimed')
+            .executeTakeFirst(),
+        );
+        if (r.numUpdatedRows === 1n) {
+          given++;
+          this.#tell(() => this.#o.onGivenBack?.(item));
+        }
+      } catch (e) {
+        this.#tell(() => this.#o.onLeftToLease?.(item, errorCodeOf(e)));
+      }
+    }
+    return given;
   }
 
   /** Hard stop, as if the process were killed: in-flight items record nothing; their leases expire. */
@@ -478,6 +534,16 @@ export class WorkerPool {
   }
 
   async process(item: ClaimedItem): Promise<void> {
+    const ac = new AbortController();
+    this.#handling.set(item.id, { item, ac });
+    try {
+      await this.#processWith(item, ac);
+    } finally {
+      this.#handling.delete(item.id);
+    }
+  }
+
+  async #processWith(item: ClaimedItem, ac: AbortController): Promise<void> {
     const kind = this.#registry.get(item.kind);
     const now = this.#clock.now();
     if (item.dropAfter && item.dropAfter.getTime() <= now.getTime()) {
@@ -496,7 +562,7 @@ export class WorkerPool {
       return r.membership_id === null || isMembershipActive(tx, r.membership_id, now);
     });
     if (!stillMember) return this.#record(item, kind, { status: 'dropped', reason: 'membership_removed' });
-    const ac = new AbortController();
+    if (ac.signal.aborted) return; // given back by a stop before its handler began (M15-B1): another worker takes it
     const timer = setTimeout(() => ac.abort(new Error('timeout')), kind.timeoutMs);
     let completed = false;
     // What completeIn/deliverIn actually recorded, so the outcome reported to metrics matches the
