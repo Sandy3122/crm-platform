@@ -5,6 +5,7 @@
 locals {
   names = {
     CRM_DB_PASSWORD                  = "password of the database roles of the program"
+    CRM_DB_OWNER_PASSWORD            = "password of crm_owner, the owner of the tables, who can switch off row security; for the migrate and bootstrap tasks only"
     CRM_DB_IDENTITY_REMOVER_PASSWORD = "password of crm_identity_remover; for the operations task only, never the API or the worker"
     CRM_IDENTITY_HMAC_KEY            = "keyed hash of sign-in addresses, 32 bytes or more, base64"
     CRM_IDENTITY_ENCRYPTION_KEY      = "encryption of sign-in addresses, 32 bytes, base64"
