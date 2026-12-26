@@ -12,21 +12,26 @@ Do both steps, in this order:
    with the worker's database settings:
 
    ```
-   npm run ops:ad-results-stop -- --platform meta --reason incident            # dry run: lists the businesses, changes nothing
-   npm run ops:ad-results-stop -- --platform meta --reason incident --yes      # stops the platform in every business
+   npm run ops:ad-results-stop -- --platform meta --reason incident --operator oncall-1         # dry run: changes nothing
+   npm run ops:ad-results-stop -- --platform meta --reason incident --operator oncall-1 --yes   # stops it in every business
    ```
 
-   `--reason` is one of `incident`, `platform_request`, `abuse`, `other`. For one business only, add `--tenant <id>`. A business
-   in maintenance is stopped too. Each business that changed gets one audit row `ad_result.ops_stopped` (codes only).
+   `--reason` is one of `incident`, `platform_request`, `abuse`, `other`. `--operator` is always required: your short operator
+   code (letters, digits and `_ . : -`, at most 64), never your name or e-mail address (an `@` is refused). For one business only,
+   add `--tenant <id>`. A business in maintenance is stopped too. Each business that changed gets one audit row
+   `ad_result.ops_stopped` with platform, scope, reason and operator code. A turn already checked when the marker is written
+   reads it again right before its request and sends nothing (its attempt is given back).
 
 2. **The configuration value, then a restart of the workers**: set `CRM_AD_RESULTS_STOPPED=meta` (a comma-separated list, e.g.
    `meta,google`). It covers every business of a process from its start, also one that saves its ad results setting for the first
    time after step 1 (the tool cannot mark a setting that does not exist yet). Setting it in production is an act of operations.
+   Only this value survives a restore or a move: `slow_until` is not exported, so a business moved in or restored in place
+   comes back without the tool's marker, and a restore of the database brings back an older `slow_until` (from before the stop).
 
 To resume: remove the value from the configuration and restart the workers, then
 
 ```
-npm run ops:ad-results-stop -- --platform meta --reason incident --resume
+npm run ops:ad-results-stop -- --platform meta --reason incident --operator oncall-1 --resume
 ```
 
 The resume clears only the platform-wide stop and wakes the senders; a business stopped on its own (`--tenant`) stays stopped until
@@ -36,13 +41,22 @@ How it works: the tool writes a marker far ahead into the pace column `slow_unti
 platform-wide, about 200 years for one business). Every writer of that column keeps the later time, so no answer of a platform can
 shorten a stop. Exit code 3 means some businesses failed (their ids are printed): run the same command again, it is safe to repeat.
 
-## Google's daily limit
+## Daily limits
 
-When Google answers that the daily limit is used up, the process sends nothing more to Google, for any business, until the next
-midnight in Los Angeles; questions about results Google already took go on. Nothing to do by hand. Another worker process learns it
-from its own first answer.
+A platform's `daily_limit` answer says whose limit it is:
+
+- **Our app's** (`app`; Google: the Data Manager limits are per Google Cloud project, 100,000 mutate requests a day and 300 a
+  minute, https://developers.google.com/data-manager/api/devguides/limits): the process sends nothing more to that platform, for
+  any business, until the next midnight in Los Angeles; questions about results it already took go on. The operations log shows
+  `ad_results.ops` with code `daily_limit`, the platform and the business it happened in, once per platform and day per process.
+  Another worker process learns it from its own first answer. If it comes often, the shared limit is too small for our volume:
+  ask for more quota or send several events per request (M16-14b).
+- **One business's account** (`account`): only that business waits until midnight in Los Angeles; the others go on.
+
+Nothing to do by hand for either.
 
 ## "Nothing accepted for a day"
 
 The administrators of a business get a Task and an e-mail when a live platform accepted none of its results for more than a day
-although results were sent and the connection works. Once per dry spell. The log of ad results shows what the platform answered.
+although results were sent after it went live and after the last accepted one, and the connection works (results that were
+accepted, tested or are still being checked do not count). Once per dry spell. The log of ad results shows what the platform answered.
