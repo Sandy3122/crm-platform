@@ -572,13 +572,39 @@ const OPERATOR_TICKET = /^[A-Z]{2,10}-[0-9]{1,10}$/;
 /** An operator access request with a value the rules refuse (nothing was stored). Codes only, never the value. */
 export class OperatorAccessInputError extends Error {}
 
+/** M17-03 (05f section 50): the issuer of the operator console's own sign-in, fixed in code (never in CRM_OPERATOR_ISSUERS). */
+export const CONSOLE_OPERATOR_ISSUER = 'crm-ops';
+
+/**
+ * M17-03 (PADR-102 point 12): is this identity a platform operator? Either its issuer is on the configured https list
+ * (CRM_OPERATOR_ISSUERS), or it is a console identity (issuer crm-ops) whose operator row is ACTIVE. A crm-ops identity
+ * without an operator row, or with an invited or disabled one, is not an operator. Read in the caller's transaction, so the
+ * check and what it guards commit together.
+ */
+export async function isPlatformOperator(
+  tx: TenantTx['db'] | PlatformTx['db'],
+  identityId: string,
+  allowed: readonly string[],
+): Promise<boolean> {
+  if (!isUuid(identityId)) return false;
+  const who = await tx
+    .selectFrom('iam.identity as i')
+    .leftJoin('platform.operator as o', 'o.identity_id', 'i.id')
+    .select(['i.issuer', 'o.state'])
+    .where('i.id', '=', identityId)
+    .executeTakeFirst();
+  if (!who) return false;
+  if (who.issuer === CONSOLE_OPERATOR_ISSUER) return who.state === 'active';
+  return allowed.includes(who.issuer);
+}
+
 /**
  * The only way to ask for operator access (the ops tool calls it; there is no HTTP route): stores ONE pending request
  * in the named tenant and writes one audit row by the operator. The tenant's admin decides it later. `requestedMinutes`
  * defaults to 120; outside 1..480 the request is refused (thrown), not shortened. Reason and ticket are short codes
  * (they reach the tenant's list and its audit log): never a name, an e-mail address or free text. The identity must
- * come from a platform operator issuer (`operatorIssuers`, config CRM_OPERATOR_ISSUERS), so a staff identity of any
- * tenant is refused. Opens its own tenant transaction: call it outside any other.
+ * come from a platform operator issuer (`operatorIssuers`, config CRM_OPERATOR_ISSUERS) or be an active console operator
+ * (issuer crm-ops, M17-03), so a staff identity of any tenant is refused. Opens its own tenant transaction: call it outside any other.
  * M10-03: `requestedLocation` is the operator's SELF-DECLARED location label (unverified, a policy label, not a network
  * control). When the target tenant lists allowed locations, an absent or unlisted label is refused in the same
  * transaction, after the issuer check, so nothing is stored. An empty list (the default) changes nothing.
@@ -612,13 +638,9 @@ export async function requestOperatorAccess(
     throw new OperatorAccessInputError('location must be a short lower-case code');
   const allowed = input.operatorIssuers ?? operatorIssuers();
   return db.withTenant(input.tenantId, async (tx) => {
-    // iam.identity is global (no tenant column): read here so the check and the insert share one transaction
-    const who = await tx.db
-      .selectFrom('iam.identity')
-      .select('issuer')
-      .where('id', '=', input.identityId)
-      .executeTakeFirst();
-    if (!who || !allowed.includes(who.issuer))
+    // iam.identity and platform.operator are global (no tenant column): read here so the check and the insert share one
+    // transaction. An https-listed issuer, or an active console operator (M17-03, PADR-102 point 12).
+    if (!(await isPlatformOperator(tx.db, input.identityId, allowed)))
       throw new OperatorAccessInputError('the identity is not a platform operator');
     // the TARGET tenant's own list (row level security): another tenant's list never counts. Empty = unrestricted.
     if (!locationAllowedBy(await listOperatorAccessLocations(tx.db), location))
