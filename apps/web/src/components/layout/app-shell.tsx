@@ -7,6 +7,7 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { MaintenanceBanner, SandboxBanner, SuspendedTenantBanner } from '@/components/patterns/states';
 import { t } from '@/records/t';
 import { CommandPalette, useCommandPalette } from './command-palette';
+import { PlatformNotices } from './platform-notices';
 import { PolicyHoldDialog } from './policy-hold-dialog';
 import { BottomBar, Sidebar } from './sidebar';
 import { TopBar } from './top-bar';
@@ -47,6 +48,8 @@ export function AppShell() {
       {sandbox ? <SandboxBanner /> : null}
       {standing === 'suspended' ? <SuspendedTenantBanner /> : null}
       {standing === 'maintenance' ? <MaintenanceBanner /> : null}
+      {/* M17-22: the platform team's notices for this business (always mounted: its live region announces them) */}
+      <PlatformNotices />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <main
