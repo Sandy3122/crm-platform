@@ -303,6 +303,8 @@ async function fill(
   const resource = await one('select resource_id from platform.resource_working_hours where tenant_id = $1');
   const location = await one('select location_id from platform.location_opening_hours where tenant_id = $1');
   const workflow = await one('select id from platform.workflow where tenant_id = $1 order by id');
+  // M16-08d B6c: the Task names its automation, so GET /v1/tasks/{id}/automation answers with a record of the clinic
+  await root.query('update task.task set workflow_id = $2 where id = $1', [task, workflow]);
 
   const reason = await one('select id from inquiry.lost_reason where tenant_id = $1 order by id');
   const source = await one('select id from inquiry.source where tenant_id = $1 order by id');
@@ -453,6 +455,14 @@ async function fill(
     match: 'starts_with',
     pattern: 'spring',
     position: 0,
+  });
+  // M16-16: one typed campaign cost of the clinic (a record the delete route names)
+  const campaignCost = await insert('inquiry.campaign_cost', {
+    field_id: choiceField,
+    option_id: 'synthetic_option',
+    month: '2026-11-01',
+    currency: 'AED',
+    amount_minor: 125000,
   });
   const sourceRule = await insert('inquiry.source_rule', {
     url_name: 'synthetic_theme',
@@ -736,6 +746,7 @@ async function fill(
       ['/v1/tracking/url-values/', { name: 'synthetic_theme' }],
       ['/v1/tracking/value-maps/', { id: valueMap }],
       ['/v1/tracking/source-rules/', { id: sourceRule }],
+      ['/v1/reports/campaigns/costs/', { id: campaignCost }],
       ['/v1/tasks/', { id: task }],
       ['/v1/conversations/', { id: conversation }],
       ['/v1/deals/', { id: deal }],

@@ -147,7 +147,13 @@ const headersOf = (method: string, o: Send) => ({
  */
 /** `lists` (M16-14c): also config `googleAdsLists` ("Pick from a list"), with `google`; outside production the reading simulator. */
 export async function startRig(
-  o: { production?: boolean; google?: boolean; lists?: boolean } = {},
+  o: {
+    production?: boolean;
+    google?: boolean;
+    lists?: boolean;
+    /** false: no simulator, as in production */
+    simulator?: boolean;
+  } = {},
 ): Promise<Rig> {
   const t = await createTestDb({ appPoolSize: 12 });
   const dir = mkdtempSync(join(tmpdir(), 'crm-ad-routes-'));
@@ -181,6 +187,7 @@ export async function startRig(
             ...(o.lists ? { googleAdsLists: true } : {}),
           }
         : {}),
+      ...(o.simulator === false ? { adResultsSimulator: undefined } : {}),
       identity: keys,
       http: {
         ...loaded.http,

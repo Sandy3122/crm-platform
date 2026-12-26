@@ -89,6 +89,8 @@ function query(op: Operation, of: Clinic): string {
     period: '2026-12-01',
     step: 'enquiries',
     name: 'utm_campaign', // M16-03b: the URL name whose values no mapping matches
+    kind: 'stage', // M16-08d B6b: "used by" asks about one record kind and its id
+    id: '0190aaaa-0000-7000-8000-000000000001',
   };
   // these two take a moment and availability a local day; the other reports take the first day of a month
   const day = (d: string) =>
@@ -211,11 +213,18 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
         'campaigns',
       ].map((r) => [`/v1/reports/${r}`, [M7, `path: '/v1/reports/${r}'`]]),
     ),
+    // M16-16: the read takes a field of the clinic (the table's field id is a made-up one); the case reads another business's field
+    '/v1/reports/campaigns/costs': [
+      'test/campaign-costs.test.ts',
+      "another business's field reads as omitted, a write naming it or another business's cost is 404",
+    ],
     // M16-03b: URL names have no id; the case compares the lists of two businesses
     '/v1/tracking/url-values': ['test/tracking-routes.test.ts', 'each business lists only its own'],
     '/v1/tracking/names-seen': ['test/tracking-routes.test.ts', 'each business its own'],
     // M16-03b part 2: values come from the leads of one business and carry no id; the state of a fill has none either
     '/v1/tracking/unmapped-values': ['test/tracking-unmapped-values.test.ts', 'isolation: another business'],
+    // M16-08d B6b: "used by" names an automation only when one uses the record asked about; the case compares two businesses
+    '/v1/workflow-uses': ['test/workflow-b6-uses.test.ts', "isolation: another business's automation"],
     '/v1/tracking/fill': [
       'test/tracking-fill.test.ts',
       'a run of one business neither fills nor shows in the other',
@@ -224,7 +233,7 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
     '/v1/notification-types/{code}/backfill': [import.meta.filename, 'has no id and no other test'],
     '/v1/inquiry-settings/inactivity': [import.meta.filename, 'has no id and no other test'],
   };
-  const SAME_FOR_ALL = new Set(['/v1/workflow-catalogue', '/v1/signup/options']); // from the code, not from a clinic
+  const SAME_FOR_ALL = new Set(['/v1/workflow-catalogue', '/v1/signup/options', '/v1/workflow-examples']); // from the code, not from a clinic
 
   it.each(lists.map((o) => [o.path, o] as const))('%s', async (path, op) => {
     let ids = 0;

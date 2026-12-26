@@ -4629,6 +4629,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/campaigns/costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What each campaign cost per month, as the business typed it
+         * @description Needs `reports.view` at every Location (a cost is for the whole business; with the right for some Locations only, 403). The amounts typed for the options of ONE field of `GET /v1/reports/campaigns/groups` (`field_id`), for the months `from` to `to` (first-of-month dates, at most 36 months), by month, option and currency. One row per option, month and currency; no row means nothing was typed (a dash on the screen, never 0). `amount_minor` is a whole number in the currency's minor unit (fils, paise); amounts in different currencies are never converted or added. Nothing is read from Google or Meta. A field the report no longer offers (its URL mappings removed) keeps its amounts: they are listed with `field_offered: false`, can be removed and take no new one. An option that was retired or taken out of the field keeps its amounts too, with `option_retired: true`. A field that does not exist, belongs to another tenant or cannot be read by everyone with `reports.view` answers `omitted: true` with no rows, exactly as the report does. Ids, numbers and codes only.
+         */
+        get: operations["listCampaignCosts"];
+        /**
+         * Type what campaigns cost in one month
+         * @description Needs `tracking.manage`. Sets the amounts of one month (`month`, a first-of-month date) for options of one field the report offers (`field_id`): one row per option and currency, added or changed; rows not named stay as they are (removing one is `DELETE /v1/reports/campaigns/costs/{id}`). `currency` is an ISO 4217 code (`AED`, `INR`); several currencies may be typed for one option and are kept apart. `amount_minor` is a whole number from 0 (a typed zero) in the currency's minor unit. A retired option may still be given an amount (the report still counts its past leads). A field that is unknown, another tenant's or no longer offered, or an option the field does not have, is 404. An option and currency named twice is 400 `duplicate`. To change a row that is there, send the `version` you read: another one is 412 (somebody changed it since), and none is 428, so a second person never overwrites an amount unseen. A row removed since you read it is added again. All rows or none: a refusal changes nothing. Every row that changed writes one audit entry (`inquiry.campaign_cost_set`, with the field id, the month, the currency and the amount).
+         */
+        put: operations["setCampaignCosts"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/campaigns/costs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one typed amount
+         * @description Needs `tracking.manage` and `If-Match` with the row's `version` (428 without it, 412 when it changed). Another tenant's or an unknown id is 404. Writes one audit entry (`inquiry.campaign_cost_removed`, with the field id, the month, the currency and the amount).
+         */
+        delete: operations["deleteCampaignCost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -9630,6 +9674,44 @@ export interface components {
             total: components["schemas"]["CampaignReportCounts"];
             data: components["schemas"]["CampaignReportRow"][];
         };
+        CampaignCost: {
+            /** Format: uuid */
+            id: string;
+            option_id: string;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+            /** @description ISO 4217. */
+            currency: string;
+            /** @description In the currency's minor unit. */
+            amount_minor: number;
+            /** @description For `If-Match` on removal. */
+            version: number;
+            /** @description The option was retired or taken out of the field; the amount stays. */
+            option_retired: boolean;
+        };
+        CampaignCostList: {
+            omitted: boolean;
+            /** @description False when the report no longer offers the field; its amounts stay. */
+            field_offered: boolean;
+            data: components["schemas"]["CampaignCost"][];
+        };
+        CampaignCostWritten: {
+            data: components["schemas"]["CampaignCost"][];
+        };
+        CampaignCostSet: {
+            field_id: string;
+            month: string;
+            rows: {
+                /** @description The `version` read for a row that is there; leave it out or null for a new row. */
+                version?: number | null;
+                option_id: string;
+                currency: string;
+                amount_minor: number;
+            }[];
+        };
         UniteCredentials: {
             app_id: string;
             app_key: string;
@@ -10306,7 +10388,7 @@ export interface components {
         WorkflowStepWarning: {
             /** @description The id of the step in the definition. */
             step_id: string;
-            /** @description The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may read that field. */
+            /** @description The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may read that field. For `may_message_twice` (a message step on "new contact" while a published "new lead" automation also messages, or the other way round) it is the id of that other automation, or `automation` for a viewer without `workflows.view`. */
             field: string;
             /** @description A code, for example `unique_field`. Never a value. */
             code: string;
@@ -20772,6 +20854,110 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
+        };
+    };
+    listCampaignCosts: {
+        parameters: {
+            query: {
+                field_id: string;
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The typed amounts, or `omitted`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignCostList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setCampaignCosts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CampaignCostSet"];
+            };
+        };
+        responses: {
+            /** @description The rows named, as they are now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignCostWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    deleteCampaignCost: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
         };
     };
     listUniteConnections: {

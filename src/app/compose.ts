@@ -51,6 +51,7 @@ import {
   loadTracking,
   makeInquiryMergeMover,
   readableReferrerNames,
+  registerCampaignCostRoutes,
   registerInquiryKinds,
   registerInquiryPermissions,
   registerInquiryRoutes,
@@ -131,7 +132,7 @@ import {
 } from '../platform/policy/index.ts';
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { createAdNameLookup } from '../platform/reporting/index.ts';
-import { erasureKeyMissing, fingerprintKeys } from '../platform/retention/index.ts';
+import { erasureKeyMissing, type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
@@ -143,6 +144,7 @@ import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { feedRules } from './feed-rules.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
+import { googleSendingOn } from './google-ad-senders.ts';
 import { googleListsOf } from './google-lists.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
@@ -206,22 +208,29 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
  * Erasure of a Contact also removes who-treats-them (M2-08, PADR-033): the projection holds a Contact id per doctor, so
  * the erased person must leave it. The platform owns the table; this hook is the composition root's glue.
  */
-const serviceRelationshipErasureHook: ErasureHook = async (c, e) => {
-  // M2 audit F2: the free text staff typed about the person's visits (seat, cancel and slot reasons) goes with them.
-  // FIRST: it locks the person's Bookings, and the booking commands take the Booking before the relationship lock
-  // below, so the two run in the same order (no deadlock).
-  const bookingText = await scrubBookingTextOfContacts(c.tx, e.erasedIds, async (ids) => {
-    const erased = new Set<string>();
-    for (const id of ids) if ((await getContact(c.tx, id))?.status === 'erased') erased.add(id);
-    return erased;
-  });
-  return {
-    service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
-    // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
-    break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
-    ...bookingText,
+const serviceRelationshipErasureHook =
+  (keys: FingerprintKeys | undefined): ErasureHook =>
+  async (c, e) => {
+    // M2 audit F2: the free text staff typed about the person's visits (seat, cancel and slot reasons) goes with them.
+    // FIRST: it locks the person's Bookings, and the booking commands take the Booking before the relationship lock
+    // below, so the two run in the same order (no deadlock).
+    const bookingText = await scrubBookingTextOfContacts(
+      c.tx,
+      e.erasedIds,
+      async (ids) => {
+        const erased = new Set<string>();
+        for (const id of ids) if ((await getContact(c.tx, id))?.status === 'erased') erased.add(id);
+        return erased;
+      },
+      keys,
+    );
+    return {
+      service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
+      // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
+      break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
+      ...bookingText,
+    };
   };
-};
 
 /**
  * M4-10 (review M1): erasing a Contact overwrites it in place (it keeps its id), so its contact-time preference (a
@@ -652,6 +661,8 @@ export function composeApi(deps: {
   });
   // The tracking settings (M16-03b): websites, URL values, names seen, mappings and source rules, under tracking.manage
   registerTrackingRoutes(server.app, server.pipeline, { clock, registry });
+  // The campaign costs a business types (M16-16): read under reports.view at every Location, typed under tracking.manage
+  registerCampaignCostRoutes(server.app, server.pipeline, { clock });
   registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
   // Conversations and the shared inbox (M4-08): a reply goes through the runtime's one send path (the same instance
   // registerSendPath set above, so the API's attempts are the kind the worker runs)
@@ -688,15 +699,21 @@ export function composeApi(deps: {
   const production = deps.config.production === true && deps.secrets !== undefined;
   const simulated = deps.config.adResultsSimulator !== undefined;
   const adSender = production || simulated;
+  // M16-14a part 2: THE Google sign-in client (config `googleOAuth` and the public address); M16-14b part 2: "sending available"
+  // asks the same condition the worker uses (google-ad-senders.ts), so the page and the worker never differ
+  const googleOAuth = googleOAuthClientOf(config, clock);
   registerAdResultRoutes(server.app, server.pipeline, {
     clock,
     secrets: deps.secrets,
-    sendingAvailable: (platform) => simulated || (production && platform === 'meta'),
+    sendingAvailable: (platform) =>
+      simulated ||
+      (production && platform === 'meta') ||
+      (platform === 'google' && googleSendingOn({ production, secrets: deps.secrets, oauth: googleOAuth })),
     wake: adSender ? adResultWakeOf(() => registry, clock) : undefined,
     checkMetaToken: production ? (o) => checkMetaToken({ ...o, clock }) : undefined,
     // M16-14a part 2: Google sign-in only with the OAuth client AND the public address (the return address is registered at
     // Google exactly). Its token call reaches Google's real host from production only (google-oauth.ts)
-    google: googleOAuthClientOf(config, clock),
+    google: googleOAuth,
     // M16-14c: "Pick from a list", only once Google approved the wider access (config googleAdsLists)
     googleLists: googleListsOf(config, clock, registry),
   });
@@ -800,7 +817,7 @@ export function composeApi(deps: {
       taskErasureHook,
       conversationErasureHook,
       dealErasureHook,
-      serviceRelationshipErasureHook,
+      serviceRelationshipErasureHook(keys),
       contactTimeErasureHook,
       unmappedAnswerErasureHook,
       leadSourceTestErasureHook,

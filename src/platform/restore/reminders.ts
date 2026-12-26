@@ -198,8 +198,9 @@ export interface SetUpRemindersReport {
   /** M16-08a2: Setups of those automations that are not reminders, had not started for the visit, and will not start */
   notStarted: SetupGoingOn[];
   /**
-   * M16-08f (05f §47 addition E): waiting runs about a lead that still had a message ahead, ended (reason `restored`, no
-   * Task), counted per automation: the lead may have been answered in the old place, and a late "thanks" is worse than none
+   * M16-08f (05f §47 addition E): waiting runs about a lead, or a contact (F5), that still had a message ahead, ended (reason
+   * `restored`, no Task), counted per automation: the person may have been written to in the old place, and a late "thanks"
+   * is worse than none
    */
   leadRunsEnded: { workflowId: string; count: number }[];
   /** ids of messages waiting in the old clinic, and of failed messages of ours, that no line of the list stands for */
@@ -1036,7 +1037,7 @@ async function decide(
     throw new RestoreRefused('messages_not_accepted', String(untied.length));
 
   if (old) await noteSentThere(tx, new Set(ids), ownEvidence, old.evidence, correlationId);
-  const leadRunsEnded = await endLeadRunsWithMessage(tx, now);
+  const leadRunsEnded = await endRunsWithMessage(tx, now);
   const count = (g: ReminderLine['group']) => lines.filter((l) => l.group === g).length;
   const byHand = new Set(
     lines.filter((l) => l.group === 'call' && GIVEN_TO_A_PERSON.includes(l.reason)).map((l) => l.bookingId),
@@ -1101,15 +1102,13 @@ function messageAhead(definition: unknown, setupId: string | null, stepIndex: nu
 }
 
 /**
- * M16-08f (05f §47 addition E): a restore or a move ends every WAITING run about a lead that still has a message ahead,
+ * M16-08f (05f §47 addition E): a restore or a move ends every WAITING run about a lead, or a contact (F5), that still has a
+ * message ahead,
  * reason `restored`, no Task: the lead may have been answered in the old place (a move) or long ago (a restore), and the
  * outbox is not carried over, so a message from this run would be a second or a late one. Runs without a message ahead go
  * on. In the reminders' own transaction, so a dry run ends nothing.
  */
-async function endLeadRunsWithMessage(
-  tx: TenantTx,
-  now: Date,
-): Promise<{ workflowId: string; count: number }[]> {
+async function endRunsWithMessage(tx: TenantTx, now: Date): Promise<{ workflowId: string; count: number }[]> {
   const rows = (
     await sql<{
       id: string;
@@ -1123,7 +1122,7 @@ async function endLeadRunsWithMessage(
         from platform.workflow_run r
         join platform.workflow w on w.id = r.workflow_id
         left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
-       where r.state = 'waiting' and r.entity_type = 'inquiry'
+       where r.state = 'waiting' and r.entity_type in ('inquiry', 'contact')
        order by r.id
          for update of r`.execute(tx.db)
   ).rows;

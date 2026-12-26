@@ -18,8 +18,8 @@
 import type {
   AdResultMessage,
   AdResultSender,
+  AdSendRate,
   DailyPause,
-  ProcessRate,
   RepeatRule,
   SenderLimits,
 } from '../../platform/adresults/index.ts';
@@ -91,7 +91,7 @@ export type TakeResult =
 
 export interface TakeDeps {
   sender: AdResultSender;
-  rate?: ProcessRate | undefined;
+  rate?: AdSendRate | undefined;
   /** M16-12a part 2b: this process's daily pause per platform (after `daily_limit`): nothing is sent while it holds */
   pause?: DailyPause | undefined;
   /** M16-12a part 2b: the platforms operations stopped for this process (config CRM_AD_RESULTS_STOPPED) */
@@ -241,7 +241,7 @@ export async function takeAdResultTurn(
   const paused = deps.pause?.until(platform, now) ?? null;
   const paceAt = Math.max(setting.slowUntil?.getTime() ?? 0, setting.nextSendAt?.getTime() ?? 0);
   if (paceAt > now.getTime()) return { kind: 'wait', at: new Date(paceAt) };
-  const free = deps.rate?.freeAt(platform, now);
+  const free = deps.rate?.freeAt(platform, now, tx.tenantId);
   if (free && free.getTime() > now.getTime()) return { kind: 'wait', at: free };
 
   const channels = await usableChannels(tx, platform, setting.mode, deps.sender);
@@ -259,8 +259,11 @@ export async function takeAdResultTurn(
       last_attempt_at: Date | null;
       request_id: string | null;
       next_attempt_at: Date;
+      value_sent: string | number | null;
+      currency_sent: string | null;
     }>`
-      select id, state, channel, turn, attempts, first_attempt_at, last_attempt_at, request_id, next_attempt_at
+      select id, state, channel, turn, attempts, first_attempt_at, last_attempt_at, request_id, next_attempt_at,
+             value_sent, currency_sent
         from adresult.ad_result
        where platform = ${platform} and channel = any(${open}::text[])
          and state in ('waiting', 'checking') and next_attempt_at <= ${now}
@@ -333,7 +336,14 @@ export async function takeAdResultTurn(
     case 'go':
       break;
   }
-  const facts = check.facts;
+  // M16-14b part 2 (decision 2): a repeat carries the value of the first attempt, written below at that attempt (Google only); a
+  // request that left without a value (a request time, no value) stays without one. "Send again" empties both: a fresh start.
+  const facts: SendFacts =
+    row.value_sent !== null && row.currency_sent !== null && Number.isFinite(Number(row.value_sent))
+      ? { ...check.facts, sent: { value: Number(row.value_sent), currency: row.currency_sent } }
+      : platform === 'google' && row.last_attempt_at !== null && row.value_sent === null
+        ? { ...check.facts, sent: null }
+        : check.facts;
   if (!via || setting.mode === 'off') return { kind: 'none' };
   const key = facts.clickId;
   // M16-12a part 2b: a hash-only result needs a sender that matches by a key the person has; its repeat rule comes from there
@@ -365,9 +375,15 @@ export async function takeAdResultTurn(
     return { kind: 'invalid_message' };
   }
   const turn = row.turn + 1;
+  const value = adResultValue(facts, number);
+  const firstValue =
+    platform === 'google' && value
+      ? sql`value_sent = coalesce(value_sent, ${value.value}),
+            currency_sent = case when value_sent is null then ${value.currency} else currency_sent end,`
+      : sql``;
   const made = await sql`
     update adresult.ad_result
-       set state = 'sending', turn = ${turn}, attempts = attempts + 1,
+       set ${firstValue} state = 'sending', turn = ${turn}, attempts = attempts + 1,
            lease_until = ${new Date(now.getTime() + AD_RESULT_LEASE_MS)},
            -- an old attempt time of a try the platform did not count (a 429, later) must not look like this turn's request
            last_attempt_at = case when first_attempt_at is null then null else last_attempt_at end
@@ -393,7 +409,7 @@ export async function takeAdResultTurn(
       firstAttemptAt: row.first_attempt_at,
       facts,
       message,
-      value: adResultValue(facts, number),
+      value,
       fieldNumber: number,
     },
   };
