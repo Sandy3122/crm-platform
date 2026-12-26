@@ -82,6 +82,22 @@ export async function recordOpsRefusal(
 }
 
 /**
+ * M17-08: the dry run of an action (the console's preview), as one 'preview' row in its own transaction: who looked at what
+ * an action would do, before doing it. Codes and ids only.
+ */
+export async function recordOpsPreview(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  code: string | null = null,
+): Promise<void> {
+  await db.withPlatform((tx) =>
+    write(tx, clock, actor, meta, 'preview', code, actor.correlationId ?? uuidv7()),
+  );
+}
+
+/**
  * An ops action on platform tables: `fn` and its 'done' row in ONE platform transaction. When `fn` throws, nothing of it
  * is kept, a 'refused' or 'failed' row is written in a transaction of its own, and the error is thrown on.
  */
@@ -133,11 +149,35 @@ export async function runBusinessAction<T>(
  * the provisioning role, then the tenant, then the plan), so it cannot be handed one `withTenant`. The business id is
  * known first (the caller chooses it), so the 'attempted' row names it even before the business exists.
  */
-export async function runBusinessSteps<T>(
+export function runBusinessSteps<T>(
   db: Database,
   clock: Clock,
   actor: OpsActor,
   meta: OpsActionMeta & { businessId: string },
+  fn: () => Promise<T>,
+): Promise<T> {
+  return runSteps(db, clock, actor, meta, fn);
+}
+
+/**
+ * M17-08: the same rows for a platform action whose write runs as another role than the application role (the plan
+ * editor writes the catalogue as the provisioning role), so the write and the log row cannot share one transaction.
+ */
+export function runPlatformSteps<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return runSteps(db, clock, actor, meta, fn);
+}
+
+async function runSteps<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
   fn: () => Promise<T>,
 ): Promise<T> {
   const correlationId = actor.correlationId ?? uuidv7();

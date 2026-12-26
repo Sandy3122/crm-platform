@@ -12,6 +12,7 @@
 //  * Anything that is not a clean payment (a failed charge, a wrong amount, a payment twice) goes on the decision-due list
 //    (platform.payment_attention); nothing here ever changes a business's state (point 8, PADR-031).
 // No card data: provider ids, amounts, currencies, states and times only.
+
 import type { Clock } from '../clock/index.ts';
 import { type Database, type PlatformTx, sql, type TenantTx } from '../db/index.ts';
 import type { PaymentAttentionReason, PaymentEventKind, PaymentSubscriptionState } from '../db/schema.ts';
@@ -22,7 +23,7 @@ import { enqueue, type WorkRegistry } from '../work/index.ts';
 import { BUNDLE_TERMS } from './admin.ts';
 import { isPaymentProvider, type PaymentProviderName, type ProviderEvent } from './provider-http.ts';
 import { providerKeysStored } from './provider-keys.ts';
-import { DAY_MS } from './read.ts';
+import { DAY_MS, readBilling } from './read.ts';
 
 export const PROVIDER_CALL_KIND = 'billing.provider_call';
 export const PROVIDER_EVENT_KIND = 'billing.provider_event';
@@ -220,12 +221,51 @@ export async function requestPaymentLink(
   clock: Clock,
   input: { tenantId: string; bundleId: string; operatorId?: string | null | undefined },
 ): Promise<{ linkId: string; provider: PaymentProviderName; state: 'requested' }> {
+  await requireBillable(db, input.tenantId);
+  if (!isUuid(input.bundleId)) throw new OnlinePaymentRefused('unknown_bundle');
+  try {
+    return await db.withTenant(input.tenantId, (tx) => requestPaymentLinkIn(tx, registry, clock, input));
+  } catch (e) {
+    if ((e as { code?: unknown }).code === '23505') throw new OnlinePaymentRefused('link_open');
+    throw e;
+  }
+}
+
+/** The business's own row (row level security shows it only its own): a business leaving or gone is unknown. */
+async function requireBillableIn(tx: TenantTx, tenantId: string): Promise<void> {
+  if (!isUuid(tenantId)) throw new OnlinePaymentRefused('unknown_business');
+  const own = (
+    await sql<{ state: string }>`select state from platform.tenant where id = ${tenantId}`.execute(tx.db)
+  ).rows[0];
+  if (!own || !BILLABLE_STATES.includes(own.state)) throw new OnlinePaymentRefused('unknown_business');
+}
+
+/** The provider for this business inside its own transaction: the owner's choice, else by currency. */
+async function providerIn(tx: TenantTx, tenantId: string, currency: string): Promise<PaymentProviderName> {
+  const row = await tx.db
+    .selectFrom('platform.business_payment_provider')
+    .select('provider')
+    .where('business_id', '=', tenantId)
+    .executeTakeFirst();
+  return row ? row.provider : defaultProviderFor(currency);
+}
+
+/**
+ * requestPaymentLink inside the caller's tenant transaction (M17-14: the CRM's "Pay now" runs in the request's one
+ * transaction). The same checks; an open link for the bundle is refused (`link_open`) before anything is written.
+ */
+export async function requestPaymentLinkIn(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  input: { tenantId: string; bundleId: string; operatorId?: string | null | undefined },
+): Promise<{ linkId: string; provider: PaymentProviderName; state: 'requested' }> {
   const { tenantId, bundleId } = input;
-  await requireBillable(db, tenantId);
+  await requireBillableIn(tx, tenantId);
   if (!isUuid(bundleId)) throw new OnlinePaymentRefused('unknown_bundle');
   // read as the business (row level security): another business's bundle is simply not there
-  const bundle = await db.withTenant(tenantId, async (tx) => {
-    const r = await sql<{
+  const bundle = (
+    await sql<{
       payment_state: string;
       replaced: boolean;
       paid: boolean;
@@ -238,9 +278,8 @@ export async function requestPaymentLink(
              i.amount_minor::text as amount_minor, i.currency
         from platform.tenant_bundle b
         left join platform.tenant_invoice i on i.bundle_id = b.id
-       where b.id = ${bundleId}`.execute(tx.db);
-    return r.rows[0];
-  });
+       where b.id = ${bundleId}`.execute(tx.db)
+  ).rows[0];
   if (!bundle || bundle.payment_state === 'void' || bundle.currency === null)
     throw new OnlinePaymentRefused('unknown_bundle');
   if (bundle.replaced) throw new OnlinePaymentRefused('already_replaced');
@@ -249,46 +288,52 @@ export async function requestPaymentLink(
   if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0)
     throw new OnlinePaymentRefused('nothing_to_pay');
   const currency = bundle.currency;
-  const { provider } = await providerForBusiness(db, tenantId, currency);
+  const provider = await providerIn(tx, tenantId, currency);
+  if (!(await providerOn(tx, provider))) throw new OnlinePaymentRefused('provider_off');
   const linkId = uuidv7();
   const now = clock.now();
-  try {
-    await db.withTenant(tenantId, async (tx) => {
-      if (!(await providerOn(tx, provider))) throw new OnlinePaymentRefused('provider_off');
-      // a request whose work item expired (a day) never got its link: it gives way to this one
-      await tx.db
-        .updateTable('platform.payment_link')
-        .set({ state: 'failed', failure_code: 'stale_request', updated_at: now })
-        .where('bundle_id', '=', bundleId)
-        .where('state', '=', 'requested')
-        .where('created_at', '<=', new Date(now.getTime() - DAY_MS))
-        .execute();
-      await tx.db
-        .insertInto('platform.payment_link')
-        .values({
-          id: linkId,
-          business_id: tenantId,
-          bundle_id: bundleId,
-          provider,
-          amount_minor: amountMinor,
-          currency,
-          created_at: now,
-          created_by: operatorOf(input.operatorId),
-          updated_at: now,
-        })
-        .execute();
-      await enqueue(tx, registry, clock, {
-        kind: PROVIDER_CALL_KIND,
-        correlationId: uuidv7(),
-        refType: 'payment_link',
-        refId: linkId,
-        dedupeKey: `link:${linkId}`,
-      });
-    });
-  } catch (e) {
-    if ((e as { code?: unknown }).code === '23505') throw new OnlinePaymentRefused('link_open');
-    throw e;
-  }
+  // a request whose work item expired (a day) never got its link: it gives way to this one
+  await tx.db
+    .updateTable('platform.payment_link')
+    .set({ state: 'failed', failure_code: 'stale_request', updated_at: now })
+    .where('bundle_id', '=', bundleId)
+    .where('state', '=', 'requested')
+    .where('created_at', '<=', new Date(now.getTime() - DAY_MS))
+    .execute();
+  // one link being made or open per bundle (the unique index refuses a racing second one too)
+  const open = await tx.db
+    .selectFrom('platform.payment_link')
+    .select('id')
+    .where('business_id', '=', tenantId)
+    .where('bundle_id', '=', bundleId)
+    .where('state', 'in', ['requested', 'open'])
+    .executeTakeFirst();
+  if (open) throw new OnlinePaymentRefused('link_open');
+  // a racing second request inside its own transaction meets the unique index: no row, the same refusal (never a 500)
+  const made = await tx.db
+    .insertInto('platform.payment_link')
+    .values({
+      id: linkId,
+      business_id: tenantId,
+      bundle_id: bundleId,
+      provider,
+      amount_minor: amountMinor,
+      currency,
+      created_at: now,
+      created_by: operatorOf(input.operatorId),
+      updated_at: now,
+    })
+    .onConflict((oc) => oc.doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (!made) throw new OnlinePaymentRefused('link_open');
+  await enqueue(tx, registry, clock, {
+    kind: PROVIDER_CALL_KIND,
+    correlationId: uuidv7(),
+    refType: 'payment_link',
+    refId: linkId,
+    dedupeKey: `link:${linkId}`,
+  });
   return { linkId, provider, state: 'requested' };
 }
 
@@ -361,52 +406,116 @@ export async function startAutoRenewal(
     operatorId?: string | null | undefined;
   },
 ): Promise<{ subscriptionId: string; provider: PaymentProviderName; state: 'requested' }> {
-  const { tenantId, termMonths, amountMinor, currency } = input;
-  if (!(BUNDLE_TERMS as readonly number[]).includes(termMonths)) throw new OnlinePaymentRefused('bad_term');
-  if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) throw new OnlinePaymentRefused('bad_amount');
-  if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency))
-    throw new OnlinePaymentRefused('bad_currency');
-  await requireBillable(db, tenantId);
-  const { provider } = await providerForBusiness(db, tenantId, currency);
-  const id = uuidv7();
-  const now = clock.now();
+  checkRenewalTerms(input);
+  await requireBillable(db, input.tenantId);
   try {
-    await db.withTenant(tenantId, async (tx) => {
-      if (!(await providerOn(tx, provider))) throw new OnlinePaymentRefused('provider_off');
-      // a request whose work item expired never got its page: it gives way to this one
-      await tx.db
-        .updateTable('platform.payment_subscription')
-        .set({ state: 'failed', failure_code: 'stale_request', updated_at: now })
-        .where('business_id', '=', tenantId)
-        .where('state', '=', 'requested')
-        .where('created_at', '<=', new Date(now.getTime() - DAY_MS))
-        .execute();
-      await tx.db
-        .insertInto('platform.payment_subscription')
-        .values({
-          id,
-          business_id: tenantId,
-          provider,
-          term_months: termMonths,
-          amount_minor: amountMinor,
-          currency,
-          created_at: now,
-          created_by: operatorOf(input.operatorId),
-          updated_at: now,
-        })
-        .execute();
-      await enqueue(tx, registry, clock, {
-        kind: PROVIDER_CALL_KIND,
-        correlationId: uuidv7(),
-        refType: 'payment_subscription',
-        refId: id,
-        dedupeKey: `subscription:${id}`,
-      });
-    });
+    return await db.withTenant(input.tenantId, (tx) => startAutoRenewalIn(tx, registry, clock, input));
   } catch (e) {
     if ((e as { code?: unknown }).code === '23505') throw new OnlinePaymentRefused('renewal_on');
     throw e;
   }
+}
+
+function checkRenewalTerms(input: { termMonths: number; amountMinor: number; currency: string }): void {
+  if (!(BUNDLE_TERMS as readonly number[]).includes(input.termMonths))
+    throw new OnlinePaymentRefused('bad_term');
+  if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0)
+    throw new OnlinePaymentRefused('bad_amount');
+  if (typeof input.currency !== 'string' || !/^[A-Z]{3}$/.test(input.currency))
+    throw new OnlinePaymentRefused('bad_currency');
+}
+
+/**
+ * What automatic renewal repeats for a business, inside its own transaction: the bundle the CRM's Billing screen shows as
+ * current (running today, else the one that ended last, else the next one; readBilling) with its term, and the amount and
+ * currency of its invoice that still counts (a replaced invoice does not). Null when there is none.
+ */
+export async function renewalTermsIn(
+  tx: TenantTx,
+  now: Date,
+): Promise<{ termMonths: number; amountMinor: number; currency: string } | null> {
+  const current = (await readBilling(tx, now)).bundle;
+  if (!current) return null;
+  const invoice = (
+    await sql<{ amount_minor: string; currency: string }>`
+      select i.amount_minor::text as amount_minor, i.currency from platform.tenant_invoice i
+       where i.bundle_id = ${current.id}
+         and not exists (select 1 from platform.tenant_invoice r
+                          where r.tenant_id = i.tenant_id and r.replaces_id = i.id)`.execute(tx.db)
+  ).rows[0];
+  return invoice
+    ? {
+        termMonths: current.term_months,
+        amountMinor: Number(invoice.amount_minor),
+        currency: invoice.currency,
+      }
+    : null;
+}
+
+/**
+ * startAutoRenewal inside the caller's tenant transaction (M17-14: the business switches it on in the CRM). Renewal already
+ * on is refused (`renewal_on`) before anything is written.
+ */
+export async function startAutoRenewalIn(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  input: {
+    tenantId: string;
+    termMonths: number;
+    amountMinor: number;
+    currency: string;
+    operatorId?: string | null | undefined;
+  },
+): Promise<{ subscriptionId: string; provider: PaymentProviderName; state: 'requested' }> {
+  const { tenantId, termMonths, amountMinor, currency } = input;
+  checkRenewalTerms(input);
+  await requireBillableIn(tx, tenantId);
+  const provider = await providerIn(tx, tenantId, currency);
+  if (!(await providerOn(tx, provider))) throw new OnlinePaymentRefused('provider_off');
+  const id = uuidv7();
+  const now = clock.now();
+  // a request whose work item expired never got its page: it gives way to this one
+  await tx.db
+    .updateTable('platform.payment_subscription')
+    .set({ state: 'failed', failure_code: 'stale_request', updated_at: now })
+    .where('business_id', '=', tenantId)
+    .where('state', '=', 'requested')
+    .where('created_at', '<=', new Date(now.getTime() - DAY_MS))
+    .execute();
+  // one live subscription per business (the unique index refuses a racing second one too)
+  const live = await tx.db
+    .selectFrom('platform.payment_subscription')
+    .select('id')
+    .where('business_id', '=', tenantId)
+    .where('state', 'in', LIVE)
+    .executeTakeFirst();
+  if (live) throw new OnlinePaymentRefused('renewal_on');
+  // a racing second switch-on meets the unique index: no row, the same refusal (never a 500)
+  const made = await tx.db
+    .insertInto('platform.payment_subscription')
+    .values({
+      id,
+      business_id: tenantId,
+      provider,
+      term_months: termMonths,
+      amount_minor: amountMinor,
+      currency,
+      created_at: now,
+      created_by: operatorOf(input.operatorId),
+      updated_at: now,
+    })
+    .onConflict((oc) => oc.doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (!made) throw new OnlinePaymentRefused('renewal_on');
+  await enqueue(tx, registry, clock, {
+    kind: PROVIDER_CALL_KIND,
+    correlationId: uuidv7(),
+    refType: 'payment_subscription',
+    refId: id,
+    dedupeKey: `subscription:${id}`,
+  });
   return { subscriptionId: id, provider, state: 'requested' };
 }
 
@@ -422,31 +531,40 @@ export async function stopAutoRenewal(
   input: { tenantId: string; operatorId?: string | null | undefined },
 ): Promise<{ subscriptionId: string; state: 'cancel_requested' }> {
   if (!isUuid(input.tenantId)) throw new OnlinePaymentRefused('renewal_off');
-  return db.withTenant(input.tenantId, async (tx) => {
-    const live = await tx.db
-      .selectFrom('platform.payment_subscription')
-      .select(['id', 'state'])
-      .where('business_id', '=', input.tenantId)
-      .where('state', 'in', LIVE)
-      .forUpdate()
-      .executeTakeFirst();
-    if (!live) throw new OnlinePaymentRefused('renewal_off');
-    if (live.state !== 'cancel_requested') {
-      await tx.db
-        .updateTable('platform.payment_subscription')
-        .set({ state: 'cancel_requested', updated_at: clock.now() })
-        .where('id', '=', live.id)
-        .execute();
-      await enqueue(tx, registry, clock, {
-        kind: PROVIDER_CALL_KIND,
-        correlationId: uuidv7(),
-        refType: 'payment_subscription_cancel',
-        refId: live.id,
-        dedupeKey: `cancel:${live.id}`,
-      });
-    }
-    return { subscriptionId: live.id, state: 'cancel_requested' as const };
-  });
+  return db.withTenant(input.tenantId, (tx) => stopAutoRenewalIn(tx, registry, clock, input));
+}
+
+/** stopAutoRenewal inside the caller's tenant transaction (M17-14: the business cancels in the CRM). */
+export async function stopAutoRenewalIn(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  input: { tenantId: string },
+): Promise<{ subscriptionId: string; state: 'cancel_requested' }> {
+  if (!isUuid(input.tenantId)) throw new OnlinePaymentRefused('renewal_off');
+  const live = await tx.db
+    .selectFrom('platform.payment_subscription')
+    .select(['id', 'state'])
+    .where('business_id', '=', input.tenantId)
+    .where('state', 'in', LIVE)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!live) throw new OnlinePaymentRefused('renewal_off');
+  if (live.state !== 'cancel_requested') {
+    await tx.db
+      .updateTable('platform.payment_subscription')
+      .set({ state: 'cancel_requested', updated_at: clock.now() })
+      .where('id', '=', live.id)
+      .execute();
+    await enqueue(tx, registry, clock, {
+      kind: PROVIDER_CALL_KIND,
+      correlationId: uuidv7(),
+      refType: 'payment_subscription_cancel',
+      refId: live.id,
+      dedupeKey: `cancel:${live.id}`,
+    });
+  }
+  return { subscriptionId: live.id, state: 'cancel_requested' as const };
 }
 
 /** The business's renewal: the live subscription, else the last one; null when it never had one. */
@@ -474,6 +592,71 @@ export async function autoRenewalOf(db: Database, tenantId: string): Promise<Aut
     failureCode: r.failure_code,
     lastChargedAt: r.last_charged_at ? r.last_charged_at.toISOString() : null,
     cancelledAt: r.cancelled_at ? r.cancelled_at.toISOString() : null,
+  };
+}
+
+/** What the business itself sees of online payment (M17-14, GET /v1/billing/online), inside its own transaction. */
+export interface OnlineBillingView {
+  /** the provider for the business's current currency and whether an owner has switched it on */
+  provider: { name: PaymentProviderName; enabled: boolean } | null;
+  /** links being made or open (the hosted page once the provider answered), the newest first; ids and states only */
+  links: {
+    id: string;
+    bundleId: string;
+    state: 'requested' | 'open';
+    url: string | null;
+    createdAt: string;
+  }[];
+  renewal: Pick<
+    AutoRenewalView,
+    'state' | 'termMonths' | 'amountMinor' | 'currency' | 'url' | 'lastChargedAt' | 'cancelledAt'
+  > | null;
+}
+
+export async function onlineBillingIn(
+  tx: TenantTx,
+  tenantId: string,
+  currency: string | null,
+): Promise<OnlineBillingView> {
+  if (!isUuid(tenantId)) return { provider: null, links: [], renewal: null };
+  const name = currency ? await providerIn(tx, tenantId, currency) : null;
+  const links = await tx.db
+    .selectFrom('platform.payment_link')
+    .select(['id', 'bundle_id', 'state', 'url', 'created_at'])
+    .where('business_id', '=', tenantId)
+    .where('state', 'in', ['requested', 'open'])
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  const subs = await tx.db
+    .selectFrom('platform.payment_subscription')
+    .select(['state', 'term_months', 'amount_minor', 'currency', 'url', 'last_charged_at', 'cancelled_at'])
+    .where('business_id', '=', tenantId)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  const r = subs.find((x) => (LIVE as readonly string[]).includes(x.state)) ?? subs[0];
+  return {
+    provider: name ? { name, enabled: await providerOn(tx, name) } : null,
+    links: links.map((l) => ({
+      id: l.id,
+      bundleId: l.bundle_id,
+      state: l.state as 'requested' | 'open',
+      // the hosted page only while it can still be paid
+      url: l.state === 'open' ? l.url : null,
+      createdAt: l.created_at.toISOString(),
+    })),
+    renewal: r
+      ? {
+          state: r.state,
+          termMonths: r.term_months,
+          amountMinor: Number(r.amount_minor),
+          currency: r.currency,
+          url: r.state === 'awaiting_customer' ? r.url : null,
+          lastChargedAt: r.last_charged_at ? r.last_charged_at.toISOString() : null,
+          cancelledAt: r.cancelled_at ? r.cancelled_at.toISOString() : null,
+        }
+      : null,
   };
 }
 

@@ -782,3 +782,22 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   check, sent in capitals; required or optional; an input ref so a screen can focus it on an error
 - Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`, `apps/ops/src/lib/people-rules.test.ts`
 - Used in: `apps/ops/src/components/action-dialog.tsx`, `apps/ops/src/pages/people.tsx`
+
+### MoneyAction
+- Source: project (on `LabelledSelect`, `FormField`, `FormErrorSummary`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: in the lazy money chunks only
+- Adaptations: one console money action (record a bundle or a payment, send a link, renewal on or off, provider, keys,
+  clear a payment matter): a button opens a short form with the action's fields, a reason (never chosen in advance) and an
+  optional ticket; with a preview the first press shows the server's dry run, the second does it; focus goes to the first
+  field, the error or the result, and back to the opener on Cancel; buttons are aria-disabled while it works
+- Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/business-billing.tsx`, `apps/ops/src/pages/platform-payments.tsx`,
+  `apps/ops/src/components/payment-issues.tsx`
+
+### PaymentIssues (PaymentIssues, PaymentIssueList)
+- Source: project (on `MoneyAction`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy
+- Adaptations: the payment half of "Needs a decision" (failed charge, wrong amount, paid twice...): reason in words, the
+  business as a link by id, the provider and the time with its zone; owner and billing mark one dealt with
+- Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/money.tsx`, `apps/ops/src/pages/business-billing.tsx`; ready for Home (M17-09)

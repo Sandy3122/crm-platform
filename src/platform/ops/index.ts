@@ -6,11 +6,13 @@ export {
   type OpsActionMeta,
   type OpsActor,
   OpsLogUnavailable,
+  recordOpsPreview,
   recordOpsRefusal,
   runAcrossBusinesses,
   runBusinessAction,
   runBusinessSteps,
   runPlatformAction,
+  runPlatformSteps,
 } from './activity.ts';
 export {
   ACTIVITY_CSV_COLUMNS,

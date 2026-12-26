@@ -29,8 +29,9 @@ import { checkReadiness } from './health.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
-import { opsPeopleRoutes } from './ops/people-routes.ts';
+import { opsBillingRoutes } from './ops/billing-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
+import { opsPeopleRoutes } from './ops/people-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
 import { opsTeamRoutes } from './ops/team-routes.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
@@ -201,6 +202,11 @@ export function buildServer(deps: {
     routes?: readonly OpsRoutes[];
     /** M17-07: the shared functions of create-tenant and create-sandbox, and the invite; without them those routes answer 503 */
     businesses?: OpsBusinessPorts;
+    /**
+     * M17-11 to M17-13: the money routes' secret store (provider keys; absent: keys and switches answer 503) and the
+     * deployment's production flag (absent: the environment's), passed to every provider key and switch call
+     */
+    billing?: { secrets?: SecretStore; production: boolean };
   };
 }): ApiServer {
   const { db, config, log } = deps;
@@ -412,7 +418,8 @@ export function buildServer(deps: {
   // M11-04: the plan's limits, this month's usage and WhatsApp volume (usage.view)
   registerUsageRoutes(app, { pipeline, clock });
   // M11-06: the bundle, days left and the invoice records (billing.view)
-  registerBillingRoutes(app, { pipeline, clock });
+  // M17-14: "Pay now" and automatic renewal (billing.pay); links and renewals are queued through the work registry
+  registerBillingRoutes(app, { pipeline, clock, ...(deps.registry ? { registry: deps.registry } : {}) });
   // M11-11: the tenant export (export.run): request, status and the download through the API only
   registerExportRoutes(app, {
     pipeline,
@@ -489,7 +496,18 @@ export function buildServer(deps: {
           keys: { identity: deps.ops.identityKeys, secondFactor: sfKeys },
           mailer: deps.ops.mailer,
         },
-        [opsAuthRoutes, opsBusinessRoutes(deps.ops.businesses), opsPeopleRoutes, opsTeamRoutes, ...(deps.ops.routes ?? [])],
+        [
+          opsAuthRoutes,
+          opsBusinessRoutes(deps.ops.businesses),
+          opsBillingRoutes({
+            secrets: deps.ops.billing?.secrets,
+            registry: deps.registry,
+            production: deps.ops.billing?.production ?? isProductionEnv(),
+          }),
+          opsPeopleRoutes,
+          opsTeamRoutes,
+          ...(deps.ops.routes ?? []),
+        ],
       )
     : [];
 
