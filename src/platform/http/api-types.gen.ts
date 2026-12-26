@@ -212,6 +212,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workflow-examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Starting examples for a new automation
+         * @description Needs `workflows.view`. Whole definitions a business may copy into a new automation (with the create route and the draft save); the copy is a draft, so it is off until the business publishes it. The same for every tenant: no tenant data and no record id. `key` is a code (`google_lead`, `facebook_lead`, `lead_without_source`, `repeated_lead`); `needs` lists the rows the business must fill before publishing (empty when it may publish the copy as it is).
+         */
+        get: operations["listWorkflowExamples"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflow-uses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Which automations use a record (before it is retired)
+         * @description A warning before a stage, a custom field or one of its options, a Contact tag, a message template or a URL name is retired; retiring is never blocked. It reads every automation that is not archived: its published version and its draft, the conditions of every Setup, the conditions and settings of its steps, and the start filter. Needs the right that retires that kind of record (`inquiry_settings.manage` for a stage, `custom_fields.manage` for a field or option, `contacts.manage` for a tag, `tracking.manage` for a URL name, `workflows.view` for a template). The automations are named only for a caller with `workflows.view`; otherwise `automations` is empty and `used` still says whether one uses it. Another tenant's id or an unknown one finds nothing, the same as an unused one. Not cached (`no-store`).
+         */
+        get: operations["listWorkflowUses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflow-catalogue": {
         parameters: {
             query?: never;
@@ -1310,6 +1350,26 @@ export interface paths {
          * @description Needs `tasks.manage` in the task's Location: the given one, else the Contact's; a task without a Location is tenant-wide and needs a tenant-wide grant. A task may stand alone. The Contact must be visible and active (409 `record_merged`, 410 `record_erased`); an Inquiry must be visible and belong to the Contact (422 `task_subject_mismatch`) and brings its Contact when none is given. The type is a short code; the title is free text, deleted when the Contact is erased. The answer holds the id and version only.
          */
         post: operations["createTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tasks/{id}/automation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The automation a task is about
+         * @description For an administrator task an automation raised (a warning, a stop, Setups that did not start): which automation it is about. Needs `tasks.view` as for reading the task, and `workflows.view` for the whole business. A task without an automation, a caller without `workflows.view`, another tenant's id, an unknown or malformed id, a task outside the caller's Locations and a held Contact's task (without `retention_hold.view`) answer the same 404. Ids and codes only; the name is the business's own name of the automation. Not cached (`no-store`).
+         */
+        get: operations["getTaskAutomation"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8311,6 +8371,13 @@ export interface components {
             data: components["schemas"]["InquiryBulkItem"][];
             next_cursor: string | null;
         };
+        TaskAutomation: {
+            /** Format: uuid */
+            workflow_id: string;
+            name: string;
+            /** @description The automation's state, as `status` of a workflow. */
+            status: string;
+        };
         Task: {
             /** Format: uuid */
             id: string;
@@ -9946,6 +10013,32 @@ export interface components {
             /** @description How many runs this call armed; 0 when it had already run. */
             armed?: number;
         };
+        WorkflowExamples: {
+            examples: {
+                key: string;
+                entity_type: string;
+                trigger_event: string;
+                definition: components["schemas"]["WorkflowDefinitionInput"];
+                needs: {
+                    setup_id: string;
+                    row_id: string;
+                    field: string;
+                }[];
+            }[];
+        };
+        WorkflowUses: {
+            used: boolean;
+            automations: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                /** @enum {string} */
+                status: "draft" | "active" | "paused";
+                /** @description `published` (the version that runs) and/or `draft`. */
+                in: ("published" | "draft")[];
+                where: ("condition" | "start_filter" | "step")[];
+            }[];
+        };
         /** @description The steps, in order. Every step is built from the catalogue: an action with its parameters as codes and ids, a wait, a wait on an anchor, or a condition. No personal data ever enters a definition. The only text a person types is the value of a condition on an ordinary text field or fact (1 to 200 characters, never an e-mail address or a phone number look-alike; a list holds 1 to 50); sensitive and health fields never take one. In an answer the definition comes back exactly as it was saved, `syncGraceMs`, `emits` and `triggerFilter` included (see `WorkflowDefinitionInput`). */
         WorkflowDefinition: {
             steps: {
@@ -11235,6 +11328,63 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    listWorkflowExamples: {
+        parameters: {
+            query?: {
+                /** @description Only the examples about this record type (for example `inquiry`). */
+                entity_type?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The examples */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowExamples"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listWorkflowUses: {
+        parameters: {
+            query: {
+                kind: "stage" | "field" | "option" | "tag" | "template" | "url_name";
+                /** @description The record's id (a stage, a field definition, an option, a tag), or a template's or a URL name's code. */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether, and which, automations use it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowUses"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     getWorkflowCatalogue: {
         parameters: {
             query?: never;
@@ -11862,6 +12012,8 @@ export interface operations {
                 limit?: number;
                 cursor?: string;
                 state?: "waiting" | "completed" | "exited" | "dropped" | "blocked";
+                /** @description Only the runs of this Setup (M16-08d). `setup_1` also gives the runs made before Setups existed: they belong to the first Setup. A run the caller may not see stays left out (`some_hidden`), as without the filter. */
+                setup_id?: string;
             };
             header?: never;
             path: {
@@ -13613,6 +13765,33 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getTaskAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The automation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskAutomation"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
