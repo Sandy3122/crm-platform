@@ -4189,3 +4189,352 @@ ahead, as for a lead. No Task for a missing yes, a STOP or a full count; one Tas
 setup refuses the message (no connection, a template missing, not approved or of the other category). The builder warns
 (`may_message_twice`, never a block) when a "new customer" and a "new lead" automation both send a message, since one new lead
 starts both; it names the other automation only to a person who may see automations. Owner-decision list item 150.
+
+## 48. PADR-102 — Operator console: our own team works in a separate app on its own address, with platform-wide operator sessions, three roles, one ops permission point and an add-only activity log (NEW; the own decision PADR-090 asks for a cross-tenant platform view)
+
+Status: **ACCEPTED** in substance by the owner on 2026-12-26 through the answers in `docs/build/TASKS-M17.md` ("Owner's answers" and "Owner points") and the plan approval of the same day ("Approved, start M17").
+The wording of this record was written in M17-01 under the owner's standing instruction of 2026-12-26 ("Never stop for any kind of approvals") and was not shown to the owner; it is on the owner-decision list
+(`docs/status/STAGE17.md`, item 151). Owner points 4 and 6 were open with a recommendation and are taken as recommended. Nothing is built yet (M17-02 onward).
+Related records of this milestone: amendment 1 to PADR-023 (section 49, the founder look), amendment 1 to PADR-091 (section 50, operator sign-in), amendment 1 to PADR-097 (section 51, Razorpay and Stripe).
+
+Owner's answers this record carries out (2026-12-26, quoted from `docs/build/TASKS-M17.md`):
+- Who uses the panel: "Our team, with roles: **owner** (founders, everything), **support** (help businesses, reset logins, no money or plans), **billing** (payments and invoices only)".
+- How our team signs in: "**E-mail one-time code + authenticator-app code**".
+- Two owners for risky actions: "**No, one owner is enough** (reason, preview and the authenticator code again still apply)".
+- Extra scope: "System health, platform settings, notices to businesses, our team's activity log, other settings, sending e-mails, **creating new customer accounts** (the business takes over after), and **everything in `tools/ops/` from the panel**".
+
+### Changes to accepted texts
+- PADR-090, Future Migration Path (`05f` 2290): "If the owner later wants a single view across tenants for platform operations in production, that needs its own decision under PADR-023 and PADR-003" is answered by
+  this record, for platform data and counts only (point 8). PADR-090 itself is unchanged: its standing "Platform admin" stays development and test only, and this record does not extend it.
+- PADR-071 Decision 1 (`05f` 222), "Sessions stay server-side, opaque and tenant-bound": stays for every staff session on `/v1`. Added: "Operator sessions of the operator console (PADR-102) are also
+  server-side and opaque, but platform-wide: they carry no tenant, are accepted only on `/ops/v1`, and are never accepted on `/v1`."
+- PADR-071 Decision 3 (`05f` 230), 24 h overall and 1 h inactivity: stays for staff. Operator sessions are stricter: 8 h overall and 30 minutes inactivity (point 5).
+- PADR-019 (`05a` 389, "the tenant comes only from the token or session"): stays for `/v1` and every work item. Added for `/ops/v1` only: "An ops action names the business it acts on in its route, the way an
+  operator names the tenant in a PADR-023 request and every `tools/ops` command takes `--tenant` today. The ops permission point (point 6) decides from the operator's role before any business data is
+  touched; the work then runs in `withTenant` with that business as the context, or in `withPlatform` for platform tables."
+- PADR-023, Stage 06 note (`05b` 158), "operators cannot mint tokens for a tenant": **CHANGED**. It reads: "The platform mints a tenant-bound, read-only session for an operator only through the
+  hand-off of PADR-102 point 11, for one approved support-access grant or one founder look. No operator can mint any other tenant token, and operator tooling still never uses tenant API tokens or
+  service clients."
+- Not changed: PADR-003 (shared schema, row level security, application scoping), PADR-020 (one helper each for caches, files, logs, search), PADR-023 for the support role (its owner-role change is
+  section 49), PADR-031 (the human gate), PADR-097 and PADR-098 (a bundle's end and a failed payment never suspend).
+
+### Decision
+1. **A separate app on its own address.** A new Vite app `apps/ops` reuses the design system and the components of `apps/web`; the CRM's bundle never contains panel code. The panel has its own web address,
+   for example `ops.<domain>`, separate from the CRM's (owner point 4, recommended option taken). An office or VPN internet-address limit in front of it is optional and set up with the M15
+   infrastructure; recommended: on.
+2. **Its own API and contract.** Ops routes live under `/ops/v1` and are answered only for requests to the ops address; on the CRM address they answer like an unknown route. They are described in their own
+   OpenAPI file `api/ops-openapi.yaml`, which is not published, not in the partner documentation and not in `docs/api/CHANGELOG.md`. Payment provider callbacks are not ops routes: they are served on the public API address like
+   other provider webhooks, outside the ops address and its address limit (section 51 point 7).
+3. **Operator accounts.** `platform.operator` is a platform table (no `tenant_id`, a reasoned entry in `tools/checks/db-catalog.ts`): one row per person of our team, with one role (`owner`, `support` or
+   `billing`), a state (invited, active, disabled), the e-mail address kept encrypted with a lookup hash (the PADR-071 Decision 2 pattern) and the link to its `iam.identity` under the issuer `crm-ops`
+   (section 50). The very first owner account is created from the terminal (bootstrap); every later operator is invited in the panel by an owner, with a reason and the authenticator code again.
+   The founders' e-mail addresses are supplied at bootstrap and are never in the repository.
+4. **Sign-in.** E-mail one-time code plus an authenticator-app code (TOTP) at every sign-in (section 50). Passkeys when M10-04c lands.
+5. **Sessions.** `platform.operator_session` is a platform table: server-side, opaque, only a hash of the token stored, platform-wide (no tenant). Cookie `__Host-crm_ops_session` (Secure, HttpOnly,
+   SameSite=Strict, Path=/, no Domain). Signed out after 30 minutes idle and 8 hours at most (owner point 6, recommended option taken). Sensitive actions need the authenticator code again if it was last
+   entered more than 10 minutes ago (step-up): every action marked "step-up" in `docs/build/TASKS-M17.md` "Ops commands and where they go", starting a founder look, entering or changing provider keys,
+   switching a provider on, inviting or disabling an operator and changing a role. A disabled operator, a changed role or a reset authenticator ends that operator's sessions at once.
+   A CRM session is refused on `/ops/v1` and an ops session (cookie `__Host-crm_ops_session`) is always refused on `/v1`, both with the same 401 as no session. An ops session never becomes a tenant
+   session; the only way an operator reaches `/v1` is the hand-off of point 11.
+6. **One ops permission point.** `src/platform/ops/policy.ts` is the only place that decides an ops action, the way tenant routes have one enforcement point. Every ops route declares an action code;
+   the point checks the session, the role, the step-up time, and that a reason (and a ticket where the action needs one) is given, before the handler runs. Default deny: an action with no declared
+   roles is refused, and a test lists every ops route against the role table. The role table is code, not configuration:
+   - owner: everything;
+   - support: businesses (create, read, connections), staff user help (reset a second factor, clear an IP list), support access with the business's approval; no money, plans, business state, close,
+     restore, move, keys or our team;
+   - billing: bundles, payments, invoices, payment links and the decision-due list; no business state, people, keys or settings.
+   - The decision-due list is readable by all three roles (support and billing read only), as `docs/build/TASKS-M17.md` "Ops commands and where they go" says.
+7. **One activity log, add-only.** `platform.operator_action` is a platform table written by one helper. Each row: operator id, the role at that time, action code, business id (empty for platform
+   actions), reason code, ticket reference, result (attempted, done, refused, failed), `duration_minutes` (empty except for a founder look start: the length the owner chose), time from the platform clock, correlation id. Never personal data: no e-mail, no name, no customer data and no free text
+   besides the reason code and a ticket reference of limited form. The application role may insert and read only; nobody can update or delete a row ("which no one can edit or delete", owner point 2).
+   This rule is for ops actions (reads inside a founder look have their own log, section 49 point 6). An ops action on platform tables writes its row in the same `withPlatform` transaction. An ops
+   action that runs inside one business (`withTenant`) cannot share a transaction with a platform table (no nested transactions), so it writes an "attempted" row in its own `withPlatform` transaction
+   first, and refuses to run if that write fails, then a second row with the result; rows are never updated. Every refused action gets a row too. The rows the shared `src/platform/*` functions already write in a
+   business's own audit (a suspension, a reset) stay as today, so a business still sees what was done to it; the only exception is the founder look (section 49). The rows hold no business data, so
+   they are not deleted when a business is offboarded; how long they are kept is a setting for the owner's team.
+8. **Views across businesses show platform data and counts only.** State, plan, bundle dates, invoice and payment state, usage counts, health counts and the decision-due list, read from platform
+   tables through `withPlatform` or counted per business inside `withTenant`. Never a customer's name, a message or a field value. No database role that skips row level security, no role that owns
+   objects, and no policy beyond the approved list in `tools/checks/db-catalog.ts`. Business ids in URLs, never names; no business or personal data in page titles, logs, the activity log or browser storage.
+9. **The same checks as the commands.** Each panel action calls the same function in `src/platform/*` that the `tools/ops` command calls, with the same checks, preview and dry run; the commands stay as a
+   fallback and for tests. The panel never automates a suspension or an offboarding (PADR-031); offboarding still needs the business's export confirmation.
+10. **One owner is enough for risky actions (two-person rule declined by the owner).** Closing, restoring or moving a business, changing live payment keys and switching a provider on need the owner role,
+    a reason, a preview, the authenticator code again within 10 minutes, and land in the activity log. No second person approves. **Warning recorded (owner point 3):** one person, or one stolen owner
+    account, can close a business or change live payment keys alone.
+11. **The hand-off: the only way an operator reaches `/v1`.** For one approved support-access grant (PADR-023) or one founder look (section 49), `/ops/v1` mints a one-time hand-off code: random,
+    single use, valid about 60 seconds, bound to that one grant or look, stored only as a hash. The operator's browser exchanges it on the CRM address for a tenant-bound, read-only session. That session
+    carries the grant's or look's temporary Membership, ends when the grant or look ends (the per-request Membership check), and its cookie lives only on the CRM address, never on the ops address. No
+    other way exists: no code without an approved grant or a started look, no code reused, no session that outlives its grant, and no write through it.
+12. **Issuer rule for operator access.** `requestOperatorAccess` and the founder look accept operators from `platform.operator` (issuer `crm-ops`, section 50) in addition to identities of the issuers in
+    `CRM_OPERATOR_ISSUERS`; `crm-ops` does not need to be listed in that setting.
+
+### Five layers
+Core platform capability: operator accounts, operator sessions, the ops permission point, the activity log, the ops address check. Reusable platform capability: the existing `src/platform/*` functions the
+commands use. Tenant configuration: none. Domain logic: none. Vertical module: none. Not dynamic on purpose: the role table, the session times, the step-up window and the step-up action list.
+
+### Problem/Context
+Our team runs every platform job with terminal commands in `tools/ops/`: nothing shows all businesses in one place, each command needs a shell on a production host, and there is no record of who did
+what across businesses other than ticket notes (M10-14 chose no platform audit table). The owner wants one locked panel for the team, with roles, payments, settings, health and notices
+(`docs/build/TASKS-M17.md` "What M17 is"). PADR-090 said a production view across tenants needs its own decision; this is it.
+
+### Alternatives
+- **Keep the terminal commands only.** Nothing new to secure. Not chosen: the owner wants the panel, and shell access to production hosts is itself a wide door.
+- **Put the panel inside `apps/web` as a platform role.** Less to build, one app. Not chosen: one bundle, one session and one address; a flaw in the CRM's pages would reach operator powers, and
+  CRM code would carry operator screens.
+- **Operators as members of a special "platform" tenant.** Reuses tenant sessions as they are. Not chosen: acting on other businesses would then need a way round PADR-003 from a tenant context.
+- **A ready-made admin tool connected to the database** (for example a hosted internal-tools product). Fast screens. Not chosen: it needs direct database credentials, goes round the one data
+  path and the one permission point, and puts platform data in another vendor's hands.
+- **An outside identity provider for operators** (Keycloak or any OpenID Connect issuer through `CRM_OPERATOR_ISSUERS`). Stronger sign-in options. Not chosen now: the owner chose e-mail code plus
+  authenticator code; the seam keeps this open (Future Migration Path).
+- **Two owners for risky actions.** Recommended, because one stolen account could do lasting damage. Declined by the owner ("one owner is enough").
+
+### Reason
+A separate app, address and session keep operator powers out of reach of anything that goes wrong in the CRM, and the CRM's rules (tenant from the session, one enforcement point) stay as they are.
+Reusing the command functions means the panel adds screens and a log, not a second set of business rules.
+
+### Trade-offs
+- A second app to build, test, size and deploy; a second OpenAPI file.
+- The ops address needs its own DNS name and certificate, and the address limit needs M15.
+- Operators must keep an authenticator app; a lost one needs another owner (section 50).
+- 30 minutes idle sign-out is less comfortable than the CRM's hour.
+
+### Risks
+- **A stolen owner account** can act on every business alone (point 10) and can read businesses unseen (section 49). Mitigations kept: TOTP at every sign-in and again for risky actions, short sessions,
+  the optional address limit, the add-only activity log. The owner accepted the rest.
+- **An ops route reachable on the CRM address**, or a CRM session accepted on `/ops/v1`: tests for both directions are an exit criterion (`docs/build/TASKS-M17.md` exit criterion 5).
+- **The activity log missing an action**: one helper, written in the action's transaction, and a route-coverage test.
+- **Personal data in the activity log**: no free-text field besides a reason code and a ticket reference of limited form.
+
+### Operational Impact
+A bootstrap command for the first owner; DNS, certificate and the optional address limit for the ops address (M15); a runbook for a lost operator authenticator and for the last owner locked out;
+someone reads the activity log and the decision-due list. The `tools/ops` commands stay documented as the fallback.
+
+### Security/Scalability Impact
+New platform tables (`platform.operator`, `platform.operator_session`, `platform.operator_action`) with reasoned `tools/checks/db-catalog.ts` entries; the activity log has insert and select grants only.
+No new database role with more rights. Isolation tests: the founder look being read-only, the ops session never reaching `/v1`, a tenant session never reaching `/ops/v1`, every ops route refused for
+the wrong role. The panel serves a handful of people: no scaling effect; counts across businesses are cheap platform reads or per-business counts on demand.
+
+### Future Migration Path
+Passkeys for operators when M10-04c lands; an outside identity provider through the same seam; a second-approver step can be added at the one ops permission point as one change if the owner asks for
+it; the activity log can be copied to an outside log store when M15 has one.
+
+### Sources (read 2026-12-26)
+`docs/build/TASKS-M17.md` 1-170 (owner's answers, owner points, design in short); `05f` 2212-2290 (PADR-090), 185-300 (PADR-071), 2314-2420 (PADR-091), 2998-3096 (PADR-097), 3097-3110 (PADR-098);
+`05b` 128-160 (PADR-023); `05e` 100-106 (consolidated readings 020-023); `05a` 389 (PADR-019 tenant resolution); `05b` 364-390 (PADR-031); `docs/build/TASKS-M10.md` 788-812 (M10-14);
+`src/platform/config/index.ts` 705-770; `src/platform/identity/index.ts` 586-763.
+
+## 49. Amendment 1 to PADR-023: owners may open a business read-only without its approval, hidden from the business (the founder look) (AMENDMENT)
+
+Status: AMENDMENT, **ACCEPTED** in substance by the owner on 2026-12-26 ("Founders (owner role) may look without asking. Read only, and not shown to the business"; safeguards: "All except the e-mail
+alert to the other owners"). Wording written in M17-01 under the owner's standing instruction of the same day and not shown to the owner; on the owner-decision list (`docs/status/STAGE17.md`, item 152).
+The rest of PADR-023 stands. Built in M17-17.
+
+### Exact text that changes
+- `05b` 131: "No standing cross-tenant 'Super Admin'." becomes "No standing cross-tenant 'Super Admin' that can change a business's data or act in it. Exception (amendment 1, `05f` §49): an operator
+  with the owner role of PADR-102 may open one business at a time, read-only and for a limited time, without the business's approval and hidden from it (the founder look)."
+- `05b` 132-133, request and approval: stay for support access. For the founder look the owner starts it alone; the business does not approve it.
+- `05b` 133, "Tenant admins can see and revoke it": stays for support access; a founder look is not shown to the business, so the business cannot see or revoke it.
+- `05b` 134, "All views and actions are logged and visible to the tenant.": add "except a founder look, which is recorded in our add-only operator logs (PADR-102 point 7 and point 6 below) and not in the
+  tenant's audit, member list or notices."
+- Snapshot, owner refresh only: `05e` 103 (row 023) gains "Owners may also open a business read-only without its approval and hidden from it, under `05f` §49"; blueprint `09` 451-452 likewise.
+- Unchanged: support access with the business's approval stays, and it is the only way for the support role; the emergency override (second vendor approver, the business notified at invocation, the
+  only path for emergency writes) stays and is not built in M17; no use of tenant credentials; no production copies; containment first with the pause primitive; operators never hold
+  `retention_hold.view`; operators never mint tokens for a business (Stage 06 note, CHANGED by PADR-102 only for the read-only hand-off session of its point 11); the business's optional "allowed operator access locations" setting (M10-03) applies to the founder look as it
+  does to support access.
+
+### Decision
+1. **Who.** Only an operator with the owner role (PADR-102). Support and billing never.
+2. **Start.** Each look starts with the authenticator code entered again at that moment (an earlier step-up does not count), a reason code and a ticket reference.
+3. **Time.** The owner chooses the length when starting the look: 2 hours by default, from 1 to 8 hours. It ends by itself; a longer look is a new start, with the code again.
+4. **Read only.** The look uses the same platform read-only template as support access. No edits, exports, downloads, file links, sends or any other write. This is enforced twice: by the template's
+   permissions, and at the one enforcement point, which refuses every write route and every export, download and signed-link route for a look Membership, whatever the template holds.
+5. **How.** It reuses the temporary Membership of PADR-023 (`kind = 'operator'`, with an expiry) with a mark that it is a founder look and the owner as the approver in place of the business. The owner
+   reaches the business only through the hand-off of PADR-102 point 11: a one-time code minted by `/ops/v1` for this look and exchanged on the CRM address for a tenant-bound, read-only session that
+   carries the look's Membership and dies with it. The ops session is never accepted on `/v1`. The per-request Membership check ends access at the first request after the expiry.
+6. **Hidden from the business, recorded by us.** A look is not shown to the business and the business gets no message about it. M17-17 lists every place a business could notice a look and hides it
+   there: seats and plan-limit counts, assignee and mention lists, session and device lists, the member list, the audit and notices. Our records:
+   - `platform.operator_action` (PADR-102 point 7) holds one row for the start (operator, business, reason code, ticket, chosen length) and one for the end.
+   - Each read during the look is logged in a separate add-only platform table, `platform.operator_look_read` (created in M17-17): look or grant id, operator id, route template, the path-parameter
+     ids (opaque uuids, never contents or query text) and the time. It is written **log first**: in its own `withPlatform` transaction before the tenant read runs (no nested transaction), and if that
+     write fails the read is refused (fail closed). The application role may insert and read it only.
+7. **Declined by the owner:** an e-mail alert to the other owners when a look starts.
+8. **Legal.** Whether businesses must be told about the founder look in their contract is for the owner's legal team; nothing in the product waits for it.
+
+**The owner's security warning, given 2026-12-26 (owner point 2, recorded in substance):** if a founder's account is stolen, someone can read every business's customers and messages, and the
+businesses would never see it. Kept by the owner: the authenticator code again to start each look; a reason and a ticket; it ends by itself after 2 hours (8 hours at most); read only (no edits, exports,
+downloads or sends); recorded in our activity log, which no one can edit or delete. Declined by the owner: the e-mail alert to the other owners.
+
+### Problem/Context
+PADR-023 allows operator access only with the business's approval, visible to it. The founders want to look into a business without asking, for example to understand a complaint or check how a business
+uses the product, without the business seeing it (owner's answer, 2026-12-26).
+
+### Alternatives
+- **Approval only, as accepted.** No unseen access at all. Not chosen by the owner.
+- **A look without approval but visible to the business** (a line in its audit or a notice). Keeps the business informed. Recommended as the safer option; not chosen by the owner, who wants it hidden.
+- **An e-mail alert to the other owners at each start.** A second person notices a stolen account. Recommended; declined by the owner.
+- **Two owners to start a look.** Stops one stolen account alone. The owner declined two-person rules for risky actions (PADR-102 point 10).
+- **A look with write rights.** Faster fixes. Not offered: writes stay with business staff or the emergency override.
+
+### Reason
+It gives the founders what they asked for with the smallest new surface: the existing temporary Membership, the existing read-only template and the existing per-request check, with our own log in place
+of the business's.
+
+### Trade-offs
+- The business cannot see or revoke a look; its trust rests on our controls and our log.
+- Two places record operator access: the business's audit for support access, our log for looks.
+
+### Risks
+- **A stolen founder account reads every business unseen** (the warning above). Mitigations: TOTP at sign-in and again at each start, short looks, read only, the add-only log, the optional address limit
+  of PADR-102. No one is alerted at the time, because the owner declined the alert.
+- **A write slipping through the template**: refused a second time at the enforcement point, with tests for writes, exports, downloads and sends.
+- **A business finds out from outside**: a matter for the owner's legal team and contracts.
+
+### Operational Impact
+Owners review the founder-look entries of the activity log regularly (no automatic alert). The runbook for a stolen owner account says: disable the account, end its sessions, read its look entries.
+
+### Security/Scalability Impact
+Tenant data stays under row level security: the look reads through `withTenant` with its own temporary Membership, never a way round it. Isolation tests: a look cannot write, export, download or send;
+a look Membership is absent from the business's member list, audit, seat counts and other lists of point 6; a read is refused when its log row cannot be written; it ends at expiry. One more add-only platform table (`platform.operator_look_read`) with a reasoned `tools/checks/db-catalog.ts` entry. No scaling effect.
+
+### Future Migration Path
+The alert to other owners, a visible line for the business, or a second approver can each be switched on later as one change at the start of a look, if the owner or the legal team asks.
+
+### Sources (read 2026-12-26)
+`05b` 128-160 (PADR-023 and its stage notes); `05e` 103; `05d` 428; blueprint `09` 450-456; `docs/build/TASKS-M17.md` 38-82 (owner's answers and points 2 and 3); section 48 (PADR-102);
+`src/platform/identity/index.ts` 586-763 (temporary operator Membership); `src/platform/security/operator-access-location.ts`.
+
+## 50. Amendment 1 to PADR-091, and to M10-14: operators sign in with our e-mail code under their own issuer `crm-ops`, with an authenticator code always required (AMENDMENT)
+
+Status: AMENDMENT, **ACCEPTED** in substance by the owner on 2026-12-26 ("How our team signs in: E-mail one-time code + authenticator-app code"). Wording written in M17-01 under the owner's standing
+instruction of the same day and not shown to the owner; on the owner-decision list (`docs/status/STAGE17.md`, item 153). The rest of PADR-091 and of M10-14 stands. Built in M17-03.
+
+### Exact text that changes
+- M10-14 and the comment of `operatorIssuers` (`src/platform/config/index.ts` 709-714): "the platform's own e-mail sign-in issuer is not an https URL, so it can never be listed" stays true for the
+  tenant e-mail issuer `crm-local`. Added: "A second fixed issuer, `crm-ops`, belongs to the operator console's own e-mail sign-in (PADR-102). Its identities are platform operators. It is fixed in code,
+  not listed in `CRM_OPERATOR_ISSUERS`, which keeps its https rule for outside providers."
+- PADR-091 point 5 (`05f` 2367-2371), "Scope of M10-04: the approval-time gate only": stays for tenant staff. For operators, the second factor is enforced **at every sign-in** to the console now, not
+  after M10-04b.
+- PADR-071 Decision 4 (`05f` 231, as refined by PADR-091): for operators, the fresh factor for step-up is always the authenticator code within the last 10 minutes, never an e-mail code.
+- M10-14, the production start check (`assertApiProductionConfig`, "refuses to start without `CRM_OPERATOR_ISSUERS`"): once the console's sign-in is built, the check accepts either the console's sign-in
+  being configured or a valid list. Its purpose stays: in production there is always a way for an operator to sign in and reset a lost second factor. M17-03 makes this change.
+
+### Decision
+1. **Two separate issuers.** `crm-local` (tenant staff, PADR-071) and `crm-ops` (our team). An identity under `crm-local` can never be an operator. An identity under `crm-ops` exists only with a
+   `platform.operator` row, can never sign in on the CRM address (the hand-off of PADR-102 point 11 is not a sign-in), and is never given a staff Membership in a business; its only Memberships in a business are the temporary operator ones (support access,
+   PADR-023, and the founder look, section 49). It reaches `/v1` only through the hand-off of PADR-102 point 11: a one-time code (single use, about 60 seconds, bound to one approved grant or one look,
+   stored hashed) exchanged on the CRM address for a tenant-bound, read-only session that carries that grant's Membership and ends with it. An ops session is always refused on `/v1`.
+   `requestOperatorAccess` and the founder look accept `crm-ops` operators from `platform.operator` in addition to the issuers in `CRM_OPERATOR_ISSUERS` (PADR-102 point 12).
+2. **Sign-in steps.** E-mail code (PADR-071 Decision 2: CSPRNG code stored as an HMAC, single use, 10 minutes, attempt and request limits, the same answer whether or not the address is known), then the
+   authenticator code. No ops session exists before both are correct. An invited operator enrols the authenticator right after the first e-mail code, confirm-before-active, before anything else.
+3. **The authenticator.** The same verifier and storage as PADR-091 points 3 and 4 (`iam.identity_credential`, RFC 6238, one-time acceptance, the PADR-039 attempt limit, at most two credentials).
+4. **Recovery.** An owner resets another operator's authenticator in the panel, with a reason, a ticket and the authenticator code again; never their own. If every owner is locked out, the terminal
+   bootstrap path (PADR-102 point 3) is the way back, documented in a runbook.
+
+### Problem/Context
+M10-14 made sure no tenant e-mail identity can ever be an operator, because an operator identity reaches across businesses. The owner wants our team to sign in with an e-mail code and an authenticator
+code, without an outside identity provider. A separate issuer keeps the two kinds of identity apart while using the same, tested sign-in code.
+
+### Alternatives
+- **Operators from an outside provider only**, as M10-14 assumed. Not chosen by the owner for launch.
+- **Allow `crm-local` identities to be operators** with a flag. Less code. Not chosen: one leaked tenant sign-in could then become an operator, and the M10-14 guarantee would be lost.
+- **E-mail code only for operators.** Not chosen: the owner asked for the authenticator code as well, and an operator account reaches every business.
+
+### Reason
+The same sign-in code with a separate issuer and a factor that is always required gives operators a stronger sign-in than tenant staff, and keeps the M10-14 line between the two kinds of identity.
+
+### Trade-offs
+Operators cannot sign in without their phone; a lost phone needs another owner. Two issuers to keep in mind in tests.
+
+### Risks
+- **The issuer check missed in one place** lets a tenant identity act as an operator: tests that a `crm-local` identity is refused on `/ops/v1`; that an ops session is refused on `/v1`; that a hand-off code works once, only within its time and only for its grant; and that a
+  hand-off session is read-only and dies with its grant.
+- **Phishing in real time** of both codes still works against TOTP; passkeys (M10-04c) close that and are the planned next step.
+
+### Operational Impact
+A runbook for a lost operator authenticator and for the last owner locked out. Mail for operator codes goes through the one mail helper, like staff codes.
+
+### Security/Scalability Impact
+No new table beyond PADR-102's; operator e-mail is encrypted with a lookup hash; no codes, secrets or addresses in logs or the activity log. No scaling effect.
+
+### Future Migration Path
+Passkeys for operators (M10-04c), then passkey preferred and TOTP as fallback, as for staff; an outside provider can be added as a further operator issuer.
+
+### Sources (read 2026-12-26)
+`05f` 2314-2420 (PADR-091), 185-300 (PADR-071); `docs/build/TASKS-M10.md` 788-812 (M10-14); `src/platform/config/index.ts` 705-770; `docs/build/TASKS-M17.md` 38-48; section 48 (PADR-102).
+
+## 51. Amendment 1 to PADR-097: Razorpay and Stripe behind the payment port, off until an owner switches them on (AMENDMENT; answers Q-052)
+
+Status: AMENDMENT, **ACCEPTED** in substance by the owner on 2026-12-26 ("Payments: Manual entry first, plus Razorpay and Stripe. Payment link per bundle now, automatic renewal as an option. Stripe account
+is live, Razorpay exists; providers are switched on later from the panel"). Owner point 5 (Razorpay for Indian rupees, Stripe for other currencies, changeable per business) was open with a recommendation
+and is taken as recommended. Wording written in M17-01 under the owner's standing instruction of the same day and not shown to the owner; on the owner-decision list (`docs/status/STAGE17.md`, item 154).
+The rest of PADR-097 stands. Built in M17-11 to M17-14.
+
+### Exact text that changes
+- PADR-097 Decision 1 (`05f` 3025-3029), "One port, one adapter at launch": becomes "One port, three adapters: `manual`, `razorpay` and `stripe`. The manual adapter stays and works with both providers
+  off."
+- PADR-097 Future Migration Path (`05f` 3087-3091), "An online adapter per market once Q-052 is answered": done by this record; self-serve renewal is point 6 below.
+- `05f` 14, "Q-052: later (before the billing milestone)", and `05f` 525, row 26, read: "Q-052 answered by the owner on 2026-12-26: Razorpay and Stripe behind the payment port (`05f` §51)."
+- Snapshot, owner refresh only: `08b` 56-57 (Q-052, "Decision Needed By" and "Status: Open") becomes "Status: Answered by the owner on 2026-12-26: Razorpay for businesses billed in Indian rupees,
+  Stripe for every other currency, changeable per business, behind the PADR-066 payment port (`05f` §51)"; `05e` 300 ("purchase, invoices and renewals through a payment-provider adapter (provider chosen by the owner per
+  market)", read by PADR-097 as "Online providers per market are added as adapters when Q-052 is answered", `05f` 3011) gains "Razorpay and Stripe adapters (PADR-097 amendment 1)"; claude/14 382 gap 9 is closed in full.
+- Unchanged: a bundle's end never suspends a tenant (Decision 6); suspension stays the PADR-031 human gate; invoice numbers are never reused (Decision 2); prices are not in the repository (Decision 4);
+  no card data enters the CRM by any path; the PADR-094 mail content rules.
+
+### Decision
+1. **Two adapters behind the existing port.** `razorpay` and `stripe` next to `manual` in `src/platform/billing`. Provider calls go only to the providers' fixed API hosts, from the work queue.
+2. **Off until an owner switches them on.** Each provider is switched on in the panel by an owner, with a reason and the authenticator code again (PADR-102). While it is off nothing calls it, and the
+   manual adapter works as today.
+3. **Keys in the secrets store.** API keys and callback signing secrets are entered in the panel into the secrets store under platform scope, never shown again, never logged, never in the repository or
+   the activity log. Test and live keys are separate; moving a provider to live keys is an owner action. **Warning (PADR-102 point 10):** one owner can change live keys alone.
+4. **Which provider for which business.** By the business's billing currency: Indian rupees go to Razorpay; every other currency (for example AED) to Stripe. An owner can change the provider of one
+   business, with a reason; the change is in the activity log. The currency comes from the locale component.
+5. **A payment link per bundle.** An owner or billing operator makes a hosted payment link for a bundle at the provider (amount in integer minor units). The business's admins get it inside the CRM's
+   billing page (M17-14) and by e-mail through the one mail helper, with the PADR-097 Decision 5 content rule (product name, end date, link; no business name, no amount).
+6. **Automatic renewal, optional per business, off by default.** The business agrees on the provider's hosted page; the business or an owner can stop it at any time.
+7. **Signed callbacks, recorded once.** Callbacks arrive at `/ops-hooks/razorpay` and `/ops-hooks/stripe`, served on the public API address like other provider webhooks, outside the ops
+   address and its address limit (this affects the M15 infrastructure and M17-12/M17-13); the signature check is the gate. The raw body is checked against the provider's signature before anything else (Razorpay:
+   `X-Razorpay-Signature`, HMAC-SHA256 with the callback secret; Stripe: `Stripe-Signature`, the `v1` HMAC-SHA256 over the timestamp and body, with a 5-minute tolerance); a wrong or missing signature
+   stores nothing. An accepted callback is recorded once per provider and provider event id (Razorpay `x-razorpay-event-id`, Stripe event `id`), unique in the database, and a work item then records the
+   payment through the same path the manual adapter uses, once per provider payment id. Payment links, renewal subscriptions and the once-per-event records are
+   platform tables. The business is found from OUR stored link or subscription row (created when we made the link or subscription), matched by the provider's object id, never from the provider's
+   payload alone; amount and currency are checked against that row, and a mismatch goes to the decision-due list instead of being recorded as paid.
+8. **A failed or missing payment never suspends.** A failed, missing, refunded or disputed payment puts the business on the decision-due list; suspension stays the PADR-031 operator command.
+9. **No card data.** Only the providers' hosted pages take card details. We store provider ids, amount, currency, state and time; no card numbers, no card fields in our screens. Razorpay and Stripe join
+   the sub-processor register.
+10. **Invoices.** The CRM issues its own invoice record for a recorded payment, with a number that is never reused (PADR-097 Decision 2). Tax details stay with the owner's finance and legal team (owner
+    point 7).
+
+### Problem/Context
+PADR-097 built billing with a manual adapter only, because Q-052 (which provider per market) was open. The owner answered on 2026-12-26: Razorpay and Stripe, with payment links now and automatic renewal
+as an option, both switched on later from the panel.
+
+### Alternatives
+- **Manual only, as today.** No provider risk. Not chosen: the owner wants online payment.
+- **One global provider** (Stripe for every currency). One integration. Not chosen: Razorpay suits businesses billed in Indian rupees, and the owner already has both accounts.
+- **Card fields in our own screens.** One look and feel. Not chosen: card data would enter the CRM, against PADR-097.
+- **Callbacks that change a bundle directly.** Fewer steps. Not chosen: a work item recorded once per event keeps retries and duplicate deliveries harmless.
+
+### Reason
+The port was built for this: two adapters, hosted pages, signed callbacks recorded once, and the decision-due list for anything that is not a clean payment.
+
+### Trade-offs
+Two providers to keep up with (API versions, callback formats); a public callback address on the ops side; reconciling provider state with ours in the panel.
+
+### Risks
+- **A forged or replayed callback** records a payment that never happened: signature check on the raw body, Stripe's timestamp tolerance, one record per event id, amount and currency checked.
+- **A stolen owner account changes live keys** to send payments elsewhere: the step-up, the activity log; the owner declined a second approver.
+- **A provider is down**: the manual adapter still works; nothing suspends.
+
+### Operational Impact
+Register the callback addresses (on the public API address) at each provider when it exists (M15); enter keys in the panel; watch the decision-due list; a runbook for a payment that arrived but did not record.
+
+### Security/Scalability Impact
+Secrets only in the secrets store; callbacks verified before their content is trusted; recorded-once rows unique per provider and event id; no card data, no personal data in logs. Payment volume is one
+or a few payments per business per term: no scaling effect.
+
+### Future Migration Path
+More providers behind the same port; proration and reminders before a renewal charge; a business switching provider by itself.
+
+### Sources (read 2026-12-26)
+`05f` 2998-3096 (PADR-097), 14 and 525; `08b` 52-58 (Q-052); `docs/build/TASKS-M17.md` 38-82 and 131-150; Razorpay, validate webhooks: https://razorpay.com/docs/webhooks/validate-test/ (signature
+header, HMAC-SHA256, `x-razorpay-event-id`); Stripe, receive events: https://docs.stripe.com/webhooks (`Stripe-Signature`, `v1` HMAC-SHA256, 5-minute default tolerance, duplicates by event id).
+The exact link, subscription and refund calls of each provider are verified in M17-12 and M17-13.
