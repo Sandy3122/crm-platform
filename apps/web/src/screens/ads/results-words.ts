@@ -241,6 +241,14 @@ export const whatsappEventsWhy = (): string =>
     { leads: lower(entityLabel('inquiry', 'many')) },
   );
 
+/** A WhatsApp rule saved earlier still holds a moment Meta does not take there, and the list keeps it. */
+export const whatsappKeptEvent = (e: RuleEvent): string =>
+  t(
+    'ads.results.rule.whatsappKept',
+    'Meta does not count "{event}" for WhatsApp ads. This rule keeps it so that you can read and change it.',
+    { event: eventName(e) },
+  );
+
 export const eventHelp = (e: RuleEvent): string => {
   switch (e) {
     case 'lead_received':
