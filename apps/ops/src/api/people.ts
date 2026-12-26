@@ -38,9 +38,12 @@ export interface Operator {
   email: string | null;
   authenticatorSet: boolean;
   createdAt: string;
+  /** for an invited operator: when the invite stops working (it can be sent again); null otherwise */
+  inviteExpiresAt: string | null;
 }
 export const team = {
   list: () => ops.get<{ items: Operator[] }>('/operators'),
+  /** a new operator, or the invite sent again to an address that is still invited (the server tells them apart) */
   invite: (email: string, role: OpsRole, reason: string) =>
     ops.post<Operator>('/operators', { email, role, reason }),
   setRole: (id: string, role: OpsRole, reason: string) =>
@@ -58,6 +61,8 @@ export interface ActivityEntry {
   operatorRole: string;
   action: string;
   businessId: string | null;
+  /** the business's name for the list; null when it cannot be read (the id is still there) */
+  businessName: string | null;
   reasonCode: string | null;
   ticket: string | null;
   result: string;

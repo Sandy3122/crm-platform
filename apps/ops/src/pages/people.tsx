@@ -5,8 +5,8 @@
 import { people, type StaffAction, type StaffUser } from '@ops/api/people';
 import { ActionDialog } from '@ops/components/action-dialog';
 import { PageStates } from '@ops/components/page-states';
-import { ReasonField, TicketField } from '@ops/components/why-fields';
-import { isExactAddress, isTicket, normalTicket, STAFF_REASONS } from '@ops/lib/people-rules';
+import { ReasonField, reasonMissing, TicketField } from '@ops/components/why-fields';
+import { isExactAddress, isTicket, maskAddress, normalTicket, STAFF_REASONS } from '@ops/lib/people-rules';
 import { peopleProblemWords } from '@ops/lib/people-words';
 import { t } from '@ops/lib/t';
 import { useTitle } from '@ops/lib/use-title';
@@ -24,7 +24,12 @@ import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-type Found = { kind: 'none' } | { kind: 'loading' } | { kind: 'found'; user: StaffUser; ticket: string };
+// `typed` is the address the operator typed, masked (f•••@domain): in memory only, to show which search this answers
+type Found =
+  | { kind: 'none' }
+  | { kind: 'loading' }
+  | { kind: 'found'; user: StaffUser; ticket: string; typed: string; n: number };
+type Wrong = 'email' | 'reason' | 'ticket';
 
 export function PeoplePage() {
   const me = useSyncExternalStore(session.subscribe, session.get);
@@ -54,21 +59,35 @@ function Page({ title, children }: { title: string; children: React.ReactNode })
 
 function PeopleWork() {
   const [email, setEmail] = useState('');
-  const [reason, setReason] = useState<string>(STAFF_REASONS[0]);
+  const [reason, setReason] = useState<string | null>(null); // never chosen for the operator
   const [ticket, setTicket] = useState('');
   const [emailError, setEmailError] = useState<string | undefined>();
+  const [reasonError, setReasonError] = useState<string | undefined>();
   const [ticketError, setTicketError] = useState<string | undefined>();
+  const [wrong, setWrong] = useState<{ field: Wrong; n: number } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [found, setFound] = useState<Found>({ kind: 'none' });
   const [acting, setActing] = useState<StaffAction | null>(null);
   const emailInput = useRef<HTMLInputElement>(null);
+  const reasonTrigger = useRef<HTMLButtonElement>(null);
+  const ticketInput = useRef<HTMLInputElement>(null);
   const summary = useRef<HTMLDivElement>(null);
   const resultHeading = useRef<HTMLHeadingElement>(null);
   const { announce, region } = useAnnouncer();
 
+  // focus moves after the screen has drawn what it points at: the summary, the first wrong field, the found person
   useEffect(() => {
     if (failure) summary.current?.focus();
   }, [failure]);
+  useEffect(() => {
+    if (!wrong) return;
+    const to = { email: emailInput, reason: reasonTrigger, ticket: ticketInput }[wrong.field];
+    to.current?.focus();
+  }, [wrong]);
+  const foundN = found.kind === 'found' ? found.n : 0;
+  useEffect(() => {
+    if (foundN > 0) resultHeading.current?.focus();
+  }, [foundN]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -80,22 +99,23 @@ function PeopleWork() {
         ? undefined
         : t('ops.people.email.exact', 'Enter their full sign-in address, like name@business.example.'),
     );
+    setReasonError(reason ? undefined : reasonMissing());
     setTicketError(
       ticketOk ? undefined : t('ops.why.ticketInvalid', 'Enter the ticket reference, like OPS-1234.'),
     );
-    if (!emailOk) {
-      emailInput.current?.focus();
+    const first: Wrong | null = !emailOk ? 'email' : !reason ? 'reason' : !ticketOk ? 'ticket' : null;
+    if (first || !reason) {
+      setWrong((w) => ({ field: first ?? 'reason', n: (w?.n ?? 0) + 1 }));
       return;
     }
-    if (!ticketOk) return;
     setFailure(null);
     const sentTicket = normalTicket(ticket);
+    const typed = maskAddress(email);
     setFound({ kind: 'loading' });
     try {
       const user = await people.lookup(email.trim(), { reason, ticket: sentTicket });
-      setFound({ kind: 'found', user, ticket: sentTicket });
+      setFound((f) => ({ kind: 'found', user, ticket: sentTicket, typed, n: foundCount(f) + 1 }));
       announce(t('ops.people.found', 'Staff user found.'));
-      requestAnimationFrame(() => resultHeading.current?.focus());
     } catch (err) {
       setFound({ kind: 'none' });
       setFailure(peopleProblemWords(err));
@@ -136,6 +156,7 @@ function PeopleWork() {
                 setEmail(v);
                 setEmailError(undefined);
               }}
+              description={t('ops.people.email.help', 'Their whole address, as they sign in with it.')}
               error={emailError}
               isRequired
               validationBehavior="aria"
@@ -150,7 +171,17 @@ function PeopleWork() {
                 inputMode="email"
               />
             </FormField>
-            <ReasonField reasons={STAFF_REASONS} value={reason} onChange={setReason} />
+            <ReasonField
+              reasons={STAFF_REASONS}
+              value={reason}
+              onChange={(v) => {
+                setReason(v);
+                setReasonError(undefined);
+              }}
+              error={reasonError}
+              description={t('ops.people.reason.help', 'Why you are looking them up.')}
+              triggerRef={reasonTrigger}
+            />
             <TicketField
               value={ticket}
               onChange={(v) => {
@@ -158,6 +189,7 @@ function PeopleWork() {
                 setTicketError(undefined);
               }}
               error={ticketError}
+              inputRef={ticketInput}
             />
           </div>
           <div>
@@ -196,7 +228,9 @@ function PeopleWork() {
                 tabIndex={-1}
                 className="text-[length:var(--text-lg)] font-semibold text-[var(--color-ink)] outline-none"
               >
-                {t('ops.people.result.heading', 'Staff user')}
+                {found.typed
+                  ? t('ops.people.result.headingFor', 'Staff user {address}', { address: found.typed })
+                  : t('ops.people.result.heading', 'Staff user')}
               </h2>
               <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
                 {t('ops.people.result.id', 'ID')}{' '}
@@ -280,7 +314,7 @@ function PeopleWork() {
           onClose={() => setActing(null)}
           onConfirm={async ({ reason: r, ticket: tk }) => {
             const next = await people.act(user.staffUserId, acting, { reason: r, ticket: tk ?? '' });
-            setFound({ kind: 'found', user: next, ticket: tk ?? found.ticket });
+            setFound({ ...found, user: next, ticket: tk ?? found.ticket });
             setActing(null);
             announce(actionWords(acting).done);
           }}
@@ -289,6 +323,8 @@ function PeopleWork() {
     </>
   );
 }
+
+const foundCount = (f: Found): number => (f.kind === 'found' ? f.n : 0);
 
 function actionWords(a: StaffAction) {
   switch (a) {
