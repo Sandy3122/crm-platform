@@ -128,7 +128,7 @@ test.describe('Try it', () => {
     await expect(page.locator('[data-try-toggle]')).toContainText('Nothing is sent or changed');
     await expect(page.getByRole('button', TRY)).toBeHidden();
     await page.locator('[data-try-toggle]').click();
-    await expect(page.locator('[data-try-panel]')).toContainText('Nothing is sent and nothing is changed');
+    await expect(page.locator('[data-try-panel]')).toContainText('Nothing is sent or changed');
     // no lead chosen yet: the button waits
     await expect(page.getByRole('button', TRY)).toBeDisabled();
     await pickLead(page);

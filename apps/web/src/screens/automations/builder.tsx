@@ -90,6 +90,7 @@ export default function Builder({
   const lookups: Lookups = useMemo(
     () => ({
       entity: catalogue.data ? entityOfTrigger(catalogue.data, trigger) : undefined,
+      trigger,
       catalogue: catalogue.data,
       conditionFields: conditions.data?.condition_fields ?? [],
       actionFields: actions.data?.fields ?? [],
@@ -145,7 +146,7 @@ export default function Builder({
           <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
             {t(
               'builder.unreadable',
-              'This automation is stored in a form this screen cannot read. It is kept exactly as it is, and nothing can be changed here.',
+              'This automation is stored in a form this screen cannot read. It is kept as it is.',
             )}
           </p>
         )}
@@ -176,7 +177,7 @@ export default function Builder({
       <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
         {t(
           'builder.unreadable',
-          'This automation is stored in a form this screen cannot read. It is kept exactly as it is, and nothing can be changed here.',
+          'This automation is stored in a form this screen cannot read. It is kept as it is.',
         )}
       </p>,
     );

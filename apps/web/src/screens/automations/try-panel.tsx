@@ -25,15 +25,18 @@ import { useLocations, useStages } from '@/records/lookups';
 import { lower, num, t } from '@/records/t';
 import { useContactSearch } from '../calendar/contact-search';
 import { classify, MIN_NAME, type Typed } from '../calendar/search-term';
+import type { EditorDoc } from './model';
 import { RowNotes } from './row-card';
-import type { TriedNotes, TryAnswer } from './try-notes';
+import { type TriedNotes, type TryAnswer, triedNotes } from './try-notes';
 import { fixRowsWords, notCheckedWords, type TryProblem, tryProblem, unsupportedWords } from './try-words';
-import { recordWord, setupTabName } from './words';
+import { recordWord, type SummaryNames, setupTabName } from './words';
 
 export interface TriedState {
   answer: TryAnswer;
   /** the automation as it was on the page when the try was asked: a later change makes the result old */
   json: string;
+  /** what it says at each Setup and row, made when the answer came (the page puts it there) */
+  notes: TriedNotes;
 }
 
 export interface TrySetupInfo {
@@ -56,7 +59,8 @@ export default function TryPanel({
   beforeTry,
   onRefused,
   tried,
-  notes,
+  doc,
+  names,
   announce,
   onTried,
   onShow,
@@ -74,8 +78,9 @@ export default function TryPanel({
   /** the server refused the unsaved work: the page asks its check again so every mistake stands at its row; true when it marked some */
   onRefused: () => Promise<boolean>;
   tried: TriedState | null;
-  /** the words of the answer for each Setup (the page puts the same ones at the Setups and rows) */
-  notes: TriedNotes | null;
+  /** what is on the page, for placing the answer at its Setups and rows */
+  doc: EditorDoc;
+  names: SummaryNames;
   /** the page's live region: a line that appears is not always read, this one is */
   announce: (message: string) => void;
   onTried: (next: TriedState | null) => void;
@@ -128,6 +133,7 @@ export default function TryPanel({
     }
     const mine = ++asked.current;
     const sentJson = json;
+    const sentDoc = doc;
     onTried(null);
     setPhase({ name: 'busy' });
     announce(t('try.running.status', 'Trying…'));
@@ -139,7 +145,7 @@ export default function TryPanel({
         }),
       );
       if (!alive.current || mine !== asked.current) return;
-      onTried({ answer, json: sentJson });
+      onTried({ answer, json: sentJson, notes: triedNotes(answer, sentDoc, names) });
       setPhase({ name: 'idle' });
       const fits = answer.setups.filter((x) => x.result === 'match').length;
       announce(
@@ -161,7 +167,7 @@ export default function TryPanel({
       }
       setPhase({ name: 'problem', problem });
     }
-  }, [chosen, phase.name, beforeTry, onTried, json, workflowId, definition, onRefused, announce]);
+  }, [chosen, phase.name, beforeTry, onTried, json, workflowId, definition, onRefused, announce, doc, names]);
 
   const fresh = tried !== null && tried.json === json;
   const busy = phase.name === 'busy';
@@ -171,10 +177,14 @@ export default function TryPanel({
   let status = '';
   if (typed.kind === 'empty')
     status = phone
-      ? t('try.search.noPhone', 'A {lead} is found by the name of the person, not by a phone number.', {
+      ? t('try.search.noPhone', 'A {lead} is found by the name of the {contact}, not by a phone number.', {
           lead: lower(lead),
+          contact: lower(entityLabel('contact', 'one')),
         })
-      : t('try.search.prompt', 'Type the name of the person the {lead} is about.', { lead: lower(lead) });
+      : t('try.search.prompt', 'Type the name of the {contact} the {lead} is about.', {
+          lead: lower(lead),
+          contact: lower(entityLabel('contact', 'one')),
+        });
   else if (typed.kind === 'short')
     status = t('try.search.short', 'Type at least {count} characters of the name.', { count: num(MIN_NAME) });
   else if (found.phase === 'error') status = '';
@@ -221,7 +231,7 @@ export default function TryPanel({
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t(
             'try.about',
-            'Nothing is sent and nothing is changed. A try only shows which Setups would fit a {lead} you can see, and which condition decided. It uses what is on this page, saved or not.',
+            'Nothing is sent or changed. A try shows which Setups fit a {lead} you can see and which condition decided, using this page as it is.',
             { lead: lower(lead) },
           )}
         </p>
@@ -258,9 +268,10 @@ export default function TryPanel({
                   label={t('try.search.label', 'Find a {lead}', { lead: lower(lead) })}
                   description={t(
                     'try.search.help',
-                    'By the name of the person. A name needs {names} characters.',
+                    'By the name of the {contact}. A name needs {names} characters.',
                     {
                       names: num(MIN_NAME),
+                      contact: lower(entityLabel('contact', 'one')),
                     },
                   )}
                   value={text}
@@ -391,10 +402,10 @@ export default function TryPanel({
 
         {tried && !fresh ? (
           <p data-try-old="" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
-            {t('try.old', 'You changed the automation after this try. Try again to see how it fits now.')}
+            {t('try.old', 'You changed the automation after this try. Try again to see how it fits.')}
           </p>
         ) : null}
-        {tried && fresh ? <Result tried={tried} notes={notes} setups={setups} onShow={onShow} /> : null}
+        {tried && fresh ? <Result tried={tried} setups={setups} onShow={onShow} /> : null}
       </div>
     </section>
   );
@@ -402,12 +413,10 @@ export default function TryPanel({
 
 function Result({
   tried,
-  notes,
   setups,
   onShow,
 }: {
   tried: TriedState;
-  notes: TriedNotes | null;
   setups: readonly TrySetupInfo[];
   onShow: (setupId: string) => void;
 }) {
@@ -425,10 +434,7 @@ function Result({
       </p>
       {answer.blocked ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
-          {t(
-            'try.unreadable',
-            'This automation cannot be read, so a run would be stopped. Save it again from this page.',
-          )}
+          {t('try.unreadable', 'This automation cannot be read. Save it again from this page.')}
         </p>
       ) : rows.length === 0 ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
@@ -449,7 +455,7 @@ function Result({
                   <p className="break-words text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
                     {setupTabName(i + 1, info.title)}
                   </p>
-                  <RowNotes notes={notes?.bySetup.get(s.setup_id) ?? []} />
+                  <RowNotes notes={tried.notes.bySetup.get(s.setup_id) ?? []} />
                 </div>
                 <Button variant="outline" size="sm" onPress={() => onShow(s.setup_id)}>
                   {t('try.show', 'Show this Setup')}
@@ -463,7 +469,7 @@ function Result({
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t(
             'try.startFilter',
-            'This start waits for one field to change. A try has no change, so that is not judged.',
+            'This start waits for a field to change. A try has no change, so it is not judged.',
           )}
         </p>
       ) : null}

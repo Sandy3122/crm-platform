@@ -46,6 +46,7 @@ import { choiceLabelOf, fieldLabelOf, type Lookups, retiredIds } from './lookups
 import {
   addRow,
   addSetup,
+  addStepDroppingPlaceholder,
   canRemoveSetup,
   conditionFieldsFor,
   copySetup,
@@ -77,7 +78,7 @@ import {
   warningsOf,
   writeDefinition,
 } from './model';
-import { buildNotes, type CheckIn, entryProblems, idsOnPage, missingOf } from './notes';
+import { buildNotes, type CheckIn, entryProblems, idsOnPage, missingOf, withTried } from './notes';
 import { PublishDialog } from './publish-dialog';
 import { RefreshFailed } from './refresh-failed';
 import { RowNotes } from './row-card';
@@ -85,7 +86,6 @@ import { statusLine } from './run-words';
 import { type AddConditionKind, type AddStepKind, type SetupOps, SetupPanel } from './setup-panel';
 import { SetupTabs, type TabInfo } from './setup-tabs';
 import { anchorOptions } from './step-card';
-import { triedNotes, withTried } from './try-notes';
 import type { TriedState } from './try-panel';
 import type { SummaryNames } from './words';
 import {
@@ -199,6 +199,23 @@ export function BuilderPage(props: BuilderPageProps) {
   );
   // the guard goes with the session: when it ends, the page is emptied and nothing is asked
   const guard = useLeaveGuard(unsaved && session !== null);
+  // the save bar sticks to the bottom of the scrolling page: what takes the focus is never left under it
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the bar is there or not with `readOnly`
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>('[data-save-bar]');
+    const main = bar?.closest('main');
+    if (!bar || !main) return;
+    const set = () => {
+      main.style.scrollPaddingBottom = `${bar.offsetHeight + 16}px`;
+    };
+    set();
+    const watch = new ResizeObserver(set);
+    watch.observe(bar);
+    return () => {
+      watch.disconnect();
+      main.style.scrollPaddingBottom = '';
+    };
+  }, [readOnly]);
 
   /* ---- what the person sees about it ---- */
   const badRows = useMemo(() => new Set([...badEntries].map(rowOfName)), [badEntries]);
@@ -211,8 +228,14 @@ export function BuilderPage(props: BuilderPageProps) {
     [doc, lookups, badRows],
   );
   const localWarnings = useMemo(
-    () => warningsOf(doc, { fields: lookups.conditionFields, retiredIds: retiredIds(lookups.choices) }),
-    [doc, lookups.conditionFields, lookups.choices],
+    () =>
+      warningsOf(doc, {
+        fields: lookups.conditionFields,
+        retiredIds: retiredIds(lookups.choices),
+        entity: lookups.entity,
+        trigger: lookups.trigger,
+      }),
+    [doc, lookups.conditionFields, lookups.choices, lookups.entity, lookups.trigger],
   );
   const notes = useMemo(
     () => buildNotes(doc, { missing, tried: triedIds, known: knownIds, check, warnings: localWarnings }),
@@ -229,10 +252,7 @@ export function BuilderPage(props: BuilderPageProps) {
   );
 
   // what the last try found, while the page is still the one it was asked about
-  const triedHere = useMemo(
-    () => (tried && tried.json === json ? triedNotes(tried.answer, doc, names) : null),
-    [tried, json, doc, names],
-  );
+  const triedHere = tried && tried.json === json ? tried.notes : null;
   const shownNotes = useMemo(() => withTried(notes, triedHere), [notes, triedHere]);
 
   /* ---- the server's check, a moment after typing stops ---- */
@@ -321,7 +341,8 @@ export function BuilderPage(props: BuilderPageProps) {
     },
     addStep: (kind: AddStepKind) => {
       let row: EditorStep | null;
-      if (kind.kind === 'action') row = newAction(doc, kind.action);
+      if (kind.kind === 'action')
+        row = newAction(doc, kind.action, undefined, { entity: lookups.entity, trigger: lookups.trigger });
       else if (kind.kind === 'wait') row = newWait(doc);
       else if (kind.kind === 'wait_anchor') row = newWaitUntil(doc, anchorOptions(lookups)[0]?.id ?? '');
       // "Continue only if ...": a condition between steps, as the old editor had it
@@ -329,7 +350,10 @@ export function BuilderPage(props: BuilderPageProps) {
       else row = newWaitForEvent(doc, '');
       if (!row) return;
       const added = row;
-      change((d) => addRow(d, setupId, 'steps', added, env));
+      // the first step of an empty automation takes the placeholder wait out; "Undo" puts it back
+      const made = addStepDroppingPlaceholder(doc, setupId, added, env);
+      change(() => made.doc);
+      if (made.dropped) setRemoved({ setupId, section: 'steps', ...made.dropped });
       touch(added.id);
       say(t('builder.announce.stepAdded', 'Step added.'));
       focusLater(`#body-${added.id} button, #body-${added.id} input`, 120);
@@ -418,6 +442,19 @@ export function BuilderPage(props: BuilderPageProps) {
     if (where.setupId === null) return;
     setSelected(where.setupId);
     if (where.rowId) toggle(where.rowId, true);
+    // a Setup without a row ("Show this Setup" of a try): its tab is brought into view, takes the focus and the move is said
+    if (!where.rowId) {
+      const at = doc.setups.findIndex((x) => x.id === where.setupId) + 1;
+      say(t('builder.announce.showing', 'Showing Setup {n}.', { n: at }));
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const tab = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+          tab?.scrollIntoView({ block: 'start', inline: 'nearest' });
+          tab?.focus({ preventScroll: true });
+        }),
+      );
+      return;
+    }
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const row = where.rowId ? document.getElementById(`row-${where.rowId}`) : null;
@@ -543,10 +580,7 @@ export function BuilderPage(props: BuilderPageProps) {
     try {
       if (!(await props.reload()))
         setBarNote(
-          t(
-            'builder.loadFailed',
-            'The newest version could not be loaded. What is on this page is kept, and nothing is lost.',
-          ),
+          t('builder.loadFailed', 'The newest version could not be loaded. What is on this page is kept.'),
         );
     } finally {
       setLoading(false);
@@ -739,7 +773,7 @@ export function BuilderPage(props: BuilderPageProps) {
           <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]" data-check-failed="">
             {t(
               'builder.checkFailed',
-              'The automatic check could not run just now. It runs again after your next change.',
+              'The automatic check could not run. It runs again after your next change.',
             )}
           </p>
         ) : null}
@@ -769,7 +803,8 @@ export function BuilderPage(props: BuilderPageProps) {
               return marked;
             }}
             tried={tried}
-            notes={triedHere}
+            doc={doc}
+            names={names}
             announce={say}
             onTried={setTried}
             onShow={(setupId) => goTo({ setupId, rowId: null })}
@@ -852,10 +887,7 @@ export function BuilderPage(props: BuilderPageProps) {
         open={renaming}
         onClose={() => setRenaming(false)}
         title={t('builder.rename.title', 'Rename this automation')}
-        description={t(
-          'builder.rename.description',
-          'The name is for staff. It changes nothing about what the automation does.',
-        )}
+        description={t('builder.rename.description', 'The name is for staff only.')}
       >
         <SheetForm
           write={rename}
@@ -923,7 +955,7 @@ export function BuilderPage(props: BuilderPageProps) {
         title={t('builder.keep.title', 'Save over the other changes?')}
         description={t(
           'builder.keep.description',
-          'What was saved by someone else is replaced by what is on this page, and it cannot be brought back.',
+          'What someone else saved is replaced by this page, and cannot be brought back.',
         )}
         confirmLabel={t('builder.keep.confirm', 'Save over it')}
         pendingLabel={t('builder.keep.pending', 'Saving')}
@@ -946,7 +978,7 @@ export function BuilderPage(props: BuilderPageProps) {
         title={t('builder.removeSetup.title', 'Remove this Setup?')}
         description={t(
           'builder.removeSetup.description',
-          'Its conditions and its steps are removed with it. Save the draft to keep the change; until then you can leave without saving.',
+          'Its conditions and steps go with it. Save the draft to keep the change.',
         )}
         confirmLabel={t('builder.removeSetup.confirm', 'Remove Setup')}
         onConfirm={() => {

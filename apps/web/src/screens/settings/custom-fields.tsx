@@ -37,6 +37,7 @@ import {
   suggestFieldKey,
 } from './custom-field-rules';
 import { SettingsPage } from './frame';
+import { UsedByNote } from './used-by';
 
 type Def = components['schemas']['CustomFieldDefinition'];
 type Entity = components['schemas']['CustomFieldDefinitionCreate']['entity_type'];
@@ -424,6 +425,16 @@ function EditForm({ def, onClose }: { def: Def; onClose: () => void }) {
                   {o.label}
                 </Checkbox>
               ))}
+              {active
+                .filter((o) => retire.includes(o.id))
+                .map((o) => (
+                  <div key={o.id} className="flex flex-col gap-1">
+                    <p className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
+                      {o.label}
+                    </p>
+                    <UsedByNote kind="option" id={o.id} />
+                  </div>
+                ))}
             </fieldset>
           ) : null}
           <FormField
@@ -487,7 +498,7 @@ function RowActions({ def }: { def: Def }) {
         title={t('settings.fields.archive.title', 'Archive "{name}"?', { name: def.label })}
         description={t(
           'settings.fields.archive.description',
-          'It cannot be turned back on, and its code is never used again. Values already saved are kept, but they are no longer shown on records and nobody can add or change them. This page does not check which workflows, saved views or API connections still use it: check them first.',
+          'It cannot be turned back on, and its code is never used again. Values already saved are kept, but they are no longer shown on records and nobody can add or change them. Automations that use it are named below; saved views and API connections are not checked here.',
         )}
         confirmLabel={t('settings.fields.archive.confirm', 'Archive field')}
         pendingLabel={t('settings.fields.archiving', 'Archiving…')}
@@ -501,7 +512,9 @@ function RowActions({ def }: { def: Def }) {
             }
           })
         }
-      />
+      >
+        <UsedByNote kind="field" id={def.id} enabled={archiving} />
+      </ConfirmDialog>
     </div>
   );
 }

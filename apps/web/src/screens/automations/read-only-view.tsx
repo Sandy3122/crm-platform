@@ -49,7 +49,7 @@ export function ReadOnlyView({
               )
             : t(
                 'builder.view.unpublished',
-                'This shows changes that are not published yet. Version {version} is what runs.',
+                'This shows unpublished changes. Version {version} is what runs.',
                 { version },
               )}
         </p>

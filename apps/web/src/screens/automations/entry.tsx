@@ -126,6 +126,18 @@ export function afterPointer(fn: () => void) {
   window.addEventListener('click', run, { capture: true, once: true });
 }
 
+/**
+ * Keeps the page from saving while text typed beside a button waits to be used (a name typed and not added): the same hold as a
+ * text that does not read, so the save says so and the row is marked. `error` null lets it go.
+ */
+export function useHold(name: string, error: string | null) {
+  const keep = useContext(EntryContext)?.keep;
+  useEffect(() => {
+    keep?.(name, error === null ? null : { text: '', error });
+    return () => keep?.(name, null);
+  }, [keep, name, error]);
+}
+
 export function useEntry({
   name,
   external,
