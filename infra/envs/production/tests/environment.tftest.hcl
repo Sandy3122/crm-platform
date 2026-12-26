@@ -33,9 +33,9 @@ run "first_apply_without_programs" {
 run "programs_running" {
   command = plan
   variables {
-    certificate_validated  = true
-    services_enabled       = true
-    bootstrap_image_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    certificate_validated = true
+    services_enabled      = true
+    operator_image_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
     image_digests = {
       app = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
       web = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
@@ -47,8 +47,8 @@ run "programs_running" {
 run "programs_before_the_certificate_are_refused" {
   command = plan
   variables {
-    services_enabled       = true
-    bootstrap_image_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    services_enabled      = true
+    operator_image_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
   }
   expect_failures = [var.services_enabled]
 }
