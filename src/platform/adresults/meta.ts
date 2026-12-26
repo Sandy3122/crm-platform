@@ -83,6 +83,8 @@ export interface MetaTestSeams {
 }
 
 export interface MetaSenderOptions {
+  /** the business this adapter sends for: its token must carry that business's tag (M15) */
+  readonly tenantId?: string;
   readonly clock: Clock;
   /** `custom_data.lead_event_source` of lead-form events: the product's name */
   readonly leadEventSource: string;
@@ -223,7 +225,7 @@ export function createMetaSender(o: MetaSenderOptions): AdResultSender {
   async function tokenOf(ref: SecretRef): Promise<string> {
     let token: string;
     try {
-      token = await o.secrets.reveal(ref);
+      token = await o.secrets.reveal(ref, o.tenantId);
     } catch {
       throw new AdResultsError('unusable'); // the stored token cannot be read: nothing was asked
     }

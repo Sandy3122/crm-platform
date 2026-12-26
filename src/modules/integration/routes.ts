@@ -402,7 +402,7 @@ export function registerIntegrationRoutes(
         const ref = await credentialRefOf(p.tx, conn.id);
         const row = await touchConnection(ctxOf(req, p), conn.id, 'integration.unite.credential_rotated');
         // last: the version and its audit row are written first, so a failed rotation leaves the old value in place
-        await secretStore.rotate(ref as SecretRef, credentialOf(req.body));
+        await secretStore.rotate(ref as SecretRef, credentialOf(req.body), p.tx.tenantId);
         return { status: 200, body: presentConnection(row) };
       });
       return send(reply, r);

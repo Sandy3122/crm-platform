@@ -151,11 +151,14 @@ export function connectionDeps(
     channelFromCredentials: () => {
       throw new CheckPortError('not_a_connect');
     },
-    openChannel: (secretRef, target) =>
-      gallaboxChannelFromSecret(secrets, secretRef, target, {
-        clock: o.clock,
-        ...(o.gallaboxBaseUrl ? { baseUrl: o.gallaboxBaseUrl } : {}),
-      }),
+    openChannel: (secretRef, target, tenantId) =>
+      gallaboxChannelFromSecret(
+        secrets,
+        secretRef,
+        target,
+        { clock: o.clock, ...(o.gallaboxBaseUrl ? { baseUrl: o.gallaboxBaseUrl } : {}) },
+        tenantId,
+      ),
   };
 }
 
@@ -250,9 +253,13 @@ export function registerMessagingCheckPorts(
     clock: o.clock,
     logger: o.logger,
     connectDeps: connectionDeps({ ...o, registry: runtime.registry }),
-    displayPhoneOf: async (ref) => (secrets ? gallaboxStoredDisplayPhone(secrets, ref) : undefined),
+    displayPhoneOf: async (ref, tenantId) =>
+      secrets ? gallaboxStoredDisplayPhone(secrets, ref, tenantId) : undefined,
     ...(secrets
-      ? { removeSecret: (ref: string) => secrets.remove(ref as Parameters<SecretStore['remove']>[0]) }
+      ? {
+          removeSecret: (ref: string, tenantId: string) =>
+            secrets.remove(ref as Parameters<SecretStore['remove']>[0], tenantId),
+        }
       : {}),
   });
 }

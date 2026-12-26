@@ -592,9 +592,9 @@ export interface ConnectionRequestDeps {
   /** The connection service's dependencies; undefined when this process cannot reach the provider. */
   readonly connectDeps: ConnectDeps | undefined;
   /** The number to display that a connect stored beside its key pair (the provider client reads the secret). */
-  displayPhoneOf(secretRef: string): Promise<string | undefined>;
+  displayPhoneOf(secretRef: string, tenantId: string): Promise<string | undefined>;
   /** Deletes a stored secret (a connect that cannot run, a request the sweep ends), so no pair stays behind. */
-  removeSecret?(secretRef: string): Promise<void>;
+  removeSecret?(secretRef: string, tenantId: string): Promise<void>;
 }
 
 type Result = { status: 'done'; connectionId?: string } | { status: 'failed'; code: ConnectionErrorCode };
@@ -602,11 +602,11 @@ type Result = { status: 'done'; connectionId?: string } | { status: 'failed'; co
 const failed = (code: ConnectionErrorCode): Result => ({ status: 'failed', code });
 
 /** Removes a secret through whichever handle this process has; a failure is left for the operator (logged). */
-async function dropSecret(deps: ConnectionRequestDeps, ref: string): Promise<boolean> {
+async function dropSecret(deps: ConnectionRequestDeps, ref: string, tenantId: string): Promise<boolean> {
   try {
-    if (deps.removeSecret) await deps.removeSecret(ref);
+    if (deps.removeSecret) await deps.removeSecret(ref, tenantId);
     else if (deps.connectDeps)
-      await deps.connectDeps.secrets.remove(ref as Parameters<ConnectDeps['secrets']['remove']>[0]);
+      await deps.connectDeps.secrets.remove(ref as Parameters<ConnectDeps['secrets']['remove']>[0], tenantId);
     else return false;
     return true;
   } catch {
@@ -807,7 +807,7 @@ async function reconcileConnect(
     }
     return failed('provider_failed');
   }
-  await dropSecret(deps, secretRef);
+  await dropSecret(deps, secretRef, tenantId);
   return failed('provider_failed');
 }
 
@@ -830,12 +830,12 @@ async function run(
       case 'connect': {
         if (!c) {
           // nothing can be done here: the stored pair must not stay behind
-          if (req.secret_ref !== null) await dropSecret(deps, req.secret_ref);
+          if (req.secret_ref !== null) await dropSecret(deps, req.secret_ref, tenantId);
           return failed('provider_failed');
         }
         if (req.secret_ref === null || !req.provider_account_id || !req.provider_channel_id)
           return failed('invalid_input');
-        const displayPhone = await deps.displayPhoneOf(req.secret_ref);
+        const displayPhone = await deps.displayPhoneOf(req.secret_ref, tenantId);
         const view = await connectGallaboxStored(
           c,
           tenantId,
@@ -942,7 +942,7 @@ export function connectionRequestSweepKind(deps: ConnectionRequestDeps): WorkKin
         await ctx.completeIn(tx);
       });
       // after the commit: a rolled-back sweep never removes a secret a request still holds
-      for (const ref of refs) await dropSecret(deps, ref);
+      for (const ref of refs) await dropSecret(deps, ref, ctx.item.tenantId);
       if (ended > 0)
         deps.logger
           .with({ tenantId: ctx.item.tenantId, correlationId: d.correlationId })

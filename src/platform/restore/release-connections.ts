@@ -339,9 +339,10 @@ export const gapOf = (db: Database, to: string): Promise<ConnectionGap | null> =
   db.withTenant(to, connectionGapIn);
 
 /** Removes one stored secret; one that is already gone is what was wanted. */
-export async function dropStored(secrets: SecretStore, ref: string): Promise<void> {
+export async function dropStored(secrets: SecretStore, ref: string, tenantId: string): Promise<void> {
+  // another deployment's or business's secret is not "gone": its code is thrown and the step stops
   try {
-    await secrets.remove(ref as Parameters<SecretStore['remove']>[0]);
+    await secrets.remove(ref as Parameters<SecretStore['remove']>[0], tenantId);
   } catch (e) {
     if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
   }
@@ -421,7 +422,7 @@ export async function dropPrepared(
   what: Kind,
   r: MoveRequest,
 ): Promise<void> {
-  if (r.secretRef !== null) await dropStored(d.secrets, r.secretRef);
+  if (r.secretRef !== null) await dropStored(d.secrets, r.secretRef, to);
   await endFailed(d.db, d.clock, to, what, r.id);
 }
 
@@ -430,11 +431,12 @@ async function keysWork(
   d: ConnectionMoveDeps,
   c: SourceWhatsApp | SourcePage,
   ref: string,
+  tenantId: string,
 ): Promise<boolean> {
   try {
-    if ('pageId' in c) return (await d.pages?.openChannel(ref).checkLeadAccess(c.pageId)) === true;
+    if ('pageId' in c) return (await d.pages?.openChannel(ref, tenantId).checkLeadAccess(c.pageId)) === true;
     const target = { accountId: c.accountId, channelId: c.channelId };
-    return (await d.whatsapp?.openChannel(ref, target).health())?.ok === true;
+    return (await d.whatsapp?.openChannel(ref, target, tenantId).health())?.ok === true;
   } catch {
     return false;
   }
@@ -524,7 +526,7 @@ async function prepare(
             });
       });
       await secrets.putAt(i.to, secretRef, k.value);
-      if (await keysWork(d, c, secretRef)) out.push({ id: c.id, what, keys: 'checked' });
+      if (await keysWork(d, c, secretRef, i.to)) out.push({ id: c.id, what, keys: 'checked' });
       else {
         const failed = { id, sourceId: c.id, secretRef, connectionId: null };
         await takeRequest(d, i.to, what, failed);
@@ -663,7 +665,7 @@ async function releaseAll(d: ConnectionMoveDeps, i: ReleaseInput): Promise<Relea
     failed = c.outcome === 'provider_failed';
   }
   if (secrets) {
-    for (const ref of await leftoverSecrets(db, holder)) await dropStored(secrets, ref);
+    for (const ref of await leftoverSecrets(db, holder)) await dropStored(secrets, ref, holder);
     // the target of a cancelled move also gives back the keys that were prepared and never used
     if (i.side === 'target')
       for (const what of ['whatsapp', 'page'] as const)
@@ -716,7 +718,7 @@ async function requireWorkingKeys(
       if (left.has(c.id)) continue;
       const ref = requests.findLast((r) => r.sourceId === c.id && r.secretRef !== null)?.secretRef;
       if (!ref) missing.push(c.id);
-      else if (!(await keysWork(d, c, ref))) refused.push(c.id);
+      else if (!(await keysWork(d, c, ref, i.to))) refused.push(c.id);
     }
   }
   if (missing.length > 0) throw new ConnectionMoveRefused('keys_missing', missing);

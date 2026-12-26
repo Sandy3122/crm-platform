@@ -36,8 +36,8 @@ export function uniteReadDeps(o: {
     db,
     clock,
     registry,
-    readerFor: (conn) => {
-      const api = clientFor(conn);
+    readerFor: (conn, tenantId) => {
+      const api = clientFor(conn, tenantId);
       return { getAllAppointments: (...a) => api.getAllAppointments(...a) };
     },
     applier: createUniteSyncApplier({

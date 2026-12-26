@@ -1447,7 +1447,7 @@ the image scan (B2).
     Every open follow-up of M12 has an id now (list with dates: `docs/status/M12-CLOSE.md`, section 4). **New for the owner, not answered:** when the note about "new lead" automations goes out (item 23), the tag name in the upgrade gate (item 24; it has checked nothing so far), and three choices of the coordinator (items 25 to 27).
     The upgrade from `release/M11` to schema 82 is green in all eleven steps (`35c10f55`, the same code as `1ed400fd`); all 144 tables equal, 61 of them empty and so not tested; the Mac was busy, times are only a hint.
     Independent review: first NOT READY (M1, the erasure key is missing), checked again and withdrawn, because an erasure without the key is refused; last verdict for `1ed400fd`: ready to close once #298, the repeated proofs and the last full run are green.
-    New follow-ups: M12-20-F2 (no start without the erasure key) before the first deployment, M12-20-F4 (export files get an end date) before the S3 store.
+    New follow-ups: M12-20-F2 (no start without the erasure key) before the first deployment, M12-20-F4 (export files get an end date) before the S3 store (done 2026-12-26, M15-C3).
     The repeated proof runs on `1ed400fd` had no red run (A3 and A5 five times, the partner test four times, the reminders three times, restore, move and deletion once with 351 tests, A1, A4, A9 and A10 once with 828 tests).
     New runbook, never tried on AWS: `docs/runbooks/deploy-release.md`.
 138. **M12 closed 2026-12-24.** Close note: `docs/status/M12-CLOSE.md`. All 42 tasks done; independent review: first NOT READY because of one medium finding, checked again and withdrawn, then ready to close; no high or medium finding open. Nothing is deployed.

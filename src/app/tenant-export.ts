@@ -214,7 +214,7 @@ export function registerTenantExport(
     /** the process's database; the kind itself works in the item's own tenant transactions */
     db?: Database;
     clock: Clock;
-    /** the one files helper (filesFromConfig); absent = an export cannot be written (the routes answer 503) */
+    /** the one files helper (src/app/stores.ts); absent = an export cannot be written (the routes answer 503) */
     files: Files | undefined;
     pageSize?: number;
     /** only for a process that also restores (tests); the API and the worker never do */
