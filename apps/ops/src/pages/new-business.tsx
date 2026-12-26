@@ -4,7 +4,12 @@
 
 import { type BusinessOptions, businesses } from '@ops/api/businesses';
 import { OpsError } from '@ops/api/client';
-import { LabelledSelect, WhyFields } from '@ops/components/business-form-parts';
+import {
+  LabelledSelect,
+  useFocusFirstError,
+  useFocusOnFailure,
+  WhyFields,
+} from '@ops/components/business-form-parts';
 import { PageStates } from '@ops/components/page-states';
 import { businessActionsFor } from '@ops/lib/business-filters';
 import {
@@ -48,6 +53,10 @@ export function NewBusinessPage() {
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const summary = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [tries, setTries] = useState(0);
+  useFocusOnFailure(failure, summary);
+  useFocusFirstError(errors, tries, form);
   const navigate = useNavigate();
   useTitle(t('ops.newBusiness.title', 'New business'));
   const zones = useMemo(timeZones, []);
@@ -82,15 +91,10 @@ export function NewBusinessPage() {
     setErrors(({ countryCode: _a, timeZone: _b, currency: _c, ...rest }) => rest);
   };
 
+  // a new set of field errors: focus the first wrong field, in page order
   const showProblems = (problems: Record<string, string>) => {
     setErrors(problems);
-    queueMicrotask(() => {
-      const first = Object.keys(problems)[0];
-      const el = first
-        ? document.querySelector<HTMLElement>(`[data-field="${first}"] input, [data-field="${first}"] button`)
-        : null;
-      el?.focus();
-    });
+    setTries((n) => n + 1);
   };
 
   const submit = async (e: FormEvent) => {
@@ -112,10 +116,7 @@ export function NewBusinessPage() {
     } catch (err) {
       if (err instanceof OpsError && err.status === 422 && err.errors.length > 0)
         showProblems(byField(err.errors));
-      else {
-        setFailure(businessProblemWords(err));
-        queueMicrotask(() => summary.current?.focus());
-      }
+      else setFailure(businessProblemWords(err));
     } finally {
       setBusy(false);
     }
@@ -165,7 +166,7 @@ export function NewBusinessPage() {
       ) : null}
 
       {options !== null && options !== 'error' ? (
-        <form onSubmit={submit} noValidate className="flex flex-col gap-6">
+        <form ref={form} onSubmit={submit} noValidate className="flex flex-col gap-6">
           <FormErrorSummary ref={summary} message={failure} />
           <fieldset className="grid gap-4 sm:grid-cols-2">
             <legend className="mb-2 text-[length:var(--text-lg)] font-medium">

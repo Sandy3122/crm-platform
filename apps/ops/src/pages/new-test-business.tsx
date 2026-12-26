@@ -4,7 +4,12 @@
 
 import { businesses } from '@ops/api/businesses';
 import { OpsError } from '@ops/api/client';
-import { LabelledSelect, WhyFields } from '@ops/components/business-form-parts';
+import {
+  LabelledSelect,
+  useFocusFirstError,
+  useFocusOnFailure,
+  WhyFields,
+} from '@ops/components/business-form-parts';
 import { PageStates } from '@ops/components/page-states';
 import { businessActionsFor } from '@ops/lib/business-filters';
 import { byField, checkNewTestBusiness, type NewTestBusinessDraft } from '@ops/lib/business-form';
@@ -36,6 +41,10 @@ export function NewTestBusinessPage() {
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const summary = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [tries, setTries] = useState(0);
+  useFocusOnFailure(failure, summary);
+  useFocusFirstError(errors, tries, form);
   const navigate = useNavigate();
   useTitle(t('ops.newTest.title', 'New test business'));
 
@@ -48,15 +57,10 @@ export function NewTestBusinessPage() {
     });
   };
 
+  // a new set of field errors: focus the first wrong field, in page order
   const showProblems = (problems: Record<string, string>) => {
     setErrors(problems);
-    queueMicrotask(() => {
-      const first = Object.keys(problems)[0];
-      const el = first
-        ? document.querySelector<HTMLElement>(`[data-field="${first}"] input, [data-field="${first}"] button`)
-        : null;
-      el?.focus();
-    });
+    setTries((n) => n + 1);
   };
 
   const submit = async (e: FormEvent) => {
@@ -80,10 +84,7 @@ export function NewTestBusinessPage() {
     } catch (err) {
       if (err instanceof OpsError && err.status === 422 && err.errors.length > 0)
         showProblems(byField(err.errors));
-      else {
-        setFailure(businessProblemWords(err));
-        queueMicrotask(() => summary.current?.focus());
-      }
+      else setFailure(businessProblemWords(err));
     } finally {
       setBusy(false);
     }
@@ -126,7 +127,7 @@ export function NewTestBusinessPage() {
           )}
         </p>
       </div>
-      <form onSubmit={submit} noValidate className="flex flex-col gap-6">
+      <form ref={form} onSubmit={submit} noValidate className="flex flex-col gap-6">
         <FormErrorSummary ref={summary} message={failure} />
         <fieldset className="grid gap-4 sm:grid-cols-2">
           <legend className="mb-2 text-[length:var(--text-lg)] font-medium">
