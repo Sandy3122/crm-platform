@@ -464,7 +464,7 @@ chosen for the operator; focus on the first wrong field and on the result).
 Reviewers: isolation-auditor, migration-reviewer (the draft), ui-reviewer: findings fixed, see above.
 
 ## M17-16 Support access with the business's approval
-Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`, waiting for its reviewers · Depends on: M17-06 · Migration: shares M17-17's draft
+Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`; security, migration and UI reviews passed; merged with the M17 branch · Depends on: M17-06 · Migration: shares M17-17's (000104)
 Steps: business → Support access: request read-only access for N minutes (`request-operator-access`), see pending,
 approved, ended; open the business read-only once approved, in a new window with a clear "support view" banner.
 - [x] Without approval nothing opens; access ends by itself. Evidence: `test/ops-support-access.test.ts` (3: billing refused,
@@ -474,7 +474,7 @@ approved, ended; open the business read-only once approved, in a new window with
 Reviewers: isolation-auditor.
 
 ## M17-17 Founder look (owners only, hidden from the business)
-Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`, waiting for its reviewers; migration drafted in `current.sql` (not committed) · Depends on: M17-01, M17-16 · Migration: yes
+Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`; security, migration and UI reviews passed; migration committed as 000104 (schema 104) · Depends on: M17-01, M17-16 · Migration: yes (000104)
 Steps: business → Look inside: TOTP again, reason and ticket, 2 h default (8 h max); opens the business read-only with
 a banner; no edits, exports, downloads or sends; entries go to our activity log and not to
 the business's log.
