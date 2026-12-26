@@ -636,7 +636,10 @@ paths:
         `cycle` when it would close a loop with the live chained automations, leaving out the one named by
         `workflow_id`); `warnings` never refuse anything (for example
         `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed
-        there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form)
+        there, and not recognised as a phone number, or `first_name_may_be_unknown` on a message about a lead: a lead
+        with no name given gets a neutral word). A message step about a lead is refused with `answer_not_allowed` (an
+        answer after another start than "new lead"), `answer_too_late` (the waits before it reach 24 hours) or
+        `field_not_for_lead` (a visit field, recipients or buttons). Each names the Setup (`setup_id`; `setup_1` for the older form)
         and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given.
         Ids and codes only: never a value, never a Setup's title.
       parameters:
