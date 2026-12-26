@@ -4,7 +4,12 @@ import { loadSession } from '@/api/auth';
 import { useSession } from '@/api/session';
 import { maintenanceRecheckSeconds, useSandbox, useStanding } from '@/api/standing';
 import { ErrorBoundary } from '@/components/error-boundary';
-import { MaintenanceBanner, SandboxBanner, SuspendedTenantBanner } from '@/components/patterns/states';
+import {
+  MaintenanceBanner,
+  OperatorViewBanner,
+  SandboxBanner,
+  SuspendedTenantBanner,
+} from '@/components/patterns/states';
 import { t } from '@/records/t';
 import { CommandPalette, useCommandPalette } from './command-palette';
 import { PolicyHoldDialog } from './policy-hold-dialog';
@@ -44,6 +49,7 @@ export function AppShell() {
         {t('shell.skipToContent', 'Skip to content')}
       </a>
       <TopBar onCommandPaletteOpen={() => setOpen(true)} />
+      {session?.operatorView ? <OperatorViewBanner kind={session.operatorView} /> : null}
       {sandbox ? <SandboxBanner /> : null}
       {standing === 'suspended' ? <SuspendedTenantBanner /> : null}
       {standing === 'maintenance' ? <MaintenanceBanner /> : null}

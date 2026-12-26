@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Copy,
+  Eye,
   FlaskConical,
   Lock,
   type LucideProps,
@@ -455,6 +456,35 @@ export function SandboxBanner({ className }: { className?: string }) {
         {t(
           'states.sandbox.description',
           'This is a sandbox with made-up records. WhatsApp, Facebook and Unite cannot be connected here. Do not enter real patient details.',
+        )}
+      </p>
+    </Banner>
+  );
+}
+
+/**
+ * M17-16/17: a read-only session of one of the platform's operators. `support`: a support access this business approved;
+ * `look`: a founder look. Shown on every page of that window, above the content; it never goes away while the session lasts.
+ */
+export function OperatorViewBanner({ kind, className }: { kind: 'support' | 'look'; className?: string }) {
+  return (
+    <Banner
+      tone="warning"
+      icon={Eye}
+      iconName="Eye"
+      role="status"
+      state={`operator-${kind}`}
+      className={className}
+    >
+      <p>
+        <strong className="font-medium">
+          {kind === 'look'
+            ? t('states.operatorView.look.title', 'Founder look')
+            : t('states.operatorView.support.title', 'Support view')}
+        </strong>{' '}
+        {t(
+          'states.operatorView.description',
+          'Read only. Nothing can be changed, sent or downloaded from this window, and it closes when the access ends.',
         )}
       </p>
     </Banner>
