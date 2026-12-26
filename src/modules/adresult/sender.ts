@@ -11,7 +11,7 @@
 //   type AdResultOpsCode = 'no_sender' | 'no_connection' | 'invalid_message' | 'not_supported' | 'unusable' | 'no_check'
 //     | 'our_error' | 'sender_died' | 'match_key_unreadable' | 'daily_limit';
 //   type AdResultOps = (o: { tenantId, platform, code }) => void   (operations only: codes)
-//   interface AdResultSendDeps { clock; registry: () => WorkRegistry; openSender?; rate?: ProcessRate; ops?: AdResultOps;
+//   interface AdResultSendDeps { clock; registry: () => WorkRegistry; openSender?; rate?: AdSendRate; ops?: AdResultOps;
 //     check?: CheckDeps; random?: () => number; requestMs?: number }
 //   adResultSendKind(deps): WorkKind      pool c, priority 3, ordering required, never expires, hold/hold, 8 retries 1 s..60 s,
 //                                         lease 60 s, timeout 45 s, dead letter platform_operations
@@ -50,7 +50,7 @@
 //     (`sender.matchKeys`), only on the main way, never with a gbraid or wbraid (Google ignores them there). A hash-only turn with
 //     no hash left (the point was removed, or a sharer of it refused) gives its attempt back and ends `no_click_id`: no request.
 //     The final message is built here. Ops code `match_key_unreadable` when a stored value cannot be normalised (code only).
-import type { AdResultSender, ProcessRate } from '../../platform/adresults/index.ts';
+import type { AdResultSender, AdSendRate } from '../../platform/adresults/index.ts';
 import {
   DailyPause,
   isAdResultsError,
@@ -110,7 +110,7 @@ export interface AdResultSendDeps {
   registry: () => WorkRegistry;
   /** absent where the kind is only queued (the API), and in production until M16-13a and M16-14a */
   openSender?: OpenAdSender | undefined;
-  rate?: ProcessRate | undefined;
+  rate?: AdSendRate | undefined;
   ops?: AdResultOps | undefined;
   check?: CheckDeps | undefined;
   random?: (() => number) | undefined;
@@ -398,7 +398,7 @@ class Run {
       return null;
     }
     // a place in this process's minute first (T1 saw one free; another sender of this process may have taken it since)
-    if (deps.rate && !deps.rate.take(this.platform, deps.clock.now())) {
+    if (deps.rate && !deps.rate.take(this.platform, deps.clock.now(), ctx.item.tenantId)) {
       await ctx.inTenant(async (tx) => {
         if (turn.kind === 'send') await this.#giveBack(tx, turn, deps.clock.now());
         else
@@ -407,7 +407,7 @@ class Run {
             tx.db,
           );
       });
-      return deps.rate.freeAt(this.platform, deps.clock.now());
+      return deps.rate.freeAt(this.platform, deps.clock.now(), ctx.item.tenantId);
     }
     // T2, for a send and for a question: right before the request, nothing open during it
     let goes: { id: string; secretRef: SecretRef } | null;
@@ -418,14 +418,14 @@ class Run {
       // it is certain that nothing left: the attempt is given back in a NEW transaction (the old one is dead), fenced by this
       // turn, and the row goes again later. A failure here too: the lease ends and the next turn takes the row back (it has no
       // attempt time, so its attempt is given back there). A question simply comes back after its lease.
-      deps.rate?.giveBack(this.platform);
+      deps.rate?.giveBack(this.platform, ctx.item.tenantId);
       const later = new Date(deps.clock.now().getTime() + AD_RESULT_RETRY_MS);
       if (turn.kind === 'send') await ctx.inTenant((tx) => this.#giveBack(tx, turn, later));
       return later;
     }
     if (!goes) {
       // not sent: the row was given back (the next turn reads it again), or the claim is lost (the next turn sees that)
-      deps.rate?.giveBack(this.platform);
+      deps.rate?.giveBack(this.platform, ctx.item.tenantId);
       return null;
     }
     const connection = goes;

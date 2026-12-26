@@ -10,8 +10,20 @@
 // Designed states: loading, error with Try again, refused (403: a sentence, no buttons), not connected, connected, needs a new
 // token, access ended (per code), blocked, saving, 412 (read again, typed text kept), data as of. The browser has no list of a
 // person's rights, so the buttons show for everyone with `ad_results.view` and a refusal of a write is said in words.
+
+import { useQueryClient } from '@tanstack/react-query';
 import { Plug, RefreshCw, Trash2 } from 'lucide-react';
-import { type RefObject, useRef, useState } from 'react';
+import {
+  createContext,
+  lazy,
+  type RefObject,
+  Suspense,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { useSearchParams } from 'react-router';
 import { DataAsOf } from '@/components/patterns/dashboard-section';
 import { RecordSection } from '@/components/patterns/record-page';
 import { Button } from '@/components/ui/button';
@@ -23,11 +35,14 @@ import { t } from '@/records/t';
 import { SettingsPage } from '../settings/frame';
 import { Fact } from '../settings/webhooks-parts';
 import { ConnectionForm } from './connection-form';
+import { GoogleForm } from './google-form';
+import { endPick } from './google-lists-data';
 import { QUIET, QueryBody } from './parts';
-import { type Disconnected, disconnect, useAdWrite, usePlatforms } from './results-data';
+import { type Disconnected, disconnect, ROOT, useAdWrite, usePlatforms } from './results-data';
 import {
   CannotSend,
   ConnectionBadge,
+  GoogleChecklist,
   ManageContext,
   MetaChecklist,
   stepUpAction,
@@ -43,10 +58,32 @@ import {
   PURPOSES,
   type Purpose,
 } from './results-rules';
-import { connectionSentence, platformName, purposeHelp, purposeTitle, waitingLine } from './results-words';
+import {
+  connectionSentence,
+  type GoogleReturn,
+  googleReturnWords,
+  googleSheetTitle,
+  isGoogleReturn,
+  listTitle,
+  platformName,
+  purposeHelp,
+  purposeTitle,
+  waitingLine,
+} from './results-words';
 import { when } from './words';
 
-type Sheet = { platform: PlatformKey; purpose: Purpose; connection?: AdConnection };
+// "Choose from a list" (M16-14c) is its own chunk, loaded only when the sheet opens
+const GoogleLists = lazy(() => import('./google-lists'));
+/** The server says Google approved "Choose from a list" (header `Ad-Result-Lists: google`); otherwise nothing of it is drawn. */
+const ListsContext = createContext(false);
+
+type Sheet = {
+  platform: PlatformKey;
+  purpose: Purpose;
+  connection?: AdConnection;
+  /** the sheet is "Choose from a list"; `start` accounts: the person just came back from Google with the wider access */
+  list?: 'intro' | 'accounts';
+};
 type Removing = { platform: PlatformKey; purpose: Purpose; id: string };
 
 /* ---- one connection ---- */
@@ -55,17 +92,23 @@ function Row({
   p,
   purpose,
   onConnect,
+  onList,
   onRemove,
 }: {
   p: AdPlatformRow;
   purpose: Purpose;
   onConnect: (connection: AdConnection | undefined) => void;
+  onList: (connection: AdConnection | undefined) => void;
   onRemove: (connection: AdConnection) => void;
 }) {
   const can = useCanChange();
+  const lists = useContext(ListsContext);
   const c = connectionFor(p, purpose);
   const state = connectionState(c);
   const meta = p.platform === 'meta';
+  const google = p.platform === 'google';
+  // this system has no Google client: the sign-in cannot start, so no button is drawn (the server says so with a warning)
+  const notSetUp = google && p.warnings.includes('google_sign_in_not_available');
   const title = purposeTitle(p.platform, purpose);
   return (
     <li
@@ -89,7 +132,13 @@ function Row({
       </p>
       {c ? (
         <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-[length:var(--text-sm)] sm:grid-cols-3">
-          <Fact term={t('ads.results.fact.account', 'Dataset number')}>
+          <Fact
+            term={
+              google
+                ? t('ads.google.fact.account', 'Google Ads account number')
+                : t('ads.results.fact.account', 'Dataset number')
+            }
+          >
             <bdi dir="ltr">{c.account_id}</bdi>
           </Fact>
           {c.wa_account_id ? (
@@ -97,14 +146,22 @@ function Row({
               <bdi dir="ltr">{c.wa_account_id}</bdi>
             </Fact>
           ) : null}
-          <Fact term={t('ads.results.fact.token', 'Token')}>
-            {c.token_set
-              ? t('ads.results.fact.token.set', 'Set')
-              : t('ads.results.fact.token.none', 'Not set')}
-          </Fact>
+          {google ? (
+            <Fact term={t('ads.google.fact.signIn', 'Google sign-in')}>
+              {c.token_set
+                ? t('ads.google.fact.signIn.kept', 'Kept')
+                : t('ads.google.fact.signIn.none', 'Not kept')}
+            </Fact>
+          ) : (
+            <Fact term={t('ads.results.fact.token', 'Token')}>
+              {c.token_set
+                ? t('ads.results.fact.token.set', 'Set')
+                : t('ads.results.fact.token.none', 'Not set')}
+            </Fact>
+          )}
         </dl>
       ) : null}
-      {can && (meta || c) ? (
+      {can && (meta || c || (google && !notSetUp)) ? (
         <div className="flex flex-wrap items-center gap-2">
           {meta ? (
             <Button
@@ -120,6 +177,23 @@ function Row({
                 : t('ads.results.action.connect', 'Connect')}
             </Button>
           ) : null}
+          {google && !notSetUp ? (
+            <Button
+              variant={state === 'working' ? 'outline' : 'default'}
+              data-connect={`${p.platform}-${purpose}`}
+              onPress={() => onConnect(c)}
+            >
+              <Icon icon={c ? RefreshCw : Plug} name={c ? 'RefreshCw' : 'Plug'} className="size-4" />
+              {c
+                ? t('ads.google.action.again', 'Sign in again')
+                : t('ads.google.action.signIn', 'Sign in with Google')}
+            </Button>
+          ) : null}
+          {google && !notSetUp && lists ? (
+            <Button variant="outline" data-list={`${p.platform}-${purpose}`} onPress={() => onList(c)}>
+              {listTitle()}
+            </Button>
+          ) : null}
           {c ? (
             <Button variant="outline" data-remove={c.id} onPress={() => onRemove(c)}>
               <Icon icon={Trash2} name="Trash2" className="size-4" />
@@ -129,7 +203,7 @@ function Row({
           ) : null}
         </div>
       ) : null}
-      {!meta && !c ? (
+      {notSetUp ? (
         <p className={QUIET} data-hint="google-not-set-up">
           {t('ads.results.google.none', 'Google sign-in is not set up on this system yet.')}
         </p>
@@ -141,12 +215,24 @@ function Row({
 function PlatformCard({
   p,
   onConnect,
+  onList,
   onRemove,
+  returned,
+  onDismiss,
 }: {
   p: AdPlatformRow;
+  /** how the last sign-in at Google ended; shown at the top of the Google card */
+  returned: GoogleReturn | null;
+  onDismiss: () => void;
   onConnect: (purpose: Purpose, connection: AdConnection | undefined) => void;
+  onList: (connection: AdConnection | undefined) => void;
   onRemove: (purpose: Purpose, connection: AdConnection) => void;
 }) {
+  const noteRef = useRef<HTMLDivElement>(null);
+  // the card appears with the message already set, or the message arrives later: either way focus goes to it
+  useEffect(() => {
+    if (returned) noteRef.current?.focus();
+  }, [returned]);
   return (
     <RecordSection
       title={platformName(p.platform)}
@@ -155,7 +241,22 @@ function PlatformCard({
       data-platform={p.platform}
     >
       {p.sending_available ? null : <CannotSend platform={p.platform} />}
+      {p.platform === 'google' && returned ? (
+        <div
+          ref={noteRef}
+          tabIndex={-1}
+          role="status"
+          data-google-return={returned}
+          className="flex flex-wrap items-start justify-between gap-2 rounded-[var(--radius-control)] border border-[var(--color-line)] p-3 text-[length:var(--text-sm)] text-[var(--color-ink)]"
+        >
+          <p className="min-w-0 flex-1">{googleReturnWords(returned, p.sending_available)}</p>
+          <Button size="sm" variant="outline" onPress={onDismiss}>
+            {t('ads.google.return.dismiss', 'Dismiss')}
+          </Button>
+        </div>
+      ) : null}
       {p.platform === 'meta' ? <MetaChecklist folded /> : null}
+      {p.platform === 'google' ? <GoogleChecklist folded /> : null}
       <ul className="flex flex-col">
         {PURPOSES[p.platform].map((purpose) => (
           <Row
@@ -163,6 +264,7 @@ function PlatformCard({
             p={p}
             purpose={purpose}
             onConnect={(c) => onConnect(purpose, c)}
+            onList={onList}
             onRemove={(c) => onRemove(purpose, c)}
           />
         ))}
@@ -247,7 +349,43 @@ export function Component() {
   const heading: RefObject<HTMLHeadingElement | null> = useRef<HTMLHeadingElement>(null);
   const rows = platforms.data?.rows ?? [];
   const can = platforms.data?.canChange !== false;
+  // the way back from Google: ?google=connected|cancelled|failed|lists_refused. One calm sentence, the parameter is removed from the
+  // address (it is a code, but the address should stay clean), the page is read again and focus goes to the message in the card.
+  const [params, setParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const [returned, setReturned] = useState<GoogleReturn | null>(null);
+  const back = params.get('google');
+  // `pick`: Google gave the wider access, so the list opens at the accounts as soon as the page has read the connections
+  const [pick, setPick] = useState(false);
+  useEffect(() => {
+    if (back === null) return;
+    if (back === 'pick') setPick(true);
+    if (isGoogleReturn(back)) {
+      setReturned(back);
+      void queryClient.invalidateQueries({ queryKey: [ROOT] });
+    }
+    const next = new URLSearchParams(params);
+    next.delete('google');
+    setParams(next, { replace: true });
+  }, [back, params, setParams, queryClient]);
+  // every way out of "Choose from a list" (Cancel, the close button, Escape) ends the unfinished pick at Google's side too
+  const closeSheet = () => {
+    if (sheet?.list) endPick();
+    setSheet(null);
+  };
   const sheetPlatform = rows.find((p) => p.platform === sheet?.platform);
+  useEffect(() => {
+    if (!pick || rows.length === 0) return;
+    const google = rows.find((p) => p.platform === 'google');
+    const connection = google ? connectionFor(google, 'results') : undefined;
+    setPick(false);
+    setSheet({
+      platform: 'google',
+      purpose: 'results',
+      list: 'accounts',
+      ...(connection ? { connection } : {}),
+    });
+  }, [pick, rows]);
   return (
     <SettingsPage
       title={t('ads.connections.title', 'Connections')}
@@ -264,39 +402,84 @@ export function Component() {
         empty={null}
       >
         <ManageContext.Provider value={can}>
-          <div className="flex flex-col gap-4">
-            {can ? null : <ViewOnlyNote />}
-            {rows.map((p) => (
-              <PlatformCard
-                key={p.platform}
-                p={p}
-                onConnect={(purpose, connection) =>
-                  setSheet({ platform: p.platform, purpose, ...(connection ? { connection } : {}) })
-                }
-                onRemove={(purpose, c) => setRemoving({ platform: p.platform, purpose, id: c.id })}
-              />
-            ))}
-            {platforms.dataUpdatedAt > 0 ? <DataAsOf value={new Date(platforms.dataUpdatedAt)} /> : null}
-          </div>
+          <ListsContext.Provider value={platforms.data?.lists === true}>
+            <div className="flex flex-col gap-4">
+              {can ? null : <ViewOnlyNote />}
+              {rows.map((p) => (
+                <PlatformCard
+                  key={p.platform}
+                  p={p}
+                  onConnect={(purpose, connection) =>
+                    setSheet({ platform: p.platform, purpose, ...(connection ? { connection } : {}) })
+                  }
+                  onList={(connection) =>
+                    setSheet({
+                      platform: 'google',
+                      purpose: 'results',
+                      list: 'intro',
+                      ...(connection ? { connection } : {}),
+                    })
+                  }
+                  onRemove={(purpose, c) => setRemoving({ platform: p.platform, purpose, id: c.id })}
+                  returned={returned}
+                  onDismiss={() => setReturned(null)}
+                />
+              ))}
+              {platforms.dataUpdatedAt > 0 ? <DataAsOf value={new Date(platforms.dataUpdatedAt)} /> : null}
+            </div>
+          </ListsContext.Provider>
         </ManageContext.Provider>
       </QueryBody>
       <FormSheet
         open={sheet !== null}
-        onClose={() => setSheet(null)}
+        onClose={closeSheet}
         title={
-          sheet
-            ? sheet.connection
-              ? t('ads.results.connect.replaceTitle', 'Replace token: {name}', {
-                  name: purposeTitle(sheet.platform, sheet.purpose),
-                })
-              : t('ads.results.connect.title', 'Connect: {name}', {
-                  name: purposeTitle(sheet.platform, sheet.purpose),
-                })
-            : ''
+          sheet?.list
+            ? listTitle()
+            : sheet?.platform === 'google'
+              ? googleSheetTitle(sheet.connection !== undefined)
+              : sheet
+                ? sheet.connection
+                  ? t('ads.results.connect.replaceTitle', 'Replace token: {name}', {
+                      name: purposeTitle(sheet.platform, sheet.purpose),
+                    })
+                  : t('ads.results.connect.title', 'Connect: {name}', {
+                      name: purposeTitle(sheet.platform, sheet.purpose),
+                    })
+                : ''
         }
         fields={3}
       >
-        {sheet ? (
+        {sheet?.list ? (
+          <Suspense
+            fallback={
+              <p role="status" className="p-6 text-[length:var(--text-sm)] text-[var(--color-muted)]">
+                {t('ads.google.list.loadingSheet', 'Loading…')}
+              </p>
+            }
+          >
+            <GoogleLists
+              key={`list-${sheet.connection?.id ?? 'new'}`}
+              {...(sheet.connection ? { connection: sheet.connection } : {})}
+              start={sheet.list}
+              sendingAvailable={sheetPlatform?.sending_available ?? false}
+              onClose={closeSheet}
+              onTypeNumbers={() =>
+                setSheet({
+                  platform: 'google',
+                  purpose: 'results',
+                  ...(sheet.connection ? { connection: sheet.connection } : {}),
+                })
+              }
+            />
+          </Suspense>
+        ) : sheet?.platform === 'google' ? (
+          <GoogleForm
+            key={`google-${sheet.connection?.id ?? 'new'}`}
+            {...(sheet.connection ? { connection: sheet.connection } : {})}
+            onClose={closeSheet}
+          />
+        ) : sheet ? (
           <ConnectionForm
             key={`${sheet.platform}-${sheet.purpose}`}
             platform={sheet.platform}

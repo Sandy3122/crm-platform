@@ -18,6 +18,7 @@ import {
   type CheckDeps,
   connectAdPlatform,
   disconnectAdPlatform,
+  type OpenAdSender,
 } from '../../src/modules/adresult/index.ts';
 import { type ContactCtx, eraseContact } from '../../src/modules/contact/index.ts';
 import { inquiryErasureHook } from '../../src/modules/inquiry/index.ts';
@@ -26,8 +27,8 @@ import {
   type AdResultAnswer,
   type AdResultSender,
   type AdResultsSimulatorControls,
+  type AdSendRate,
   createSimulatedAdResults,
-  type ProcessRate,
 } from '../../src/platform/adresults/index.ts';
 import type { TestClock } from '../../src/platform/clock/index.ts';
 import type { TenantTx } from '../../src/platform/db/index.ts';
@@ -106,7 +107,9 @@ export interface SenderRig extends Rig {
 
 export interface SenderRigOptions {
   requestMs?: number;
-  rate?: ProcessRate;
+  rate?: AdSendRate;
+  /** M16-14b part 2: the real senders (an adapter over a fake) instead of the simulators */
+  openSender?: OpenAdSender;
 }
 
 export function senderRig(t: TestDb, root: Client, clock: TestClock, o: SenderRigOptions = {}): SenderRig {
@@ -155,7 +158,10 @@ export function senderRig(t: TestDb, root: Client, clock: TestClock, o: SenderRi
       registry: () => reg,
       openSender: ({ tenantId, platform }) => {
         opened.push({ tenantId, platform });
-        return r.senders ? sims.get(`${tenantId}:${platform}`)?.sender : undefined;
+        if (!r.senders) return undefined;
+        return o.openSender
+          ? o.openSender({ tenantId, platform })
+          : sims.get(`${tenantId}:${platform}`)?.sender;
       },
       ...(o.rate ? { rate: o.rate } : {}),
       ops: onOps,
@@ -325,7 +331,14 @@ export type Kind = 'meta' | 'whatsapp' | 'google';
 export async function ready(
   r: SenderRig,
   label: string,
-  o: { kind?: Kind; event?: 'lead_received' | 'won'; w?: World; like?: Ready; value?: number } = {},
+  o: {
+    kind?: Kind;
+    event?: 'lead_received' | 'won';
+    w?: World;
+    like?: Ready;
+    value?: number;
+    target?: string;
+  } = {},
 ): Promise<Ready> {
   const kind = o.kind ?? 'meta';
   const platform: AdPlatform = kind === 'google' ? 'google' : 'meta';
@@ -334,7 +347,8 @@ export async function ready(
     await mode(r, w, platform, 'live');
     r.clock.advance(MINUTE);
   }
-  const target = o.like?.target ?? (platform === 'meta' ? `Lead${word()}` : `Conversion${word()}`);
+  const target =
+    o.target ?? o.like?.target ?? (platform === 'meta' ? `Lead${word()}` : `Conversion${word()}`);
   const ru = o.like
     ? { id: o.like.ruleId }
     : await rule(r, w, {

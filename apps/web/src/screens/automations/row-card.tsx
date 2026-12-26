@@ -8,6 +8,9 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  CircleCheck,
+  CircleX,
+  EyeOff,
   Info,
   Trash2,
 } from 'lucide-react';
@@ -18,8 +21,11 @@ import { cn } from '@/lib/utils';
 import { t } from '@/records/t';
 
 export interface RowNote {
-  /** `error` stops a publish (or a save), `warning` and `note` never do */
-  tone: 'error' | 'warning' | 'note';
+  /**
+   * `error` stops a publish (or a save), `warning` and `note` never do. `fits`, `nofit` and `unseen` are what "Try it" found
+   * (M16-08e); they never stop anything either.
+   */
+  tone: 'error' | 'warning' | 'note' | 'fits' | 'nofit' | 'unseen';
   text: string;
 }
 
@@ -27,6 +33,9 @@ const TONE: Record<RowNote['tone'], string> = {
   error: 'text-[var(--color-danger)]',
   warning: 'text-[var(--color-ink)]',
   note: 'text-[var(--color-muted)]',
+  fits: 'text-[var(--color-success)]',
+  nofit: 'text-[var(--color-ink)]',
+  unseen: 'text-[var(--color-muted)]',
 };
 
 /** A mistake, a warning and a note differ by their icon and a word before the sentence, never by colour alone. */
@@ -34,6 +43,9 @@ const KIND = {
   error: { icon: AlertCircle, name: 'AlertCircle', word: () => t('builder.note.error', 'Mistake:') },
   warning: { icon: AlertTriangle, name: 'AlertTriangle', word: () => t('builder.note.warning', 'Warning:') },
   note: { icon: Info, name: 'Info', word: () => t('builder.note.note', 'Note:') },
+  fits: { icon: CircleCheck, name: 'CircleCheck', word: () => t('builder.note.fits', 'Fits:') },
+  nofit: { icon: CircleX, name: 'CircleX', word: () => t('builder.note.nofit', 'Does not fit:') },
+  unseen: { icon: EyeOff, name: 'EyeOff', word: () => t('builder.note.unseen', 'Not shown to you:') },
 } as const;
 
 /** The notes under a row, or at the top of the page. They are on the page to be read in place, not announced one by one. */

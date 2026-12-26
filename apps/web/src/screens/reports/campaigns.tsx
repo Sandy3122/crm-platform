@@ -6,7 +6,7 @@
 // is said in plain words under the table. Designed states: loading, busy (one automatic retry, then a button), refused
 // (the page's usual "not permitted"), no grouping yet, no leads, a grouping that is gone, an index being rebuilt, and
 // "qualified" while no stage is marked. Only counts are shown: the API sends no click id, visitor id, page or value.
-import { type ReactNode, useId, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '@/api/errors';
 import { DashboardSection } from '@/components/patterns/dashboard-section';
@@ -34,6 +34,9 @@ import {
 } from './campaigns-rules';
 import { Note, ReportBody, TableRegion } from './parts';
 import type { MonthRange } from './range';
+
+// M16-16: what each campaign cost, typed by the business; its own chunk, loaded with the table
+const CampaignCosts = lazy(() => import('./campaign-costs'));
 
 const NUM = 'border-b border-[var(--color-line)] px-3 py-2 text-end tabular-nums';
 const ALL = '__all__';
@@ -352,6 +355,16 @@ export function CampaignSection({ range }: { range: MonthRange }) {
                       </Note>
                     ))}
                   </div>
+                  <Suspense fallback={null}>
+                    <CampaignCosts
+                      fieldId={group.field_id}
+                      group={group.label}
+                      range={range}
+                      options={data.rows.filter((r) => r.kind === 'option')}
+                      qualifiedMarked={data.qualifiedMarked}
+                      allLocations={location === ALL}
+                    />
+                  </Suspense>
                 </>
               ) : null}
             </ReportBody>

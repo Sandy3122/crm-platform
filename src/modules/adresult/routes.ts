@@ -58,7 +58,12 @@
 // Never in an answer, a log line or the audit: the token, its secret reference, an event id, a request id, a click id, a platform's
 // lead id or message, a name, phone or e-mail. The body of the PUT is not logged.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { Concealed, type GoogleOAuthClient, type MetaTokenCheck } from '../../platform/adresults/index.ts';
+import {
+  Concealed,
+  type GoogleAdsRead,
+  type GoogleOAuthClient,
+  type MetaTokenCheck,
+} from '../../platform/adresults/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
@@ -69,6 +74,7 @@ import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import { connectStandingIn } from '../../platform/tenancy/connect-guard.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { lifecycleLock } from '../../platform/tenancy/lifecycle-lock.ts';
+import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
   type AdConnection,
   AdConnectionNotStored,
@@ -87,6 +93,16 @@ import {
   storeAdConnectionToken,
   typedAdId,
 } from './connections.ts';
+import { registerGoogleListRoutes } from './google-list-routes.ts';
+import type { GoogleListsQuota } from './google-lists-quota.ts';
+import {
+  beginGooglePick,
+  endGooglePicks,
+  endOpenPicksIn,
+  newPickRef,
+  removePickSecrets,
+  storeGooglePickToken,
+} from './google-pick.ts';
 import {
   finishGoogleSignIn,
   GOOGLE_SIGN_IN_MS,
@@ -113,6 +129,7 @@ import {
   getAdResultSetting,
   goLiveAdResults,
   listAdResultLocations,
+  lockAdResultSettingRow,
 } from './settings.ts';
 import { AD_PLATFORMS, type AdPlatform, type AdResultCtx, type AdResultWake, isAdPlatform } from './types.ts';
 import { connectWarnings, platformWarnings, ruleWarnings } from './warnings.ts';
@@ -140,7 +157,12 @@ export interface AdResultRouteDeps {
    * public address are configured. Absent: the sign-in answers 400 `platform` / `not_available` and Google's platform answer
    * warns `google_sign_in_not_available`.
    */
-  google?: Pick<GoogleOAuthClient, 'start' | 'exchange'> | undefined;
+  google?: Pick<GoogleOAuthClient, 'start' | 'exchange' | 'refresh'> | undefined;
+  /**
+   * M16-14c: "Pick from a list", only when config `googleAdsLists` is on (Google approved the wider access) AND `google` is set.
+   * Absent: nothing of it exists (the list routes 404, `wider` is refused) and typing the numbers works as before.
+   */
+  googleLists?: { read: GoogleAdsRead; quota: GoogleListsQuota; registry: WorkRegistry } | undefined;
 }
 
 /** Where Google sends the person back (outside /v1: it is an address of the browser, not of the API). */
@@ -446,6 +468,8 @@ export function registerAdResultRoutes(
   deps: AdResultRouteDeps,
 ): void {
   const { clock } = deps;
+  // M16-14c: "Pick from a list" exists only with Google sign-in AND the lists switched on
+  const lists = deps.google && deps.googleLists ? deps.googleLists : undefined;
   const sends = (platform: AdPlatform) => ({
     sending: deps.sendingAvailable?.(platform) ?? false,
     googleSignIn: deps.google !== undefined,
@@ -526,6 +550,8 @@ export function registerAdResultRoutes(
         return { body: { data }, mayManage: await p.access.can(MANAGE) };
       });
       // the standard `Allow` header says whether this person may change things here (no new body field: closed answer)
+      // M16-14c: the screen shows "Pick from a list" only when this header is there (no body change)
+      if (lists) reply.header('ad-result-lists', 'google');
       return reply
         .header('allow', mayManage ? 'GET, PATCH' : 'GET')
         .header('cache-control', 'no-store')
@@ -943,7 +969,7 @@ export function registerAdResultRoutes(
 
   // ---- Google sign-in (M16-14a part 2) ----------------------------------------------------------------------------------
 
-  type SignInBody = { account_id: string; login_account_id?: string | null };
+  type SignInBody = { account_id?: string; login_account_id?: string | null; wider?: boolean };
   app.post<{ Body: SignInBody }>(
     `${BASE}/connections/google/sign-in`,
     {
@@ -951,10 +977,13 @@ export function registerAdResultRoutes(
       schema: {
         body: {
           type: 'object',
-          required: ['account_id'],
           additionalProperties: NOTHING,
           // no `type`: a number is not turned into text (typedAdId refuses anything but text)
-          properties: { account_id: { maxLength: 64 }, login_account_id: { maxLength: 64 } },
+          properties: {
+            account_id: { maxLength: 64 },
+            login_account_id: { maxLength: 64 },
+            wider: { type: 'boolean' },
+          },
         },
         response: { 200: obj({ address: S }) },
       },
@@ -965,27 +994,38 @@ export function registerAdResultRoutes(
         await writer(req, p);
         await stepUp(req, p);
         if (p.principal.kind !== 'membership') throw new ProblemError('forbidden');
-        const accountId = typedAdId('account_id', 'google', req.body.account_id);
+        // M16-14c: "Pick from a list" takes no numbers (they are picked after the return) and no version (the save asks for it)
+        const wider = req.body.wider === true;
+        if (wider && !lists) throw bad('wider', 'not_available');
+        if (wider && (req.body.account_id != null || req.body.login_account_id != null))
+          throw bad('account_id', 'not_with_wider');
+        const accountId = wider ? null : typedAdId('account_id', 'google', req.body.account_id);
         const login = req.body.login_account_id;
-        const loginAccountId = login == null ? null : typedAdId('login_account_id', 'google', login);
+        const loginAccountId = wider || login == null ? null : typedAdId('login_account_id', 'google', login);
         // a Swap names the connection the person saw; the swap itself happens on Google's return
         const before = await currentAdConnection(p.tx, 'google', 'results');
-        if (before) {
+        if (wider) {
+          // the version is asked when the pick is saved
+        } else if (before) {
           if (ifMatch(req) !== before.version) throw new ProblemError('precondition_failed');
         } else if (req.headers['if-match']) throw new ProblemError('precondition_failed');
         if (!deps.google) throw bad('platform', 'not_available');
         if (!deps.secrets) throw new ProblemError('database_unavailable');
-        const s = deps.google.start();
+        const s = deps.google.start({ wider });
         await startGoogleSignIn(p.tx, clock.now(), {
           stateHash: signInHash(s.state.expose()),
           memberId: p.principal.id,
           sessionRef: signInHash(p.principal.sessionId),
           accountId,
           loginAccountId,
-          seen: before ? { id: before.id, version: before.version } : null,
+          seen: wider || !before ? null : { id: before.id, version: before.version },
         });
-        return { address: s.address, verifier: s.verifier };
+        // M16-14c: a new sign-in ends every open pick of the business (their secrets go after the commit)
+        const ended = await endOpenPicksIn(p.tx, clock.now());
+        return { address: s.address, verifier: s.verifier, ended, tenantId: p.tx.tenantId };
       });
+      if (deps.secrets)
+        await removePickSecrets(deps.secrets, started.ended, started.tenantId).catch(() => undefined);
       return reply
         .header('cache-control', 'no-store')
         .header(
@@ -997,7 +1037,9 @@ export function registerAdResultRoutes(
   );
 
   /** Google's return, every way it can end; nothing of the query, the cookie or Google's answer leaves this function. */
-  async function googleReturn(req: FastifyRequest): Promise<'connected' | 'cancelled' | 'failed'> {
+  async function googleReturn(
+    req: FastifyRequest,
+  ): Promise<'connected' | 'cancelled' | 'failed' | 'pick' | 'lists_refused'> {
     const q = (req.query ?? {}) as Record<string, unknown>;
     if (q.error !== undefined) return q.error === 'access_denied' ? 'cancelled' : 'failed';
     const { code, state } = q;
@@ -1021,12 +1063,25 @@ export function registerAdResultRoutes(
       await p.access.require(MANAGE);
       await open(p);
       if (p.principal.kind !== 'membership') return undefined;
+      // M16-14c: one return at a time per business while picks exist (the setting row first: the one lock order), so two picks at
+      // once end each other instead of both staying open
+      if (lists) await lockAdResultSettingRow(p.tx, clock.now(), 'google');
       const used = await useGoogleSignIn(p.tx, clock.now(), {
         stateHash: signInHash(state),
         memberId: p.principal.id,
         sessionRef: signInHash(p.principal.sessionId),
+        ...(lists ? { pickRef: newPickRef() } : {}),
       });
       if (!used) return undefined;
+      if ('pick' in used) {
+        // M16-14c: the reference is written (above) before the token is stored; the pick's end is queued for its 30 minutes
+        if (!lists) return undefined;
+        const others = await beginGooglePick(p.tx, lists.registry, clock, {
+          id: used.pick.id,
+          correlationId: String(req.id),
+        });
+        return { kind: 'pick' as const, pick: used.pick, others, tenantId: p.tx.tenantId };
+      }
       const row = await reserveAdConnection(ctx(req, p), {
         platform: 'google',
         purpose: 'results',
@@ -1034,9 +1089,24 @@ export function registerAdResultRoutes(
         loginAccountId: used.loginAccountId,
         connectedBy: p.principal.id,
       });
-      return { ...row, tenantId: p.tx.tenantId, seen: used.seen };
+      return { kind: 'connect' as const, ...row, tenantId: p.tx.tenantId, seen: used.seen };
     });
     if (!made) return 'failed';
+    if (made.kind === 'pick') {
+      await removePickSecrets(secrets, made.others, made.tenantId).catch(() => undefined);
+      const answer = await client
+        .exchange({ code, verifier: new Concealed(verifier) })
+        .catch(() => undefined);
+      const pickDeps = { tenantId: made.tenantId, run, secrets, clock };
+      if (answer?.kind !== 'connected' || !answer.grantsAdwords) {
+        // nothing is kept; the working connection (if any) stays as it is
+        await endGooglePicks(pickDeps, { id: made.pick.id }).catch(() => undefined);
+        return answer?.kind === 'connected' ? 'lists_refused' : 'failed';
+      }
+      return (await storeGooglePickToken(pickDeps, made.pick, answer.refreshToken.expose()))
+        ? 'pick'
+        : 'failed';
+    }
     const reserved = { id: made.id, secretRef: made.secretRef };
     // outside every transaction: the code once, then the refresh token to the reserved reference
     const kept = await finishGoogleSignIn(
@@ -1103,7 +1173,19 @@ export function registerAdResultRoutes(
         await forgetAdConnectionSecrets({ run: runIn(req), secrets: deps.secrets, clock }).catch(
           () => undefined,
         );
+      // M16-14c: removing a connection also ends every open Google pick of the business
+      if (deps.secrets && !r.replayed)
+        await endGooglePicks({ run: runIn(req), secrets: deps.secrets, clock }).catch(() => undefined);
       return send(reply, r);
     },
   );
+
+  // M16-14c: the lists, only when Google approved the wider access (config) and Google sign-in is set up
+  if (lists && deps.google && deps.secrets)
+    registerGoogleListRoutes(
+      app,
+      pipeline,
+      { clock, read: lists.read, oauth: deps.google, secrets: deps.secrets, quota: lists.quota },
+      { open, stepUp, ctx, ifMatch, present: presentConnection },
+    );
 }

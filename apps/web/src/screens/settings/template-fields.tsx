@@ -27,6 +27,7 @@ export function TemplateFields({
   category,
   template,
   language,
+  about,
   onChange,
   name = 'template',
 }: {
@@ -36,6 +37,8 @@ export function TemplateFields({
   name?: string;
   template: string;
   language: string;
+  /** the record the message is about, lower case ("lead"); a visit's message when not given */
+  about?: string;
   onChange: (next: { template: string; language: string }) => void;
 }) {
   const approved = useApprovedTemplates(category);
@@ -107,21 +110,32 @@ export function TemplateFields({
                   'notifications.field.templateNoneMarketing',
                   'No approved marketing template yet. Approve one in Settings > Integrations > WhatsApp.',
                 )
-              : t(
-                  'notifications.field.templateNone',
-                  'No approved template for a message about a {booking} yet. Approve one in Settings > Integrations > WhatsApp.',
-                  { booking },
-                )
+              : about !== undefined
+                ? t(
+                    'notifications.field.templateNoneUtility',
+                    'No approved utility template for a message to a {record} yet. Approve one in Settings > Integrations > WhatsApp.',
+                    { record: about },
+                  )
+                : t(
+                    'notifications.field.templateNone',
+                    'No approved template for a message about a {booking} yet. Approve one in Settings > Integrations > WhatsApp.',
+                    { booking },
+                  )
             : marketing
               ? t(
                   'notifications.field.templateHelpMarketing',
                   'Only approved marketing templates are listed.',
                 )
-              : t(
-                  'notifications.field.templateHelp',
-                  'Only templates that are approved and classified as a message about a {booking} are listed.',
-                  { booking },
-                )
+              : about !== undefined
+                ? t(
+                    'notifications.field.templateHelpUtility',
+                    'Only approved templates that Meta classes as utility are listed.',
+                  )
+                : t(
+                    'notifications.field.templateHelp',
+                    'Only templates that are approved and classified as a message about a {booking} are listed.',
+                    { booking },
+                  )
       }
       value={template ? templateKey(template, language) : ''}
       options={options}

@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-26 (M12-29-F2 and M12-20-F2 built, before the first deployment; M16 is being built).
+Last updated: 2026-12-26 (M15 part 1 is in `main` as #353; M16 groups 1 to 3 are in `main` as #348, #350 and #351, group 4 is being joined).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **12 of 15 milestones are built (M1 to M12, plus the M10.1 follow-ups).** M1 to M11 are released to `prod`; M12 is closed and is released with the tag `release/M12`, after one last green full run.
-M16 (ads) is being built; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26; then M13; M14 when wanted.
+M16 (ads) is being built; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26 and its first part is in `main` (#353); then M13; M14 when wanted.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -38,8 +38,8 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M12 Public API | Published API docs, partner change feed, signed webhooks, sandbox tenant per partner; safe restore, move and deletion of a business | Closed 2026-12-24. Released with the tag `release/M12` | see the tag |
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic. An import must leave out people who were erased, with a test, before it is released (M12-02f-F4) | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
-| M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Part 1 (first empty, safe environment) started 2026-12-26: `docs/build/TASKS-M15.md`. The three container images (B1) are built and tried on a Mac, open: the RDS certificate checksum (owner) and the image scan; A1 (database roles, erasure key check) and C4 (worker pools) are built; C1 to C3 (secrets and files on AWS, an end date for export files) are built, not switched on. Nothing on AWS yet | — |
-| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | In progress since 2026-12-24: M16-01, M16-01a, M16-02, M16-03a, M16-07a (side menu) and M16-08a1 done; M16-04, M16-05 and M16-08c done; first parts of M16-03b, M16-08a2, M16-08b and M16-09 done; M16-06 in work (`docs/build/TASKS-M16.md`) | — |
+| M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Part 1 (first empty, safe environment) started 2026-12-26: `docs/build/TASKS-M15.md`; its first part is merged into `main` (#353, 2026-12-26). The three container images (B1) are built and tried on a Mac, open: the RDS certificate checksum (owner) and the image scan; A1 (database roles, erasure key check) and C4 (worker pools) are built; C1 to C3 (secrets and files on AWS, an end date for export files) are built, not switched on; the setup files for AWS (`infra/`) are written and reviewed, in a pull request of their own, not applied. Nothing on AWS yet | — |
+| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | In progress since 2026-12-24 (`docs/build/TASKS-M16.md`). In `main` in three groups: #348, #350 and #351 (2026-12-26). Group 4 (Google sending, its lists and screens, the ad cost screen, the chat link and the end-to-end test of Part A, messages to customers, the last builder screens) is being merged (2026-12-26). The proofs that a Google code or token appears in no answer, log or table, and that nothing old is sent after a restore, a move or an erasure, are written. Open: the two exits (M16-10, M16-15), the full browser run, the milestone review and the release | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
@@ -48,7 +48,7 @@ Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are me
 ## Current milestone: M16 Ads (plan approved 2026-12-23)
 
 UTM values and click ids are saved with each lead, automations become one flexible builder, and later lead results can go back to Meta and Google. Task file: `docs/build/TASKS-M16.md`.
-The first free migration number is 000097.
+The first free migration number is 000100.
 
 | Task | What it does | Status |
 |---|---|---|
@@ -63,20 +63,21 @@ The first free migration number is 000097.
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
 | M16-07 | Screens for tracking and webhooks | Websites and URL values, incoming webhooks and Meaning of values done 2026-12-25 (side menus "Ads" and "Integrations"); the screen for values waiting for a meaning and for filling older leads done 2026-12-26 |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
-| M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing several Setups, and the five small gaps) built 2026-12-26 with M16-08d B4, reviews still to run |
+| M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing several Setups, and the five small gaps) done 2026-12-26 with M16-08d B4 (#341), both reviews safe after repairs |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Done 2026-12-26 (the ordinary fields, custom fields, typed values; URL values such as UTM Source, and whether there is a click id) |
 | M16-08c | Automations: actions that change the lead | Done 2026-12-25 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id into a field; the ready-made field "Working source"), except the warning row on the screen, which comes with M16-08d |
-| M16-08d, 08e | The new builder screen; trying an automation | The server side of the screen done 2026-12-25; the screen done and reviewed 2026-12-25; several Setups (B4) and the server of "Try it" built 2026-12-26; the server of run history per Setup, the four starting examples, "used by" before retiring and the automation link of admin Tasks built 2026-12-26 (B6, migration 000097), reviewed; the try panel and the B6 screens to do |
-| M16-08f | Automations that answer a new lead with a message | In progress: done are the limit that protects a phone number from too many messages, and how each new lead came in (both 2026-12-26); the message action itself is built (2026-12-26), reviewed, its last tests are being finished; next the screen |
+| M16-08d, 08e | The new builder screen; trying an automation | The server side of the screen done 2026-12-25; the screen done and reviewed 2026-12-25; several Setups (B4) and the server of "Try it" built 2026-12-26; the server of run history per Setup, the four starting examples, "used by" before retiring and the automation link of admin Tasks built 2026-12-26 (B6, migration 000097), reviewed; the panel "Try it with a lead" done 2026-12-26; the B6 screens (history per Setup, "New automation", "used by" before retiring) built and reviewed 2026-12-26 (group 4, not in `main` yet) |
+| M16-08f | Automations that answer a new lead with a message | In progress: done are the limit that protects a phone number from too many messages, how each new lead came in, and the message action itself (all 2026-12-26, in `main`). Since 2026-12-26 a reminder or confirmation of a visit is also not sent more than 24 hours late (a review request keeps its own window; owner item 149). Built and audited safe, not in `main` yet: the ready example "Answer a new lead" and marketing messages in automations about a customer, and the screen for these messages |
 | M16-09 | Campaign report | Done 2026-12-25 (the numbers; the report on the Reports page, the "Qualified" switch on stages and the website visit on the lead page) |
-| M16-10 | Exit of Part A | To do |
+| M16-10 | Exit of Part A | In progress: the end-to-end test of the three paths and the chat-link repair done 2026-12-26 (group 4, not in `main` yet); proofs A1, A4 and A10 again and the independent review to do |
+| M16-16 | What campaigns cost (typed by the business; optional part, included at the owner's word of 2026-12-26) | The server done 2026-12-26 (migration 000098 committed), both reviews safe; the screen built 2026-12-26, the 5 medium points of its design review repaired (group 4, not in `main` yet) |
 | M16-17 | Repair: texts in the finished web app showed raw codes instead of counts and names | Done 2026-12-25 |
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server) done 2026-12-25; part 2 (the section on the customer's page and the choice in the form map) done 2026-12-26 |
 | M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |
 | M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
 | M16-12a, 12b | The sending engine and its screens (off by default) | 12a done 2026-12-26: the sender with its limits, emergency stop and notices, on the simulator only; 12b part 1 (the routes behind the screens) done 2026-12-26; 12b part 2 (the pages Connections, What is sent and Log) done 2026-12-26 after two design reviews |
 | M16-13a to 13c | Results to Meta | 13a, 13b (WhatsApp ads) and 13c (website leads) done 2026-12-26, audit safe; connected to the product, tested on a made-up Meta only; calls to the real Meta happen in production only. Still open, only a real Meta account can show it: that Meta takes and counts these events as expected |
-| M16-14a to 14c | Results to Google | The server of "Sign in with Google" (14a) and the piece that speaks to Google (14b part 1) done 2026-12-26, tested on a made-up Google only; connecting the two (14b part 2), the button on the screen and picking accounts from a list (14c) to do |
+| M16-14a to 14c | Results to Google | The server of "Sign in with Google" (14a) and the piece that speaks to Google (14b part 1) done 2026-12-26 (in `main`). Built and joined, not in `main` yet: sending through the business's own sign-in, end to end on a made-up Google (14b part 2), and the server for picking accounts from a list (14c, migration 000099 committed). To do: the Google card and the list screen. Tested on a made-up Google only |
 | M16-15 | Exit of M16 | To do |
 
 M12, the last closed milestone: task file `docs/build/TASKS-M12.md`, close note `docs/status/M12-CLOSE.md` (what was built, what is not proven, every follow-up with its date).

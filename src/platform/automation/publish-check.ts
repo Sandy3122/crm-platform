@@ -27,7 +27,7 @@ import {
   takesList,
 } from './conditions.ts';
 import type { ActionPublisher, AutomationRegistry } from './registry.ts';
-import { allStepsOf, placedStepsOf, setupsOf } from './setups.ts';
+import { allStepsOf, placedStepsOf, type Setup, setupsOf } from './setups.ts';
 import { typedValueError } from './typed-value.ts';
 
 /** A stored step as these checks read it; every step and condition of every Setup comes through `allStepsOf`. */
@@ -450,6 +450,8 @@ export async function placedWarnings(
   const add = (w: PlacedWarning) => {
     if (!out.some((x) => x.rowId === w.rowId && x.field === w.field && x.code === w.code)) out.push(w);
   };
+  const timed = timedActions(definition);
+  const looseSetups = setupsOf<LooseCondition>(definition);
   for (const placed of placedStepsOf<CheckedStep & { id?: string }>(definition)) {
     const raw = placed.step;
     const setupId = setups[placed.setupIndex]?.id;
@@ -469,12 +471,121 @@ export async function placedWarnings(
       continue;
     }
     if (raw.type !== 'action' || raw.action === undefined) continue;
+    const earlier = earlierOf(timed, looseSetups, placed.setupIndex, rowId, raw.action);
     for (const def of automation.actions().filter((a) => a.kind === raw.action)) {
-      for (const w of (await def.warningsOf?.(tx, raw.params ?? {}, { access, entityType })) ?? [])
+      for (const w of (await def.warningsOf?.(tx, raw.params ?? {}, {
+        access,
+        entityType,
+        triggerEvent,
+        earlier,
+      })) ?? [])
         add({ setupId, rowId, field: w.field, code: w.code });
     }
   }
   return out;
+}
+
+/** An action step with when it runs: counted from the Setup's start or from a date a wait names; `base` null: not known. */
+interface TimedAction {
+  setupIndex: number;
+  rowId: string;
+  action: string;
+  params: Readonly<Record<string, string>>;
+  base: string | null;
+  ms: number;
+}
+/** A stored step as the timing reads it (loosely: the shapes are judged by the publish check). */
+type TimedStep = CheckedStep & { id?: unknown; durationMs?: unknown; offsetMs?: unknown; anchor?: unknown };
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/**
+ * When each action of each Setup runs, as far as the definition tells it (M16-08f, box 643). The same rule as the builder's
+ * own warning (`apps/web/src/screens/automations/model.ts`, `marketingSends`): a fixed wait adds its time, a wait on a date
+ * counts from that date, and after a wait for an event the time is not known.
+ */
+function timedActions(definition: unknown): TimedAction[] {
+  const out: TimedAction[] = [];
+  setupsOf<TimedStep>(definition).forEach((setup, setupIndex) => {
+    let base: string | null = 'start';
+    let ms = 0;
+    for (const step of setup.steps) {
+      if (step.type === 'wait') ms += num(step.durationMs);
+      else if (step.type === 'wait_anchor') {
+        base = `anchor:${String(step.anchor)}`;
+        ms = num(step.offsetMs);
+      } else if (step.type === 'wait_event') base = null;
+      else if (step.type === 'action' && typeof step.id === 'string' && typeof step.action === 'string')
+        out.push({ setupIndex, rowId: step.id, action: step.action, params: step.params ?? {}, base, ms });
+    }
+  });
+  return out;
+}
+
+type LooseCondition = {
+  kind?: unknown;
+  field?: unknown;
+  fact?: unknown;
+  op?: unknown;
+  value?: unknown;
+  values?: unknown;
+};
+const norm = (v: string): string => v.normalize('NFKC').trim().toLocaleLowerCase();
+
+/** The values a condition accepts when it is an "is" or "is one of" on a field or fact, else null. */
+function acceptedValues(c: LooseCondition): { target: string; values: Set<string> } | null {
+  if (c.kind !== 'field' && c.kind !== 'fact') return null;
+  const target = c.kind === 'field' ? c.field : c.fact;
+  if (typeof target !== 'string') return null;
+  if (c.op === 'eq' && typeof c.value === 'string' && c.value !== '')
+    return { target, values: new Set([norm(c.value)]) };
+  if (
+    c.op === 'in' &&
+    Array.isArray(c.values) &&
+    c.values.length > 0 &&
+    c.values.every((v) => typeof v === 'string')
+  )
+    return { target, values: new Set((c.values as string[]).map(norm)) };
+  return null;
+}
+
+/**
+ * Two Setups that can never both fit (the builder's `exclusiveSetups`): both need all their conditions, and one condition of
+ * each names the same field with values that share nothing ("Source is Google", "Source is Facebook"). Only this clear case.
+ */
+function exclusiveSetups(
+  a: Setup<LooseCondition> | undefined,
+  b: Setup<LooseCondition> | undefined,
+): boolean {
+  if (!a || !b || a.mode !== 'all' || b.mode !== 'all') return false;
+  for (const ca of a.conditions) {
+    const x = acceptedValues(ca);
+    if (!x) continue;
+    for (const cb of b.conditions) {
+      const y = acceptedValues(cb);
+      if (y && y.target === x.target && ![...x.values].some((v) => y.values.has(v))) return true;
+    }
+  }
+  return false;
+}
+
+/** The earlier actions of the same kind whose time to this one is known: same Setup, or a Setup that can fit too. */
+function earlierOf(
+  timed: readonly TimedAction[],
+  setups: readonly Setup<LooseCondition>[],
+  setupIndex: number,
+  rowId: string,
+  action: string,
+): { rowId: string; params: Readonly<Record<string, string>>; gapMs: number }[] {
+  const at = timed.findIndex((x) => x.setupIndex === setupIndex && x.rowId === rowId);
+  const me = timed[at];
+  if (!me || me.base === null) return [];
+  return timed
+    .slice(0, at)
+    .filter((x) => x.action === action && x.base === me.base)
+    .filter(
+      (x) => x.setupIndex === me.setupIndex || !exclusiveSetups(setups[x.setupIndex], setups[me.setupIndex]),
+    )
+    .map((x) => ({ rowId: x.rowId, params: x.params, gapMs: Math.abs(me.ms - x.ms) }));
 }
 
 /** The facts of the trigger's record type where a plain run of digits may be typed, and this viewer may read. */

@@ -31,6 +31,7 @@ import { t } from '@/records/t';
 import { useWrite, type WriteHeaders } from '@/records/write';
 import { activeFirst, checkKey, checkLabel, etagOfVersion, LABEL_MAX, suggestKey } from './choice-rules';
 import { SettingsPage } from './frame';
+import { useRetireGate } from './used-by';
 
 export interface ChoiceRow {
   id: string;
@@ -302,13 +303,20 @@ function RetireButton<R extends ChoiceRow>({ kind, row }: { kind: ChoiceKind<R>;
         : null,
     send: (body, h) => kind.update(row, body, h),
   });
+  // a stage may be used by an automation: it is asked first only then (a warning, never a block)
+  const gate = useRetireGate('stage', {
+    title: t('settings.choice.retire.usedTitle', 'Retire {name}?', { name: row.label }),
+    confirm: t('settings.choice.retire.anyway', 'Retire anyway'),
+    pending: t('settings.choice.retiring', 'Retiring…'),
+  });
+  const go = () => void write.submit({ retired: true });
   return (
     <div className="flex flex-col items-end gap-1">
       <Button
         variant="ghost"
         size="sm"
-        isPending={write.pending}
-        onPress={() => void write.submit({ retired: true })}
+        isPending={write.pending || gate.checking}
+        onPress={() => (kind.resource === 'inquiry-stages' ? void gate.ask(row.id, go) : go())}
         aria-label={t('settings.choice.retire.named', 'Retire {name}', { name: row.label })}
       >
         {write.pending ? t('settings.choice.retiring', 'Retiring…') : t('settings.choice.retire', 'Retire')}
@@ -318,6 +326,7 @@ function RetireButton<R extends ChoiceRow>({ kind, row }: { kind: ChoiceKind<R>;
           {write.message}
         </p>
       ) : null}
+      {gate.dialog}
     </div>
   );
 }

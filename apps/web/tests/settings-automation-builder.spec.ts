@@ -17,9 +17,10 @@ import {
   draftView,
   FIELD_ID,
   PERSON_ID,
+  whatsappReads,
   wid,
 } from './support/automations';
-import { expectNoSeriousViolations } from './support/forms';
+import { chooseOption, expectNoSeriousViolations } from './support/forms';
 import { type Answer, json, list, mockApi, page1 } from './support/synthetic';
 
 const LIST = '/automations/workflows';
@@ -115,7 +116,7 @@ const TYPED = {
 };
 
 test.describe('the builder', () => {
-  test('the record type limits what can be added: a booking and a lead both have opening hours, only a booking sends a message', async ({
+  test('the record type limits what can be added and what a message asks: a lead is answered with a template and has no visit settings', async ({
     page,
   }) => {
     const a = setup({ trigger_event: 'booking.created' });
@@ -127,23 +128,49 @@ test.describe('the builder', () => {
     await expect(page.locator('[data-summary]')).toContainText('Every time');
     await page.getByRole('button', { name: 'Add a step' }).click();
     await expect(page.getByRole('menuitem', { name: 'Send a message' })).toBeVisible();
+    // a step for a lead stays in the menu, off, and says for what
+    await expect(page.getByRole('menuitem', { name: 'Change a field (only for leads)' })).toBeDisabled();
     await expect(page.getByRole('menuitem', { name: 'Continue only if the Location is open or closed' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Continue only if the person has a tag' })).toBeVisible();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Add a condition' }).click();
     await expect(page.getByRole('menuitem', { name: 'The Location is open or closed' })).toBeVisible();
 
+    // a lead: the message is an answer, with no one to choose and no buttons; it is saved and read back as it was set
     const b = setup({ trigger_event: 'inquiry.created' }, INQUIRY);
-    await mockApi(page, b.mocks);
+    await mockApi(page, { ...b.mocks, ...whatsappReads() });
     await page.goto(ONE);
-    await page.getByRole('button', { name: 'Add a step' }).click();
-    await expect(page.getByRole('menuitem', { name: 'Change a field' })).toBeVisible();
-    // a message goes to a booking only: the entry stays, off, and says for what
-    await expect(page.getByRole('menuitem', { name: 'Send a message (only for bookings)' })).toBeDisabled();
-    await page.keyboard.press('Escape');
-    // a lead has a Location too: its opening hours can be asked as a booking's
     await page.getByRole('button', { name: 'Add a condition' }).click();
     await expect(page.getByRole('menuitem', { name: 'The Location is open or closed' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Add a step' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Change a field' })).toBeVisible();
+    await page.getByRole('menuitem', { name: 'Send a message' }).click();
+    const form = page.locator('main');
+    await expect(form.getByText('An answer goes out within a day of the request.')).toBeVisible();
+    await expect(form.getByRole('button', { name: /What kind of message/ })).toContainText('Answer to their request');
+    await expect(form.getByText('Who it goes to')).toHaveCount(0);
+    await expect(form.getByRole('checkbox', { name: /Confirm and Need to change/ })).toHaveCount(0);
+    await chooseOption(page, form, 'Template', 'test_visit_reminder (English)');
+    await form.getByLabel('Name in the template').fill('1');
+    await form.getByRole('button', { name: 'Add a value' }).click();
+    await expect(form.getByRole('button', { name: /Value for 1/ })).toContainText('first name');
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await expect.poll(() => b.draft.sent.length).toBe(1);
+    const sentStep = saved(b).steps?.find((s) => s.action === 'send_message') ??
+      saved(b).setups?.flatMap((s) => s.steps).find((s) => s.action === 'send_message');
+    expect(sentStep?.params).toEqual({
+      template: 'test_visit_reminder',
+      language: 'en',
+      category: 'transactional',
+      var_1: 'first_name',
+    });
+    // reopened from what was saved: the same answer, the same value
+    const again = setup({ trigger_event: 'inquiry.created' }, { ...INQUIRY, definition: saved(b) });
+    await mockApi(page, { ...again.mocks, ...whatsappReads() });
+    await page.goto(ONE);
+    await expect(page.getByRole('button', { name: /What kind of message/ })).toContainText('Answer to their request');
+    await expect(page.getByRole('button', { name: /Value for 1/ })).toContainText('first name');
   });
 
   test('a save sends the version it read, and the next save sends the one it was given', async ({ page }) => {

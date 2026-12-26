@@ -132,6 +132,11 @@ async function oneRowInEachColumn(tenantId: string): Promise<Record<string, stri
   const n = randomUUID().slice(0, 8);
   const rows: Record<string, (x: string) => [string, unknown[]]> = {
     'adresult.connection.secret_ref': () => ['', []], // insertConnection below
+    'adresult.google_sign_in.secret_ref': (x) => [
+      `insert into adresult.google_sign_in (tenant_id, id, state_hash, member_id, session_ref, expires_at, used_at, created_at, secret_ref)
+       values ($1, $2, $3, $4, $3, now() + interval '5 minutes', now(), now(), $5)`,
+      [tenantId, randomUUID(), Buffer.alloc(32, 7), randomUUID(), x],
+    ],
     'inbound.connection_request.secret_ref': (x) => [
       `insert into inbound.connection_request (tenant_id, kind, idempotency_key, secret_ref, provider_account_id, provider_channel_id, created_at, updated_at)
        values ($1, 'connect', $2, $3, 'acct', 'chan', now(), now())`,
@@ -168,7 +173,12 @@ async function oneRowInEachColumn(tenantId: string): Promise<Record<string, stri
   await root.query("set local session_replication_role = 'replica'");
   for (const [column, make] of Object.entries(rows)) {
     if (column === 'adresult.connection.secret_ref') continue;
-    const x = column === 'platform.webhook_key.secret_ref' ? newSecretRef('webhook_key') : ref();
+    const x =
+      column === 'platform.webhook_key.secret_ref'
+        ? newSecretRef('webhook_key')
+        : column === 'adresult.google_sign_in.secret_ref'
+          ? newSecretRef('google_ads_pick')
+          : ref();
     const [text, values] = make(x);
     await root.query(text, values);
     r[column] = x;
@@ -331,6 +341,39 @@ describe('a copy restored from an older backup: decided per secret, from the aud
     expect(listed).toMatchObject({ outcome: 'listed', keptUnknownDay: 0 });
     expect(listed.outcome === 'listed' && listed.removable.map((r) => r.ref)).toEqual([orphan]);
     expect(await command(tenantId, 1)).toMatchObject({ outcome: 'deleted', deleted: 1 });
+  });
+});
+
+describe('a Google pick (a row that lives 30 minutes; its secret is removed before the row empties)', () => {
+  it('while the row names the secret it is no orphan; once removed, the start check passes over it', async () => {
+    const { tenantId } = await makeTenant(t.db, 'Orphan google pick', 'AE');
+    const pickRef = newSecretRef('google_ads_pick');
+    const madeAt = new Date(clock.now().getTime() - 8 * DAY); // older than every limit, and its day is known
+    put(tenantId, pickRef, madeAt);
+    await audited(tenantId, new Date(madeAt.getTime() + 3_600_000), 'ad_result_connection.connected');
+    const pickId = randomUUID();
+    await root.query(
+      `insert into adresult.google_sign_in (tenant_id, id, state_hash, member_id, session_ref, expires_at, used_at, created_at, secret_ref)
+       values ($1, $2, $3, $4, $3, now() + interval '5 minutes', now(), now(), $5)`,
+      [tenantId, pickId, Buffer.alloc(32, 9), randomUUID(), pickRef],
+    );
+    expect(await command(tenantId)).toMatchObject({ outcome: 'listed', removable: [], keptUnknownDay: 0 });
+    expect(untouched(pickRef)).toBe(true);
+    // the end of the pick: the secret first (gone), the reference after it; the start check skips a removed one and goes on
+    const ours = (await insertConnection(root, tenantId, { status: 'active' })).secretRef as string;
+    lines.length = 0;
+    const r = await secretStoreStartCheck(
+      t.db,
+      {
+        deployment: D,
+        deploymentOf: async (ref: string) => (ref === ours ? D : undefined), // the pick's secret: not there any more
+      },
+      logger,
+      { refs: 10_000 },
+    );
+    expect(r).toMatchObject({ ours: 1, others: 0 });
+    expect(r.refuse).toBeUndefined();
+    await root.query('update adresult.google_sign_in set secret_ref = null where id = $1', [pickId]);
   });
 });
 

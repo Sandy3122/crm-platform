@@ -127,7 +127,10 @@ export function buildNotes(
   // warnings never stop anything; the server's and the screen's own
   for (const w of opts.check?.warnings ?? []) {
     const where = locateRefusal(doc, w);
-    place(where, { tone: w.code === 'plain_number' ? 'note' : 'warning', text: checkWarningWords(w.code) });
+    place(where, {
+      tone: w.code === 'plain_number' ? 'note' : 'warning',
+      text: checkWarningWords(w.code),
+    });
   }
   for (const w of opts.warnings) {
     place(w, { tone: w.severity === 'note' ? 'note' : 'warning', text: warningWords(w.code) });
@@ -150,4 +153,18 @@ export function entryProblems(doc: EditorDoc, rows: ReadonlySet<string>): Proble
       for (const r of s[section])
         if (rows.has(r.id)) out.push({ setupId: s.id, section, rowId: r.id, code: 'entry_unreadable' });
   return out;
+}
+
+/** Puts the notes of a try after the others at the same place. Returns the same object when there is nothing to add. */
+export function withTried<N extends { bySetup: Map<string, RowNote[]>; byRow: Map<string, RowNote[]> }>(
+  notes: N,
+  tried: { bySetup: Map<string, RowNote[]>; byRow: Map<string, RowNote[]> } | null,
+): N {
+  if (!tried) return notes;
+  const join = (a: Map<string, RowNote[]>, b: Map<string, RowNote[]>) => {
+    const m = new Map(a);
+    for (const [k, v] of b) m.set(k, [...(a.get(k) ?? []), ...v]);
+    return m;
+  };
+  return { ...notes, bySetup: join(notes.bySetup, tried.bySetup), byRow: join(notes.byRow, tried.byRow) };
 }

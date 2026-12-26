@@ -112,7 +112,7 @@ describe('the code exchange', () => {
     const secrets = new InMemorySecretStore();
     const ref = newSecretRef('google_ads_refresh');
     await secrets.putAt(TENANT, ref, a.refreshToken.expose());
-    const r = await client.refresh({ secrets, secretRef: ref });
+    const r = await client.refresh({ secrets, secretRef: ref, tenantId: TENANT });
     expect(r.kind).toBe('ok');
     expect(fake.requests.findLast((x) => x.path === '/token')?.form).toMatchObject({
       grant_type: 'refresh_token',
@@ -237,7 +237,7 @@ describe('the refresh', () => {
     const secrets = new InMemorySecretStore();
     const secretRef = newSecretRef('google_ads_refresh');
     await secrets.putAt(TENANT, secretRef, a.refreshToken.expose());
-    return { secrets, secretRef, token: a.refreshToken.expose() };
+    return { secrets, secretRef, tenantId: TENANT, token: a.refreshToken.expose() };
   }
 
   it('an ended refresh token or a deleted secret is "reconnect", never a crash', async () => {
@@ -281,7 +281,11 @@ describe('nothing leaks', () => {
     const { s, back } = await signIn();
     fake.trouble({ kind: 'status', status: 400, error: 'invalid_grant' });
     const answers: unknown[] = [await client.exchange({ code: back.code, verifier: s.verifier })];
-    const src = { secrets: new InMemorySecretStore(), secretRef: newSecretRef('google_ads_refresh') };
+    const src = {
+      secrets: new InMemorySecretStore(),
+      secretRef: newSecretRef('google_ads_refresh'),
+      tenantId: TENANT,
+    };
     await src.secrets.putAt(TENANT, src.secretRef, '1//synthetic-refresh-unknown-0001');
     answers.push(await client.refresh(src));
     for (const t of [{ kind: 'status', status: 503 }, { kind: 'not_json' }] as const) {

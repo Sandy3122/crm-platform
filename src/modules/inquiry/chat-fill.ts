@@ -7,7 +7,11 @@
 //    inquiry.first_touch_identifier, when none of the Lead's WhatsApp places is filled and its first touch names no ad;
 //  * the website visit (touches, URL values, click ids and their click time), when the Lead has no touch, no other platform's
 //    click id, none of the six click ids and no click time. The names are checked again against today's settings
-//    (resolveVisit); URL mappings to fields and source rules are NOT applied ("fill older leads" of M16-03b does that).
+//    (resolveVisit). M16-10: when the visit is filled, its URL mappings to fields are applied at once, by THE mapping rule
+//    (`mappedFields`, through resolveVisit) and THE writer of the fill of older leads (`fillEmptyFields`): only EMPTY fields,
+//    only fields an integration may write (`mapWritable`, no right of a person), origin `parameter_change` (a feed entry and an
+//    audit row of their own, no business event, so no "field changed" automation, as at the fill of older leads). Source rules
+//    are NOT applied: they set the first source, which is written once, at creation (PADR-014, 018, 101).
 // The first source (inquiry.first_touch) is never written. A click id whose click is 90 days old or older is not copied, and a
 // click time is always the source's own, never the moment of the copy.
 // When something was filled: the Lead's version + 1, a feed entry and an audit row (ids and codes), the reports marked; no
@@ -18,8 +22,11 @@ import { audit } from '../../platform/audit/index.ts';
 import { sql } from '../../platform/db/index.ts';
 import { isEventOrigin } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
+import { catalogueFor } from '../../platform/fields/index.ts';
 import { toLeadVisit } from '../../platform/inbound/visit-envelope.ts';
-import { type InquiryCtx, lockInquiryForChange } from './commands.ts';
+import { platformPermissions } from '../../platform/policy/index.ts';
+import { fillEmptyFields, type InquiryCtx, lockInquiryForChange } from './commands.ts';
+import { registerInquiryPermissions } from './permissions.ts';
 import { resolveVisit } from './tracking.ts';
 import { parseVisit, storeOtherClickIds, storeTouches, type VisitInput } from './visit.ts';
 
@@ -115,6 +122,7 @@ export async function fillFromChat(c: InquiryCtx, inquiryId: string, chat: ChatF
 
   // the website visit: only into a Lead that has none
   let visitFilled = false;
+  let mapped: { fieldId: string; optionId: string }[] = [];
   if (chat.visit) {
     const own = await sql<{ any: boolean }>`
       select exists (select 1 from inquiry.touch where inquiry_id = ${lead.id})
@@ -155,6 +163,7 @@ export async function fillFromChat(c: InquiryCtx, inquiryId: string, chat: ChatF
         const anyClick = Object.keys(six).length > 0 || Object.keys(others).length > 0;
         visitFilled = parsed.touches.length > 0 || anyClick;
         clickFilled ||= anyClick;
+        if (visitFilled) mapped = resolved?.fields ?? [];
       }
     }
   }
@@ -199,5 +208,14 @@ export async function fillFromChat(c: InquiryCtx, inquiryId: string, chat: ChatF
       ...(c.causationId ? { causationId: c.causationId } : {}),
       chainDepth: c.chainDepth ?? c.events?.chainDepth ?? 0,
     });
+  // M16-10: the mapped fields of the visit just filled, as the fill of older leads writes them (after this fill's own
+  // version, so each write has its own); a field a person or another source filled stays as it is
+  if (mapped.length > 0)
+    await fillEmptyFields(
+      { ...c, origin: 'parameter_change' },
+      lead.id,
+      mapped,
+      await catalogueFor(c.tx, registerInquiryPermissions(platformPermissions()), 'inquiry'),
+    );
   return true;
 }
