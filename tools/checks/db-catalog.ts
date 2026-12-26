@@ -37,6 +37,13 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'unroutable notifications stored with identifiers only (PADR-045): no tenant data',
   'platform.plan':
     'the plan catalogue (PADR-097, M11-02): plan codes, limit values and override bounds; the same for every tenant, no tenant data',
+  // M17-02 (PADR-102; the owner's standing permission for M17 of 2026-12-26): our own team, not a business's data
+  'platform.operator':
+    'our own operators (PADR-102, M17-02): role and state; the address sealed and found by HMAC only, like iam.identity_email',
+  'platform.operator_session':
+    'server-side operator sessions (PADR-102, M17-02): the HMAC of the cookie secret, times and an end reason; no tenant',
+  'platform.operator_action':
+    'the add-only activity log of operator actions (PADR-102, M17-02): codes, ids and times only, never personal data',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).
@@ -296,6 +303,7 @@ const APPEND_ONLY = [
   'platform.referral_close', // S17-14: a closed referral month is never rewritten
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
   'platform.tenant_offboarding_event', // M11-14: the record of each offboarding step, never rewritten
+  'platform.operator_action', // M17-02 (PADR-102): the operator activity log; a trigger also refuses every role
 ];
 
 // Never rewritten (no UPDATE for crm_app) but deleted by a retention pruner, so DELETE is allowed (PADR-084).
