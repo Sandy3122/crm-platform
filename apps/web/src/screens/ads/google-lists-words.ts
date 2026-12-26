@@ -109,3 +109,10 @@ export function listFailure(e: unknown): ListFailure {
     );
   return text(t('ads.google.list.err.other', 'The list could not be read. Try again, or type the numbers.'));
 }
+
+/** The kind of a conversion action in words; a kind this page does not know is not shown (the notes say what matters). */
+export const actionTypeWords = (type: string): string | null => {
+  if (type === 'UPLOAD_CLICKS') return t('ads.google.list.kind.clicks', 'Takes results sent from here');
+  if (type === 'AD_CALL') return t('ads.google.list.kind.call', 'Calls from an ad');
+  return null;
+};

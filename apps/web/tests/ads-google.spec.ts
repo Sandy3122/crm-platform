@@ -192,3 +192,64 @@ test('Choose from a list when Google says no: the daily limit is told at once wi
   await list.getByRole('button', { name: 'Cancel' }).click();
   await expect.poll(() => w.sent.some((s) => s.method === 'DELETE' && s.path.endsWith('/google/pick'))).toBe(true);
 });
+
+test('Choose from a list: a 412 on Save then Reload takes the newest version; the same account under two managers saves the manager that was chosen', async ({ browser }) => {
+  const twice = [
+    ACCOUNTS[0],
+    ACCOUNTS[1],
+    { id: '4445556667', name: 'Synthetic Other Group', manager: true, level: 0, login_account_id: null, test_account: false },
+    { ...ACCOUNTS[1], level: 1, login_account_id: '4445556667' },
+  ];
+  const w = adWorld({
+    lists: true,
+    accounts: twice,
+    actions: ACTIONS,
+    platforms: [platform('meta'), google({ connections: [googleConn(7, { version: 5 })] })],
+  });
+  const page = await visitAds(browser, `${PAGE.connections}?google=pick`, w);
+  const list = page.getByRole('dialog');
+  await expect(list.getByRole('radio')).toHaveCount(4);
+  // Next with nothing chosen says what to do
+  await list.getByRole('button', { name: 'Next' }).click();
+  await expect(list.getByText('Choose an account')).toBeVisible();
+  // the second row of the same account: its manager is the one that is saved
+  await list.getByRole('radio').nth(3).click({ force: true });
+  await list.getByRole('button', { name: 'Next' }).click();
+  // a colleague changed the connection first
+  const mine = w.platforms[1]?.connections[0];
+  if (mine) mine.version = 6;
+  await list.getByRole('button', { name: 'Save account' }).click();
+  await expect(list.getByRole('button', { name: 'Reload' })).toBeVisible();
+  expect(w.sent.at(-1)?.headers['if-match']).toBe('"5"');
+  await list.getByRole('button', { name: 'Reload' }).click();
+  await list.getByRole('button', { name: 'Save account' }).click();
+  await expect(list.getByRole('status')).toContainText('Saved');
+  expectWrite(w.sent.filter((s) => s.method === 'PUT').at(-1), {
+    method: 'PUT',
+    path: '/v1/ad-results/connections/google/account',
+    ifMatch: '"6"',
+    body: { account_id: '5556667778', login_account_id: '4445556667' },
+  });
+});
+
+test('Choose from a list: Escape ends the pick like Cancel, and "Type the numbers instead" opens the numbers sheet', async ({ browser }) => {
+  const w = adWorld({
+    lists: true,
+    accounts: ACCOUNTS,
+    platforms: [platform('meta'), google({ connections: [googleConn(7)] })],
+  });
+  const page = await visitAds(browser, `${PAGE.connections}?google=pick`, w);
+  await expect(page.getByRole('dialog').getByRole('radio')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await expect.poll(() => w.sent.some((s) => s.method === 'DELETE' && s.path.endsWith('/google/pick'))).toBe(true);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.context().close();
+
+  const w2 = adWorld({ lists: true, accounts: ACCOUNTS, platforms: [platform('meta'), google()] });
+  const page2 = await visitAds(browser, `${PAGE.connections}?google=pick`, w2);
+  const list = page2.getByRole('dialog');
+  await expect(list.getByRole('radio')).toHaveCount(3);
+  await list.getByRole('button', { name: 'Type the numbers instead' }).click();
+  await expect(list.getByLabel('Google Ads account number')).toBeVisible();
+  expect(w2.sent.some((s) => s.method === 'DELETE' && s.path.endsWith('/google/pick'))).toBe(true);
+});

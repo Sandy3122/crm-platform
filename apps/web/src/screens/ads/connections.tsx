@@ -36,6 +36,7 @@ import { SettingsPage } from '../settings/frame';
 import { Fact } from '../settings/webhooks-parts';
 import { ConnectionForm } from './connection-form';
 import { GoogleForm } from './google-form';
+import { endPick } from './google-lists-data';
 import { QUIET, QueryBody } from './parts';
 import { type Disconnected, disconnect, ROOT, useAdWrite, usePlatforms } from './results-data';
 import {
@@ -367,6 +368,11 @@ export function Component() {
     next.delete('google');
     setParams(next, { replace: true });
   }, [back, params, setParams, queryClient]);
+  // every way out of "Choose from a list" (Cancel, the close button, Escape) ends the unfinished pick at Google's side too
+  const closeSheet = () => {
+    if (sheet?.list) endPick();
+    setSheet(null);
+  };
   const sheetPlatform = rows.find((p) => p.platform === sheet?.platform);
   useEffect(() => {
     if (!pick || rows.length === 0) return;
@@ -426,7 +432,7 @@ export function Component() {
       </QueryBody>
       <FormSheet
         open={sheet !== null}
-        onClose={() => setSheet(null)}
+        onClose={closeSheet}
         title={
           sheet?.list
             ? listTitle()
@@ -457,14 +463,21 @@ export function Component() {
               {...(sheet.connection ? { connection: sheet.connection } : {})}
               start={sheet.list}
               sendingAvailable={sheetPlatform?.sending_available ?? false}
-              onClose={() => setSheet(null)}
+              onClose={closeSheet}
+              onTypeNumbers={() =>
+                setSheet({
+                  platform: 'google',
+                  purpose: 'results',
+                  ...(sheet.connection ? { connection: sheet.connection } : {}),
+                })
+              }
             />
           </Suspense>
         ) : sheet?.platform === 'google' ? (
           <GoogleForm
             key={`google-${sheet.connection?.id ?? 'new'}`}
             {...(sheet.connection ? { connection: sheet.connection } : {})}
-            onClose={() => setSheet(null)}
+            onClose={closeSheet}
           />
         ) : sheet ? (
           <ConnectionForm
