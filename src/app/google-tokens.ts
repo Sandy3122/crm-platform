@@ -1,6 +1,6 @@
 // Google access tokens, kept only in this process's memory (M16-14b part 2; plan m16-14b2 outline point 2).
 //
-//   * Key: the connection id AND its secret reference. A Swap gives a new reference, so the old token is never used for the new row,
+//   * Key: the connection id, its business (M15) AND its secret reference. A Swap gives a new reference, so the old token is never used for the new row,
 //     and a removed connection's key never matches again.
 //   * An access token is used while now < expiresAt - 5 minutes; otherwise it is renewed through the sign-in client's `refresh`
 //     (google-oauth.ts, the one place that reveals the refresh token).
@@ -42,10 +42,15 @@ export class GoogleTokens {
   }
 
   /** An access token for this connection: the kept one, or a renewed one. */
-  get(connection: { readonly id: string; readonly secretRef: SecretRef }): Promise<GoogleAccessAnswer> {
+  get(connection: {
+    readonly id: string;
+    readonly secretRef: SecretRef;
+    /** the business of the connection: part of the key, and its token must carry that business's tag (M15) */
+    readonly tenantId: string;
+  }): Promise<GoogleAccessAnswer> {
     const now = this.#clock.now().getTime();
     this.#tidy(now);
-    const key = `${connection.id}\u0000${connection.secretRef}`;
+    const key = `${connection.id}\u0000${connection.tenantId}\u0000${connection.secretRef}`;
     const kept = this.#kept.get(key) ?? { usedAt: now };
     kept.usedAt = now;
     this.#kept.delete(key); // set again last: the map's order is the order of use
@@ -53,7 +58,11 @@ export class GoogleTokens {
     if (kept.token && now < kept.token.expiresAt - GOOGLE_RENEW_BEFORE_MS)
       return Promise.resolve({ kind: 'ok', accessToken: kept.token.accessToken });
     if (kept.pending) return kept.pending;
-    const pending = this.#refresh({ secrets: this.#secrets, secretRef: connection.secretRef }).then(
+    const pending = this.#refresh({
+      secrets: this.#secrets,
+      secretRef: connection.secretRef,
+      tenantId: connection.tenantId,
+    }).then(
       (a): GoogleAccessAnswer => {
         if (a.kind === 'ok') {
           kept.token = { accessToken: a.accessToken, expiresAt: a.expiresAt.getTime() };
@@ -77,7 +86,7 @@ export class GoogleTokens {
   drop(connectionId: string, keep?: SecretRef): void {
     const prefix = `${connectionId}\u0000`;
     for (const k of [...this.#kept.keys()])
-      if (k.startsWith(prefix) && (keep === undefined || k !== `${prefix}${keep}`)) this.#kept.delete(k);
+      if (k.startsWith(prefix) && (keep === undefined || !k.endsWith(`\u0000${keep}`))) this.#kept.delete(k);
   }
 
   /** How many keys are kept. */

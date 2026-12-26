@@ -71,15 +71,19 @@ export async function endOpenPicksIn(
   return rows.map((r) => r.secret_ref as SecretRef);
 }
 
-/** Removes secrets; one that is already gone is fine. Any other failure is thrown (the row still names it: tried again later). */
+/**
+ * Removes the business's secrets; one that is already gone is fine. Any other failure is thrown (the row still names it: tried
+ * again later), also a secret of another business or deployment (M15: those codes are never "gone").
+ */
 export async function removePickSecrets(
   secrets: Pick<SecretStore, 'remove'>,
   refs: readonly SecretRef[],
+  tenantId: string,
 ): Promise<void> {
   let failed: unknown;
   for (const ref of refs) {
     try {
-      await secrets.remove(ref);
+      await secrets.remove(ref, tenantId);
     } catch (e) {
       if (!(e instanceof SecretError && e.code === 'not_found')) failed = e;
     }
@@ -92,8 +96,11 @@ export async function endGooglePicks(
   d: { run: ConnectionRun; secrets: Pick<SecretStore, 'remove'>; clock: Clock },
   o: { id?: string; memberId?: string } = {},
 ): Promise<void> {
-  const refs = await d.run((tx) => endOpenPicksIn(tx, d.clock.now(), o));
-  await removePickSecrets(d.secrets, refs);
+  const { refs, tenantId } = await d.run(async (tx) => ({
+    refs: await endOpenPicksIn(tx, d.clock.now(), o),
+    tenantId: tx.tenantId,
+  }));
+  await removePickSecrets(d.secrets, refs, tenantId);
 }
 
 /**
@@ -129,7 +136,7 @@ export async function storeGooglePickToken(
   });
   if (stored && stands) return true;
   await d.run((tx) => endOpenPicksIn(tx, d.clock.now(), { id: pick.id })).catch(() => undefined);
-  await removePickSecrets(d.secrets, [pick.secretRef]).catch(() => undefined);
+  await removePickSecrets(d.secrets, [pick.secretRef], d.tenantId).catch(() => undefined);
   return false;
 }
 
@@ -167,21 +174,21 @@ export async function finishGooglePicks(
   o: { all?: boolean; id?: string } = {},
 ): Promise<number> {
   const cut = new Date(d.clock.now().getTime() - GOOGLE_PICK_MS - LATE_PUT_MS);
-  const rows = await d.run((tx) => {
+  const { rows, tenantId } = await d.run(async (tx) => {
     let q = tx.db
       .selectFrom('adresult.google_sign_in')
       .select(['id', 'secret_ref'])
       .where('secret_ref', 'is not', null);
     if (o.id) q = q.where('id', '=', o.id);
     if (!o.all) q = q.where('used_at', '<=', cut);
-    return q.orderBy('id').execute();
+    return { rows: await q.orderBy('id').execute(), tenantId: tx.tenantId };
   });
   // in this order, each its own step (the database refuses to delete a row that still names a secret): a crash after the first
   // leaves the reference, removed again next time (gone is fine); after the second, a row naming nothing, which the 10-minute purge
   // or the next run deletes
   for (const row of rows) {
     const ref = row.secret_ref as SecretRef;
-    await removePickSecrets(d.secrets, [ref]);
+    await removePickSecrets(d.secrets, [ref], tenantId);
     await d.run((tx) =>
       tx.db
         .updateTable('adresult.google_sign_in')

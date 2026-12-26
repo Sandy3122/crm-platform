@@ -49,7 +49,7 @@ export function googleAdSenders(d: {
           d.tokens.drop(connectionId, a.secretRef); // a token of an older reference of this row is never used again
           return { customerId: a.accountId, loginCustomerId: a.loginAccountId, secretRef: a.secretRef };
         }),
-      accessToken: (connection) => d.tokens.get(connection),
+      accessToken: (connection) => d.tokens.get({ ...connection, tenantId }),
       ...(d.testSeams ? { testSeams: d.testSeams } : {}),
     });
     made.set(tenantId, s);
