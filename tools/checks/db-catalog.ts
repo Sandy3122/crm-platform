@@ -44,6 +44,13 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'server-side operator sessions (PADR-102, M17-02): the HMAC of the cookie secret, times and an end reason; no tenant',
   'platform.operator_action':
     'the add-only activity log of operator actions (PADR-102, M17-02): codes, ids and times only, never personal data',
+  // M17-20/21 (PADR-102; the owner's standing permission for M17 of 2026-12-26): platform settings, keys, mail delivery
+  'platform.platform_setting':
+    'platform-wide numbers an owner sets in the operator console (M17-20): the sign-up daily limit; no business data',
+  'platform.platform_key':
+    'platform app keys in the secret store (M17-20): the opaque reference and change time only, never a value; no business data',
+  'platform.mail_delivery':
+    'system e-mail attempts (M17-21): kind, result, error code, business id and the HMAC of the address, never an address; 90 days',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).
@@ -309,6 +316,7 @@ const APPEND_ONLY = [
 // Never rewritten (no UPDATE for crm_app) but deleted by a retention pruner, so DELETE is allowed (PADR-084).
 const NO_UPDATE = [
   'platform.workflow_action_log', // S17-13: what a workflow did; goes with its run at 13 months (M6-11)
+  'platform.mail_delivery', // M17-21: a system e-mail attempt, never rewritten; the recorder deletes rows after 90 days
 ];
 
 // Unique indexes that are intentionally global (no tenant_id) on tenant tables (PADR-045: global uniqueness).

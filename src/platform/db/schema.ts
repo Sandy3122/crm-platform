@@ -875,6 +875,34 @@ export interface OperatorActionTable {
 }
 type OperatorActionResultValue = 'attempted' | 'done' | 'refused' | 'failed' | 'preview';
 
+/** M17-20 (PADR-102): a platform-wide number an owner sets in the operator console (no row = the deployment setting) */
+export interface PlatformSettingTable {
+  name: ColumnType<'signup_daily_cap', 'signup_daily_cap', never>;
+  value_int: number;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+/** M17-20 (PADR-102): a platform app key in the secret store: the opaque reference only, never a value */
+export interface PlatformKeyTable {
+  name: ColumnType<string, string, never>;
+  secret_ref: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+/** M17-21 (PADR-102): one system e-mail attempt; the HMAC of the address, never the address; never updated */
+export interface MailDeliveryTable {
+  id: Generated<string>;
+  at: ColumnType<Date, Date | string, never>;
+  kind: ColumnType<string, string, never>;
+  result: ColumnType<'sent' | 'failed' | 'bounced', 'sent' | 'failed' | 'bounced', never>;
+  error_code: ColumnType<string | null, string | null | undefined, never>;
+  business_id: ColumnType<string | null, string | null | undefined, never>;
+  address_hash: ColumnType<Buffer, Buffer, never>;
+}
+
 /** M10-04 (PADR-091): a second-factor credential of a global identity (platform-scoped; revoked, never deleted) */
 export interface IdentityCredentialTable {
   id: Generated<string>;
@@ -2772,6 +2800,9 @@ export interface DB {
   'platform.operator': OperatorTable;
   'platform.operator_session': OperatorSessionTable;
   'platform.operator_action': OperatorActionTable;
+  'platform.platform_setting': PlatformSettingTable;
+  'platform.platform_key': PlatformKeyTable;
+  'platform.mail_delivery': MailDeliveryTable;
   'platform.tenant_plan': TenantPlanTable;
   'platform.tenant_bundle': TenantBundleTable;
   'platform.tenant_invoice': TenantInvoiceTable;
