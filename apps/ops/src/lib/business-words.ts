@@ -43,22 +43,45 @@ export function countryName(code: string): string {
   }
 }
 
+/**
+ * One clock for every date on the business screens: the operator's own time zone. A calendar day (yyyy-mm-dd: a bundle's
+ * end, a decision day) is shown as that day; a moment (created, changed) is shown in the operator's zone, and a date and time
+ * carries the zone's short name so it is never read as the business's local time.
+ */
 export const dateWord = (iso: string | null): string =>
   iso
-    ? new Intl.DateTimeFormat(i18n.locale || 'en', { dateStyle: 'medium', timeZone: 'UTC' }).format(
-        new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso),
-      )
+    ? iso.length === 10
+      ? new Intl.DateTimeFormat(i18n.locale || 'en', { dateStyle: 'medium', timeZone: 'UTC' }).format(
+          new Date(`${iso}T00:00:00Z`),
+        )
+      : new Intl.DateTimeFormat(i18n.locale || 'en', { dateStyle: 'medium' }).format(new Date(iso))
     : '—';
 
 export const dateTimeWord = (iso: string): string =>
-  new Intl.DateTimeFormat(i18n.locale || 'en', { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(iso),
-  );
+  new Intl.DateTimeFormat(i18n.locale || 'en', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(new Date(iso));
+
+/** Whether a calendar day (yyyy-mm-dd) is before today in the operator's own zone. */
+export function isPastDay(day: string, now = new Date()): boolean {
+  const today = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  return day < today;
+}
 
 export function actionWord(action: string): string {
   const words: Record<string, string> = {
-    'business.create': t('ops.action.businessCreate', 'Business made or invite sent'),
-    'business.create_sandbox': t('ops.action.businessCreateSandbox', 'Test business made'),
+    'business.create': t('ops.action.businessCreate', 'Business created'),
+    'business.create_sandbox': t('ops.action.businessCreateSandbox', 'Test business created'),
+    'business.invite_resend': t('ops.action.inviteResend', 'Invite sent again'),
     'plan.set': t('ops.action.planSet', 'Plan changed'),
     'business.state_change': t('ops.action.stateChange', 'State changed'),
     'bundle.record': t('ops.action.bundleRecord', 'Bundle recorded'),
@@ -138,7 +161,7 @@ export function businessProblemWords(e: unknown): string {
       case 'other_ticket':
         return t(
           'ops.problem.otherTicket',
-          'That test business was made for another ticket. Use that ticket.',
+          'That test business was created for another ticket. Use that ticket.',
         );
       case 'not_a_sandbox':
         return t('ops.problem.notSandbox', 'A customer business already has that id. Use the next number.');
@@ -151,6 +174,11 @@ export function businessProblemWords(e: unknown): string {
         );
       case 'no_admin':
         return t('ops.problem.noAdmin', 'This business has no admin to invite.');
+      case 'business_state':
+        return t(
+          'ops.problem.businessState',
+          'A new invite can only go to a business that is being set up or active.',
+        );
       case 'no_address':
         return t('ops.problem.noAddress', 'We have no sign-in address on file for the admin.');
       default:
@@ -162,7 +190,7 @@ export function businessProblemWords(e: unknown): string {
   if (e instanceof OpsError && e.code === 'internal_error')
     return t(
       'ops.problem.businessIncomplete',
-      'Not finished. If the business was made, it is in the list; check the activity log before trying again.',
+      'Not finished. If the business was created, it is in the list. Check the activity log before you try again.',
     );
   return problemWords(e);
 }

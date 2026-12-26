@@ -1,6 +1,7 @@
-// Businesses (M17-06): every business we run, with its own facts and counts only (PADR-102 point 8). Filters, search and the
-// page live in the address (codes and the typed search text; never a business name from the data) and the server filters and
-// pages. Every role reads the list; New business and New test business show only to owner and support.
+// Businesses (M17-06): every business we run, with its own facts and counts only (PADR-102 point 8). Filters and the page
+// live in the address (codes only); the search text stays in this page's memory and goes to the server in a POST body, never
+// in a URL. The server filters and pages. Every role reads the list; New business and New test business show only to owner
+// and support. A business the server could not read shows as a row with its id and "Could not be read".
 
 import { type BusinessOptions, type BusinessPage, businesses } from '@ops/api/businesses';
 import { PageStates } from '@ops/components/page-states';
@@ -12,7 +13,6 @@ import {
   hasFilters,
   NO_FILTERS,
   PAGE_SIZE,
-  pageCount,
   parseFilters,
   stateTone,
   withFilter,
@@ -31,6 +31,11 @@ import { Icon } from '@/components/ui/icon';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
+/** the first column stays in view while the table scrolls sideways (phone width) */
+const STICKY = 'sticky start-0 z-[1] bg-[var(--color-surface)]';
+/** the end of a business id (its random part; the start is a time), enough to tell rows apart at a glance */
+const shortId = (id: string) => `…${id.slice(-8)}`;
+
 type Load = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; page: BusinessPage };
 const ANY = 'any';
 
@@ -41,7 +46,9 @@ export function BusinessesPage() {
   const key = filtersToParams(filters).toString();
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [options, setOptions] = useState<BusinessOptions | null>(null);
-  const [search, setSearch] = useState(filters.q);
+  // what is typed, and the search that was sent (both in memory only, never in the address)
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
   const [attempt, setAttempt] = useState(0);
   const navigate = useNavigate();
   const allowed = canOpen(me?.role, 'businesses');
@@ -58,19 +65,20 @@ export function BusinessesPage() {
     if (!allowed) return;
     let live = true;
     setLoad({ kind: 'loading' });
-    businesses.list(parseFilters(new URLSearchParams(key))).then(
+    businesses.list(parseFilters(new URLSearchParams(key)), q).then(
       (page) => live && setLoad({ kind: 'ready', page }),
       () => live && setLoad({ kind: 'error' }),
     );
     return () => {
       live = false;
     };
-  }, [key, allowed, attempt]);
+  }, [key, q, allowed, attempt]);
 
   const go = (next: BusinessFilters) => setParams(filtersToParams(next));
   const submitSearch = (e: FormEvent) => {
     e.preventDefault();
-    go(withFilter(filters, { q: search }));
+    setQ(search.trim());
+    if (filters.page !== 1) go(withFilter(filters, {}));
   };
 
   const heading = (
@@ -103,8 +111,9 @@ export function BusinessesPage() {
       </div>
     );
 
-  const total = load.kind === 'ready' ? load.page.total : 0;
-  const pages = pageCount(total);
+  const total = load.kind === 'ready' ? load.page.total : null;
+  const more = load.kind === 'ready' && load.page.more;
+  const shown = load.kind === 'ready' ? load.page.items.length : 0;
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6">
@@ -181,9 +190,7 @@ export function BusinessesPage() {
               go(withFilter(filters, { decisionDue: k === ANY ? null : k === 'true' }))
             }
           >
-            <SelectItem id={ANY}>
-              {t('ops.businesses.filter.anyDecision', 'With or without a decision due')}
-            </SelectItem>
+            <SelectItem id={ANY}>{t('ops.businesses.filter.anyDecision', 'Any decision status')}</SelectItem>
             <SelectItem id="true">{t('ops.businesses.filter.decisionDue', 'Needs a decision')}</SelectItem>
             <SelectItem id="false">{t('ops.businesses.filter.noDecision', 'No decision due')}</SelectItem>
           </Select>
@@ -204,7 +211,7 @@ export function BusinessesPage() {
         />
       ) : null}
       {load.kind === 'ready' && load.page.items.length === 0 ? (
-        hasFilters(filters) ? (
+        hasFilters(filters, q) ? (
           <div className="flex flex-col items-start gap-3">
             <PageStates
               state={{
@@ -218,6 +225,7 @@ export function BusinessesPage() {
               variant="outline"
               onPress={() => {
                 setSearch('');
+                setQ('');
                 go(NO_FILTERS);
               }}
             >
@@ -231,7 +239,7 @@ export function BusinessesPage() {
               title: t('ops.businesses.empty.title', 'No businesses yet'),
               description: t(
                 'ops.businesses.empty.description',
-                'Businesses appear here once they are made, here or with the create-tenant command.',
+                'Businesses appear here once they are created, here or with the create-tenant command.',
               ),
               icon: <Icon icon={Building2} name="Building2" />,
             }}
@@ -249,15 +257,21 @@ export function BusinessesPage() {
           >
             <Table>
               <caption id="businesses-caption" className="sr-only">
-                {t('ops.businesses.caption', '{count, plural, one {# business} other {# businesses}}', {
-                  count: total,
-                })}
+                {total === null
+                  ? t('ops.businesses.captionPage', 'Businesses, page {page}', { page: filters.page })
+                  : t('ops.businesses.caption', '{count, plural, one {# business} other {# businesses}}', {
+                      count: total,
+                    })}
               </caption>
               <TableHeader>
                 <TableRow>
-                  <TableHead scope="col">{t('ops.businesses.col.name', 'Business')}</TableHead>
-                  <TableHead scope="col">{t('ops.businesses.col.country', 'Country')}</TableHead>
+                  {/* the business column stays in view while a narrow screen scrolls the rest sideways */}
+                  <TableHead scope="col" className={STICKY}>
+                    {t('ops.businesses.col.name', 'Business')}
+                  </TableHead>
                   <TableHead scope="col">{t('ops.businesses.col.state', 'State')}</TableHead>
+                  <TableHead scope="col">{t('ops.businesses.col.decision', 'Decision')}</TableHead>
+                  <TableHead scope="col">{t('ops.businesses.col.country', 'Country')}</TableHead>
                   <TableHead scope="col">{t('ops.businesses.col.mode', 'Mode')}</TableHead>
                   <TableHead scope="col">{t('ops.businesses.col.plan', 'Plan')}</TableHead>
                   <TableHead scope="col" className="text-end">
@@ -267,50 +281,78 @@ export function BusinessesPage() {
                     {t('ops.businesses.col.locations', 'Locations')}
                   </TableHead>
                   <TableHead scope="col">{t('ops.businesses.col.bundleEnds', 'Bundle ends')}</TableHead>
-                  <TableHead scope="col">{t('ops.businesses.col.decision', 'Decision')}</TableHead>
                   <TableHead scope="col">{t('ops.businesses.col.created', 'Created')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {load.page.items.map((b) => (
-                  <TableRow key={b.id} data-business={b.id}>
-                    <th
-                      scope="row"
-                      className="border-b border-[var(--color-line)] px-3 py-2 text-start font-medium"
-                    >
-                      <Link
-                        to={`/businesses/${b.id}`}
-                        className="text-[var(--color-accent)] underline-offset-4 hover:underline"
+                {load.page.items.map((b) =>
+                  b.readable ? (
+                    <TableRow key={b.id} data-business={b.id}>
+                      <th
+                        scope="row"
+                        className={`${STICKY} border-b border-[var(--color-line)] px-3 py-2 text-start font-medium`}
                       >
-                        {b.name}
-                      </Link>
-                      {b.kind === 'sandbox' ? (
-                        <Badge variant="secondary" className="ms-2">
-                          {kindWord(b.kind)}
-                        </Badge>
-                      ) : null}
-                    </th>
-                    <TableCell>{countryName(b.countryCode)}</TableCell>
-                    <TableCell>
-                      <Badge variant={stateTone(b.state)}>{stateWord(b.state)}</Badge>
-                    </TableCell>
-                    <TableCell>{modeWord(b.mode)}</TableCell>
-                    <TableCell>{planWord(b.planCode)}</TableCell>
-                    <TableCell className="text-end tabular-nums">{b.staffSeatsUsed}</TableCell>
-                    <TableCell className="text-end tabular-nums">{b.locationsUsed}</TableCell>
-                    <TableCell>{dateWord(b.bundleEndsOn)}</TableCell>
-                    <TableCell>
-                      {b.decisionDue ? (
-                        <Badge variant="warning">{t('ops.businesses.decisionDue', 'Due')}</Badge>
-                      ) : (
-                        <span className="text-[var(--color-muted)]">
-                          {t('ops.businesses.noDecisionShort', 'None')}
+                        <Link
+                          to={`/businesses/${b.id}`}
+                          className="text-[var(--color-accent)] underline-offset-4 hover:underline"
+                        >
+                          {b.name}
+                        </Link>
+                        {b.kind === 'sandbox' ? (
+                          <Badge variant="secondary" className="ms-2">
+                            {kindWord(b.kind)}
+                          </Badge>
+                        ) : null}
+                        <span className="block whitespace-nowrap font-mono text-xs font-normal text-[var(--color-muted)]">
+                          <bdi dir="ltr">{shortId(b.id)}</bdi>
                         </span>
-                      )}
-                    </TableCell>
-                    <TableCell>{dateWord(b.createdAt)}</TableCell>
-                  </TableRow>
-                ))}
+                      </th>
+                      <TableCell>
+                        <Badge variant={stateTone(b.state)}>{stateWord(b.state)}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        {b.decisionDue ? (
+                          <Badge variant="warning">{t('ops.businesses.decisionDue', 'Due')}</Badge>
+                        ) : (
+                          <span className="text-[var(--color-muted)]">
+                            {t('ops.businesses.noDecisionShort', 'None')}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell>{countryName(b.countryCode)}</TableCell>
+                      <TableCell>{modeWord(b.mode)}</TableCell>
+                      <TableCell>{planWord(b.planCode)}</TableCell>
+                      <TableCell className="text-end tabular-nums">{b.staffSeatsUsed}</TableCell>
+                      <TableCell className="text-end tabular-nums">{b.locationsUsed}</TableCell>
+                      <TableCell>{dateWord(b.bundleEndsOn)}</TableCell>
+                      <TableCell>{dateWord(b.createdAt)}</TableCell>
+                    </TableRow>
+                  ) : (
+                    <TableRow key={b.id} data-business={b.id} data-unreadable="">
+                      <th
+                        scope="row"
+                        className={`${STICKY} border-b border-[var(--color-line)] px-3 py-2 text-start font-medium`}
+                      >
+                        <Link
+                          to={`/businesses/${b.id}`}
+                          dir="ltr"
+                          className="font-mono text-[var(--color-accent)] underline-offset-4 hover:underline"
+                        >
+                          {shortId(b.id)}
+                        </Link>
+                      </th>
+                      <TableCell>
+                        <Badge variant={stateTone(b.state)}>{stateWord(b.state)}</Badge>
+                      </TableCell>
+                      <TableCell colSpan={8} className="text-[var(--color-muted)]">
+                        {t(
+                          'ops.businesses.unreadable',
+                          'Could not be read just now. Open it, or try again later.',
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ),
+                )}
               </TableBody>
             </Table>
           </section>
@@ -319,11 +361,13 @@ export function BusinessesPage() {
             className="flex flex-wrap items-center justify-between gap-3 text-[length:var(--text-sm)] text-[var(--color-muted)]"
           >
             <bdi>
-              {t('ops.businesses.range', '{from}–{to} of {total}', {
-                from: (filters.page - 1) * PAGE_SIZE + 1,
-                to: Math.min(filters.page * PAGE_SIZE, total),
-                total,
-              })}
+              {total === null
+                ? t('ops.businesses.pageOnly', 'Page {page}', { page: filters.page })
+                : t('ops.businesses.range', '{from}–{to} of {total}', {
+                    from: (filters.page - 1) * PAGE_SIZE + 1,
+                    to: (filters.page - 1) * PAGE_SIZE + shown,
+                    total,
+                  })}
             </bdi>
             <span className="flex gap-2">
               <Button
@@ -332,17 +376,17 @@ export function BusinessesPage() {
                 isDisabled={filters.page <= 1}
                 onPress={() => go({ ...filters, page: filters.page - 1 })}
               >
-                <Icon icon={ChevronLeft} name="ChevronLeft" className="size-4 rtl:rotate-180" />
+                <Icon icon={ChevronLeft} name="ChevronLeft" className="size-4" />
                 {t('ops.businesses.previous', 'Previous')}
               </Button>
               <Button
                 variant="outline"
                 size="sm"
-                isDisabled={filters.page >= pages}
+                isDisabled={!more}
                 onPress={() => go({ ...filters, page: filters.page + 1 })}
               >
                 {t('ops.businesses.next', 'Next')}
-                <Icon icon={ChevronRight} name="ChevronRight" className="size-4 rtl:rotate-180" />
+                <Icon icon={ChevronRight} name="ChevronRight" className="size-4" />
               </Button>
             </span>
           </nav>
