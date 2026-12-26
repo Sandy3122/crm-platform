@@ -181,14 +181,30 @@ look, and the safeguards; add them to the owner-decision list in `docs/status/ST
 Reviewers: independent-reviewer.
 
 ## M17-02 Operator accounts, roles and the activity log (data)
-Status: todo · Depends on: M17-01 · Migration: yes
+Status: review (claude-code, branch m17-02-operator-data; migration 000100 drafted in `migrations/current.sql`, waits for
+migration-reviewer, then `db:commit`) · Depends on: M17-01 · Migration: yes
 Steps: `platform.operator` (id, issuer `crm-ops`, encrypted e-mail plus a keyed lookup value, role owner|support|billing,
 state active|disabled, created, disabled_at); `platform.operator_session`; `platform.operator_action` (add-only). Grants: the app role
 inserts actions and never updates or deletes them. Catalog entries (owner approval). Bootstrap command
 `tools/ops/create-first-owner.ts` that works only while no owner exists.
-- [ ] The app role cannot update or delete `operator_action` (real SQLSTATE).
-- [ ] The bootstrap command refuses once an owner exists.
-- [ ] No e-mail address readable in plain text in the table or the log.
+- [x] The app role cannot update or delete `operator_action` (real SQLSTATE): 42501 from the grants, and a trigger refuses even
+  the owner role (23514), TRUNCATE included — `test/proofs/a1-m17-operator.test.ts:143,162`.
+- [x] The bootstrap command refuses once an owner exists: exit 2, nothing stored, also for a disabled owner and for two runs at
+  once — `test/ops-first-owner.test.ts:99,124,136`.
+- [x] No e-mail address readable in plain text in the table or the log: every column of the three tables scanned as the
+  superuser; the sealed value opens only with its own operator id — `test/proofs/a1-m17-operator.test.ts:188`; the command never
+  prints it — `test/ops-first-owner.test.ts:63,99,113`.
+Choices made (BRIEF standing permission, 2026-12-26): an operator is tied to a global identity (`iam.identity`, issuer `crm-ops`,
+subject = operator id), so M17-03 reuses `iam.identity_credential` for the authenticator code and the founder look reuses
+Membership (no new credential table). The address is sealed under the identity encryption key with the operator id as additional
+data, found by an HMAC in its own domain (`operator_email`), so it never collides with a staff address in `iam.identity_email`.
+The log's `result` is attempted|done|refused|failed|preview (PADR-102: an action inside one business writes `attempted` first,
+then its result row, never an update) and `duration_minutes` (60-480, the founder look's length); the look's per-read log is a
+separate table in M17-17. The log's `business_id` has no foreign key (a refused action may name an unknown id); every log column is a code, id or time,
+CHECKed to its shape. The address comes on stdin or in `CRM_FIRST_OWNER_EMAIL`, never as a flag. Session columns for M17-03:
+`token_hash`, `last_seen_at` (30 min idle), `expires_at` (8 h), `step_up_at` (10 min step-up), `ended_at`/`end_reason` (ended
+stays ended). `SUPPORTED_SCHEMA` {100, 100}. Follow-up for M17-18: "the last owner cannot be disabled or demoted" is code, not a
+trigger.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M17-03 Operator sign-in: e-mail code and authenticator code
