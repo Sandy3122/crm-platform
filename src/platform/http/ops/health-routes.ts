@@ -2,7 +2,7 @@
 // router.route with the action health.read (owner and support; src/platform/ops/policy.ts). Counts, codes and ages only
 // (src/platform/ops/health.ts): never a payload, an error text, a phone number, a page or a person's name. Business ids in
 // the address, never names. Reads are not actions: they write no activity-log row (as the business reads of M17-06).
-import { businessHealth, type OpsHealthSource, systemHealth } from '../../ops/index.ts';
+import { businessHealth, type OpsHealthSource, type SystemHealth, systemHealth } from '../../ops/index.ts';
 import { OpsProblem, type OpsRouter, type OpsRoutes } from './router.ts';
 
 export interface OpsHealthDeps {
@@ -10,16 +10,38 @@ export interface OpsHealthDeps {
   sources?: readonly OpsHealthSource[] | undefined;
 }
 
+/** How long one system answer is reused (it opens up to 500 businesses; operators pressing Check again share it). */
+export const SYSTEM_HEALTH_REUSE_MS = 45_000;
+
+type SystemAnswer = Omit<SystemHealth, 'unreadableIds'>;
+
 export function opsHealthRoutes(deps: OpsHealthDeps | undefined): OpsRoutes {
   const sources = deps?.sources ?? [];
   return (router: OpsRouter) => {
     const { db, clock, log } = router.deps;
+    // One read at a time per process, reused for SYSTEM_HEALTH_REUSE_MS: the answer is platform-wide counts, the same
+    // for every operator allowed to see it, so sharing it shows nobody anything more.
+    let last: { at: number; answer: SystemAnswer } | null = null;
+    let running: Promise<SystemAnswer> | null = null;
+    const readSystem = async (): Promise<SystemAnswer> => {
+      const now = clock.now();
+      if (last && now.getTime() - last.at < SYSTEM_HEALTH_REUSE_MS) return last.answer;
+      running ??= systemHealth(db, now, sources)
+        .then(({ unreadableIds, ...answer }) => {
+          for (const u of unreadableIds)
+            log.warn('ops.health_unreadable', { ref_id: u.id, error_code: u.code });
+          last = { at: now.getTime(), answer };
+          return answer;
+        })
+        .finally(() => {
+          running = null;
+        });
+      return running;
+    };
 
-    router.route<never>('GET', '/health', 'health.read', {}, async (_req, reply) => {
-      const { unreadableIds, ...health } = await systemHealth(db, clock.now(), sources);
-      for (const u of unreadableIds) log.warn('ops.health_unreadable', { ref_id: u.id, error_code: u.code });
-      return reply.send(health);
-    });
+    router.route<never>('GET', '/health', 'health.read', {}, async (_req, reply) =>
+      reply.send(await readSystem()),
+    );
 
     router.route<never>(
       'GET',

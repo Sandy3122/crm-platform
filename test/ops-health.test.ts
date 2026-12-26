@@ -7,7 +7,7 @@
 //     messages); a business with nothing in trouble is not listed; totals add up;
 //   - isolation: one business's numbers never include another's;
 //   - each route works for owner and support, is refused for billing (403, logged), with no session and with a CRM session
-//     (401); an unknown id is 404; reads write no activity-log row;
+//     (401); an unknown or deleted business is 404; reads write no activity-log row;
 //   - past the limit the answer says it is not complete, and the businesses with work in trouble are read first.
 // Synthetic data only.
 import type { Client } from 'pg';
@@ -339,7 +339,7 @@ describe('each signal and its oldest age', () => {
     expect(byCode(one.body.signals)).toEqual(ALPHA_EXPECTED);
   });
 
-  it('the system page lists the businesses in trouble (the most first), not the calm one; totals add up', async () => {
+  it('the system page lists the businesses in trouble (worst first), not the calm one; totals add up', async () => {
     const all = await as('owner').call('GET', '/health');
     const ids = all.body.businesses.map((b: { id: string }) => b.id);
     expect(ids).toEqual([beta.tenantId, alpha.tenantId]);
@@ -406,7 +406,7 @@ describe('roles and sessions', () => {
     expect(Number(logged.rows[0].count)).toBe(2);
   });
 
-  it('no session and a CRM session: 401; an unknown or malformed id: 404', async () => {
+  it('no session and a CRM session: 401; an unknown, malformed or deleted business: 404', async () => {
     for (const path of ['/health', `/businesses/${alpha.tenantId}/health`]) {
       const anon = new OpsBrowser(api.server.app, { ip: `10.62.1.${++ip}` });
       expect((await anon.call('GET', path)).status, path).toBe(401);
@@ -419,5 +419,8 @@ describe('roles and sessions', () => {
     }
     expect((await as('owner').call('GET', `/businesses/${uuidv7()}/health`)).status).toBe(404);
     expect((await as('owner').call('GET', '/businesses/not-a-business/health')).status).toBe(404);
+    const gone = await makeTenant(t.db, 'Healthco Gone', 'AE');
+    await root.query(`update platform.tenant set state = 'deleted' where id = $1`, [gone.tenantId]);
+    expect((await as('owner').call('GET', `/businesses/${gone.tenantId}/health`)).status).toBe(404);
   });
 });
