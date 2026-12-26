@@ -1,0 +1,7 @@
+# Copy to <account>.tfvars (git-ignored), one file per account. Every value here is made up.
+account_id          = "111111111111"
+name_prefix         = "crm-np"
+monthly_limit_usd   = 100
+budget_alert_emails = ["owner@example.com"]
+# crm-np and crm-live only: gh api repos/<owner>/<name>/actions/oidc/customization/sub
+github_subject_prefix = "repo:example-owner@123/example-repo@456"
