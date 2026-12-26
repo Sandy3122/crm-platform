@@ -36,6 +36,7 @@ import {
   useAutomationWrite,
   useRun,
   useRuns,
+  useVersion,
   useVersions,
   useWorkflow,
   type Workflow,
@@ -45,6 +46,8 @@ import { RefreshFailed } from './refresh-failed';
 import {
   outcomeWord,
   runLine,
+  runSetupOf,
+  runSetupWords,
   runStateWord,
   statusLine,
   statusTone,
@@ -261,12 +264,19 @@ function RunSteps({ workflowId, runId }: { workflowId: string; runId: string }) 
 
 function RunRow({ workflowId, run }: { workflowId: string; run: WorkflowRun }) {
   const [open, setOpen] = useState(false);
+  // the Setup is numbered as in the version that ran; read once per version, and said only when that version has several
+  const ran = useVersion(workflowId, run.workflow_version);
+  const setupWords = runSetupWords(
+    // until the version is read (or when it cannot be) nothing is said: a guess would be a wrong number
+    ran.data ? runSetupOf(ran.data.definition, run.setup_id) : { kind: 'none' },
+  );
   const place = useLocations().placeFor(null);
   return (
     <li className="border-b border-[var(--color-line)] py-3 last:border-b-0">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="font-medium text-[var(--color-ink)]">{runLine(run)}</span>
+          {setupWords ? <span className={QUIET}>{setupWords}</span> : null}
           <span className={QUIET}>
             {t('automations.runs.started', 'Started {when}, step {step}, version {version}', {
               when: formatDateTime(run.created_at, place),

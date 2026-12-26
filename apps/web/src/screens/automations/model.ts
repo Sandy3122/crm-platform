@@ -183,7 +183,7 @@ export interface EditorSetup {
 }
 
 export interface EditorDoc {
-  /** the form it was read in; a new automation starts in the old form (it is publishable before several Setups are) */
+  /** the form it was read in; a new automation starts in the old form (it is stored like every automation before the builder) */
   origin: 'old' | 'setups';
   /** the keys of the definition that are not `steps` or `setups` (`triggerFilter`, `syncGraceMs`, `emits`, ...) */
   top: Extra;
@@ -355,7 +355,7 @@ export function idsOfDefinition(definition: unknown): string[] {
   return read.ok ? idsOfSetups(read.doc.setups) : [];
 }
 
-/** A new automation: the old form with one empty Setup, so it can be published while only one Setup is allowed. */
+/** A new automation: the old form with one empty Setup, so it publishes like every automation before the builder. */
 export function newDocument(): EditorDoc {
   return {
     origin: 'old',
@@ -699,10 +699,17 @@ export const setupHasContent = (s: EditorSetup): boolean =>
   s.title !== '' || s.conditions.length > 0 || s.steps.length > 0;
 
 /**
+ * Whether a lone Setup may take `setup_1` again. The server refuses an id that a later published version dropped and that comes
+ * back with other steps, so `setup_1` is free only when nothing was ever published (`version` 0) or the live version still has it.
+ */
+export const mayTakeFirstId = (version: number, liveIds: ReadonlySet<string>): boolean =>
+  version === 0 || liveIds.has(OLD_FORM_SETUP_ID);
+
+/**
  * Removes a Setup. Its ids stay remembered. The caller moves the focus to the neighbour (`neighbourOf`).
  *
  * When one Setup is left and its id was never published (`publishedIds` is every id a published version had; without it nothing is renamed), it takes `setup_1`
- * again: that is the id of the one Setup of the old form, and the waiting runs of an automation hang on it (one per record and
+ * again (see `mayTakeFirstId`): that is the id of the one Setup of the old form, and the waiting runs of an automation hang on it (one per record and
  * Setup), so an automation that is back to one Setup must not carry a new name for it.
  */
 export function removeSetup(doc: EditorDoc, setupId: string, publishedIds?: ReadonlySet<string>): EditorDoc {

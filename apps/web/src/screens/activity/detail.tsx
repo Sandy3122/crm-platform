@@ -7,7 +7,7 @@ import { RecordBody, RecordHeader, RecordPage, RecordSection } from '@/component
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
-import { activityTitle, typeLabel } from '@/records/activity-title';
+import { activityTitle, noticeAdvice, typeLabel } from '@/records/activity-title';
 import { useContactName } from '@/records/contact-name';
 import { FieldList, StatusBadge } from '@/records/display';
 import { RowLink } from '@/records/load-more-table';
@@ -31,6 +31,16 @@ function Overview({ activity }: { activity: Activity }) {
           <FieldList
             fields={[
               { key: 'type', label: t('activities.detail.type', 'Type'), value: typeLabel(activity) },
+              // a notice of the platform: the second sentence lives here, so the title stays short (it only names the code)
+              ...(noticeAdvice(activity.title, activity.type_code)
+                ? [
+                    {
+                      key: 'advice',
+                      label: t('activities.detail.advice', 'What to do'),
+                      value: noticeAdvice(activity.title, activity.type_code),
+                    },
+                  ]
+                : []),
               {
                 key: 'state',
                 label: t('activities.detail.state', 'State'),

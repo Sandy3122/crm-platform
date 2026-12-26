@@ -197,14 +197,13 @@ export function assertDefinitionReadable(definition: unknown): void {
 }
 
 /**
- * The publish gate until M16-08a2: more than one Setup, or a Setup with conditions, would run without its order and its
- * conditions, so it is refused. Called LAST on every way to publish or resume, after rights, params, fields, anchors,
- * tags and the loop check, so a definition that is also wrong in another way is told that first.
+ * The publish gate. Until M16-08d B4 it also refused more than one Setup, or a Setup with conditions (400 `setups`
+ * `not_yet`); the engine runs them now (M16-08a2: Setup 1 starts on the event and each run hands on to the next Setup once),
+ * so only a definition that cannot be read is refused. Called LAST on every way to publish or resume, after rights, params,
+ * fields, anchors, tags and the loop check, so a definition that is also wrong in another way is told that first.
  */
 export function assertSetupsPublishable(definition: unknown): void {
   assertDefinitionReadable(definition);
-  if (needsSetups(definition))
-    throw new ProblemError('bad_request', { errors: [{ field: 'setups', code: 'not_yet' }] });
 }
 
 /** Where a format error stands (M16-08d): the Setup by its id and the row (a condition or step) by its id, when known. */
