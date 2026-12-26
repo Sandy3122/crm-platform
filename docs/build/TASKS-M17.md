@@ -77,6 +77,8 @@ can start once this plan is approved. Live payments and the ops web address need
    today (amount and currency) unless you give the rules.
 8. **Protected paths this milestone must change** (owner approval each time): `tools/checks/db-catalog.ts` (new platform
    tables and policies), `.github/` (build and test the new `apps/ops` app), `infra/` (the ops web address, later).
+   Approved for all of M17 by the owner's standing instruction of 2026-12-26 ('you no need to ask for any kind of
+   approvals you have all rights ... Never stop for any kind of approvals').
 9. **Supplied at bootstrap, not stored in the repository**: the founders' e-mail addresses for the first owner accounts,
    Razorpay and Stripe keys (entered in the panel into the locked safe for passwords).
 
@@ -191,8 +193,9 @@ be asked at the milestone close. Not scored.
 Reviewers: independent-reviewer.
 
 ## M17-02 Operator accounts, roles and the activity log (data)
-Status: review (claude-code, branch m17-02-operator-data; migration 000100 drafted in `migrations/current.sql`, waits for
-migration-reviewer, then `db:commit`) · Depends on: M17-01 · Migration: yes
+Status: review (claude-code, branch m17-02-operator-data; migration committed as
+`migrations/committed/000100-m17-02-operator-accounts-sessions-and-the-add-only-operator-.sql` after migration-reviewer and
+isolation-auditor fixes) · Depends on: M17-01 · Migration: yes
 Steps: `platform.operator` (id, issuer `crm-ops`, encrypted e-mail plus a keyed lookup value, role owner|support|billing,
 state active|disabled, created, disabled_at); `platform.operator_session`; `platform.operator_action` (add-only). Grants: the app role
 inserts actions and never updates or deletes them. Catalog entries (owner approval). Bootstrap command
@@ -211,7 +214,10 @@ data, found by an HMAC in its own domain (`operator_email`), so it never collide
 The log's `result` is attempted|done|refused|failed|preview (PADR-102: an action inside one business writes `attempted` first,
 then its result row, never an update) and `duration_minutes` (60-480, the founder look's length); the look's per-read log is a
 separate table in M17-17. The log's `business_id` has no foreign key (a refused action may name an unknown id); every log column is a code, id or time,
-CHECKed to its shape. The address comes on stdin or in `CRM_FIRST_OWNER_EMAIL`, never as a flag. Session columns for M17-03:
+CHECKed to its shape. The address comes on stdin, never as a flag (`CRM_FIRST_OWNER_EMAIL` only for automation, removed from the environment once read).
+After review: an operator's identity is held by a trigger to issuer `crm-ops` and subject = operator id; states
+invited|active|disabled; end reasons add role_changed and factor_reset; an ended session cannot be updated at all; an
+`attempted` row needs a correlation id. Session columns for M17-03:
 `token_hash`, `last_seen_at` (30 min idle), `expires_at` (8 h), `step_up_at` (10 min step-up), `ended_at`/`end_reason` (ended
 stays ended). `SUPPORTED_SCHEMA` {100, 100}. Follow-up for M17-18: "the last owner cannot be disabled or demoted" is code, not a
 trigger.

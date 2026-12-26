@@ -839,7 +839,7 @@ export interface OperatorTable {
   email_hash: ColumnType<Buffer, Buffer, never>;
   email_ciphertext: ColumnType<Buffer, Buffer, never>;
   role: 'owner' | 'support' | 'billing';
-  state: Generated<'active' | 'disabled'>;
+  state: Generated<'invited' | 'active' | 'disabled'>;
   created_at: ColumnType<Date, Date | string, never>;
   disabled_at: Timestamp | null;
 }
@@ -854,7 +854,7 @@ export interface OperatorSessionTable {
   expires_at: ColumnType<Date, Date | string, never>;
   step_up_at: Timestamp | null;
   ended_at: Timestamp | null;
-  end_reason: 'logout' | 'idle' | 'overall' | 'disabled' | 'revoked' | null;
+  end_reason: 'logout' | 'idle' | 'overall' | 'disabled' | 'revoked' | 'role_changed' | 'factor_reset' | null;
 }
 
 /** M17-02 (PADR-102): the add-only activity log of operator actions; codes, ids and times only (no update, no delete) */
