@@ -107,10 +107,12 @@ Steps, as built:
 - The build stages run on the builder's own platform and the last stages only copy, so linux/arm64 and linux/amd64 both build.
 - `tools/images/try.sh` (not CI): builds all three and checks them on this machine (below).
 - **A stop with work in hand (review finding, MEDIUM, 2026-12-26).** Before, a stopping worker waited without a limit for the items in hand (`WorkerPool.stop`), the longest timeout of a kind is 300 s, and
-  Fargate stops a task hard after its stop time (at most 120 s [CHECK in D7]). Now `stop({ graceMs })`: no new claims; the items in hand get `CRM_WORKER_STOP_GRACE_MS` (default 100 s, below the platform's
-  limit); an item still running then is **given back**: its handler's signal is aborted, the process records nothing more for it, and its lease ends at once, so another worker takes it right away (attempt + 1,
+  Fargate stops a task hard after its stop time (at most 120 s [CHECK in D7]). Now `stop({ graceMs })`: no new claims; the items in hand get `CRM_WORKER_STOP_GRACE_MS` (default 100 s; only 5 to 115 s
+  are accepted, anything else stops the start), counted from the first moment of the stop, and a second stop shares the first; an item still running then is **given back**: its handler's signal is aborted, the process records nothing more for it, and its lease ends at once, so another worker takes it right away (attempt + 1,
   `reclaimed`) instead of after its lease. That is the path of a worker that died, so each kind's present rule holds unchanged: a kind that was speaking to an outside system finds its own record of it on the next
-  attempt and answers "unknown outcome" or reconciles (messaging send `reclaimed_while_pending`, Unite write `submitting`), never sends twice; the old attempt is fenced out of every write. Log line
+  attempt and answers "unknown outcome" or reconciles (messaging send `reclaimed_while_pending`, Unite write `submitting`), never sends twice. The old attempt is fenced in the process the moment it is given back: `inTenant`, `completeIn`,
+  `deliverIn` and `stillClaimedIn` throw `FencedOut`, `heartbeat` and `claimSeenIn` answer false, so it records nothing, also before another worker took the item; if the database refuses the give-back, the item
+  keeps its lease, as after a crash. The four mail loops (billing renewal, usage, webhook and ad-result notices) check the item's signal before each mail and stop. Log line
   `work.given_back_at_stop` (pool and kind only). `src/platform/work/index.ts`, `src/platform/runtime/index.ts`, `src/app/worker.ts`, `src/platform/config/index.ts`.
   Tests: `src/platform/work/stop-grace.test.ts` (beside the code: the builder may not write under `test/`; a test-writer may move it unchanged).
 Node version: **26** (`node:26.15.1`), because PADR-069 point 1 moves the production image to Node.js 26 at its Active LTS. nodejs.org (read 2026-12-26): 26.x "Lithium" is LTS since 2026-10-28, newest 26.15.1 of
@@ -119,7 +121,8 @@ Node version: **26** (`node:26.15.1`), because PADR-069 point 1 moves the produc
 - [x] The same image starts as worker (`worker.started`). (try.sh)
 - [x] API and worker stop on SIGTERM within 25 seconds with exit code 0. (try.sh)
 - [x] A slow item finishes inside the grace time; an item over it is given back, taken at once by another worker and runs to its end exactly once; an outside send in flight is not made again (the next attempt
-  records "unknown outcome"). (`src/platform/work/stop-grace.test.ts`, real PostgreSQL 18)
+  records "unknown outcome"); the given-back attempt records nothing even before another worker took the item; a database that refuses the give-back leaves the item to its lease; a second stop shares the
+  first; the setting takes 5 to 115 s only. (`src/platform/work/stop-grace.test.ts`, real PostgreSQL 18)
 - [x] The worker in the image, stopped with one slow made-up item running and a grace of 3 s: stops in about 3 s with exit 0, the item is given back, and a second worker takes it at once (attempt 2,
   `reclaimed`, not after its 10-minute lease) and finishes it. (try.sh, `tools/images/try-slow-stop.mjs`, mounted for the try only)
 - [x] Every root dependency loads inside the `app` image; once the AWS SDK is a dependency (C1, C2), its credential provider too. (try.sh)
@@ -143,6 +146,8 @@ Known and accepted:
 - ECS runs `web` with a read-only root only when the task gives `/tmp` a writable volume; the exact form on Fargate is in D7 [CHECK].
 - `app` has no shell, so the container health check of D7 uses node: `["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]`.
 - Whether ECS sends the image's `STOPSIGNAL` (`SIGQUIT` for nginx) or always `SIGTERM` [CHECK]; for static files both are fine.
+- The worker that holds a lease may end it early, as built (PADR-049): the give-back only shortens a lease this worker holds itself (for the decision notes).
+- Follow-up M15-B1-F1 (older than this change, not caused by it): connecting Gallabox (WhatsApp) should let a second attempt reconcile at once after a stop or crash, instead of only after its own checks.
 - The runbook still says `npm run start:api`, `npx graphile-migrate` and `npm run ops:…`; with the images these become the commands above. B3 changes the runbook when the deployment uses the images.
 Reviewers: independent-reviewer; isolation-auditor not needed (no tenant data path changed).
 Needs from the owner: nothing to build. The recorded checksum is a fact anybody with a normal network can take; the owner only sees it in the review.
@@ -287,7 +292,7 @@ Status: to do · Depends on: B1, D4 to D6 · Migration: no
 Steps: 2 API, 2 web, 1 worker (one per pool later, C4), the `ops` image as a one-off task; one IAM role per task; the load balancer asks `/readyz`, the container check `/livez`; stop time above 25 seconds;
 automatic rollback. Settings: `CRM_HTTP_HOST=0.0.0.0`, `CRM_HTTP_TRUST_PROXY_HOPS=1`, `CRM_API_COPIES=2`, `PGSSLMODE=verify-full`, `NODE_EXTRA_CA_CERTS=/etc/ssl/rds/global-bundle.pem`, `CRM_SIGNUP_DAILY_CAP=0`.
 The identity-remover password goes to the ops task only. Read-only root for every task; `web` gets a small writable volume for `/tmp` [CHECK the Fargate form]. ARM (Graviton) if Fargate on ARM is in Mumbai, else x86 [CHECK].
-- [ ] The worker's stop time (`stopTimeout`) is above `CRM_WORKER_STOP_GRACE_MS` (default 100 s) plus a few seconds for the give-back; the Fargate maximum is 120 s [CHECK].
+- [ ] The worker's stop time (`stopTimeout`) is at least `CRM_WORKER_STOP_GRACE_MS` (default 100 s) plus 10 s for the give-back; the Fargate maximum is 120 s [CHECK].
 - [ ] Secrets come from Secrets Manager at container start; after a change of a secret the service is restarted [CHECK: ECS reads them only at start].
 - [ ] The certificate test of runbook A0: without `NODE_EXTRA_CA_CERTS` `/readyz` says 503.
 Reviewers: independent-reviewer.
