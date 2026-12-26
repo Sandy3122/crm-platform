@@ -111,6 +111,16 @@ export interface OperatorSignInMail {
   at: Date;
 }
 
+/**
+ * M17-18 (PADR-102 point 3): the invite to our own operator console. The console's address only (no name, no role, no
+ * code): the person signs in there with this e-mail address and sets up an authenticator app at the first sign-in.
+ */
+export interface OperatorInviteMail {
+  to: string;
+  /** the console's own address, e.g. https://ops.example.com */
+  consoleUrl: string;
+}
+
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
   /** M11-15: the self-serve signup code (its own fixed text: the code and the product name, nothing else) */
@@ -124,4 +134,6 @@ export interface Mailer {
   sendOperatorCode(mail: LoginCodeMail): Promise<void>;
   /** M17-03: "your operator account signed in" after every new operator console session */
   sendOperatorSignIn(mail: OperatorSignInMail): Promise<void>;
+  /** M17-18: the invite to the operator console (its own fixed text) */
+  sendOperatorInvite(mail: OperatorInviteMail): Promise<void>;
 }

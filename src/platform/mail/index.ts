@@ -15,6 +15,7 @@ export type {
   LifecycleNoticeKind,
   LoginCodeMail,
   Mailer,
+  OperatorInviteMail,
   OperatorSignInMail,
   RenewalNoticeFacts,
   RenewalNoticeKind,
@@ -37,6 +38,7 @@ export const unconfiguredMailer: Mailer = {
   sendAdminNotice: () => Promise.reject(new Error('no mail sender configured')),
   sendOperatorCode: () => Promise.reject(new Error('no mail sender configured')),
   sendOperatorSignIn: () => Promise.reject(new Error('no mail sender configured')),
+  sendOperatorInvite: () => Promise.reject(new Error('no mail sender configured')),
 };
 
 export { isPlainAddress } from './address.ts';

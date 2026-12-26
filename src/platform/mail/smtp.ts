@@ -12,6 +12,7 @@ import type {
   InviteMail,
   LoginCodeMail,
   Mailer,
+  OperatorInviteMail,
   OperatorSignInMail,
   SecondFactorChangedMail,
 } from './types.ts';
@@ -136,6 +137,13 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
         to,
         `${PRODUCT}: new sign-in to the operator console`,
         `Your operator account signed in to the ${PRODUCT} operator console at ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC.\n\nIf this was not you, tell another owner of the console now, so they can disable the account.\n`,
+      ),
+    // M17-18: the invite to the console; its address only, then the sign-in steps
+    sendOperatorInvite: ({ to, consoleUrl }: OperatorInviteMail) =>
+      send(
+        to,
+        `You are invited to the ${PRODUCT} operator console`,
+        `An owner of the ${PRODUCT} operator console invited you to join it.\n\nSign in at ${consoleUrl} with this e-mail address. You will get a one-time code by e-mail, then set up an authenticator app.\n\nIf you did not expect this, ignore this e-mail.\n`,
       ),
   };
 }
