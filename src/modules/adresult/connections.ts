@@ -12,6 +12,8 @@
 //   AdConnectionHealth, ConnectionRun, ConnectionDeps, AdConnectionNotStored (the error of a token that could not be kept)
 //   reads:    listAdConnections(tx, { platform?, withRemoved? }), getAdConnection(tx, id),
 //             activeAdConnection(tx, platform, purpose) -> { connection, secretRef } | undefined   (for the senders, 12a/13a/14b)
+//             adConnectionAccount(tx, platform, id) -> AdConnectionAccount | undefined   (M16-13a part 2: the adapter's account of a
+//             turn's connection, one active row: purpose, account, login account, WhatsApp account, secret reference)
 //   steps:    reserveAdConnection(c, input) -> { id, secretRef }      a `pending` row with a new reference, committed first
 //             storeAdConnectionToken(d, { id, secretRef }, token)       putAt, then the row is checked again (gone: secret removed)
 //             activateAdConnection(c, id) -> { connection, replaced }   the swap, one transaction, no gap
@@ -263,6 +265,43 @@ export async function turnAdConnection(
     .where('status', '=', 'active')
     .executeTakeFirst();
   return r?.secret_ref ? { id: r.id, secretRef: r.secret_ref as SecretRef } : undefined;
+}
+
+/** M16-13a part 2: what an adapter needs of the connection a turn goes over (ids and a reference; never logged). */
+export interface AdConnectionAccount {
+  purpose: AdConnectionPurpose;
+  accountId: string;
+  loginAccountId: string | null;
+  waAccountId: string | null;
+  secretRef: SecretRef;
+}
+
+/**
+ * M16-13a part 2: the account of ONE connection for an adapter, all from the same row: the platform asked for, `active` only, with
+ * a secret reference. Pending, needs_token, removed, another platform, another business's id (RLS) or a malformed id: undefined.
+ * Run it in the turn's own business (the work item's tenant), never in another transaction of the caller's.
+ */
+export async function adConnectionAccount(
+  tx: TenantTx,
+  platform: AdPlatform,
+  id: string,
+): Promise<AdConnectionAccount | undefined> {
+  if (!isUuid(id)) return undefined;
+  const r = await tx.db
+    .selectFrom('adresult.connection')
+    .select(['purpose', 'account_id', 'login_account_id', 'wa_account_id', 'secret_ref'])
+    .where('id', '=', id)
+    .where('platform', '=', platform)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  if (!r?.secret_ref) return undefined;
+  return {
+    purpose: r.purpose as AdConnectionPurpose,
+    accountId: r.account_id,
+    loginAccountId: r.login_account_id,
+    waAccountId: r.wa_account_id,
+    secretRef: r.secret_ref as SecretRef,
+  };
 }
 
 const DIGITS = (max: number) => new RegExp(`^[0-9]{1,${max}}$`);
