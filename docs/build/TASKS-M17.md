@@ -506,7 +506,7 @@ Reviewers: isolation-auditor, ui-reviewer, migration-reviewer: findings fixed.
 # Part E — Platform
 
 ## M17-19 System health
-Status: built 2026-12-26 (Claude Code), branch `m17-19-system-health`, waits for isolation-auditor and ui-reviewer · Depends on: M17-06 · Migration: no (no read function: `db-catalog` allows no SECURITY DEFINER; background tasks are one dispatcher query across businesses, the rest one tenant transaction per business, at most 500 per view, `complete: false` past that)
+Status: built 2026-12-26 (Claude Code), branch `m17-19-system-health`; isolation-auditor safe to merge, ui-reviewer findings repaired (partial read says Partly checked, worst first, per-source ages, 45-second shared system read, deleted business 404) · Depends on: M17-06 · Migration: no (no read function: `db-catalog` allows no SECURITY DEFINER; background tasks are one dispatcher query across businesses, the rest one tenant transaction per business, at most 500 per view, `complete: false` past that)
 Steps: per business and in total: failed and stuck background tasks, failing partner deliveries, broken WhatsApp,
 Meta, Google and Unite connections, held messages; counts and ages only; link to the business page.
 - [x] Counts only, no customer data (test). `test/ops-health.test.ts` "both answers carry only allowed fields and
