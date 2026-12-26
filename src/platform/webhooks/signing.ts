@@ -16,7 +16,8 @@ export interface Signed {
 }
 
 function why(e: unknown): { code: string; lost: boolean } {
-  if (e instanceof SecretError) return { code: `secret_${e.code}`, lost: e.code === 'not_found' };
+  if (e instanceof SecretError)
+    return { code: e.code.startsWith('secret_') ? e.code : `secret_${e.code}`, lost: e.code === 'not_found' };
   if (e instanceof WebhookSigningError) return { code: e.code, lost: e.code === 'signing_key_invalid' };
   return { code: e instanceof KeysTimeout ? 'secret_store_timeout' : 'secret_store_failed', lost: false };
 }
@@ -24,7 +25,7 @@ class KeysTimeout extends Error {}
 
 export async function signDelivery(
   deps: { clock: Clock; secrets: SecretStore },
-  message: { id: string; endpointId: string; body: Uint8Array },
+  message: { id: string; endpointId: string; body: Uint8Array; tenantId?: string },
   keys: readonly { id: string; ref: string; retireAt: Date | null }[],
 ): Promise<Signed> {
   let timer: NodeJS.Timeout | undefined;
@@ -34,7 +35,7 @@ export async function signDelivery(
   late.catch(() => undefined);
   try {
     const read = await Promise.allSettled(
-      keys.map((k) => Promise.race([deps.secrets.reveal(k.ref as SecretRef), late])),
+      keys.map((k) => Promise.race([deps.secrets.reveal(k.ref as SecretRef, message.tenantId), late])),
     );
     // after the store answered: the time in the signature is the time of sending, and a key that ended meanwhile is left out
     const timestamp = deps.clock.now();

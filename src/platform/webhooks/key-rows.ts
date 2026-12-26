@@ -214,7 +214,7 @@ export async function makeStoredKey(
     () => false, // the error is not passed on: a store's own message could name the reference
   );
   if (!(await deps.db.withTenant(tenantId, (tx) => reservationStands(tx, id)))) {
-    await deps.secrets.remove(ref).catch((e: unknown) => {
+    await deps.secrets.remove(ref, tenantId).catch((e: unknown) => {
       if (e instanceof SecretError && e.code === 'not_found') return;
       deps.log.error('webhook.key_left_in_store', { ref_type: 'webhook_key', ref_id: id });
     });
