@@ -1,5 +1,5 @@
 // M16-11b part 2: a rule that is on but counts as switched off (its stage was retired, its value field archived) is told to the
-// business once per rule version: one admin Task and one e-mail to everybody who holds `integrations.manage` for the whole
+// business once per rule version: one admin Task and one e-mail to everybody who holds `ad_results.manage` for the whole
 // business. The hourly check queues it (`ensureAdResultRuleNotices`), the work kind `ad_results.notice` (pool d) sends it.
 //   * once per rule version, again for a new version, never for a rule that is fixed, removed or switched off by the business
 //   * only the business's own administrators get the mail; the mail and the Task carry codes and a link, never a name
@@ -71,11 +71,13 @@ interface Firm {
   w: World;
   admins: string[];
   bystander: string;
+  /** holds integrations.manage (who was told before M16-12b) but not ad_results.manage */
+  integrationsOnly: string;
   stageLabel: string;
   target: string;
 }
 let n = 0;
-/** a business with two administrators (integrations.manage) and one member without it */
+/** a business with two administrators (ad_results.manage), one person with only integrations.manage and one member without either */
 async function firm(label: string): Promise<Firm> {
   const w = await business(r, label);
   const make = async (who: string, perms: string[]) => {
@@ -86,7 +88,8 @@ async function firm(label: string): Promise<Firm> {
   };
   return {
     w,
-    admins: [await make('admin1', ['integrations.manage']), await make('admin2', ['integrations.manage'])],
+    admins: [await make('admin1', ['ad_results.manage']), await make('admin2', ['ad_results.manage'])],
+    integrationsOnly: await make('integrations', ['integrations.manage', 'integrations.view']),
     bystander: await make('bystander', ['locations.view']),
     stageLabel: `Stage ${word()}${word()}`,
     target: `Target ${word()}${word()}`,
@@ -109,7 +112,8 @@ async function runNotices(): Promise<void> {
     if (got.length === 0) return;
   }
 }
-const mailsOf = (f: Firm) => mail.adminNotices.filter((m) => [...f.admins, f.bystander].includes(m.to));
+const mailsOf = (f: Firm) =>
+  mail.adminNotices.filter((m) => [...f.admins, f.bystander, f.integrationsOnly].includes(m.to));
 const tasks = async (f: Firm): Promise<number> =>
   t.db.withTenant(f.w.tn.tenantId, async (tx) =>
     Number(
@@ -129,7 +133,7 @@ const items = async (f: Firm) =>
   ).rows as { state: string; last_error_code: string | null }[];
 
 describe('the notice for a rule that counts as switched off', () => {
-  it('a retired stage: one Task and one mail to each administrator, none to a member without the permission; the second hourly check queues nothing', async () => {
+  it('a retired stage: one Task and one mail to each administrator, none to a member without the permission and none to a person with only integrations.manage; the second hourly check queues nothing', async () => {
     const f = await firm('retired');
     const ru = await rule(r, f.w, {
       event: 'stage_entered',
