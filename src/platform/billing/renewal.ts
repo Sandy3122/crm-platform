@@ -21,7 +21,7 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { createLogger } from '../log/index.ts';
 import type { Mailer, RenewalNoticeKind } from '../mail/index.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
-import { runnableTenantIds } from '../tenancy/index.ts';
+import { offboardingTenantIds, runnableTenantIds } from '../tenancy/index.ts';
 import { SANDBOX_TENANT, tenantKindIn } from '../tenancy/outside.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { DAY_MS, dayOf, daysBetween, type EffectiveBundle, lastBundle } from './read.ts';
@@ -203,6 +203,13 @@ export async function listDecisionDue(db: Database, clock: Clock): Promise<Decis
         .with({ tenantId, correlationId: uuidv7() })
         .warn('billing.decision_due_tenant_failed', { error_code: errorCode(e) });
     }
+  }
+  // M17-12/13: a business being offboarded is not runnable, but money that arrived for it still needs a person
+  const listed = new Set(out.map((d) => d.tenantId));
+  for (const tenantId of await offboardingTenantIds(db)) {
+    const paymentIssue = issues.get(tenantId);
+    if (paymentIssue && !listed.has(tenantId))
+      out.push({ tenantId, bundleId: null, endedOn: null, decisionDueOn: null, paymentIssue });
   }
   if (failed > 0)
     log

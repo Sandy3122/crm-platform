@@ -31,6 +31,8 @@ import { BILLING_VIEW } from './renewal.ts';
 import { createStripeClient } from './stripe.ts';
 
 export const CHARGE_FAILED = 'billing.charge_failed';
+/** the offboarding outside step that cancels automatic renewals at the provider (src/app/offboarding.ts) */
+export const PAYMENT_SUBSCRIPTIONS = 'payment_subscriptions';
 export const ONLINE_PAYMENT_RECORDED = 'billing.online_payment_recorded';
 const CALL_ATTEMPTS = 6;
 /** the words on the provider's page (no business name, no amount in the text: the provider shows the amount) */
@@ -57,7 +59,9 @@ export function onlinePaymentKinds(deps: OnlineDeps): WorkKind[] {
   return [callKind(deps), eventKind(deps), failedMailKind(deps)];
 }
 
-function clientFor(deps: OnlineDeps, provider: PaymentProviderName): OnlineProviderClient | null {
+type ClientDeps = Pick<OnlineDeps, 'db' | 'secrets' | 'fetch' | 'baseUrls'>;
+
+function clientFor(deps: ClientDeps, provider: PaymentProviderName): OnlineProviderClient | null {
   const { db, secrets } = deps;
   if (!secrets) return null;
   const common = { ...(deps.fetch ? { fetch: deps.fetch } : {}) };
@@ -100,6 +104,15 @@ function callKind(deps: OnlineDeps): WorkKind {
     leaseMs: 120_000,
     timeoutMs: 60_000,
     deadLetterOwner: 'platform_operations',
+    // retries ran out on an error that is not the provider's (the database, a bug): the row must not read "being made" for
+    // ever, so the operator can ask again (an expired item is handled by the request itself: see requestPaymentLink)
+    onDeadLetter: (item, errorCode) => {
+      void endRowOfDeadCall(deps, item.tenantId, item.id).catch(() =>
+        log
+          .with({ tenantId: item.tenantId, correlationId: item.id })
+          .warn('billing.provider_call_dead_unmarked', { error_code: errorCode }),
+      );
+    },
     handler: async (ctx) => {
       const d = await ctx.details();
       if (!d.refId || !isUuid(d.refId)) return { status: 'dead', errorCode: 'bad_work_item' };
@@ -110,6 +123,8 @@ function callKind(deps: OnlineDeps): WorkKind {
         if (d.refType === 'payment_subscription') return await makeSubscription(deps, ctx, id, lastTry);
         if (d.refType === 'payment_subscription_cancel')
           return await cancelSubscription(deps, ctx, id, lastTry);
+        if (d.refType === 'payment_subscription_late_cancel')
+          return await lateCancelSubscription(deps, ctx, id, lastTry);
         return { status: 'dead', errorCode: 'bad_work_item' };
       } catch (e) {
         // a code only: never the provider's answer, the key or an amount
@@ -122,6 +137,43 @@ function callKind(deps: OnlineDeps): WorkKind {
       }
     },
   };
+}
+
+/** A dead provider call: its row ends `failed` (a link or a page never made) or carries the code (a cancel that stopped). */
+async function endRowOfDeadCall(deps: OnlineDeps, tenantId: string, workItemId: string): Promise<void> {
+  const now = deps.clock.now();
+  await deps.db.withTenant(tenantId, async (tx) => {
+    const item = await tx.db
+      .selectFrom('platform.work_item')
+      .select(['ref_type', 'ref_id'])
+      .where('id', '=', workItemId)
+      .executeTakeFirst();
+    const refId = item?.ref_id;
+    if (!refId || !isUuid(refId)) return;
+    if (item.ref_type === 'payment_link')
+      await tx.db
+        .updateTable('platform.payment_link')
+        .set({ state: 'failed', failure_code: 'call_dead', updated_at: now })
+        .where('id', '=', refId)
+        .where('state', '=', 'requested')
+        .execute();
+    else if (item.ref_type === 'payment_subscription')
+      await tx.db
+        .updateTable('platform.payment_subscription')
+        .set({ state: 'failed', failure_code: 'call_dead', updated_at: now })
+        .where('id', '=', refId)
+        .where('state', '=', 'requested')
+        .execute();
+    else if (
+      item.ref_type === 'payment_subscription_cancel' ||
+      item.ref_type === 'payment_subscription_late_cancel'
+    )
+      await tx.db
+        .updateTable('platform.payment_subscription')
+        .set({ failure_code: 'cancel_dead', updated_at: now })
+        .where('id', '=', refId)
+        .execute();
+  });
 }
 
 /** How a failed call ends: retried while it may help and attempts are left, else written on the row. */
@@ -285,6 +337,96 @@ async function cancelSubscription(
   }
 }
 
+/**
+ * The business agreed at the provider after renewal was switched off (or after its row had failed): the subscription is
+ * cancelled at the provider; our row keeps its state (cancelled or failed), a cancel still waiting ends cancelled.
+ */
+async function lateCancelSubscription(
+  deps: OnlineDeps,
+  ctx: WorkContext,
+  id: string,
+  lastTry: boolean,
+): Promise<Outcome> {
+  const row = await ctx.inTenant((tx) =>
+    tx.db.selectFrom('platform.payment_subscription').selectAll().where('id', '=', id).executeTakeFirst(),
+  );
+  const done = (failure?: string) =>
+    ctx.inTenant(async (tx) => {
+      const now = deps.clock.now();
+      if (failure)
+        await tx.db
+          .updateTable('platform.payment_subscription')
+          .set({ failure_code: failure, updated_at: now })
+          .where('id', '=', id)
+          .execute();
+      else
+        await tx.db
+          .updateTable('platform.payment_subscription')
+          .set({ state: 'cancelled', cancelled_at: now, updated_at: now })
+          .where('id', '=', id)
+          .where('state', '=', 'cancel_requested')
+          .execute();
+      await ctx.completeIn(tx);
+      return { status: 'done' } as const;
+    });
+  if (!row?.provider_subscription_id || !['cancel_requested', 'cancelled', 'failed'].includes(row.state))
+    return ctx.inTenant(async (tx) => (await ctx.completeIn(tx), { status: 'done' }));
+  const client = clientFor(deps, row.provider);
+  if (!client) return done('keys_missing');
+  try {
+    await client.cancelSubscription(row.provider_subscription_id);
+    return done();
+  } catch (e) {
+    if (e instanceof ProviderCallError && e.code === 'not_found') return done();
+    const v = verdict(e, { idempotent: true, lastTry });
+    if (v.retry) return { status: 'retry', errorCode: v.code };
+    return done(v.code === 'rejected' ? 'cancel_refused' : v.code);
+  }
+}
+
+/**
+ * Offboarding (PADR-031; src/app/offboarding.ts, and at the freeze in tools/ops/offboard-tenant.ts): every renewal of the
+ * business that the provider may still charge is cancelled there NOW, not through the queue, and our row ends cancelled.
+ * A provider that cannot be reached throws, so the offboarding step stops (`outside_failed`) rather than leave a charge
+ * running. Safe to run again: a cancelled row is not listed. Answers how many it cancelled.
+ */
+export async function endAutoRenewalNow(
+  deps: ClientDeps & { clock: Clock },
+  tenantId: string,
+): Promise<number> {
+  if (!isUuid(tenantId)) return 0;
+  const rows = await deps.db.withTenant(tenantId, (tx) =>
+    tx.db
+      .selectFrom('platform.payment_subscription')
+      .select(['id', 'provider', 'state', 'provider_subscription_id', 'provider_link_id'])
+      .where('business_id', '=', tenantId)
+      .where('state', 'in', ['requested', 'awaiting_customer', 'active', 'past_due', 'cancel_requested'])
+      .execute(),
+  );
+  for (const row of rows) {
+    if (row.provider_subscription_id || row.provider_link_id) {
+      const client = clientFor(deps, row.provider);
+      if (!client) throw new ProviderCallError('auth_failed');
+      try {
+        if (row.provider_subscription_id) await client.cancelSubscription(row.provider_subscription_id);
+        else if (row.provider_link_id) await client.deactivateLink(row.provider_link_id);
+      } catch (e) {
+        if (!(e instanceof ProviderCallError && e.code === 'not_found')) throw e;
+      }
+    }
+    const now = deps.clock.now();
+    await deps.db.withTenant(tenantId, (tx) =>
+      tx.db
+        .updateTable('platform.payment_subscription')
+        .set({ state: 'cancelled', cancelled_at: now, updated_at: now, failure_code: 'offboarding' })
+        .where('id', '=', row.id)
+        .where('state', '<>', 'cancelled')
+        .execute(),
+    );
+  }
+  return rows.length;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------
 
 interface EventRow {
@@ -298,6 +440,7 @@ interface EventRow {
   processed_at: Date | null;
   link_id: string | null;
   subscription_id: string | null;
+  received_at: Date;
 }
 
 function eventKind(deps: OnlineDeps): WorkKind {
@@ -323,7 +466,7 @@ function eventKind(deps: OnlineDeps): WorkKind {
       const ev = await ctx.inTenant(async (tx) => {
         const r = await sql<EventRow>`
           select id, provider, kind, payment_id, provider_subscription_id, amount_minor::text as amount_minor, currency,
-                 processed_at, link_id, subscription_id
+                 processed_at, link_id, subscription_id, received_at
             from platform.payment_provider_event
            where id = ${d.refId} and business_id = ${tx.tenantId}::uuid`.execute(tx.db);
         return r.rows[0];
@@ -343,6 +486,8 @@ const recorderOf = (ev: EventRow): string | null =>
   ev.payment_id && /^[A-Za-z0-9_]{1,50}$/.test(ev.payment_id) ? `${ev.provider}:${ev.payment_id}` : null;
 
 const AUTO_TICKET = 'auto';
+const pgCode = (e: unknown): unknown =>
+  (e as { code?: unknown })?.code ?? (e as { cause?: { code?: unknown } })?.cause?.code;
 
 async function finish(
   deps: OnlineDeps,
@@ -506,7 +651,10 @@ async function chargePaid(
       last: await lastBundle(tx),
     };
   });
-  if (!recorded.already) {
+  // already written (an earlier attempt of this item, the only event that can carry this payment): nothing more is done, so a
+  // late or repeated charge never re-activates a subscription or clears a newer failure
+  if (recorded.already) return finish(deps, ctx, ev, 'already_recorded');
+  {
     // the next term starts when the current one ends, or today when none runs
     const today = dayOf(now);
     const startsOn = recorded.last && recorded.last.ends_on > today ? recorded.last.ends_on : today;
@@ -523,6 +671,8 @@ async function chargePaid(
         clock: deps.clock,
       });
     } catch (e) {
+      // the same payment written at the same moment by another worker (the database refuses the second, unique recorder)
+      if (pgCode(e) === '23505') return finish(deps, ctx, ev, 'already_recorded');
       if (!(e instanceof RecordBundleRefused)) throw e;
       return finish(deps, ctx, ev, 'bundle_changed', async (tx) => {
         await attention(tx, now, ev, 'bundle_changed');
@@ -530,19 +680,25 @@ async function chargePaid(
     }
   }
   return finish(deps, ctx, ev, 'recorded', async (tx) => {
-    await tx.db
-      .updateTable('platform.payment_subscription')
-      .set({ state: 'active', last_charged_at: now, updated_at: now })
-      .where('id', '=', sub.id)
-      .where('state', 'in', ['requested', 'awaiting_customer', 'active', 'past_due'])
-      .execute();
-    // a charge that went through settles an earlier failure of this subscription
-    await tx.db
-      .updateTable('platform.payment_attention')
-      .set({ cleared_at: now, clear_code: 'charge_paid' })
+    // a charge that went through settles the failures of this subscription reported BEFORE it, never a newer one
+    await sql`
+      update platform.payment_attention a
+         set cleared_at = ${now}, clear_code = 'charge_paid'
+       where a.subscription_id = ${sub.id} and a.reason = 'charge_failed' and a.cleared_at is null
+         and exists (select 1 from platform.payment_provider_event f
+                      where f.id = a.event_id and f.received_at < ${ev.received_at})`.execute(tx.db);
+    const stillFailing = await tx.db
+      .selectFrom('platform.payment_attention')
+      .select('id')
       .where('subscription_id', '=', sub.id)
       .where('reason', '=', 'charge_failed')
       .where('cleared_at', 'is', null)
+      .executeTakeFirst();
+    await tx.db
+      .updateTable('platform.payment_subscription')
+      .set({ ...(stillFailing ? {} : { state: 'active' as const }), last_charged_at: now, updated_at: now })
+      .where('id', '=', sub.id)
+      .where('state', 'in', ['requested', 'awaiting_customer', 'active', 'past_due'])
       .execute();
     await audit(tx, {
       actorType: 'system',
@@ -571,6 +727,15 @@ async function chargeFailed(
       .where('business_id', '=', tx.tenantId)
       .executeTakeFirst();
     if (!sub) return;
+    // renewal switched off: a failed charge is nothing to decide and no e-mail goes out
+    if (sub.state === 'cancel_requested' || sub.state === 'cancelled' || sub.state === 'failed') return;
+    // a failure reported before a charge that was recorded since is settled already
+    const newerCharge = await sql<{ id: string }>`
+      select id from platform.payment_provider_event
+       where subscription_id = ${sub.id} and kind = 'charge_paid' and outcome = 'recorded'
+         and received_at > ${ev.received_at}
+       limit 1`.execute(tx.db);
+    if (newerCharge.rows.length > 0) return;
     // one open entry (and one e-mail) per subscription until a charge goes through or a person clears it
     const open = await tx.db
       .selectFrom('platform.payment_attention')
@@ -664,13 +829,16 @@ function failedMailKind(deps: OnlineDeps): WorkKind {
       if (!attentionId || !isUuid(attentionId)) return { status: 'dead', errorCode: 'bad_work_item' };
       const prepared = await ctx.inTenant(async (tx) => {
         const open = await tx.db
-          .selectFrom('platform.payment_attention')
-          .select('id')
-          .where('id', '=', attentionId)
-          .where('business_id', '=', tx.tenantId)
-          .where('cleared_at', 'is', null)
+          .selectFrom('platform.payment_attention as a')
+          .leftJoin('platform.payment_subscription as s', 's.id', 'a.subscription_id')
+          .select(['a.id', 's.state'])
+          .where('a.id', '=', attentionId)
+          .where('a.business_id', '=', tx.tenantId)
+          .where('a.cleared_at', 'is', null)
           .executeTakeFirst();
-        if (!open) return { skip: true as const, to: [] as string[] };
+        // cleared meanwhile, or renewal switched off since: no e-mail
+        if (!open || open.state === 'cancel_requested' || open.state === 'cancelled')
+          return { skip: true as const, to: [] as string[] };
         const addresses = await staffSignInEmailsIn(
           tx,
           keys,
