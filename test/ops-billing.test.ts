@@ -11,13 +11,15 @@
 //   - the deployment's production flag reaches the key call (production refuses test-mode keys);
 //   - no key is ever in an answer; every action is in our activity log with the function's own refusal code.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { recordBundle } from '../src/platform/billing/admin.ts';
+import { RecordBundleRefused, recordBundle } from '../src/platform/billing/admin.ts';
 import { onlinePaymentKinds } from '../src/platform/billing/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { Database } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import type { OperatorRole } from '../src/platform/ops/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
+import { writeBundle } from '../src/platform/tenancy/billing.ts';
 import { type ApiHarness, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { OutboxMailer, testKeys } from './support/identity.ts';
@@ -435,6 +437,61 @@ describe('review fixes: confirmed entries at the same moment', () => {
     expect(both.find((r) => r.status === 409)?.body.errors).toEqual([
       { field: 'request', code: 'already_paid' },
     ]);
+  });
+});
+
+describe('the database refuses overlapping entries (exclusion constraint tenant_bundle_no_overlap)', () => {
+  const write = (db: Database, tenantId: string, startsOn: string, endsOn: string, replaces?: string) =>
+    writeBundle(db, tenantId, {
+      termMonths: 3,
+      startsOn,
+      endsOn,
+      paid: false,
+      amountMinor: 120_000,
+      currency: 'INR',
+      now: clock.now(),
+      recordedBy: 'ops.cli',
+      ...(replaces ? { replaces: { bundleId: replaces, invoiceId: null } } : {}),
+      audit: { action: 'billing.bundle_recorded', correlationId: uuidv7(), data: { operator: 'ops.cli' } },
+    });
+
+  it('two writes from two separate pools at once (no queue in between): one bundle, the other 23P01', async () => {
+    const other = new Database(t.config);
+    try {
+      const b = await makeTenant(t.db, 'Moneyco Two Pools', 'IN');
+      const results = await Promise.allSettled([
+        write(t.db, b.tenantId, '2027-05-01', '2027-08-01'),
+        write(other, b.tenantId, '2027-06-01', '2027-09-01'),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const failed = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+      expect((failed.reason as { code?: string }).code).toBe('23P01');
+      const page = await as('billing').call('GET', billingOf(b.tenantId));
+      expect(page.body.bundles).toHaveLength(1);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it('a correction may overlap the entry it replaces; the writer path says overlapping_bundle when the database refuses', async () => {
+    const b = await makeTenant(t.db, 'Moneyco Moved Bundle', 'IN');
+    const first = await write(t.db, b.tenantId, '2027-01-01', '2027-04-01');
+    // a correction over the same dates is fine (corrections are left to the application check)
+    await write(t.db, b.tenantId, '2027-03-01', '2027-06-01', first.bundleId);
+    // the known edge: a new entry over the OLD dates passes the application check but the database refuses it
+    const refused = await recordBundle(t.db, {
+      tenantId: b.tenantId,
+      termMonths: 3,
+      startsOn: '2026-12-01',
+      amountMinor: 1,
+      currency: 'INR',
+      paid: false,
+      actor: { operator: 'ops.cli', ticket: 'OPS-1711' },
+      confirm: true,
+      clock,
+    }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(RecordBundleRefused);
+    expect((refused as RecordBundleRefused).code).toBe('overlapping_bundle');
   });
 });
 

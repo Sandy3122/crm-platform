@@ -179,7 +179,7 @@ async function recordBundleNow(db: Database, input: RecordBundleInput): Promise<
   if (!confirm) return result;
 
   const now = (input.clock ?? systemClock).now();
-  const written = await writeBundle(db, tenantId, {
+  const written = await writeBundleOrRefuse(db, tenantId, {
     termMonths: term,
     startsOn,
     endsOn,
@@ -210,6 +210,20 @@ async function recordBundleNow(db: Database, input: RecordBundleInput): Promise<
     bundleId: written.bundleId,
     invoiceNumber: written.invoiceNumber,
   };
+}
+
+/**
+ * writeBundle, with the database's own refusal said like the check's: an entry overlapping another one for the business
+ * (exclusion constraint tenant_bundle_no_overlap, 23P01; a write from another process at the same moment, or the edge where
+ * a correction moved a bundle) is `overlapping_bundle`, never a 500.
+ */
+async function writeBundleOrRefuse(...args: Parameters<typeof writeBundle>): ReturnType<typeof writeBundle> {
+  try {
+    return await writeBundle(...args);
+  } catch (e) {
+    if ((e as { code?: unknown }).code === '23P01') throw new RecordBundleRefused('overlapping_bundle');
+    throw e;
+  }
 }
 
 async function requireBillableTenant(db: Database, tenantId: string): Promise<void> {
