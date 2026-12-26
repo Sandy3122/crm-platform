@@ -260,6 +260,23 @@ describe('the save and the narrow sign-in keep only the token they were meant to
     expect((await active(s))[0]?.id).toBe(old?.id);
   });
 
+  it('with a working connection the save needs its version: none is 428, an old one 412, and nothing changes', async () => {
+    const s = await r.side('versions');
+    expect(await connect(s)).toBe('/ads/connections?google=connected');
+    const [old] = await active(s);
+    expect(await pick(s)).toBe('/ads/connections?google=pick');
+    const save = (etag?: string) =>
+      asProd(() =>
+        r.call(s.admin, 'PUT', `${G}/account`, {
+          body: { account_id: '1000000003' },
+          ...(etag ? { etag } : {}),
+        }),
+      );
+    expect((await save()).status).toBe(428);
+    expect((await save('"999"')).status).toBe(412);
+    expect((await active(s)).map((c) => c.id)).toEqual([old?.id]);
+  });
+
   it('a typed sign-in whose answer carries the Google Ads access keeps nothing', async () => {
     const s = await r.side('narrow-wide');
     const puts = r.store.calls.putAt;

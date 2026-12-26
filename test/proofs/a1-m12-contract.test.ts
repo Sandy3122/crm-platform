@@ -133,9 +133,20 @@ const CLIENT_GETS: Record<string, 403 | 404> = {
 };
 /** 403 for everyone: the two revenue reports, while the platform switch for revenue is off (Q-018) */
 const SWITCHED_OFF = new Set(['/v1/reports/revenue-by-source', '/v1/reports/lifetime-value']);
+/** 404 for everyone: the Google account lists exist only when the deployment has Google's wider access (M16-14c; test/ad-google-lists.test.ts) */
+const NOT_THERE = new Set([
+  '/v1/ad-results/connections/google/accounts',
+  '/v1/ad-results/connections/google/accounts/{id}/conversion-actions',
+]);
 type Who = keyof typeof callers;
 const onOwnClinic = (who: Who, path: string) =>
-  SWITCHED_OFF.has(path) ? 403 : who === 'client' ? (CLIENT_GETS[path] ?? 200) : 200;
+  NOT_THERE.has(path)
+    ? 404
+    : SWITCHED_OFF.has(path)
+      ? 403
+      : who === 'client'
+        ? (CLIENT_GETS[path] ?? 200)
+        : 200;
 
 const validator = createContractValidator();
 /** The caller's own clinic answers: the status in the table, a body the contract allows, and no id of the other clinic. */
@@ -217,6 +228,10 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
     '/v1/reports/campaigns/costs': [
       'test/campaign-costs.test.ts',
       "another business's field reads as omitted, a write naming it or another business's cost is 404",
+    ],
+    '/v1/ad-results/connections/google/accounts': [
+      'test/ad-google-lists.test.ts',
+      'B (and A in another session) never reads with A’s pick',
     ],
     // M16-03b: URL names have no id; the case compares the lists of two businesses
     '/v1/tracking/url-values': ['test/tracking-routes.test.ts', 'each business lists only its own'],
