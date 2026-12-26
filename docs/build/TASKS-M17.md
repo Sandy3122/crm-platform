@@ -513,21 +513,43 @@ Meta, Google and Unite connections, held messages; counts and ages only; link to
 Reviewers: isolation-auditor.
 
 ## M17-20 Platform settings and maintenance tools
-Status: todo · Depends on: M17-06 · Migration: maybe
+Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-06 · Migration: committed as
+`000103-m17-20-21-platform-settings-...` (schema 103): `platform.platform_setting`, `platform.platform_key`
 Steps: sign-up daily limit; platform app keys (Meta app, Google Ads, other providers) into the locked safe; feature
 switches per business; Maintenance page with the remaining commands (`secret-orphans`, `clear-erased-messages`,
 `backfill-role-templates`, `renew-feed`, `ad-results-stop`, `lead-lines`, `clear-ip-allowlist`, `register-client`)
 each with its preview.
-- [ ] Key values are never shown back after saving.
-Reviewers: isolation-auditor.
+- [x] Key values are never shown back after saving: `PUT /platform/keys/:name` puts the value into the secret store at the
+  platform scope (`src/platform/settings/index.ts` savePlatformKey) and answers set / not set and a date only; owner, reason
+  and the app code (`platform_key.set`). Tests: `test/ops-platform.test.ts:88` (route, store, log rows),
+  `apps/ops/tests/platform.spec.ts:16` (page).
+- [x] Sign-up daily limit set here is the one sign-up uses (`src/platform/identity/signup.ts:162,228`;
+  `test/ops-platform.test.ts:142`).
+- [x] Each Maintenance tool calls the SAME function as its command (commands refactored to `src/app/ops-maintenance.ts`),
+  previews first (`preview` row), runs as `attempted` + result, refusals logged (`src/platform/ops/activity.ts`
+  recordOpsPreview, runLoggedAction). Tests: `test/ops-platform.test.ts:157,174,250`; role and CRM-session refusals `:358`.
+Choices: feature switches per business = the two switches that exist (ad results to Meta and Google; every other feature
+is on for every business, owner rule 2026-12-23). `register-client` = the server's key check only; registering a partner
+stays the business administrator's step with their second factor (M12-18, PADR-023) - owner to confirm. `lead-lines` =
+the check-leads read. Keys saved here are not yet read by the running program (it still reads the deployment settings;
+the page says when a key is also there) - follow-up with M15. Ops-config shown on the page (non-secret values only).
+Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-21 E-mail settings and delivery
-Status: todo · Depends on: M17-05 · Migration: maybe
+Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-05 · Migration: in 000103
+with M17-20 (`platform.mail_delivery`)
 Steps: sender settings and a test send; list of system e-mails (sign-in code, invite, renewal, usage, lifecycle...)
 with a preview of each; delivery counts (sent, failed, bounced) per kind and per business; look up one address's last
 deliveries by exact address.
-- [ ] No full addresses in lists; exact lookup only; each lookup logged.
-Reviewers: isolation-auditor.
+- [x] No full addresses in lists; exact lookup only; each lookup logged: every send is noted with the keyed hash of the
+  address only (`src/platform/mail/delivery.ts` recordingMailer, wired in `src/app/mailer.ts`); counts are numbers; the
+  lookup takes one whole address in the body and finds it by hash; its log row and answer hold no address. Tests:
+  `test/ops-platform.test.ts:282,307`, `apps/ops/tests/platform.spec.ts` (e-mail part).
+Choices: sender settings are shown, not changed, from the page (they are deployment settings); the test send goes to a
+typed exact address. Bounced stays 0 until a mail provider's bounce report is connected (follow-up). Delivery rows kept
+90 days; a person erased within those 90 days keeps hash-only rows until then (no address is stored). Notes not yet
+written are lost if the process stops within 10 seconds. E-mail pages are owner-only (support has no Platform menu).
+Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-22 Notices to businesses
 Status: todo · Depends on: M17-05 · Migration: yes

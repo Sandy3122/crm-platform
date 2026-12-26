@@ -104,7 +104,9 @@
 // does not have (42P01 on 100).
 // M17-15/18: both move to 102. The session rule and the per-request session check read iam.identity.sign_in_blocked_at, and
 // the operator sign-in and Our team read platform.operator.invited_at, which schema 101 does not have (42703 on 101).
-export const SUPPORTED_SCHEMA = { min: 102, latest: 102 } as const;
+// M17-20/21: both move to 103. Sign-up reads platform.platform_setting, the mail recorder writes platform.mail_delivery and
+// the console reads and writes platform.platform_key, which schema 102 does not have (42P01 on 102).
+export const SUPPORTED_SCHEMA = { min: 103, latest: 103 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

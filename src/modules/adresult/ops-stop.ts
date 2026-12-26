@@ -55,6 +55,26 @@ export async function adResultStopTarget(
   return { hasSetting: s !== undefined, open: Number(n.rows[0]?.n ?? 0) };
 }
 
+/**
+ * M17-20 (the operator console's switches per business): whether the platform runs in this business, is stopped for this
+ * business alone, or is stopped platform-wide; `none` when the business has no setting for it. Reads only.
+ */
+export async function adResultStopState(
+  tx: TenantTx,
+  platform: AdPlatform,
+  now: Date,
+): Promise<'none' | 'running' | 'stopped_business' | 'stopped_platform'> {
+  const s = await tx.db
+    .selectFrom('adresult.setting')
+    .select('slow_until')
+    .where('platform', '=', platform)
+    .executeTakeFirst();
+  if (!s) return 'none';
+  const until = s.slow_until === null ? null : new Date(s.slow_until);
+  if (until === null || until.getTime() <= now.getTime() + 50 * YEAR_MS) return 'running';
+  return until.getTime() > now.getTime() + 150 * YEAR_MS ? 'stopped_business' : 'stopped_platform';
+}
+
 /** Stops the platform in this business (in the caller's transaction); answers whether a row changed. */
 export async function stopAdResults(tx: TenantTx, now: Date, o: StopInput): Promise<boolean> {
   const operator = checkedOperator(o.operator);

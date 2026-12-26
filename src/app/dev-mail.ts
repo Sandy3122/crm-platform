@@ -14,6 +14,7 @@ import type {
   OperatorInviteMail,
   OperatorSignInMail,
   SecondFactorChangedMail,
+  TestMail,
 } from '../platform/mail/index.ts';
 
 /** Reserved or example domains only (RFC 2606 / 6761): a real person's address is never written to the file. */
@@ -45,6 +46,7 @@ export function createDevFileMailer(file: string): Mailer {
     sendOperatorCode: ({ to, code }: LoginCodeMail) => write(to, `to: ${to}\noperator code: ${code}\n`),
     sendOperatorSignIn: ({ to, at }: OperatorSignInMail) =>
       write(to, `to: ${to}\noperator sign-in: ${at.toISOString()}\n`),
+    sendTestMessage: ({ to, at }: TestMail) => write(to, `to: ${to}\ntest e-mail: ${at.toISOString()}\n`),
     sendOperatorInvite: ({ to, consoleUrl }: OperatorInviteMail) =>
       write(to, `to: ${to}\noperator invite: ${consoleUrl}\n`),
   };

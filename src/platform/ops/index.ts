@@ -10,6 +10,7 @@ export {
   recordOpsRefusal,
   runAcrossBusinesses,
   runBusinessAction,
+  runLoggedAction,
   runBusinessSteps,
   runPlatformAction,
   runPlatformSteps,

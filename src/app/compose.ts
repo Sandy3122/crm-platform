@@ -152,6 +152,7 @@ import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { createMessageErasure } from './message-erasure.ts';
+import { opsPlatformDepsOf, opsPlatformRoutes } from './ops-platform-routes.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { remindNew } from './restore-reminders.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
@@ -460,6 +461,8 @@ export function composeApi(deps: {
    * which itself uses this file, so it cannot be built here); absent = the routes are not served.
    */
   signup?: SignupService;
+  /** M17-21: on shutdown, after the requests are done and before the database closes (the mail delivery notes) */
+  onDrained?: () => Promise<void>;
   /**
    * M17-07: the operator console's "New business" and "New test business" (src/app/ops-businesses.ts), built by main.ts for
    * the same reason as signup (they provision through provision.ts); given the staff invite service built here.
@@ -538,6 +541,7 @@ export function composeApi(deps: {
     },
     // M12-16: calls per service client, counted in memory and written once a minute
     clientUsage: clientUsageWriter(db, clock),
+    ...(deps.onDrained ? { onDrained: deps.onDrained } : {}),
     // M17-12 (PADR-097 amendment 1 point 7): the Razorpay and Stripe callbacks, on this public address; signing secrets in the store
     ...(deps.secrets ? { paymentHooks: { secrets: deps.secrets } } : {}),
     ...(tokens
@@ -596,6 +600,8 @@ export function composeApi(deps: {
             host: config.http.opsHost,
             identityKeys: config.identity,
             mailer: deps.mailer,
+            // M17-20/21: the Platform pages (settings, maintenance, e-mail)
+            routes: [opsPlatformRoutes(opsPlatformDepsOf(config, deps.secrets, permissions))],
             // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
             ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
             // M17-11 to M17-13: provider keys go into the secret store; production refuses test-mode keys

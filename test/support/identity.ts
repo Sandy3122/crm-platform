@@ -13,6 +13,7 @@ import type {
   OperatorInviteMail,
   OperatorSignInMail,
   SecondFactorChangedMail,
+  TestMail,
 } from '../../src/platform/mail/index.ts';
 import { csrfOf, grantPermissions } from './api.ts';
 
@@ -53,6 +54,11 @@ export class OutboxMailer implements Mailer {
   }
   async sendOperatorSignIn(mail: OperatorSignInMail): Promise<void> {
     this.operatorSignIns.push(mail);
+  }
+  /** M17-21: the operator console's test sends */
+  readonly testMessages: TestMail[] = [];
+  async sendTestMessage(mail: TestMail): Promise<void> {
+    this.testMessages.push(mail);
   }
   /** M17-18: invites to the operator console */
   readonly operatorInvites: OperatorInviteMail[] = [];
