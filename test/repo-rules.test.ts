@@ -31,6 +31,23 @@ describe('logging repository rules', () => {
     expect(problems.join('\n')).not.toContain('config.ts');
   });
 
+  it('the operator console keeps nothing in browser storage but its display choices (PADR-102 point 8)', () => {
+    const files = [
+      { path: 'apps/ops/src/pages/sign-in.tsx', text: "sessionStorage.setItem('k', v);" },
+      { path: 'apps/ops/src/session/store.ts', text: "localStorage.setItem('me', json);" },
+      { path: 'apps/ops/src/lib/i18n.ts', text: 'localStorage.setItem(LOCALE_KEY, locale);' },
+      { path: 'apps/ops/src/api/client.ts', text: 'const x = process.env.NODE_ENV;' },
+    ];
+    const problems = checkFiles(files);
+    const hits = (rule: string) =>
+      problems.filter((p) => p.includes(`[${rule}]`)).map((p) => p.split(':')[0]);
+    expect(hits('ops-storage-only-display-choices')).toEqual([
+      'apps/ops/src/pages/sign-in.tsx',
+      'apps/ops/src/session/store.ts',
+    ]);
+    expect(hits('no-process-env-in-client')).toEqual(['apps/ops/src/api/client.ts']);
+  });
+
   it('occupancy rows are written only through the one locking writer (A8)', () => {
     const writes = [
       'await sql`insert into platform.resource_occupancy (id) values (1)`.execute(tx.db);',

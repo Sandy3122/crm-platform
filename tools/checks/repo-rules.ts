@@ -39,10 +39,19 @@ export const RULES: Rule[] = [
   },
   {
     id: 'no-process-env-in-client',
-    appliesTo: /^apps\/web\/src\/.*\.tsx?$/,
+    appliesTo: /^apps\/(web|ops)\/src\/.*\.tsx?$/,
     pattern: /process\.env\b/,
     message:
       'client code reads build-time settings through import.meta.env (Vite); process.env is not available',
+  },
+  {
+    // PADR-102 point 8: nothing personal in the operator console's browser storage. Its only stored values are the two
+    // display choices (theme in the shared lib/theme.ts, language in lib/i18n.ts); session storage is never used.
+    id: 'ops-storage-only-display-choices',
+    appliesTo: /^apps\/ops\/src\/.*\.tsx?$/,
+    allowIn: /^apps\/ops\/src\/lib\/i18n\.ts$/,
+    pattern: /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.open|serviceWorker)\b/,
+    message: 'the operator console stores only its display choices (lib/i18n.ts); no other browser storage',
   },
   {
     id: 'no-console',
@@ -134,7 +143,7 @@ export function checkFiles(files: { path: string; text: string }[], rules: Rule[
 
 export function checkRepository(root: string): string[] {
   const files: string[] = [];
-  for (const d of ['src', 'migrations', 'apps/web/src']) walk(join(root, d), root, files);
+  for (const d of ['src', 'migrations', 'apps/web/src', 'apps/ops/src']) walk(join(root, d), root, files);
   return checkFiles(files.map((p) => ({ path: p, text: readFileSync(join(root, p), 'utf8') })));
 }
 
