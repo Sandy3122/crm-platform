@@ -57,7 +57,7 @@
 //
 // No personal data (number, text, name, provider id, sender key) in any log line, error, work item, metric label,
 // alert or staff-task argument: ids and fixed codes only.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AUTOMATION_CAPS, type ConversationFlagCode, DAY_MS, HOUR_MS } from '../automation/limits.ts';
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx, type Updateable } from '../db/index.ts';
@@ -402,8 +402,26 @@ function recipientKeyOf(deps: SendDeps): string {
 /** The recipient's own key on a connection: the digits of a phone, the provider's id of a provider user. */
 const keyOfRecipient = (to: ContactRef): string => (to.kind === 'phone' ? to.digits : to.id);
 
-const recipientHash = (to: ContactRef, key: string): string =>
-  parkedIdentifier(to.kind === 'phone' ? to.digits : `u:${to.id}`, key);
+// M12-06b-F2: the hash is keyed per business. One platform key gave the same code for the same number in every business, so two
+// businesses' exports side by side showed which customers they share. The key of a business is derived from the platform key
+// like the erasure fingerprints (`fingerprintKeys` in retention: HKDF, purpose label as salt, tenant id as info): equal numbers
+// give equal codes inside one business (its caps, its webhook and reminder matches, its exports), and different codes across.
+const tenantRecipientKeys = new Map<string, string>();
+function tenantRecipientKey(key: string, tenantId: string): string {
+  if (!isUuid(tenantId)) throw new Error('tenant id must be a uuid');
+  const id = `${key}\u0000${tenantId}`;
+  let k = tenantRecipientKeys.get(id);
+  if (!k) {
+    k = Buffer.from(hkdfSync('sha256', key, 'crm.recipient_hash.v1', tenantId, 32)).toString('hex');
+    if (tenantRecipientKeys.size >= 1_000) tenantRecipientKeys.clear();
+    tenantRecipientKeys.set(id, k);
+  }
+  return k;
+}
+
+/** The stored code of a recipient in one business (`message_attempt.recipient_hash`); `key` is the platform key (`recipientKey`). */
+export const recipientHash = (to: ContactRef, key: string, tenantId: string): string =>
+  parkedIdentifier(to.kind === 'phone' ? to.digits : `u:${to.id}`, tenantRecipientKey(key, tenantId));
 
 const validRecipient = (to: unknown): to is ContactRef => {
   if (typeof to !== 'object' || to === null) return false;
@@ -803,7 +821,7 @@ export function createSendPath(deps: SendDeps): SendPath {
       // count itself. A booking send with no conversation yet (the first template to a new number) is never capped:
       // there is nothing to loop with. An automated send WITHOUT a booking (M16-08f) is counted by the hashed number
       // instead, with or without a conversation (`numberCapHit`).
-      const hashOfRecipient = recipientHash(req.to, recipientKeyOf(deps));
+      const hashOfRecipient = recipientHash(req.to, recipientKeyOf(deps), tx.tenantId);
       // M16-08f (05f §47 addition A): the count by number is EXACT. One lock per business and number (its keyed hash, never
       // the number), taken after the sender lock and held to the end of this transaction, so a second request for the
       // same number counts after this one's row is committed. Booking sends are unchanged (soft, per conversation).
@@ -952,7 +970,7 @@ export function createSendPath(deps: SendDeps): SendPath {
         .executeTakeFirst();
       if (!row) return undefined;
       const want = Buffer.from(
-        recipientHash({ kind: 'phone', digits: a.recipientDigits }, recipientKeyOf(deps)),
+        recipientHash({ kind: 'phone', digits: a.recipientDigits }, recipientKeyOf(deps), tx.tenantId),
         'hex',
       );
       const got = Buffer.from(row.recipient_hash, 'hex');
@@ -961,7 +979,7 @@ export function createSendPath(deps: SendDeps): SendPath {
     async matchesReminder(tx, a) {
       if (a.recipientDigits === undefined || !isUuid(a.bookingId)) return undefined;
       const want = Buffer.from(
-        recipientHash({ kind: 'phone', digits: a.recipientDigits }, recipientKeyOf(deps)),
+        recipientHash({ kind: 'phone', digits: a.recipientDigits }, recipientKeyOf(deps), tx.tenantId),
         'hex',
       );
       const rows = await tx.db
