@@ -40,16 +40,6 @@ export function minorToInput(minor: number, currency: string): string {
   return `${s.slice(0, -digits)}.${s.slice(-digits)}`;
 }
 
-/** Integer minor units as money words in the operator's locale (AED 1,200.50). */
-export function formatMinor(minor: number, currency: string, locale = 'en'): string {
-  const digits = minorDigits(currency);
-  try {
-    return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(minor / 10 ** digits);
-  } catch {
-    return `${currency} ${minorToInput(minor, currency)}`;
-  }
-}
-
 /** Bundles that can still be paid: recorded unpaid, not replaced, with an invoice above zero. */
 export const dueBundles = (bundles: readonly PanelBundle[]): PanelBundle[] =>
   bundles.filter((b) => b.paymentState === 'recorded_unpaid' && (b.invoice?.amountMinor ?? 0) > 0);
@@ -78,3 +68,10 @@ export function nextStart(bundles: readonly PanelBundle[], today: Date = new Dat
 
 /** A value set inside a sentence, isolated from the sentence's direction (the text form of <bdi>). */
 export const isolate = (v: string | number): string => `\u2068${v}\u2069`;
+
+/** How long a preview must be on screen before the confirm press counts (a fast double click on Check is not a yes). */
+export const CONFIRM_GUARD_MS = 500;
+
+/** The confirm press counts: a preview is shown, and it has been on screen for the guard time. */
+export const confirmReady = (previewShownAt: number | null, now: number): boolean =>
+  previewShownAt !== null && now - previewShownAt >= CONFIRM_GUARD_MS;

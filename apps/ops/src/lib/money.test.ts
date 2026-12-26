@@ -1,6 +1,15 @@
 import type { BusinessBilling, PanelBundle } from '@ops/api/money';
 import { describe, expect, it } from 'vitest';
-import { dueBundles, minorToInput, nextStart, openLinkOf, parseAmount, renewalLive } from './money';
+import {
+  CONFIRM_GUARD_MS,
+  confirmReady,
+  dueBundles,
+  minorToInput,
+  nextStart,
+  openLinkOf,
+  parseAmount,
+  renewalLive,
+} from './money';
 
 const b = (over: Partial<PanelBundle>): PanelBundle => ({
   id: 'b1',
@@ -88,5 +97,13 @@ describe('what can be paid and what is running', () => {
       });
     expect(renewalLive(r('active'))).toBe(true);
     expect(renewalLive(r('cancel_requested'))).toBe(false);
+  });
+});
+
+describe('the confirm press after a preview', () => {
+  it('counts only once a preview is shown and has been on screen for the guard time', () => {
+    expect(confirmReady(null, 10_000)).toBe(false);
+    expect(confirmReady(10_000, 10_000 + CONFIRM_GUARD_MS - 1)).toBe(false);
+    expect(confirmReady(10_000, 10_000 + CONFIRM_GUARD_MS)).toBe(true);
   });
 });
