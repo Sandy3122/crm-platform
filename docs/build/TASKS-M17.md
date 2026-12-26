@@ -612,8 +612,8 @@ Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-22 Notices to businesses
 Status: built 2026-12-27 (Claude Code), branch `m17-22-notices` (merged with the M17 branch at 000105), reviews done
-(security safe to merge, migration approved, UI fixes in); migration drafted in `current.sql`, to be committed as 000106
-(SUPPORTED_SCHEMA 106 prepared, commented) · Depends on: M17-05 · Migration: yes
+(security safe to merge, migration approved, UI fixes in); migration committed as
+`000106-m17-22-notices-to-businesses-per-person-dismissals-and-the-n.sql`, SUPPORTED_SCHEMA 106 · Depends on: M17-05 · Migration: yes
 Steps: create a notice (title, text, start and end time, who: all, by plan, by country, chosen businesses), shown as a
 banner in the CRM, optional e-mail to business admins; staff can dismiss it.
 - [x] A notice for some businesses never shows in others (isolation test): `test/notices.test.ts:162` (by plan, by
