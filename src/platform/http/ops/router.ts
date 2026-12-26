@@ -58,6 +58,8 @@ export interface OpsProblemExtra {
   errors?: { field: string; code: string }[];
   retryAfterSeconds?: number;
   stepUpRequired?: true;
+  /** M17-09/10: what a refusal of a shared function is about (connection, Location or booking ids; never a person) */
+  ids?: string[];
 }
 
 /** Thrown in an ops route; the ops error handler answers it. A 4xx also tells the activity log it was a refusal. */
