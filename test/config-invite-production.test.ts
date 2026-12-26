@@ -40,6 +40,12 @@ const PRODUCTION: NodeJS.ProcessEnv = {
   CRM_SERVICE_TOKEN_SIGNING_KEY_KID: 'platform-key-1',
   CRM_SERVICE_TOKEN_ISSUER: 'https://id.example.com/',
   CRM_SERVICE_TOKEN_ENDPOINT_URL: 'https://api.example.com/v1/oauth/token',
+  // M12-20-F2: production also needs the erasure key (fixture upkeep; made at run time)
+  CRM_ERASURE_FINGERPRINT_KEY: randomBytes(32).toString('base64'),
+  // M12-29-F2: and the database settings (synthetic host)
+  CRM_DB_HOST: 'db.example.invalid',
+  CRM_DB_NAME: 'crm',
+  CRM_DB_PASSWORD: randomUUID(),
 };
 
 describe('assertApiProductionConfig: the invite configuration (M10-13a)', () => {
