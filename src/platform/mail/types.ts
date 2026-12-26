@@ -102,6 +102,15 @@ export type AdminNoticeMail =
   | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
   | { to: string; kind: AdResultNoticeKind; facts: AdResultNoticeFacts };
 
+/**
+ * M17-03 (PADR-102, section 50): the notice to an operator that their account was used to sign in to the operator console (no other facts)
+ * The time only (UTC, minute): never an internet address, a device, a code or who else is on the team.
+ */
+export interface OperatorSignInMail {
+  to: string;
+  at: Date;
+}
+
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
   /** M11-15: the self-serve signup code (its own fixed text: the code and the product name, nothing else) */
@@ -111,4 +120,8 @@ export interface Mailer {
   sendSecondFactorChanged(mail: SecondFactorChangedMail): Promise<void>;
   /** A notice to an administrator (usage, renewal, lifecycle, webhooks); a failed send is an event code only. */
   sendAdminNotice(mail: AdminNoticeMail): Promise<void>;
+  /** M17-03: the operator console's sign-in code (its own fixed text, so it is never mistaken for a CRM code) */
+  sendOperatorCode(mail: LoginCodeMail): Promise<void>;
+  /** M17-03: "your operator account signed in" after every new operator console session */
+  sendOperatorSignIn(mail: OperatorSignInMail): Promise<void>;
 }
