@@ -107,8 +107,8 @@ export async function setProviderEnabled(
     provider: PaymentProviderName;
     enabled: boolean;
     operatorId?: string | null | undefined;
-    /** the deployment's `config.production`: test-mode keys never take money there */
-    production?: boolean | undefined;
+    /** the deployment's `config.production` (required: no default that could take test money in production) */
+    production: boolean;
   },
 ): Promise<{ changed: boolean }> {
   if (!isPaymentProvider(input.provider)) throw new OnlinePaymentRefused('bad_provider');
@@ -606,7 +606,8 @@ export async function acceptProviderEvent(
     });
     // Stripe can send the first invoice before the checkout event that tells us the subscription's id: "not yet", so Stripe
     // retries; bounded, so a charge is never lost in silence
-    const young = ev.createdAt === undefined || now.getTime() - ev.createdAt * 1000 < NOT_YET_WINDOW_MS;
+    // an event that does not say when it was made counts as old: stored now rather than answered "not yet" for ever
+    const young = ev.createdAt !== undefined && now.getTime() - ev.createdAt * 1000 < NOT_YET_WINDOW_MS;
     if (
       ev.provider === 'stripe' &&
       (ev.kind === 'charge_paid' || ev.kind === 'charge_failed') &&
@@ -624,10 +625,11 @@ export async function acceptProviderEvent(
         .returning('id')
         .executeTakeFirst();
       if (!stored) return 'duplicate' as const;
-      if (hinted && PAID_KINDS.includes(ev.kind))
+      // money, or a failed charge (past the not-yet window), for a row of ours: a person looks; nothing is recorded
+      if (hinted && (PAID_KINDS.includes(ev.kind) || ev.kind === 'charge_failed'))
         await openAttention(tx, now, {
           businessId: hinted.business_id,
-          reason: 'unmatched_payment',
+          reason: ev.kind === 'charge_failed' ? 'charge_failed' : 'unmatched_payment',
           provider: ev.provider,
           eventId: stored.id,
           linkId: hinted.of === 'link' ? hinted.id : null,
@@ -726,6 +728,8 @@ async function openAttention(
       subscription_id: a.subscriptionId,
       created_at: now,
     })
+    // one open failed-charge entry per subscription (unique): a second stays the first
+    .onConflict((oc) => oc.doNothing())
     .execute();
 }
 

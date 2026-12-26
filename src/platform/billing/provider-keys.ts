@@ -64,8 +64,8 @@ export async function storeProviderKeys(
     apiKeys: ProviderApiKeys;
     hookSecret: string;
     operatorId?: string | null | undefined;
-    /** the deployment's `config.production`: test-mode keys are refused there (they never take real money) */
-    production?: boolean | undefined;
+    /** the deployment's `config.production` (required): test-mode keys are refused there (they never take real money) */
+    production: boolean;
   },
 ): Promise<void> {
   const { provider, mode } = input;
