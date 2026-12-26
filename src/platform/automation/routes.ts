@@ -15,7 +15,9 @@
 //    that sends it as `If-Match` is 412 when another save, a rename or a publish came first, checked in the UPDATE
 //    itself. A save without it replaces a draft of the older form as before, but a stored draft with Setups only with
 //    it (428 otherwise, in the same UPDATE): the builder sends it on every save, an older screen or client does not.
-//    A rename (PATCH) needs it.
+//    A rename (PATCH) needs it. A publish may send it: then a publish after another save, a rename or a publish is 412
+//    and nothing goes live (checked in the publish's own fenced UPDATE); without it the stored draft goes live as before.
+//    A draft save and a publish answer the ETag of the row as they left it; a replay of the same key answers that one again.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Pipeline, PipelineContext } from '../http/auth.ts';
@@ -431,12 +433,13 @@ export function registerWorkflowRoutes(
       },
     },
     async (req, reply) => {
-      let etag: string | undefined;
-      const r = await pipeline.runWrite(req, async (p) => {
+      // the new version is kept in the stored answer (the wire answer is a 204 without a body), so a replay answers the
+      // version of the original rename, as the draft save does
+      const r = await pipeline.runWrite<{ etag: string } | null>(req, async (p) => {
         const expectedEtag = ifMatchOf(req);
         if (expectedEtag === undefined) throw new ProblemError('precondition_required');
         if (!isUuid(req.params.id)) throw new ProblemError('not_found');
-        etag = (
+        const etag = (
           await renameWorkflow(
             p.tx,
             { access: p.access, actor: actorOf(p), correlationId: req.id },
@@ -447,11 +450,11 @@ export function registerWorkflowRoutes(
             },
           )
         ).etag;
-        return { status: 204, body: null };
+        return { status: 204, body: { etag } };
       });
       if (r.replayed) reply.header('idempotent-replayed', 'true');
-      if (etag !== undefined) reply.header('etag', etagHeader(etag));
-      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+      if (typeof r.body?.etag === 'string') reply.header('etag', etagHeader(r.body.etag));
+      return reply.code(r.status).header('cache-control', 'no-store').send(null);
     },
   );
 
@@ -547,8 +550,10 @@ export function registerWorkflowRoutes(
     { schema: { body: draftBodySchema, response: { 204: { type: 'null' } } } },
     async (req, reply) => {
       const expectedEtag = ifMatchOf(req);
-      let etag: string | undefined;
-      const r = await pipeline.runWrite(req, async (p) => {
+      // the stored answer keeps the new version (the wire answer is a 204 without a body), so a replay of the same key answers
+      // the version of the original save, never a later one (as webhook-endpoints and custom-fields keep theirs in the body);
+      // an answer stored before this has none
+      const r = await pipeline.runWrite<{ etag: string } | null>(req, async (p) => {
         if (!isUuid(req.params.id)) throw new ProblemError('not_found');
         const out = await editDraft(p.tx, { access: p.access, automation }, clock, req.params.id, {
           triggerEvent: req.body.trigger_event,
@@ -556,13 +561,12 @@ export function registerWorkflowRoutes(
           ...(req.body.allow_chained === true ? { allowChained: true } : {}),
           ...(expectedEtag !== undefined ? { expectedEtag } : {}),
         });
-        etag = out.etag;
-        return { status: 204, body: null };
+        return { status: 204, body: { etag: out.etag } };
       });
       if (r.replayed) reply.header('idempotent-replayed', 'true');
-      // the new version, so the next save can send it; a replay has none (read the workflow again)
-      if (etag !== undefined) reply.header('etag', etagHeader(etag));
-      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+      // the new version, so the next save can send it
+      if (typeof r.body?.etag === 'string') reply.header('etag', etagHeader(r.body.etag));
+      return reply.code(r.status).header('cache-control', 'no-store').send(null);
     },
   );
 
@@ -591,21 +595,30 @@ export function registerWorkflowRoutes(
       },
     },
     async (req, reply) => {
+      // optional (M16-08d): the version the editor saw, so only that draft goes live; read as on the draft save
+      const expectedEtag = ifMatchOf(req);
       const r = await pipeline.runWrite(req, async (p) => {
         if (!isUuid(req.params.id)) throw new ProblemError('not_found');
         const out = await publishDraft(
           p.tx,
           { clock, access: p.access, automation, actor: actorOf(p), correlationId: req.id },
           req.params.id,
-          req.body?.cancel_in_flight === true ? { cancelInFlight: true } : {},
+          {
+            ...(req.body?.cancel_in_flight === true ? { cancelInFlight: true } : {}),
+            ...(expectedEtag !== undefined ? { expectedEtag } : {}),
+          },
         );
         return {
           status: 200,
-          body: { id: out.id, version: out.version, cancelled_runs: out.cancelledRuns },
+          body: { id: out.id, version: out.version, cancelled_runs: out.cancelledRuns, etag: out.etag },
         };
       });
       if (r.replayed) reply.header('idempotent-replayed', 'true');
-      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+      // the version as exactly this publish left it, from its own transaction, kept in the stored answer so a replay
+      // answers the original one; it goes out as the ETag only, not in the body (the contract's answer is unchanged)
+      const { etag, ...answer } = r.body as typeof r.body & { etag?: string };
+      if (typeof etag === 'string') reply.header('etag', etagHeader(etag));
+      return reply.code(r.status).header('cache-control', 'no-store').send(answer);
     },
   );
 

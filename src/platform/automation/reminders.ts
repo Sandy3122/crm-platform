@@ -517,6 +517,11 @@ export interface PassedReminder {
   workflowId: string;
   stepId: string;
   startsAt: Date;
+  /**
+   * A reminder of a later Setup that had not started for the visit: that Setup's conditions were never judged for it, so
+   * the call may not apply (the operator checks them first). Left out for a reminder of the run's own Setup.
+   */
+  laterSetup?: true;
 }
 
 /**
@@ -600,7 +605,13 @@ async function passOverdueOf(
           tx.db,
         );
         if (Number(marked.numAffectedRows ?? 0) > 0)
-          passed.push({ bookingId: run.bookingId, workflowId: run.workflowId, stepId: s.stepId, startsAt });
+          passed.push({
+            bookingId: run.bookingId,
+            workflowId: run.workflowId,
+            stepId: s.stepId,
+            startsAt,
+            laterSetup: true,
+          });
       }
     const over = reminderShape(steps).steps.filter(
       (s) =>
@@ -642,14 +653,27 @@ async function passOverdueOf(
 
 /** What openings of this tenant found since `since` (`passOverdueReminders`), so that a second try prints it again. */
 export async function passedAtOpening(tx: TenantTx, since: Date): Promise<PassedReminder[]> {
-  const r = await sql<PassedReminder>`
-    select distinct r.entity_id as "bookingId", r.workflow_id as "workflowId", s.step_id as "stepId", b.starts_at as "startsAt"
+  const r = await sql<Omit<PassedReminder, 'laterSetup'> & { setupId: string | null; definition: unknown }>`
+    select distinct r.entity_id as "bookingId", r.workflow_id as "workflowId", s.step_id as "stepId", b.starts_at as "startsAt",
+           r.setup_id as "setupId",
+           coalesce(v.definition, case when w.version = r.workflow_version then w.definition end) as definition
       from platform.workflow_run_step s
       join platform.workflow_run r on r.id = s.run_id
+      join platform.workflow w on w.id = r.workflow_id
+      left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
       join platform.booking b on b.id = r.entity_id
      where s.outcome_code = ${REMINDER_PASSED_AT_OPENING} and s.created_at >= ${since}
      order by "startsAt", "bookingId", "stepId"`.execute(tx.db);
-  return r.rows.map((x) => ({ ...x, startsAt: new Date(x.startsAt) }));
+  // the mark of a later Setup's reminder is on a run of an earlier Setup (`passOverdueOf`): the step is not among its own
+  const out = new Map<string, PassedReminder>();
+  for (const { setupId, definition, ...x } of r.rows) {
+    const k = `${x.bookingId}|${x.workflowId}|${x.stepId}`;
+    const own = stepsOfSetup(definition, setupId)?.some((st) => st.id === x.stepId) ?? false;
+    const was = out.get(k);
+    if (was && !was.laterSetup) continue;
+    out.set(k, { ...x, startsAt: new Date(x.startsAt), ...(own ? {} : { laterSetup: true as const }) });
+  }
+  return [...out.values()];
 }
 
 // ---- visits no automatic reminder may be set up for ----------------------------------------------------------------------------

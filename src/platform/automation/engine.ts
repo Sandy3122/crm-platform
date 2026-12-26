@@ -79,6 +79,11 @@ export const SETUP_NOT_MATCHED = 'setup_not_matched';
  * not in the version the run is pinned to; the last attempt of a run's timer failed and the hand-on failed with it.
  */
 export const SETUPS_NOT_STARTED = 'automation.setups_not_started';
+/**
+ * A Setup's condition that was not true (M16-08d B4). Its own code, not the step's `condition_false` ("so it stopped"):
+ * with `any` the Setup may still go on, and either way the pass goes on to the next Setup. Rows written before keep theirs.
+ */
+export const SETUP_CONDITION_FALSE = 'setup_condition_false';
 export const SETUP_NOT_FOUND = 'setup_not_found';
 export const HAND_ON_FAILED = 'hand_on_failed';
 /**
@@ -366,7 +371,7 @@ const ISO = (d: Date) => d.toISOString();
  */
 const SEAT_STATES_BOOKED: readonly string[] = ['booked', 'confirmed'];
 /** The day a notice belongs to, so a notice raised once a day has one key a day (UTC: the platform clock). */
-const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
+export const DAY_KEY = (d: Date) => d.toISOString().slice(0, 10);
 
 const GUARDS = BUILT_IN_GUARDS;
 /** The anchors that are a time of the visit itself; any other anchor is a date field (`parseFieldRef`). */
@@ -1789,7 +1794,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         return DONE;
       }
       for (const [k, c] of setup.conditions.entries())
-        await recordStep(tx, run.id, c.id, verdicts[k] === 'true' ? 'condition_true' : 'condition_false');
+        await recordStep(tx, run.id, c.id, verdicts[k] === 'true' ? 'condition_true' : SETUP_CONDITION_FALSE);
       // judged: the time says so on the run, whether the Setup goes on or ends here
       await sql`update platform.workflow_run set setup_checked_at = ${now} where id = ${run.id}`.execute(
         tx.db,

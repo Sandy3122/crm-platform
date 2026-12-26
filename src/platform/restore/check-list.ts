@@ -25,6 +25,8 @@ const WHAT: Readonly<Record<string, string>> = {
     'WhatsApp messages that were being sent at the export: nobody knows whether they arrived. Never sent again from here',
   opt_out_kept:
     'WhatsApp senders with two different answers: a STOP in the export and none here. The STOP is kept (ids of the sender rows)',
+  ad_connection_kept:
+    'connections to Meta or Google in the export that were NOT loaded, because the business already has one for that platform and purpose here. The one here was kept (ids of the exported connections)',
   lead_source_unknown:
     'Leads whose first contact source is now "unknown": this export is older than format 4 and does not hold it. Reports by source count them there',
   lead_source_cleared:

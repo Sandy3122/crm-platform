@@ -4,24 +4,25 @@
 //
 // The list shows each automation with what starts it, its state in words and the version the runs follow. "Manage"
 // opens it in the same page (`?workflow=<id>`: an id and nothing else, so no name ever reaches the address bar, the
-// page title or the browser history; the Back button works). The detail view is automations-detail.tsx.
+// page title or the browser history; the Back button works). The detail view is detail.tsx.
 //
 // Designed states: loading (skeleton), empty ("No automations yet"), not permitted (403), error with a retry, and a
 // banner on an automation the safety limit paused.
 import { Workflow as WorkflowIcon } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { useSession } from '@/api/session';
 import { Badge } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
 import { EmptyPlace } from '@/records/display';
 import { LoadMoreFooter } from '@/records/load-more-table';
 import { RecordList } from '@/records/record-states';
 import { t } from '@/records/t';
-import { isWorkflowId, LIST_PATH, useWorkflows, type WorkflowSummary } from './automations-data';
-import { WorkflowView } from './automations-detail';
-import { statusLine, statusTone, statusWord, triggerWord } from './automations-words';
-import { SettingsPage } from './frame';
-import { useFocusHeading } from './unite-detail';
+import { SettingsPage } from '../settings/frame';
+import { useFocusHeading } from '../settings/unite-detail';
+import { isWorkflowId, LIST_PATH, useWorkflows, type WorkflowSummary } from './data';
+import { WorkflowView } from './detail';
+import { statusLine, statusTone, statusWord, triggerWord } from './run-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 
@@ -144,7 +145,7 @@ function WorkflowList() {
   );
 }
 
-export function Component() {
+function AutomationsPage() {
   const [params] = useSearchParams();
   const raw = params.get('workflow');
   const id = isWorkflowId(raw) ? raw : null;
@@ -165,4 +166,16 @@ export function Component() {
     return () => cancelAnimationFrame(frame);
   }, [id]);
   return id ? <WorkflowView id={id} headingRef={headingRef} /> : <WorkflowList />;
+}
+
+/**
+ * The page of ONE session. When the client state is cleared (the session ended, a tenant switch, a logout) it is emptied at
+ * once and stays empty for the rest of its life, so unsaved work of the builder never outlives the session and a late answer
+ * never fills the next session's data in.
+ */
+export function Component() {
+  const session = useSession();
+  const ended = useRef(false);
+  if (!session) ended.current = true;
+  return ended.current ? null : <AutomationsPage />;
 }

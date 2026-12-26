@@ -1,5 +1,6 @@
 // M16-11b (plan 6): the ad-result part of an erasure, run inside the erasure's transaction after the Inquiry module's part (which
-// deletes the leads' result seeds). A waiting result of the erased person ends `not_sent` / `erased`; one being sent or checked ends
+// deletes the leads' result seeds). A waiting result of the erased person never tried ends `not_sent` / `erased`; one tried before
+// (M16-12a), being sent or checked ends
 // `unknown` / `erased` (it may have reached the platform; an answer that comes back later writes nothing, because the row is no
 // longer `sending`). Every row of the person loses the ids that could link it to them (event id, request id, the platform's code,
 // the value sent) and any correction. The rows stay, for counts. What was already sent cannot be taken back here: the hook says
@@ -19,11 +20,15 @@ export async function eraseAdResultsOfInquiries(
   const ids = [...inquiryIds];
   const sent = await sql<{ n: number }>`
     select count(*)::int as n from adresult.ad_result
-     where inquiry_id = any(${ids}::uuid[]) and first_attempt_at is not null`.execute(tx.db);
+     where inquiry_id = any(${ids}::uuid[]) and (first_attempt_at is not null or state = 'sending')`.execute(
+    tx.db,
+  );
   const stopped = await sql<{ id: string }>`
     update adresult.ad_result
-       set state = case when state = 'waiting' then 'not_sent' else 'unknown' end,
-           reason = 'erased', finished_at = ${now}, lease_until = null, next_attempt_at = null
+       set state = case when state = 'waiting' and attempts = 0 then 'not_sent' else 'unknown' end,
+           reason = 'erased', finished_at = ${now}, lease_until = null, next_attempt_at = null,
+           first_attempt_at = case when state = 'sending' then coalesce(first_attempt_at, last_attempt_at)
+                                   else first_attempt_at end
      where inquiry_id = any(${ids}::uuid[]) and state in ('waiting', 'sending', 'checking')
     returning id`.execute(tx.db);
   await sql`

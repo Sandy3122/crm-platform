@@ -9,10 +9,11 @@
 //     the platform can register a new action or a new reason without this screen going blank.
 //   * Nothing here reads a name, a number or any message text: codes and whole numbers only.
 import { i18n } from '@lingui/core';
-import { codeLabel } from '@/lib/code-label';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
-import { bookingWord } from './attention-words';
+import { bookingWord } from '../settings/attention-words';
+
+const leadWord = (): string => lower(entityLabel('inquiry', 'one'));
 
 const i18nLocale = (): string | undefined => i18n.locale || undefined;
 
@@ -130,29 +131,6 @@ export function triggerWord(eventType: string): string {
 
 /* ---- actions ---- */
 
-const ACTIONS: Record<string, () => string> = {
-  create_task: () =>
-    t('automations.action.create_task', 'Open a staff {task}', {
-      task: lower(entityLabel('task', 'one')),
-    }),
-  assign: () => t('automations.action.assign', 'Give it to someone'),
-  change_stage: () => t('automations.action.change_stage', 'Move it to another stage'),
-  change_field: () => t('automations.action.change_field', 'Set a field'),
-  change_location: () => t('automations.action.change_location', 'Set the Location'),
-  send_message: () =>
-    t('automations.action.send_message', 'Send a message to the {contact}', {
-      contact: lower(entityLabel('contact', 'one')),
-    }),
-  notify_staff: () => t('automations.action.notify_staff', 'Tell the staff'),
-  tag_or_list: () => t('automations.action.tag_or_list', 'Add a tag'),
-  exit: () => t('automations.action.exit', 'Stop here'),
-};
-
-export function actionWord(kind: string): string {
-  const known = ACTIONS[kind];
-  return known ? known() : codeLabel(kind);
-}
-
 /* ---- runs ---- */
 
 export type RunState = 'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked';
@@ -200,6 +178,23 @@ const REASONS: Record<string, () => string> = {
     t('automations.reason.blocked_wrong_entity', 'the condition does not fit this kind of record'),
   blocked_unreadable: () =>
     t('automations.reason.blocked_unreadable', 'the saved automation is damaged and cannot be read'),
+  setup_not_found: () =>
+    t(
+      'automations.reason.setup_not_found',
+      'the next Setup was removed after this run started, so it did not start',
+    ),
+  hand_on_failed: () =>
+    t(
+      'automations.reason.hand_on_failed',
+      'the run could not hand over to the next Setup, so that Setup did not start',
+    ),
+  reminder_passed_at_opening: () =>
+    t(
+      'automations.reason.reminder_passed_at_opening',
+      'the reminder time had passed while the business was closed, so it was not sent',
+    ),
+  reminder_time_passed: () =>
+    t('automations.reason.reminder_time_passed', 'the reminder time had passed, so it was not sent'),
   setup_not_matched: () =>
     t('automations.reason.setup_not_matched', "this Setup's conditions were not met, so it was skipped"),
   blocked_value_expired: () =>
@@ -212,6 +207,17 @@ const REASONS: Record<string, () => string> = {
       'automations.reason.blocked_needs_setups',
       'this automation used several Setups, which could not run at that time',
     ),
+  blocked_stage: () =>
+    t('automations.reason.blocked_stage', 'the stage the step names is gone or does not fit this {lead}', {
+      lead: leadWord(),
+    }),
+  blocked_lost_reason: () =>
+    t('automations.reason.blocked_lost_reason', 'the reason for losing that the step names is gone'),
+  blocked_location: () => t('automations.reason.blocked_location', 'the Location the step names is gone'),
+  blocked_target_field: () =>
+    t('automations.reason.blocked_target_field', 'the field the step changes is gone or cannot be changed'),
+  blocked_option: () =>
+    t('automations.reason.blocked_option', 'an option the step names is gone from its list'),
 };
 
 /** One line for a run: its state, and why when the run says why. */
@@ -223,6 +229,42 @@ export function runLine(run: { state: RunState; reason: string | null }): string
     state,
     why: known ? known() : readable(run.reason),
   });
+}
+
+/* ---- which Setup a run belongs to ---- */
+
+/** What a run row says about its Setup: nothing, a number (and the Setup's title when it has one), or that it cannot be told. */
+export type RunSetup = { kind: 'none' } | { kind: 'number'; n: number; title: string } | { kind: 'unknown' };
+
+/**
+ * The Setup of a run, numbered as in the version that ran (`definition` is that version's). Said only when that version has
+ * more than one Setup. A run with no Setup id belongs to `setup_1`. An id the version does not have is never given another Setup's
+ * number: it is `unknown`.
+ */
+export function runSetupOf(definition: unknown, setupId: string | null | undefined): RunSetup {
+  if (typeof definition !== 'object' || definition === null) return { kind: 'none' };
+  const setups = (definition as { setups?: unknown }).setups;
+  if (!Array.isArray(setups) || setups.length <= 1) return { kind: 'none' };
+  const id = setupId ?? 'setup_1';
+  const at = setups.findIndex(
+    (x) => typeof x === 'object' && x !== null && (x as { id?: unknown }).id === id,
+  );
+  if (at < 0) return { kind: 'unknown' };
+  const title = (setups[at] as { title?: unknown }).title;
+  return { kind: 'number', n: at + 1, title: typeof title === 'string' ? title : '' };
+}
+
+export function runSetupWords(setup: RunSetup): string | null {
+  switch (setup.kind) {
+    case 'none':
+      return null;
+    case 'number':
+      return setup.title.trim() === ''
+        ? t('automations.runs.setup', 'Setup {n}', { n: setup.n })
+        : t('automations.runs.setupTitled', 'Setup {n}: {title}', { n: setup.n, title: setup.title });
+    case 'unknown':
+      return t('automations.runs.setupUnknown', 'One of its Setups');
+  }
 }
 
 /* ---- step history ---- */
@@ -248,6 +290,55 @@ const OUTCOMES: Record<string, () => string> = {
       booking: bookingWord(),
     }),
   guard_failed: () => t('automations.outcome.guard_failed', 'A check before the step said no'),
+  no_value: () =>
+    t('automations.outcome.no_value', 'There was no value to copy, so the field stayed as it was'),
+  value_does_not_fit: () =>
+    t(
+      'automations.outcome.value_does_not_fit',
+      'The value did not fit the field, so the field stayed as it was',
+    ),
+  value_duplicate: () =>
+    t(
+      'automations.outcome.value_duplicate',
+      'Another record already has this value, so the field stayed as it was',
+    ),
+  record_closed: () =>
+    t('automations.outcome.record_closed', 'The {lead} was already closed, so nothing was changed', {
+      lead: leadWord(),
+    }),
+  field_filled: () =>
+    t('automations.outcome.field_filled', 'The field already had a value, so it was left as it was'),
+  record_gone: () => t('automations.outcome.record_gone', 'The record is no longer there'),
+  // the condition of a Setup that is not true: with "any" the Setup may still go on, so it does not say the run stopped
+  setup_condition_false: () => t('automations.outcome.setup_condition_false', 'This condition was not true'),
+  setup_not_matched: () =>
+    t('automations.outcome.setup_not_matched', "This Setup's conditions were not met, so it was skipped"),
+  setup_not_found: () =>
+    t(
+      'automations.outcome.setup_not_found',
+      'The next Setup was removed after this run started, so it did not start',
+    ),
+  hand_on_failed: () =>
+    t(
+      'automations.outcome.hand_on_failed',
+      'The run could not hand over to the next Setup, so that Setup did not start',
+    ),
+  reminder_time_passed: () =>
+    t('automations.outcome.reminder_time_passed', 'The reminder time had passed, so it was not sent'),
+  reminder_passed_at_opening: () =>
+    t(
+      'automations.outcome.reminder_passed_at_opening',
+      'The reminder time passed while the business was closed, so it was not sent',
+    ),
+  conversation_cap: () =>
+    t(
+      'automations.outcome.conversation_cap',
+      'Not sent: this customer had already received the most automated messages allowed for this hour (from this automation) or this day (from all automations)',
+    ),
+  consent_missing: () =>
+    t('automations.outcome.consent_missing', 'Not sent: the customer has not agreed to this kind of message'),
+  opted_out: () => t('automations.outcome.opted_out', 'Not sent: the customer opted out of messages'),
+  no_recipient: () => t('automations.outcome.no_recipient', 'Not sent: there was nobody to send it to'),
 };
 
 export function outcomeWord(code: string): string {

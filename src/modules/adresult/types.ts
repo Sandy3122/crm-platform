@@ -59,7 +59,12 @@ export interface AdResultCtx {
   tx: TenantTx;
   clock: Clock;
   actor: Pick<AuditInput, 'actorType' | 'actorId' | 'correlationId'>;
+  /** M16-12a: wakes the sender of a platform in this transaction (a connection made or healthy again); absent: nobody is woken */
+  wake?: AdResultWake | undefined;
 }
+
+/** M16-12a: queues the sender of a platform for `at` in the caller's transaction (sender.ts, `adResultWakeOf`). */
+export type AdResultWake = (tx: TenantTx, platform: AdPlatform, at: Date) => Promise<void>;
 
 export const isAdPlatform = (v: unknown): v is AdPlatform => AD_PLATFORMS.includes(v as AdPlatform);
 export const isAdChannel = (v: unknown): v is AdChannel => AD_CHANNELS.includes(v as AdChannel);

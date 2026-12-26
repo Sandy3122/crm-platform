@@ -17,6 +17,42 @@ export {
   stillGoes,
 } from './checks.ts';
 export {
+  AD_CONNECTION_HEALTHS,
+  AD_CONNECTION_PENDING_MS,
+  AD_CONNECTION_PURPOSES,
+  AD_CONNECTION_SECRET_PURPOSE,
+  AD_CONNECTION_STATUSES,
+  AD_CONNECTION_STORE_DEADLINE_MS,
+  AD_GOOGLE_SIGN_INS_OPEN,
+  type AdConnection,
+  type AdConnectionHealth,
+  type AdConnectionInput,
+  AdConnectionNotStored,
+  type AdConnectionPurpose,
+  type AdConnectionStatus,
+  activateAdConnection,
+  activeAdConnection,
+  adConnectionMovedOn,
+  type ConnectionDeps,
+  type ConnectionRun,
+  cleanUpAdConnections,
+  connectAdPlatform,
+  currentAdConnection,
+  disconnectAdPlatform,
+  endEveryAdConnection,
+  forgetAdConnectionSecrets,
+  getAdConnection,
+  listAdConnections,
+  purgeGoogleSignIns,
+  purposeOf,
+  removeAdConnection,
+  reserveAdConnection,
+  setAdConnectionHealth,
+  storeAdConnectionToken,
+  turnAdConnection,
+  typedAdId,
+} from './connections.ts';
+export {
   AD_RESULTS_CONSUMER,
   AD_RESULTS_EVENT_KIND,
   AD_RESULTS_EVENT_TYPES,
@@ -33,16 +69,37 @@ export {
 } from './consumer.ts';
 export { adResultErasureHook, eraseAdResultsOfInquiries } from './erasure.ts';
 export { AD_RESULT_EVENT_ID_VERSION, adResultEventId, eventIdOrReason, lengthPrefixed } from './event-id.ts';
-export { adResultExportSources, adResultRestoreSinks } from './export-sources.ts';
 export {
+  adConnectionExportSource,
+  adConnectionRestoreSink,
+  adResultExportSources,
+  adResultRestoreSinks,
+} from './export-sources.ts';
+// M16-12b: the log, "Send again", the rights, the routes and the warnings
+export {
+  AD_RESULT_LOG_DEFAULT,
+  AD_RESULT_LOG_MAX,
+  type AdResultLogQuery,
+  type AdResultLogRow,
+  adResultLogRow,
+  listAdResultLog,
+  resendable,
+} from './log.ts';
+export { adResultValue, buildAdResultMessage, PLATFORM_ID_KIND_OF } from './message.ts';
+export {
+  AD_RESULT_CONNECTION_REF,
   AD_RESULT_RULE_REF,
   AD_RESULTS_NOTICE_KIND,
   AD_RESULTS_NOTICE_PERMISSION,
   type AdResultNoticeDeps,
   adResultNoticeKind,
   ensureAdResultRuleNotices,
+  queueAdResultConnectionNotice,
   queueAdResultNotice,
 } from './notice.ts';
+export { type OutcomeCtx, questionsAsked, type Recorded, recordAdResultAnswer } from './outcome.ts';
+export { AD_RESULTS_MANAGE, AD_RESULTS_VIEW } from './permissions.ts';
+export { sendAdResultAgain } from './resend.ts';
 export {
   type AdResultRecord,
   adResultsOfInquiry,
@@ -54,6 +111,7 @@ export {
   putAdResult,
   reopenEntries,
 } from './results.ts';
+export { type AdResultRouteDeps, registerAdResultRoutes } from './routes.ts';
 export {
   AD_RULE_TARGET_MAX,
   AD_RULE_WAIT_DEFAULT_MINUTES,
@@ -71,18 +129,51 @@ export {
   updateAdRule,
 } from './rules.ts';
 export {
+  AD_RESULT_REQUEST_MS,
+  AD_RESULT_RETRY_MS,
+  AD_RESULT_RUN_MS,
+  AD_RESULT_SENDER_REF,
+  AD_RESULTS_SEND_KIND,
+  type AdResultOps,
+  type AdResultOpsCode,
+  type AdResultSendDeps,
+  adResultSenderKey,
+  adResultSendersIn,
+  adResultSendKind,
+  adResultWakeOf,
+  ensureAdResultSenders,
+  type OpenAdSender,
+  wakeAdResultSender,
+} from './sender.ts';
+export {
   type AdResultLocationSwitch,
   type AdResultSetting,
+  type AdResultSettingChange,
   type AdResultSwitches,
   adResultLocationOn,
+  changeAdResultSetting,
   getAdResultSetting,
+  goLiveAdResults,
   listAdResultLocations,
   listAdResultSettings,
+  lockAdResultSettingRow,
   setAdResultLocation,
   setAdResultMode,
   setAdResultSwitches,
   switchOffAfterRestore,
 } from './settings.ts';
+export {
+  AD_RESULT_LEASE_MS,
+  type AdResultTurn,
+  endLeaseExpired,
+  nextAdResultTurnAt,
+  noAnswerStreak,
+  repeatOf,
+  type TakeDeps,
+  type TakeResult,
+  takeAdResultTurn,
+  usableChannels,
+} from './turn.ts';
 export {
   AD_CHANNELS,
   AD_MODES,
@@ -100,6 +191,15 @@ export {
   type AdResultCtx,
   type AdResultReason,
   type AdResultState,
+  type AdResultWake,
   type AdRuleEvent,
   type AdValueMode,
 } from './types.ts';
+export {
+  AD_RESULT_WARNINGS,
+  type AdResultWarning,
+  connectWarnings,
+  type PlatformFacts,
+  platformWarnings,
+  ruleWarnings,
+} from './warnings.ts';

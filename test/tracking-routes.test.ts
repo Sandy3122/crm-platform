@@ -1011,6 +1011,7 @@ describe('who may use the routes', () => {
     ['POST', '/v1/tracking/url-values', {}],
     ['PATCH', '/v1/tracking/url-values/utm_source', {}, ifm(1)],
     ['GET', '/v1/tracking/names-seen'],
+    ['GET', '/v1/tracking/fields'],
     ['GET', '/v1/tracking/value-maps'],
     ['POST', '/v1/tracking/value-maps', {}],
     ['PUT', '/v1/tracking/value-maps/order', { ids: 'not a list' }],

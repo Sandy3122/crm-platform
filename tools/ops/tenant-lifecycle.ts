@@ -143,8 +143,9 @@ if (phoneCommand) {
 const db = new Database(loadConfig().db);
 const clock = systemClock;
 // the engine of this tool: an opening may start the later Setup of an automation (src/app/tool-runtime.ts)
-const tool = buildToolRuntime(clock, 'tenant-lifecycle-tool');
 const tenantId = args.tenant as string;
+// its log lines name the business it works on
+const tool = buildToolRuntime(clock, 'tenant-lifecycle-tool', tenantId);
 const fates = leadFates({ db, leads: { inquiriesOfLeads, existingInquiries } });
 
 /**
@@ -253,13 +254,17 @@ try {
       console.log(
         `Done: ${r.from} -> ${r.to}.${r.decisionDueOn ? ` Decision due on ${r.decisionDueOn}.` : ''}`,
       );
-      for (const line of setupsNotStartedLines(tool.setupsNotStarted)) console.log(line);
+      // only what the committed transaction wrote: a first try that was undone says nothing here
+      for (const line of setupsNotStartedLines(await tool.committedSetupsNotStarted(db, tenantId)))
+        console.log(line);
       if (r.remindersPassed && r.remindersPassed.length > 0) {
         console.log(
           `CALL NOW: ${r.remindersPassed.length} reminder(s) whose time passed since they were set up. They are not sent late. Booking id, visit time (UTC), reminder:`,
         );
         for (const p of r.remindersPassed)
-          console.log(`  ${p.bookingId}  ${p.startsAt.toISOString()}  ${p.workflowId}/${p.stepId}`);
+          console.log(
+            `  ${p.bookingId}  ${p.startsAt.toISOString()}  ${p.workflowId}/${p.stepId}${p.laterSetup ? '  may not apply: a later Setup, check its conditions first' : ''}`,
+          );
       }
       if (r.messagesUnread) {
         console.log(

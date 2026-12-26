@@ -1,7 +1,11 @@
 // Process entry for the worker: runs the work-queue pools, stops cleanly on SIGTERM or SIGINT. Lives in src/app
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
 import { randomUUID } from 'node:crypto';
-import { ensureAdResultRuleNotices } from '../modules/adresult/index.ts';
+import {
+  cleanUpAdConnections,
+  ensureAdResultRuleNotices,
+  ensureAdResultSenders,
+} from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
 import {
   ensureContactSearchCurrent,
@@ -99,7 +103,7 @@ import {
   webhookKeySweepAlert,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
-import { registerAdResults } from './ad-results.ts';
+import { adResultOps, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
@@ -284,13 +288,16 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
   });
-  // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same)
+  // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same).
+  // M16-12a: the sender runs here; outside production against the simulator only, in production not at all until M16-13a.
   registerAdResults(runtime, {
     clock,
     catalogue: buildPermissionCatalogue(),
     mailer: d.mailer,
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
+    simulator: config.adResultsSimulator,
+    ops: adResultOps(rootLogger, new MetricsRegistry()),
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
@@ -521,6 +528,8 @@ export interface HourlySweeps {
   /** the process's own log line, and the logger the lines of one tenant are made from */
   log: ReturnType<Logger['with']>;
   baseLog: Logger;
+  /** M16 C0: the secret store, for the tokens of ad connections nobody uses any more (absent: they wait, and it is said) */
+  secrets?: SecretStore | undefined;
 }
 
 /** The checks the worker makes at its start and every hour. Answers the timer, for the stop of the process. */
@@ -528,7 +537,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
   // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
   // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
   // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
-  const { db, registry, catalogue, clock, log, baseLog } = o;
+  const { db, registry, catalogue, clock, log, baseLog, secrets } = o;
   const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
   const errorCode = (e: unknown): string => {
     const c = (e as { code?: unknown }).code;
@@ -542,6 +551,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
     );
     // listed as the dispatcher role: the application role sees no tenant without a tenant context (test/tenant-listing)
     const tenants = (await runnableTenantIds(db)).map((id) => ({ id }));
+    let adResultsWithoutSender = 0;
     for (const t of tenants) {
       const correlationId = uuidv7();
       try {
@@ -655,6 +665,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .with({ tenantId: t.id, correlationId })
           .warn('webhook.purge_arm_failed', { error_code: errorCode(e) });
       }
+      // M16 C0: the tokens of ad connections that are not used (a connection removed, swapped or never finished): secret first
+      try {
+        await cleanUpAdConnections({ run: (fn) => db.withTenant(t.id, fn), clock, secrets });
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('ad_results.connection_cleanup_failed', { error_code: errorCode(e) });
+      }
       // M16-11b: an ad-result rule that is on but names a retired stage or a removed value field is told about, once per version
       try {
         await db.withTenant(t.id, (tx) => ensureAdResultRuleNotices(tx, registry, clock, correlationId));
@@ -662,6 +680,18 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('ad_results.rule_check_failed', { error_code: errorCode(e) });
+      }
+      // M16-12a: a sender of ad results that died or was lost is woken again; waiting results too old for the platform end
+      try {
+        await db.withTenant(t.id, (tx) =>
+          ensureAdResultSenders(tx, registry, clock, correlationId, {
+            noSender: () => adResultsWithoutSender++,
+          }),
+        );
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('ad_results.sender_check_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {
@@ -687,6 +717,8 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
       }
     }
+    // M16-12a: businesses with ad results waiting while this process has no sender (production until M16-13a): one count an hour
+    if (adResultsWithoutSender > 0) log.warn('ad_results.no_sender', { count: adResultsWithoutSender });
     // M12-07: a clinic that was moved out still owes the 30-day clearing while it is being offboarded
     for (const id of await offboardingTenantIds(db)) {
       await armRawMessagePurge(db, registry, id, uuidv7(), baseLog);
@@ -775,6 +807,7 @@ if (import.meta.main) {
     clock: systemClock,
     log,
     baseLog: createLogger({ clock: systemClock }),
+    secrets,
   });
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {

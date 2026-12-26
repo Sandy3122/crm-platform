@@ -26,6 +26,8 @@ import type { Runtime } from '../../src/platform/runtime/index.ts';
 import { InMemorySecretStore, LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
 import { DEMO_MARKETS, seedAllDemos } from '../../tools/dev/seed.ts';
+import { insertConnection } from './ad-connection.ts';
+import { insertResult, insertRule, insertSetting } from './ad-result.ts';
 import { makeSession, withSession } from './api.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { testKeys } from './identity.ts';
@@ -685,12 +687,36 @@ async function fill(
     await new Promise((r) => setTimeout(r, 50));
   }
 
+  // M16-12b part 1: a setting, a rule, a working connection and a refused result of the clinic, so the routes of ad results
+  // name a record of the clinic (the rows are written as the owner, so the routes are what is tested)
+  await insertSetting(root, tenantId, { platform: 'meta', mode: 'live' }, now);
+  const adRule = await insertRule(root, tenantId, { event: 'lead_received', target: 'SyntheticLead' }, now);
+  const adConnection = (await insertConnection(root, tenantId, { platform: 'meta', purpose: 'results' })).id;
+  const adResult = await insertResult(
+    root,
+    tenantId,
+    {
+      inquiryId: inquiry,
+      ruleId: adRule,
+      state: 'refused',
+      reason: 'platform_refused',
+      providerCode: 'E100',
+      attempts: 1,
+    },
+    now,
+  );
+
   return {
     tenantId,
     adminMembershipId,
     admin,
     token,
     records: [
+      ['/v1/ad-results/', { id: adResult }],
+      ['/v1/ad-results/platforms/', { platform: 'meta' }],
+      ['/v1/ad-results/rules/', { id: adRule }],
+      ['/v1/ad-results/connections/', { id: adConnection }],
+      ['/v1/ad-results/connections/meta/', { purpose: 'results' }],
       ['/v1/contacts/', { id: contact, tag_id: tag }],
       ['/v1/contacts/{id}/retention-holds', { id: other }],
       ['/v1/contact-tags/', { id: tag }],

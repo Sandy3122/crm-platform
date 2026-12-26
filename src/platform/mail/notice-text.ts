@@ -90,6 +90,15 @@ const AD_RESULT: Record<AdResultNoticeKind, (product: string) => { subject: stri
     subject: `${p}: an ad result rule is switched off`,
     body: 'One of your rules for sending results to an ad platform names a stage that was retired or a value field that was removed, so it is switched off. Nothing is sent for it until it is changed.\n\nWhat you can do: open the ad result rules and choose another stage or value field, or remove the rule.',
   }),
+  // M16-12a
+  ad_results_access_expired: (p) => ({
+    subject: `${p}: an ad platform connection needs to be renewed`,
+    body: 'The access to one of your ad platform connections ended, so no results are sent over it. Results keep waiting until you connect again, or until they are too old for the platform.\n\nWhat you can do: open the ad results settings and connect the account again.',
+  }),
+  ad_results_blocked: (p) => ({
+    subject: `${p}: an ad platform blocked your results`,
+    body: 'An ad platform answered that it blocks results from one of your accounts, so the results waiting for it were not sent.\n\nWhat you can do: check the account at the ad platform, then connect it again in the ad results settings.',
+  }),
 };
 
 type NoticeContent =
