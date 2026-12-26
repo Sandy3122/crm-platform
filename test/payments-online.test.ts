@@ -166,13 +166,13 @@ const stripeEvent = (
   id: string,
   type: string,
   object: Record<string, unknown>,
-  extra: { livemode?: boolean; created?: number } = {},
+  extra: { livemode?: boolean; created?: number | null } = {},
 ) => ({
   id,
   object: 'event',
   type,
   livemode: extra.livemode ?? false,
-  ...(extra.created !== undefined ? { created: extra.created } : {}),
+  ...(extra.created === null ? {} : { created: extra.created ?? nowSeconds() }),
   data: { object },
 });
 const stripeInvoice = (subId: string, invoiceId: string, amount: number, hint?: string) => ({
@@ -319,12 +319,14 @@ beforeAll(async () => {
     mode: 'test',
     apiKeys: { keyId: 'rzp_test_abcdefgh', keySecret: RZP_KEY_SECRET },
     hookSecret: RZP_HOOK,
+    production: false,
   });
   await storeProviderKeys(t.db, secrets, clock, {
     provider: 'stripe',
     mode: 'test',
     apiKeys: { secretKey: 'sk_test_abcdefg' },
     hookSecret: STRIPE_HOOK,
+    production: false,
   });
 }, 90_000);
 afterAll(async () => {
@@ -379,14 +381,30 @@ describe('M17-12: providers off by default; manual billing unaffected', () => {
   it('a provider cannot be switched on without both keys stored; the settings never carry a key', async () => {
     expect(
       await refusal(() =>
-        setProviderEnabled(t.db, new InMemorySecretStore(), clock, { provider: 'stripe', enabled: true }),
+        setProviderEnabled(t.db, new InMemorySecretStore(), clock, {
+          provider: 'stripe',
+          enabled: true,
+          production: false,
+        }),
       ),
     ).toBe('keys_missing');
     expect(
-      (await setProviderEnabled(t.db, secrets, clock, { provider: 'razorpay', enabled: true })).changed,
+      (
+        await setProviderEnabled(t.db, secrets, clock, {
+          provider: 'razorpay',
+          enabled: true,
+          production: false,
+        })
+      ).changed,
     ).toBe(true);
     expect(
-      (await setProviderEnabled(t.db, secrets, clock, { provider: 'stripe', enabled: true })).changed,
+      (
+        await setProviderEnabled(t.db, secrets, clock, {
+          provider: 'stripe',
+          enabled: true,
+          production: false,
+        })
+      ).changed,
     ).toBe(true);
     const text = JSON.stringify(await providerSettings(t.db));
     const rows = JSON.stringify((await root.query(`select * from platform.payment_provider_setting`)).rows);
@@ -1080,6 +1098,82 @@ describe('review LOWs', () => {
     await drain();
     expect(mail.adminNotices.length).toBe(mails);
     expect(await openAttentions(w.tenant.tenantId)).toEqual([]);
+  });
+});
+
+describe('re-audit fixes', () => {
+  it('offboarding retries a cancel the provider never confirmed, and marks it done only when it went through', async () => {
+    const w = await world('IN');
+    const ourId = await renewal(w, 'INR', 47_000);
+    const { provider_subscription_id: subId } = await subRow(ourId);
+    // a cancel that the provider refused earlier: our row reads cancelled, the subscription may still charge
+    await root.query(
+      `update platform.payment_subscription set state = 'cancelled', cancelled_at = now(), failure_code = 'cancel_refused'
+        where id = $1`,
+      [ourId],
+    );
+    const down: typeof fetch = async () => new Response('{}', { status: 500 });
+    expect(
+      await refusal(() => endAutoRenewalNow({ db: t.db, clock, secrets, fetch: down }, w.tenant.tenantId)),
+    ).not.toBe('ok');
+    const failureOf = async () =>
+      (await root.query(`select failure_code from platform.payment_subscription where id = $1`, [ourId]))
+        .rows[0].failure_code;
+    expect(await failureOf()).toBe('cancel_refused');
+    const before = calls.length;
+    expect(await endAutoRenewalNow({ db: t.db, clock, secrets, fetch: fakeFetch }, w.tenant.tenantId)).toBe(
+      1,
+    );
+    expect(providerCalls(before)).toEqual([`POST /v1/subscriptions/${subId}/cancel`]);
+    expect(await failureOf()).toBe('offboarding');
+    expect(await endAutoRenewalNow({ db: t.db, clock, secrets, fetch: fakeFetch }, w.tenant.tenantId)).toBe(
+      0,
+    );
+  });
+
+  it('a manual operator handle cannot take a provider recorder name', async () => {
+    const w = await world('AE');
+    const err = await recordBundle(t.db, {
+      tenantId: w.tenant.tenantId,
+      termMonths: 3,
+      startsOn: '2026-12-01',
+      amountMinor: 1_000,
+      currency: 'AED',
+      paid: true,
+      actor: { operator: 'stripe:in_forged', ticket: 'OPS-1' },
+      confirm: true,
+      clock,
+    }).then(
+      () => 'ok',
+      (e: Error) => e.message,
+    );
+    expect(err).toMatch(/reserved for the payment providers/);
+    expect(await bundlesOf(w.tenant.tenantId)).toEqual([]);
+  });
+
+  it('a Stripe charge that does not say when it was made is stored at once; a late failed charge goes on decision-due', async () => {
+    const w = await world('AE');
+    const ourId = await renewal(w, 'AED', 21_000);
+    const inv = stripeInvoice('sub_stNoTime', 'in_notime', 21_000, ourId);
+    expect(await stripeHook(stripeEvent('evt_no_time', 'invoice.paid', inv, { created: null }))).toBe(200);
+    expect(await openAttentions(w.tenant.tenantId)).toEqual(['unmatched_payment']);
+    const x = await world('AE');
+    const otherId = await renewal(x, 'AED', 22_000);
+    const old = Math.floor((clock.now().getTime() - NOT_YET_WINDOW_MS - 60_000) / 1000);
+    expect(
+      await stripeHook(
+        stripeEvent(
+          'evt_old_fail',
+          'invoice.payment_failed',
+          stripeInvoice('sub_stOldFail', 'in_oldf', 0, otherId),
+          {
+            created: old,
+          },
+        ),
+      ),
+    ).toBe(200);
+    expect(await openAttentions(x.tenant.tenantId)).toEqual(['charge_failed']);
+    expect(await stateOf(x.tenant.tenantId)).toBe('active');
   });
 });
 
