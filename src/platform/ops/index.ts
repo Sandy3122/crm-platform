@@ -1,17 +1,68 @@
 // The operator console's platform side (M17, PADR-102). M17-02: operator accounts and the activity log. M17-03: the
 // sign-in (e-mail code + authenticator code, issuer crm-ops) and the sessions. M17-04: the one permission point and the one
 // activity-log helper of ops actions.
+// M17-15 People and M17-18 Our team and the activity log
 export {
   type OpsActionMeta,
   type OpsActor,
   OpsLogUnavailable,
   recordOpsPreview,
   recordOpsRefusal,
+  runAcrossBusinesses,
   runBusinessAction,
   runBusinessSteps,
+  runLoggedAction,
   runPlatformAction,
   runPlatformSteps,
 } from './activity.ts';
+export {
+  ACTIVITY_CSV_COLUMNS,
+  ACTIVITY_CSV_MAX,
+  ACTIVITY_PAGE_MAX,
+  type ActivityEntry,
+  ActivityFilterError,
+  type ActivityFilters,
+  businessNames,
+  checkActivityFilters,
+  csvField,
+  listOperatorActions,
+  operatorActionsCsv,
+} from './activity-log.ts';
+// M17-16/17: support access with the business's approval, the founder look, and the hand-off to a read-only CRM session
+export {
+  endLook,
+  type FounderLook,
+  LOOK_DEFAULT_MINUTES,
+  LOOK_MAX_MINUTES,
+  LOOK_MIN_MINUTES,
+  LookRefused,
+  listLooks,
+  openLook,
+  startLook,
+  sweepOperatorViews,
+} from './founder-look.ts';
+export {
+  admitView,
+  endViewsOfOperator,
+  exchangeHandoff,
+  expireHandoffs,
+  forgetOperatorViewsOf,
+  HANDOFF_CODE_TTL_MS,
+  type ViewKind,
+} from './handoff.ts';
+// M17-19: system health (counts and ages only)
+export {
+  type BusinessHealthRow,
+  businessHealth,
+  HEALTH_CODES,
+  type HealthCode,
+  type HealthEntry,
+  type HealthSignal,
+  type OneBusinessHealth,
+  type OpsHealthSource,
+  type SystemHealth,
+  systemHealth,
+} from './health.ts';
 export {
   changeOperatorRole,
   createFirstOwner,
@@ -19,6 +70,13 @@ export {
   FirstOwnerRefused,
   type FirstOwnerState,
   firstOwnerState,
+  INVITE_DAYS,
+  inviteExpiresAt,
+  inviteOperator,
+  isLastOwnerTrigger,
+  LastOwnerRefused,
+  listOperators,
+  maySignIn,
   OPERATOR_ACTION_RESULTS,
   OPERATOR_ISSUER,
   OPERATOR_ROLES,
@@ -26,12 +84,17 @@ export {
   type OperatorActionEntry,
   OperatorActionInputError,
   type OperatorActionResult,
+  OperatorInviteRefused,
+  OperatorResetRefused,
   type OperatorRole,
+  type OperatorView,
   openOperatorEmail,
   operatorByEmail,
   operatorEmailHash,
   recordOperatorAction,
+  refuseLastActiveOwner,
   resetOperatorFactorBreakGlass,
+  resetOperatorSecondFactor,
   sealOperatorEmail,
 } from './operators.ts';
 export {
@@ -83,3 +146,26 @@ export {
   verifyOperatorCode,
   verifyOperatorTotp,
 } from './sign-in.ts';
+export {
+  type BusinessFailed,
+  exactAddress,
+  findStaffUser,
+  isStaffUser,
+  LOOKUP_LIMIT,
+  lookupWaitSeconds,
+  noticeSecondFactorReset,
+  StaffActionIncomplete,
+  type StaffActionInput,
+  type StaffBusiness,
+  StaffRefused,
+  type StaffUserView,
+  setStaffSignInBlocked,
+  signOutStaffEverywhere,
+  staffUserView,
+} from './staff.ts';
+export {
+  listSupportAccess,
+  openSupportAccess,
+  type SupportGrant,
+  SupportOpenRefused,
+} from './support-access.ts';

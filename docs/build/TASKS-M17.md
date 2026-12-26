@@ -476,63 +476,139 @@ Reviewers: isolation-auditor, ui-reviewer.
 # Part D — People and access
 
 ## M17-15 Staff users across businesses
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-06 · Migration: yes (draft in `current.sql`, number at db:commit)
 Steps: People → find a staff user by their exact e-mail (no partial search, no browsing list); see their businesses and
 roles; reset their second factor (`reset-second-factor`), sign them out everywhere, block or unblock sign-in; reason and
 ticket each time.
-- [ ] Partial e-mail search is refused; each action is logged.
-Reviewers: isolation-auditor.
+- [x] Partial e-mail search is refused; each action is logged. Evidence: `test/ops-people.test.ts:142` (partial, wildcard
+  and domain-only refused 422 `exact_email_required`, unknown 404, all logged with no address), `:102` (owner and support
+  find; business and role names only), `:178` (billing 403, CRM session and no session 401), `:206`, `:230`, `:254`
+  (sign-out, block/unblock, second-factor reset: each logged attempted then done, an audit row in every business).
+Choices: the block is a new column `iam.identity.sign_in_blocked_at` (crm_app may update that column only), read by the one
+session rule (`activeMembership`) and the per-request session check, so no sign-in path makes a session and a live one
+stops. The lookup needs a reason and a ticket too (it reveals a person's businesses; owner confirmed). The reset uses
+`isPlatformOperator` from M17-03 (merged).
+Review fixes (2026-12-26): a trigger refuses a block change under a business context (`:304`, 42501; A1 pins crm_app's
+updatable identity columns to that one, `test/proofs/a1-m17-operator.test.ts`); actions reach the person's linked
+businesses only, kept to businesses not deleted, with no scan of other businesses (`:292`); a business that fails during
+an action is logged with its id and an error code; staff lookups are limited to 30 per operator per 10 minutes, counted
+from the activity log (`:318`, 429 `rate_limited`, logged). Not done as asked: a link for the old issuer/subject first
+admin and a migration backfill. Every production path already writes the link (invites and create-tenant's e-mail admin
+go through `ensureIdentity`); writing one for the issuer/subject kind (tests only) would leave a non-e-mail link that the
+unused sign-in removal keeps and re-records on every run; and a migration cannot see Memberships (FORCE row security,
+see 000041/000063). The staff identity has no display name to show, so the result heading echoes the typed address
+masked (memory only).
+Screens: `apps/ops/src/pages/people.tsx` (address cleared after the answer, never in the URL, title or storage; no reason
+chosen for the operator; focus on the first wrong field and on the result).
+Reviewers: isolation-auditor, migration-reviewer (the draft), ui-reviewer: findings fixed, see above.
 
 ## M17-16 Support access with the business's approval
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`; security, migration and UI reviews passed; merged with the M17 branch · Depends on: M17-06 · Migration: shares M17-17's (000104)
 Steps: business → Support access: request read-only access for N minutes (`request-operator-access`), see pending,
 approved, ended; open the business read-only once approved, in a new window with a clear "support view" banner.
-- [ ] Without approval nothing opens; access ends by itself.
+- [x] Without approval nothing opens; access ends by itself. Evidence: `test/ops-support-access.test.ts` (3: billing refused,
+  ticket required; `not_approved` before the admin approves, only the asking operator opens, read only, ends at the grant
+  end and the list shows `ended`; a revoke ends the session at the next request). Open = a one-time code (60 s, single use,
+  stored hashed, bound to the grant) exchanged at `POST /v1/auth/handoff` for a read-only session (`src/platform/ops/handoff.ts`).
 Reviewers: isolation-auditor.
 
 ## M17-17 Founder look (owners only, hidden from the business)
-Status: todo · Depends on: M17-01, M17-16 · Migration: yes
+Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`; security, migration and UI reviews passed; migration committed as 000104 (schema 104) · Depends on: M17-01, M17-16 · Migration: yes (000104)
 Steps: business → Look inside: TOTP again, reason and ticket, 2 h default (8 h max); opens the business read-only with
 a banner; no edits, exports, downloads or sends; entries go to our activity log and not to
 the business's log.
-- [ ] Every write route refuses a look session (proof covering all write routes).
-- [ ] Support and billing roles cannot start a look.
-- [ ] The look is in our activity log; the business's log has no entry.
+- [x] Every write route refuses a look session (proof covering all write routes). Evidence:
+  `test/proofs/m17-operator-view-read-only.test.ts` (3: every non-read `/v1` route of the composed API, over 150, gives 403
+  `operator_read_only` to a look and a support session, exports and downloads too; an operator Membership signed in the
+  ordinary way is refused every write; a sweep of every read writes nothing in the business, logs each read first and
+  adds no audit row). Two guards: an `onRequest` hook before the body is read, and the pipeline after sign-in.
+- [x] Support and billing roles cannot start a look. Evidence: `test/ops-founder-look.test.ts` (7), also the app code at
+  that moment (`codeNow` in `src/platform/ops/policy.ts`), reason, ticket, 1 to 8 h (2 h default).
+- [x] The look is in our activity log; the business's log has no entry. Evidence: `test/ops-founder-look.test.ts` (start
+  and end rows with `duration_minutes`, no audit row, each read in `platform.operator_look_read` first, a read whose log
+  row fails is refused 503); A1 rows of the 3 new tables in `test/proofs/a1-m17-founder-look.test.ts` (6). Where the look
+  is hidden from the business is listed in `.local/m17-plans/M17-16-notes.md`. Review round 1 (2026-12-26): a look touches no
+  Membership at all (authorised from the look row; the read-only template at the one permission point), the view's business
+  transaction is read only, files are refused by what the answer is, one look at a time, the hourly sweep ends looks and idle
+  codes, offboarding empties the read rows' ids; tests in `test/operator-view-guards.test.ts`, the look and support tests.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M17-18 Our team and the activity log
-Status: todo · Depends on: M17-04 · Migration: no
+Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-04 · Migration: yes (same draft as M17-15)
 Steps: Our team → invite an operator, set role, disable, reset their sign-in (owner, authenticator code again);
 Activity log screen with filters (operator, action, business, date) and a CSV download for owners.
-- [ ] The last owner cannot be disabled or demoted.
-- [ ] The log cannot be edited from any screen or route.
-Reviewers: isolation-auditor, ui-reviewer.
+- [x] The last owner cannot be disabled or demoted. Evidence: `test/ops-team.test.ts:192` (route 409 `last_owner`, logged;
+  the one helper `refuseLastActiveOwner` in `disableOperator`/`changeOperatorRole`; a row trigger
+  `platform.operator_last_owner_guard` refuses it for crm_app and crm_owner, 23514, and its refusal maps to the same 409)
+  and `:241` (a console with a single owner and no other owner row; an invited-only owner does not block disabling a
+  support operator). The trigger fires only when an active owner loses that status, takes an advisory lock and locks the
+  owner rows (no write skew). This replaces the "code, not a trigger" note of M17-02: both now.
+- [x] The log cannot be edited from any screen or route. Evidence: `test/ops-team.test.ts:330` (no PUT, PATCH or DELETE
+  route; the activity routes are GET only; crm_app UPDATE/DELETE refused 42501) with the add-only trigger of M17-02.
+Also tested: invite, role change, disable, authenticator reset and 403/401 for other roles and a CRM session
+(`test/ops-team.test.ts:80`, `:107`, `:154`); filters and pages (`:283`); the CSV is owner-only, codes and ids only, and
+formula-safe (`:309`); an invite works 7 days (`platform.operator.invited_at`), can be sent again while invited (200), and
+a run-out invite gets no sign-in code until it is sent again (`:354`). Choices: owners see operators' addresses on Our
+team (answer body only, no-store; owner confirmed); the invite e-mail is texts-as-code (`sendOperatorInvite`); the
+activity list shows the business name (read in that business's own transaction), the CSV keeps ids; all times in UTC,
+the same clock as the date filters. Schema 101 (`SUPPORTED_SCHEMA` {101, 101}).
+Screens: `apps/ops/src/pages/team.tsx`, `apps/ops/src/pages/activity.tsx`; browser specs `people`, `team`, `activity`
+(16, one axe check per screen) run green locally on 2026-12-26.
+Reviewers: isolation-auditor, ui-reviewer, migration-reviewer: findings fixed.
 
 # Part E — Platform
 
 ## M17-19 System health
-Status: todo · Depends on: M17-06 · Migration: maybe (read functions)
+Status: built 2026-12-26 (Claude Code), branch `m17-19-system-health`; isolation-auditor safe to merge, ui-reviewer findings repaired (partial read says Partly checked, worst first, per-source ages, 45-second shared system read, deleted business 404) · Depends on: M17-06 · Migration: no (no read function: `db-catalog` allows no SECURITY DEFINER; background tasks are one dispatcher query across businesses, the rest one tenant transaction per business, at most 500 per view, `complete: false` past that)
 Steps: per business and in total: failed and stuck background tasks, failing partner deliveries, broken WhatsApp,
 Meta, Google and Unite connections, held messages; counts and ages only; link to the business page.
-- [ ] Counts only, no customer data (test).
-Reviewers: isolation-auditor.
+- [x] Counts only, no customer data (test). `test/ops-health.test.ts` "both answers carry only allowed fields and
+  strings": a planted error text, phone number, customer name and host never appear; each of the 12 codes counted
+  with the age of its oldest; Beta's page counts only Beta's; owner and support 200 with no log row, billing 403
+  logged as refused, CRM session 401 (8 tests). Server: `src/platform/ops/health.ts`, `src/platform/http/ops/health-routes.ts`,
+  ad connections through `src/modules/adresult/health.ts` (a source port wired in `src/app/compose.ts`). Screen:
+  `apps/ops/src/pages/health.tsx` (lazy), section `apps/ops/src/components/business-health.tsx`, menu entry for owner
+  and support; browser spec `apps/ops/tests/health.spec.ts` (9 tests, one axe check) passed once with the API mocked.
+Reviewers: isolation-auditor, ui-reviewer.
 
 ## M17-20 Platform settings and maintenance tools
-Status: todo · Depends on: M17-06 · Migration: maybe
+Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-06 · Migration: committed as
+`000103-m17-20-21-platform-settings-...` (schema 103): `platform.platform_setting`, `platform.platform_key`
 Steps: sign-up daily limit; platform app keys (Meta app, Google Ads, other providers) into the locked safe; feature
 switches per business; Maintenance page with the remaining commands (`secret-orphans`, `clear-erased-messages`,
 `backfill-role-templates`, `renew-feed`, `ad-results-stop`, `lead-lines`, `clear-ip-allowlist`, `register-client`)
 each with its preview.
-- [ ] Key values are never shown back after saving.
-Reviewers: isolation-auditor.
+- [x] Key values are never shown back after saving: `PUT /platform/keys/:name` puts the value into the secret store at the
+  platform scope (`src/platform/settings/index.ts` savePlatformKey) and answers set / not set and a date only; owner, reason
+  and the app code (`platform_key.set`). Tests: `test/ops-platform.test.ts:88` (route, store, log rows),
+  `apps/ops/tests/platform.spec.ts:16` (page).
+- [x] Sign-up daily limit set here is the one sign-up uses (`src/platform/identity/signup.ts:162,228`;
+  `test/ops-platform.test.ts:142`).
+- [x] Each Maintenance tool calls the SAME function as its command (commands refactored to `src/app/ops-maintenance.ts`),
+  previews first (`preview` row), runs as `attempted` + result, refusals logged (`src/platform/ops/activity.ts`
+  recordOpsPreview, runLoggedAction). Tests: `test/ops-platform.test.ts:157,174,250`; role and CRM-session refusals `:358`.
+Choices: feature switches per business = the two switches that exist (ad results to Meta and Google; every other feature
+is on for every business, owner rule 2026-12-23). `register-client` = the server's key check only; registering a partner
+stays the business administrator's step with their second factor (M12-18, PADR-023) - owner to confirm. `lead-lines` =
+the check-leads read. Keys saved here are not yet read by the running program (it still reads the deployment settings;
+the page says when a key is also there) - follow-up with M15. Ops-config shown on the page (non-secret values only).
+Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-21 E-mail settings and delivery
-Status: todo · Depends on: M17-05 · Migration: maybe
+Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-05 · Migration: in 000103
+with M17-20 (`platform.mail_delivery`)
 Steps: sender settings and a test send; list of system e-mails (sign-in code, invite, renewal, usage, lifecycle...)
 with a preview of each; delivery counts (sent, failed, bounced) per kind and per business; look up one address's last
 deliveries by exact address.
-- [ ] No full addresses in lists; exact lookup only; each lookup logged.
-Reviewers: isolation-auditor.
+- [x] No full addresses in lists; exact lookup only; each lookup logged: every send is noted with the keyed hash of the
+  address only (`src/platform/mail/delivery.ts` recordingMailer, wired in `src/app/mailer.ts`); counts are numbers; the
+  lookup takes one whole address in the body and finds it by hash; its log row and answer hold no address. Tests:
+  `test/ops-platform.test.ts:282,307`, `apps/ops/tests/platform.spec.ts` (e-mail part).
+Choices: sender settings are shown, not changed, from the page (they are deployment settings); the test send goes to a
+typed exact address. Bounced stays 0 until a mail provider's bounce report is connected (follow-up). Delivery rows kept
+90 days; a person erased within those 90 days keeps hash-only rows until then (no address is stored). Notes not yet
+written are lost if the process stops within 10 seconds. E-mail pages are owner-only (support has no Platform menu).
+Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-22 Notices to businesses
 Status: todo · Depends on: M17-05 · Migration: yes

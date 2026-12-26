@@ -296,6 +296,7 @@ File: `src/components/patterns/states.tsx`
 - **OmittedFieldGuard**: renders nothing only for `undefined`; `null` and `''` reach the child.
 - **OfflineBanner**: sticky, `navigator.onLine` plus online/offline events, says what still works.
 - **SuspendedTenantBanner** (M11-16): persistent warning bar in the app shell, `role="status"`, words from `api/errors.ts` (`suspendedWords`, also the answer to a refused change). **MaintenanceBanner** (M11-16): the same bar in the info look for maintenance. Which one shows comes from the session (`tenant_state`, `tenant_mode`) and from refusals (`api/standing.ts`). Project code on the existing `Banner`; no new package.
+- **OperatorViewBanner** (M17-16/17): see "Operator views" below.
 - **FirstRunChecklist** (`pages/first-run.tsx`, M11-16): four-step card on Today for administrators; reuses `RecordSection`, `SheetForm`, `FormField`, `SelectField`; "Hide" is in memory only. Project code, no new package.
 - **VersionConflict**: inline alert banner for 412 with reload and optional dismiss (a banner, not a modal, so edits stay visible).
 - **PendingSyncState**: "Saved, waiting for {target}" badge.
@@ -748,6 +749,75 @@ console code (`apps/ops/build/check-web-bundle.ts`).
 - Gallery: none (console) · Tests: `apps/ops/src/api/client.test.ts`, `apps/ops/src/session/store.test.ts`
 - Used in: `apps/ops/src/main.tsx`
 
+## Operator views (M17-16/17)
+
+### OperatorViewBanner
+- Source: project (`src/components/patterns/states.tsx`; lucide `ScanEye`, `Headset`) · URL: n/a · Date: 2026-12-26
+- Licence: project code (lucide-react ISC) · Dependencies added: none
+- Bundle cost (first load, it is in the shell): about 1 kB gzip, estimated from the sources (the component ~0.5 kB, the
+  two icons ~0.4 kB); not measured with a production build
+- Adaptations: deliberately not a business `Banner`: a solid bar in the console's own colours from tokens (ink for a
+  founder look, accent for a support view, the other colour as a 4px edge), an "Operator console" label, its own icon,
+  and "Until 14:30 GMT+4" from the session's `expires_at` in `<bdi>`. The shell keeps its `role="status"` region mounted
+  from the first render, so the banner is announced when it appears. No personal data in it.
+- Gallery: none · Tests: `tests/operator-view.spec.ts` (milestone close: banner in light, dark, right-to-left and the
+  support view, one axe check; screenshots local only)
+- Used in: `src/components/layout/app-shell.tsx`
+
+### /handoff page
+- Source: project (`src/pages/handoff.tsx`, lazy route) · Date: 2026-12-26 · Dependencies added: none
+- Adaptations: takes the one-time code from the address fragment and clears it before anything else, posts it in the
+  body, then opens the read-only session; "link not valid" and "cannot reach the server" states
+- Tests: `tests/operator-view.spec.ts`
+- Used in: `src/router.tsx`
+
+### BusinessAccess, SupportAccessPanel, LookPanel (operator console)
+- Source: project (`apps/ops/src/pages/business-access.tsx`, on `Badge`, `Button`, `FormErrorSummary`, `WhyFields`,
+  `LabelledSelect`, `CodeField`) · Date: 2026-12-26 · Dependencies added: none
+- Bundle cost: a lazy chunk of the console's business page (`React.lazy`), not in its first load
+- Adaptations: lists have loading and "could not be loaded" + Try again states; failures of open and end are shown at the
+  panel and focused; busy buttons stay focusable (`isPending`, so `aria-disabled`) and only one hand-off code is made at
+  a time; Cancel returns focus to "Ask for access" or "Start a look"; a success note is focused and read out; dates in
+  `<bdi>`; the blocked-window link is cleared after a minute or once used; ending another owner's look asks first,
+  naming the ticket
+- Gallery: none (console) · Tests: `apps/ops/tests/access.spec.ts` (one axe check on the two panels),
+  `apps/ops/src/lib/access.test.ts`, `apps/ops/tests/access-screenshots.spec.ts` (local only)
+- Used in: `apps/ops/src/pages/business.tsx`
+### ActionDialog
+- Source: project (on `DialogContent` with `role="alertdialog"`, `FormErrorSummary`, `ReasonField`, `TicketField`,
+  `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.5 kB gzip
+- Adaptations: the confirm step of every People and Our team action: what happens, extra fields, a reason that is never
+  chosen for the operator, a ticket (required, optional or not asked); the first wrong field or the refusal summary takes
+  focus; the step-up prompt opens over it and the action repeats once; it cannot be closed while sending
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`, `apps/ops/tests/team.spec.ts`
+- Used in: `apps/ops/src/pages/people.tsx`, `apps/ops/src/pages/team.tsx`
+
+### LabeledSelect
+- Source: project (React Aria `Select` with the shared `Label`, `FieldDescription`, `FieldError`, `SelectItem` and the
+  Select look) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.3 kB gzip
+- Adaptations: a real label wired to the list, a help line in the same place as a text field's (so fields in one row
+  line up), a placeholder, an error under the list, and a ref to the trigger so a screen can focus it on an error
+- Gallery: none (console) · Tests: `apps/ops/tests/activity.spec.ts`, `apps/ops/tests/team.spec.ts`
+- Used in: `apps/ops/src/components/why-fields.tsx`, `apps/ops/src/pages/activity.tsx`, `apps/ops/src/pages/team.tsx`
+
+### ReasonField
+- Source: project (on `LabeledSelect`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.1 kB gzip
+- Adaptations: the reason list of an operator action (short codes in words, never free text); starts empty with "Choose
+  a reason" and says "Choose a reason." when sent without one
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`
+- Used in: `apps/ops/src/components/action-dialog.tsx`, `apps/ops/src/pages/people.tsx`
+
+### TicketField
+- Source: project (on `FormField`, `Input`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.1 kB gzip
+- Adaptations: the support ticket reference (like OPS-1234), left to right in both directions, no autocomplete or spell
+  check, sent in capitals; required or optional; an input ref so a screen can focus it on an error
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`, `apps/ops/src/lib/people-rules.test.ts`
+- Used in: `apps/ops/src/components/action-dialog.tsx`, `apps/ops/src/pages/people.tsx`
+
 ### MoneyAction
 - Source: project (on `LabelledSelect`, `FormField`, `FormErrorSummary`, `Button`) · URL: n/a · Date: 2026-12-26
 - Licence: project code · Dependencies added: none · Bundle cost: in the lazy money chunks only
@@ -766,3 +836,21 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   business as a link by id, the provider and the time with its zone; owner and billing mark one dealt with
 - Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
 - Used in: `apps/ops/src/pages/money.tsx`, `apps/ops/src/pages/business-billing.tsx`; ready for Home (M17-09)
+
+### HealthSignals (HealthSignals, OldestAge)
+- Source: project · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy (health chunks only)
+- Adaptations: what is in trouble in one business, one line per code: the count as a whole ICU plural sentence and the
+  age of the oldest as "3 hours" (Intl.NumberFormat long units) inside `<bdi>`; counts and ages only, nothing about a
+  customer, a message or a payload (the API carries nothing else)
+- Gallery: none (console) · Tests: `apps/ops/tests/health.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/health.tsx`, `apps/ops/src/components/business-health.tsx`
+
+### BusinessHealthPanel
+- Source: project (on `HealthSignals`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy
+- Adaptations: the System health section of a business's page, owner and support only (the page does not load it for
+  billing): loading, an error with Try again (focus goes to it) distinct from "Nothing needs a look", the check time with
+  its zone, a link to the System health page
+- Gallery: none (console) · Tests: `apps/ops/tests/health.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/business.tsx`

@@ -91,6 +91,7 @@ import {
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
 import { type DecisionDueMailDeps, sendDecisionDueMail } from '../platform/ops/decision-due-mail.ts';
+import { sweepOperatorViews } from '../platform/ops/index.ts';
 import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
 import { type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
@@ -120,7 +121,7 @@ import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
-import { configuredMailer } from './mailer.ts';
+import { configuredRecordedMailer } from './mailer.ts';
 import { senderErasedAt } from './message-erasure.ts';
 import { remindNew } from './restore-reminders.ts';
 import { secretReferenceCensus } from './secret-references.ts';
@@ -816,6 +817,12 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       } catch (e) {
         log.warn('ops.decision_due_mail_failed', { error_code: errorCode(e) });
       }
+    // M17-16/17: founder looks whose time is over get their end row in our log; unused codes and idle view sessions end
+    try {
+      await sweepOperatorViews(db, clock);
+    } catch (e) {
+      log.warn('ops.view_sweep_failed', { error_code: errorCode(e) });
+    }
     // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
     await ensureMessagingChecks(db, registry, clock, (tenantId, e) =>
       baseLog
@@ -844,13 +851,18 @@ if (import.meta.main) {
   const db = new Database(config.db);
   // the credential store is the same one the API uses (src/app/stores.ts)
   const secrets = secretStoreFromConfig(config);
+  // M17-21: every send noted for the operator console's delivery counts (never the address); flushed on shutdown
+  const recorded = configuredRecordedMailer(config, db, systemClock, (code) =>
+    log.error('mail.delivery_record_failed', { error_code: code }),
+  );
   const runtime = composeWorkerRuntime({
     config,
     db,
     clock: systemClock,
     logger: rootLogger,
     ...(secrets ? { secrets } : {}),
-    mailer: configuredMailer(config),
+    // M17-21: every send noted for the operator console's delivery counts (never the address)
+    mailer: recorded.mailer,
   });
   // PADR-074 Decision 3, the permission half: the delivery fence asks the ONE enforcement point whether the person
   // who started a work item still holds the permission its kind declares. Built here, at the composition root,
@@ -920,7 +932,7 @@ if (import.meta.main) {
         ...(config.identity && config.http.opsHost
           ? {
               opsMail: {
-                mailer: configuredMailer(config),
+                mailer: recorded.mailer,
                 keys: config.identity,
                 consoleOrigin: `https://${config.http.opsHost}`,
               },
@@ -936,7 +948,13 @@ if (import.meta.main) {
     process.once(signal, () => {
       clearInterval(sweepTimer);
       workers.stop().then(
-        () => db.close().then(() => process.exit(0)),
+        // the mail delivery notes still held are written before the database closes; never rejects
+        () =>
+          recorded
+            .flush()
+            .catch(() => undefined)
+            .then(() => db.close())
+            .then(() => process.exit(0)),
         () => process.exit(1),
       );
     });

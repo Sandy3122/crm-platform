@@ -7,10 +7,9 @@
 // Without --confirm it only says how many feeds it would renew. Prints tenant ids only. Running it twice is harmless: the
 // clients read in full once more. Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (run the same command again).
 import { parseArgs } from 'node:util';
+import { MaintenanceRefused, renewFeedRun } from '../../src/app/ops-maintenance.ts';
 import { Database } from '../../src/platform/db/index.ts';
-import { renewFeeds } from '../../src/platform/feed/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { existingTenantIds } from '../../src/platform/tenancy/index.ts';
 import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
@@ -47,15 +46,24 @@ if (!ticket || !CODE.test(ticket)) fail('--ticket is required: a short code');
 const db = new Database(loadOpsConfig().db);
 const correlationId = uuidv7();
 try {
-  const existing = await existingTenantIds(db);
-  const tenantIds = all ? existing : existing.filter((id) => id === tenant);
-  if (tenantIds.length === 0) {
+  // M17-20: the same function the operator console's Maintenance page calls
+  const run = await renewFeedRun(db, {
+    ...(all ? {} : { tenantId: tenant as string }),
+    operator,
+    ticket,
+    correlationId,
+    dryRun: !args.confirm,
+  }).catch((e: unknown) => {
+    if (e instanceof MaintenanceRefused) return null;
+    throw e;
+  });
+  if (run === null) {
     console.error('Refused: no such tenant. Nothing changed.');
     process.exitCode = 2;
   } else if (!args.confirm) {
-    console.log(`Dry run: ${tenantIds.length} feed(s) would get a new id. Nothing changed. Add --confirm.`);
+    console.log(`Dry run: ${run.count} feed(s) would get a new id. Nothing changed. Add --confirm.`);
   } else {
-    const results = await renewFeeds(db, { tenantIds, operator, ticket, correlationId });
+    const results = run.results;
     const failed = results.filter((r) => r.error);
     for (const r of results) if (!r.error) console.log(`tenant ${r.tenantId}: new feed id`);
     for (const r of failed) console.error(`NOT DONE: tenant ${r.tenantId} (${r.error})`);

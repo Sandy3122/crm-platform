@@ -20,7 +20,9 @@ import './index.css';
 const toSignIn = () => {
   // the invite page (M10-13b) is outside the signed-in app, like sign-in: nothing there sends a person to sign-in
   const here = window.location.pathname;
-  if (here !== '/sign-in' && here !== '/invite') void router.navigate('/sign-in', { replace: true });
+  // the operator hand-off (M17-16/17) likewise: its page says when a code is not valid
+  if (here !== '/sign-in' && here !== '/invite' && here !== '/handoff')
+    void router.navigate('/sign-in', { replace: true });
 };
 // a 401 outside sign-in: the session ended (idle, overall limit, logout elsewhere)
 onSessionEnded(() => {
@@ -33,7 +35,7 @@ onPolicyHold((held) => (held ? policyHold.raise() : policyHold.clear()));
 // another tab signed out, switched tenant or signed in as someone else
 listenForClears(() => {
   // sign-in and the invite page are where a person is signed out: another tab clearing must not move them
-  if (window.location.pathname === '/sign-in' || window.location.pathname === '/invite') return;
+  if (['/sign-in', '/invite', '/handoff'].includes(window.location.pathname)) return;
   signInContext.set({ reason: 'signed_out_elsewhere', returnTo: null });
   toSignIn();
 });

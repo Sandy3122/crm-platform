@@ -112,7 +112,9 @@ describe('logging repository rules', () => {
       expect(checkFiles([{ path: allowed, text }]), allowed).toEqual([]);
     for (const refused of ['src/platform/billing/admin.ts', 'src/platform/tenancy/billing-helpers.ts'])
       expect(
-        checkFiles([{ path: refused, text }]).some((p) => p.includes('[provisioner-checked-only-in-billing]')),
+        checkFiles([{ path: refused, text }]).some((p) =>
+          p.includes('[provisioner-checked-only-in-billing]'),
+        ),
         refused,
       ).toBe(true);
   });

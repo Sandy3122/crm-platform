@@ -33,9 +33,29 @@ tags:
     description: The signed-in operator's own session.
   - name: Businesses
     description: The businesses we run (M17-06, M17-07); platform data and counts only.
+  - name: Access
+    description: >
+      Support access with the business's approval (M17-16) and the founder look (M17-17, owners only, hidden from the
+      business); both open the business read-only in the CRM through a one-time hand-off code.
   - name: Money
     description: >
       Manual billing, payment links, automatic renewal and the payment providers (M17-11 to M17-13). No card data, ever.
+  - name: People
+    description: Staff users of every business, found by their exact sign-in address (M17-15).
+  - name: Our team
+    description: Our own operators, owners only (M17-18).
+  - name: Activity log
+    description: What our team did in the console; read only (M17-18).
+  - name: Platform settings
+    description: The sign-up daily limit, the platform app keys (never shown back) and the switches of a business (M17-20).
+  - name: Maintenance
+    description: The terminal commands of operations, each with a preview and a run (M17-20).
+  - name: E-mail
+    description: The mail sender, the system e-mails, delivery counts and the exact-address lookup (M17-21).
+  - name: Health
+    description: >
+      System health (M17-19): failed and stuck background tasks, failing partner deliveries, broken connections and held
+      messages, per business and in total. Codes, counts and the age of the oldest only.
   - name: Plans
     description: The plan catalogue and a business's plan and limits (M17-08); platform data only.
   - name: State
@@ -923,6 +943,1021 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Problem' }
+  # ---------- M17-15 People ----------
+  /staff-users/lookup:
+    post:
+      operationId: opsStaffUserLookup
+      tags: [People]
+      summary: Find a staff user by their exact sign-in address
+      description: >
+        The address goes in the body only (never in the URL) and is never answered back, stored or logged. Only one whole
+        address is accepted: a partial address, a wildcard or a domain alone is refused (422, field `email`, code
+        `exact_email_required`). An unknown address is 404. Every lookup is in the activity log with its reason and ticket.
+      x-ops-action: staff.read
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, reason, ticket]
+              additionalProperties: false
+              properties:
+                email: { type: string, minLength: 1, maxLength: 254 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: The staff user (ids, business names and states, role names; never an address).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffUser' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /staff-users/{staffUserId}/second-factor-reset:
+    post:
+      operationId: opsStaffUserSecondFactorReset
+      tags: [People]
+      summary: Reset the staff user's second factor (as ops:reset-second-factor)
+      description: >
+        Revokes every second-factor credential, ends their sessions in every business with one audit row in each, and
+        e-mails them the notice. 503 when some business could not be reached: run it again (safe to repeat).
+      x-ops-action: staff.second_factor_reset
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/StaffUserId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: &staffAction
+        '200':
+          description: The staff user after the action.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffUser' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /staff-users/{staffUserId}/sign-out-everywhere:
+    post:
+      operationId: opsStaffUserSignOutEverywhere
+      tags: [People]
+      summary: End every session of the staff user in every business
+      x-ops-action: staff.sign_out_everywhere
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/StaffUserId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: *staffAction
+  /staff-users/{staffUserId}/sign-in-block:
+    post:
+      operationId: opsStaffUserSignInBlock
+      tags: [People]
+      summary: Block the staff user's sign-in everywhere (and end their sessions)
+      x-ops-action: staff.sign_in_block
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/StaffUserId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: *staffAction
+  /staff-users/{staffUserId}/sign-in-unblock:
+    post:
+      operationId: opsStaffUserSignInUnblock
+      tags: [People]
+      summary: Let the staff user sign in again
+      x-ops-action: staff.sign_in_unblock
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/StaffUserId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: *staffAction
+  # ---------- M17-18 Our team ----------
+  /operators:
+    get:
+      operationId: opsOperatorList
+      tags: [Our team]
+      summary: Our operators (owners only)
+      x-ops-action: operator.read
+      responses:
+        '200':
+          description: Every operator, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Operator' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: opsOperatorInvite
+      tags: [Our team]
+      summary: Invite an operator (state invited; they set up an authenticator at their first sign-in)
+      x-ops-action: operator.invite
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role, reason]
+              additionalProperties: false
+              properties:
+                email: { type: string, minLength: 3, maxLength: 254 }
+                role: { $ref: '#/components/schemas/OperatorRole' }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: The address is still invited; the invite is sent again (it works for 7 more days) with this role.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '201':
+          description: Invited; the invite e-mail is sent after the commit. It works for 7 days.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /operators/{operatorId}/role:
+    post:
+      operationId: opsOperatorRoleChange
+      tags: [Our team]
+      summary: Change an operator's role (their sessions end); never the last active owner (409 last_owner)
+      x-ops-action: operator.role_change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role, reason]
+              additionalProperties: false
+              properties:
+                role: { $ref: '#/components/schemas/OperatorRole' }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses: &operatorAction
+        '200':
+          description: The operator after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /operators/{operatorId}/disable:
+    post:
+      operationId: opsOperatorDisable
+      tags: [Our team]
+      summary: Disable an operator (their sessions end); never the last active owner (409 last_owner)
+      x-ops-action: operator.disable
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses: *operatorAction
+  /operators/{operatorId}/second-factor-reset:
+    post:
+      operationId: opsOperatorSecondFactorReset
+      tags: [Our team]
+      summary: Reset another operator's authenticator (their sessions end; they set up a new one at the next sign-in)
+      x-ops-action: operator.second_factor_reset
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: *operatorAction
+  # ---------- M17-18 Activity log (read only: no operation changes or removes an entry) ----------
+  /activity:
+    get:
+      operationId: opsActivityList
+      tags: [Activity log]
+      summary: The activity log, newest first, filtered and paged
+      x-ops-action: activity.read
+      parameters:
+        - { name: operatorId, in: query, schema: { type: string, format: uuid } }
+        - { name: action, in: query, schema: { type: string, maxLength: 170 } }
+        - { name: businessId, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, description: 'From this day (UTC), inclusive.', schema: { type: string, format: date } }
+        - { name: to, in: query, description: 'To this day (UTC), inclusive.', schema: { type: string, format: date } }
+        - { name: cursor, in: query, description: 'The nextCursor of the page before.', schema: { type: string, maxLength: 200 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ActivityEntry' }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /activity/export:
+    get:
+      operationId: opsActivityExport
+      tags: [Activity log]
+      summary: The filtered activity log as CSV (owners; codes, ids and times only; at most 10,000 rows)
+      description: >
+        Newest first. The header `X-Rows-Truncated: true` says more rows matched than the file holds. The download is
+        itself in the activity log.
+      x-ops-action: activity.export
+      parameters:
+        - { name: operatorId, in: query, schema: { type: string, format: uuid } }
+        - { name: action, in: query, schema: { type: string, maxLength: 170 } }
+        - { name: businessId, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: The CSV file.
+          headers:
+            X-Rows-Truncated:
+              description: true when more rows matched than the file holds.
+              schema: { type: string, enum: ['true', 'false'] }
+          content:
+            text/csv:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /platform/settings:
+    get:
+      operationId: opsPlatformSettings
+      tags: [Platform settings]
+      summary: The sign-up daily limit and which platform app keys are set (never a value)
+      x-ops-action: settings.read
+      responses:
+        '200':
+          description: Settings; keys as set / not set and a date only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformSettings' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/settings/signup-limit:
+    put:
+      operationId: opsSetSignupLimit
+      tags: [Platform settings]
+      summary: Set the sign-up daily limit
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignupLimitChange' }
+      responses:
+        '200':
+          description: The limit in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignupLimit' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/keys/{name}:
+    put:
+      operationId: opsSetPlatformKey
+      tags: [Platform settings]
+      summary: Put a platform app key into the secret store
+      description: >
+        Owner only, with a reason and the authenticator code within 10 minutes. The value goes into the secret store at the platform scope and is never shown again.
+      x-ops-action: platform_key.set
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, enum: [meta_app_secret, meta_verify_token, google_oauth_client_secret, webhook_park_key, smtp_password] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformKeyChange' }
+      responses:
+        '200':
+          description: Saved. The answer never holds the value, only that it is set and when.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformKeySaved' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}/switches:
+    get:
+      operationId: opsBusinessSwitches
+      tags: [Platform settings]
+      summary: One business's switches (ad results to Meta and Google)
+      x-ops-action: business.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: 'Each switch: none, running, stopped_business or stopped_platform.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessSwitches' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/config:
+    get:
+      operationId: opsPlatformConfig
+      tags: [Maintenance]
+      summary: The deployment's settings that are not secret
+      x-ops-action: maintenance.read
+      responses:
+        '200':
+          description: Name and value pairs; a key, password or token appears only as set / not set.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigView' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/maintenance/secret-orphans:
+    post:
+      operationId: opsSecretOrphans
+      tags: [Maintenance]
+      summary: A business's secrets that no row names (secret-orphans)
+      description: >
+        The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result). A run needs deleteCount, the number the preview showed.
+      x-ops-action: maintenance.run
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretOrphansJob' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretOrphansResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/maintenance/clear-erased-messages:
+    post:
+      operationId: opsClearErasedMessages
+      tags: [Maintenance]
+      summary: Messages of people erased earlier (clear-erased-messages)
+      description: >
+        The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result).
+      x-ops-action: maintenance.run
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaintenanceJob' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PerBusinessCounts' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/maintenance/backfill-role-templates:
+    post:
+      operationId: opsBackfillRoleTemplates
+      tags: [Maintenance]
+      summary: Role templates every business should have (backfill-role-templates)
+      description: >
+        The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result).
+      x-ops-action: maintenance.run
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaintenanceJob' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PerBusinessCounts' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/maintenance/renew-feed:
+    post:
+      operationId: opsRenewFeedAll
+      tags: [Maintenance]
+      summary: A new change-feed id for every business (renew-feed --all)
+      description: >
+        The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result).
+      x-ops-action: maintenance.run
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaintenanceJob' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RenewFeedResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/maintenance/renew-feed:
+    post:
+      operationId: opsRenewFeed
+      tags: [Maintenance]
+      summary: A new change-feed id for one business (renew-feed)
+      description: >
+        The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result).
+      x-ops-action: business.connections
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/BusinessId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaintenanceJob' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RenewFeedResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/maintenance/ad-results-stop:
+    post:
+      operationId: opsAdResultsStopAll
+      tags: [Maintenance]
+      summary: Stop or resume one ad platform for every business (ad-results-stop)
+      description: >
+        The same function as the terminal command. mode preview lists the businesses with a setting; stop and resume change them.
+      x-ops-action: maintenance.run
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdResultsStopJob' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdResultsStopResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/maintenance/ad-results-stop:
+    post:
+      operationId: opsAdResultsStop
+      tags: [Maintenance]
+      summary: Stop or resume one ad platform for one business (ad-results-stop --tenant)
+      description: >
+        The same function as the terminal command.
+      x-ops-action: business.connections
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/BusinessId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdResultsStopJob' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdResultsStopResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/maintenance/lead-check:
+    post:
+      operationId: opsLeadCheck
+      tags: [Maintenance]
+      summary: 'After a move: leads that did not come by themselves (lead-lines, restore-tenant check-leads)'
+      description: >
+        Reads only; logged as a preview.
+      x-ops-action: business.connections
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/BusinessId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonOnly' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeadCheckResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/maintenance/clear-ip-allowlist:
+    post:
+      operationId: opsClearIpAllowlist
+      tags: [Maintenance]
+      summary: Remove a business's IP allow-list (clear-ip-allowlist)
+      description: >
+        The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result). Needs a ticket.
+      x-ops-action: staff.ip_allowlist_clear
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/BusinessId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaintenanceJob' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClearIpAllowlistResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/maintenance/partner-key-check:
+    post:
+      operationId: opsPartnerKeyCheck
+      tags: [Maintenance]
+      summary: Check a partner's public key (register-client)
+      description: >
+        The server's own check of a client key (a private key is refused). Registering the client stays the business administrator's step (M12-18).
+      x-ops-action: partner_key.check
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PartnerKeyCheck' }
+      responses:
+        '200':
+          description: The preview (nothing changed) or the result of the run; ids, codes and counts only.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PartnerKeyCheckResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/email:
+    get:
+      operationId: opsEmail
+      tags: [E-mail]
+      summary: The mail sender (no user or password) and the list of system e-mails
+      x-ops-action: email.read
+      responses:
+        '200':
+          description: Sender and mail kinds.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailOverview' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/email/mails/{kind}:
+    get:
+      operationId: opsEmailPreview
+      tags: [E-mail]
+      summary: The words of one system e-mail, with made-up sample values
+      x-ops-action: email.read
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{1,63}$' }
+      responses:
+        '200':
+          description: Subject and text exactly as sent, with sample values (code 123456, example.test links).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailPreview' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/email/test-send:
+    post:
+      operationId: opsEmailTestSend
+      tags: [E-mail]
+      summary: Send a test e-mail to one typed address
+      x-ops-action: email.test_send
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TestSend' }
+      responses:
+        '202':
+          description: Sent to the mail server. The activity log has no address.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestSent' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /platform/email/deliveries:
+    get:
+      operationId: opsEmailDeliveries
+      tags: [E-mail]
+      summary: Delivery counts per kind and per business (numbers only)
+      x-ops-action: email.read
+      parameters:
+        - name: days
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 90, default: 7 }
+      responses:
+        '200':
+          description: Counts of sent, failed and bounced mails; no address.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryCounts' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/email/lookup:
+    post:
+      operationId: opsEmailLookup
+      tags: [E-mail]
+      summary: One address's last deliveries (exact address only)
+      description: >
+        One whole address in the body (never in the URL), found by its keyed hash; anything else is 422.
+      x-ops-action: email.lookup
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailLookup' }
+      responses:
+        '200':
+          description: The last deliveries to that address; the answer and the activity log never hold the address.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmailLookupResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /health:
+    get:
+      operationId: opsSystemHealth
+      tags: [Health]
+      summary: What is in trouble, per business and in total (counts and ages only)
+      description: >
+        The work queue is counted for every business in one statement; the rest inside each business's own transaction. The
+        businesses with work in trouble are read first, then the others, newest first, at most 500 per call: `complete` is
+        false when some were not read (`notOpened`) or could not be read (`unreadable`). Only businesses with at least one
+        thing in trouble are listed. No payload, error text, phone number, page or person's name; the business's own name
+        only, never in an address. Reads write no activity-log row.
+      x-ops-action: health.read
+      responses:
+        '200':
+          description: System health.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemHealth' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/health:
+    get:
+      operationId: opsBusinessHealth
+      tags: [Health]
+      summary: One business's health (every code, zeros included)
+      x-ops-action: health.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The business's health.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OneBusinessHealth' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/support-access:
+    get:
+      operationId: opsListSupportAccess
+      tags: [Access]
+      summary: The business's operator access requests (pending, approved, ended), newest first
+      description: >
+        Read under the business's row level security: status `ended` is an approved request past its end. `mine` marks the
+        requests of the signed-in operator (only those can be opened). Codes, ids and times only.
+      x-ops-action: support_access.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/SupportGrant' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: opsRequestSupportAccess
+      tags: [Access]
+      summary: Ask the business for read-only access for some minutes (the business approves it in the CRM)
+      description: >
+        The same function as `tools/ops/request-operator-access.ts`: one pending request in the business and one row in the
+        business's own audit log. 1 to 480 minutes (120 by default). `location` is the operator's self-declared location
+        label, checked against the business's allowed list (409 `conflict` with `location_not_allowed`).
+      x-ops-action: support_access.request
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, ticket]
+              additionalProperties: false
+              properties:
+                minutes: { type: integer, minimum: 1, maximum: 480 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+                location: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '201':
+          description: Requested; it waits for the business's approval.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/support-access/{grantId}/open:
+    post:
+      operationId: opsOpenSupportAccess
+      tags: [Access]
+      summary: Open an approved support access read-only in the CRM (a one-time hand-off address)
+      description: >
+        Only for an approved request of the signed-in operator that has not ended (404 for another operator's or an unknown
+        request, 409 `conflict` with `not_approved` otherwise). Answers the CRM address with a one-time code in its fragment:
+        single use, 60 seconds, bound to this request. The CRM window gets a read-only session that ends with the access.
+      x-ops-action: support_access.open
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - name: grantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '200': { $ref: '#/components/responses/Handoff' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/looks:
+    get:
+      operationId: opsListLooks
+      tags: [Access]
+      summary: The founder looks into this business, newest first (owners only)
+      description: Looks whose time is over are ended first, each with its end row in our activity log.
+      x-ops-action: founder_look.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The looks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/FounderLook' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: opsStartLook
+      tags: [Access]
+      summary: Start a founder look (owners only; read only, hidden from the business)
+      description: >
+        Needs the authenticator code entered now (`code`; an earlier step-up does not count: 400 `totp_invalid` when wrong),
+        a reason and a ticket. 60 to 480 minutes, 120 by default; it ends by itself. 409 `conflict` with `look_open` (this
+        owner already has an open look, in this business or another: one at a time), `business_not_active` or `location_not_allowed`. Nothing is written in the
+        business: no Membership, no audit row, nothing in its lists.
+      x-ops-action: founder_look.start
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, ticket, code]
+              additionalProperties: false
+              properties:
+                minutes: { type: integer, minimum: 60, maximum: 480 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+                code: { type: string, pattern: '^[0-9]{6}$' }
+                location: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '201':
+          description: Started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, expiresAt]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid }
+                  expiresAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/looks/{lookId}/open:
+    post:
+      operationId: opsOpenLook
+      tags: [Access]
+      summary: Open my founder look read-only in the CRM (a one-time hand-off address)
+      description: Only the owner who started the look, while it is open (409 `conflict` with `look_ended` after).
+      x-ops-action: founder_look.open
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/LookId'
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '200': { $ref: '#/components/responses/Handoff' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/looks/{lookId}/end:
+    post:
+      operationId: opsEndLook
+      tags: [Access]
+      summary: End a founder look now (any owner may end any look of the business)
+      description: Its CRM windows stop at their next request. 409 `conflict` with `look_ended` when it already ended.
+      x-ops-action: founder_look.end
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/LookId'
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '204': { description: Ended. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /plans:
     get:
       operationId: opsListPlans
@@ -1389,6 +2424,22 @@ components:
       in: path
       required: true
       schema: { type: string, enum: [razorpay, stripe] }
+    StaffUserId:
+      name: staffUserId
+      in: path
+      required: true
+      description: The staff user's id from a lookup (never an address).
+      schema: { type: string, format: uuid }
+    OperatorId:
+      name: operatorId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    LookId:
+      name: lookId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     Csrf:
       name: X-Ops-CSRF
       in: header
@@ -1452,6 +2503,17 @@ components:
               acceptWaiting: { type: boolean }
               reason: { $ref: '#/components/schemas/ReasonCode' }
               ticket: { $ref: '#/components/schemas/Ticket' }
+    ReasonTicket:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, ticket]
+            additionalProperties: false
+            properties:
+              reason: { $ref: '#/components/schemas/ReasonCode' }
+              ticket: { $ref: '#/components/schemas/Ticket' }
     Code:
       required: true
       content:
@@ -1504,6 +2566,19 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Me' }
+    Handoff:
+      description: >
+        The CRM address to open in a new window, with a one-time code in its fragment (never sent to a server; the CRM page
+        clears it at once). Single use, 60 seconds.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [url, expiresAt]
+            additionalProperties: false
+            properties:
+              url: { type: string }
+              expiresAt: { type: string, format: date-time }
     Problem:
       description: A problem with a stable code.
       content:
@@ -1661,6 +2736,77 @@ components:
       required: [step]
       properties:
         step: { type: [integer, string] }
+    HealthCode:
+      type: string
+      enum:
+        - work_dead
+        - work_outcome_unknown
+        - work_expired
+        - work_stuck_lease
+        - webhook_endpoint_failing
+        - webhook_delivery_dead
+        - whatsapp_broken
+        - meta_page_broken
+        - meta_ads_broken
+        - google_ads_broken
+        - unite_broken
+        - messages_held
+      description: >
+        work_dead: background tasks that gave up (age from their last try); work_outcome_unknown: tasks whose outcome must be
+        found out (last try); work_expired: tasks still waiting after their expiry (from the expiry); work_stuck_lease: tasks
+        whose worker went away (from the end of the lease); webhook_endpoint_failing: partner endpoints failing, paused or
+        disabled (since failing); webhook_delivery_dead: partner deliveries that gave up; whatsapp_broken, meta_page_broken,
+        meta_ads_broken, google_ads_broken, unite_broken: connections that need a look (since their last good contact or
+        health change); messages_held: sends still queued an hour after they were asked for.
+    HealthEntry:
+      type: object
+      required: [code, count, oldestSeconds]
+      additionalProperties: false
+      properties:
+        code: { $ref: '#/components/schemas/HealthCode' }
+        count: { type: integer, minimum: 0 }
+        oldestSeconds: { type: [integer, 'null'], minimum: 0, description: Age of the oldest in whole seconds; null when unknown or none. }
+    BusinessHealthRow:
+      type: object
+      required: [id, name, state, mode, signals]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: The business's own name. }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        mode: { type: string, enum: [normal, maintenance] }
+        signals:
+          type: array
+          description: The codes with a count above zero.
+          items: { $ref: '#/components/schemas/HealthEntry' }
+    SystemHealth:
+      type: object
+      required: [checkedAt, totals, businesses, opened, notOpened, unreadable, complete]
+      additionalProperties: false
+      properties:
+        checkedAt: { type: string, format: date-time }
+        totals:
+          type: array
+          description: Every code, zeros included, over the businesses read.
+          items: { $ref: '#/components/schemas/HealthEntry' }
+        businesses:
+          type: array
+          items: { $ref: '#/components/schemas/BusinessHealthRow' }
+        opened: { type: integer, minimum: 0 }
+        notOpened: { type: integer, minimum: 0 }
+        unreadable: { type: integer, minimum: 0 }
+        complete: { type: boolean }
+    OneBusinessHealth:
+      type: object
+      required: [checkedAt, businessId, signals]
+      additionalProperties: false
+      properties:
+        checkedAt: { type: string, format: date-time }
+        businessId: { type: string, format: uuid }
+        signals:
+          type: array
+          description: Every code, zeros included.
+          items: { $ref: '#/components/schemas/HealthEntry' }
     ReasonCode:
       type: string
       pattern: '^[a-z][a-z0-9_]{0,63}$'
@@ -1922,6 +3068,36 @@ components:
         mode: { type: string, enum: [test, live] }
         keysEntered: { type: boolean, description: Both references are set (never a key). }
         changedAt: { type: [string, 'null'], format: date-time }
+    SupportGrant:
+      type: object
+      required: [id, status, mine, requestedMinutes, reasonCode, ticket, createdAt, decidedAt, expiresAt, revokedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, approved, denied, revoked, ended] }
+        mine: { type: boolean }
+        requestedMinutes: { type: integer, minimum: 1, maximum: 480 }
+        reasonCode: { type: string }
+        ticket: { type: string }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: [string, 'null'], format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+    FounderLook:
+      type: object
+      required: [id, mine, status, reasonCode, ticket, durationMinutes, startedAt, expiresAt, endedAt, endReason]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        mine: { type: boolean }
+        status: { type: string, enum: [open, ended] }
+        reasonCode: { type: string }
+        ticket: { type: string }
+        durationMinutes: { type: integer, minimum: 60, maximum: 480 }
+        startedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
+        endReason: { type: [string, 'null'], enum: [ended, expired, operator_disabled, null] }
     Me:
       type: object
       required: [operatorId, role, sessionExpiresAt, idleExpiresAt, stepUpValidUntil, csrfToken]
@@ -1952,6 +3128,7 @@ components:
             - step_up_required
             - not_found
             - conflict
+            - last_owner
             - rate_limited
             - internal_error
             - unavailable
@@ -1973,3 +3150,348 @@ components:
           type: integer
           minimum: 0
           description: How many records a refusal is about, where their ids would point at people (erased records).
+    StaffUser:
+      type: object
+      required: [staffUserId, signInBlocked, businesses]
+      additionalProperties: false
+      properties:
+        staffUserId: { type: string, format: uuid }
+        signInBlocked: { type: boolean }
+        businesses:
+          type: array
+          items: { $ref: '#/components/schemas/StaffBusiness' }
+    StaffBusiness:
+      type: object
+      required: [businessId, businessName, businessState, membership, roles]
+      additionalProperties: false
+      properties:
+        businessId: { type: string, format: uuid }
+        businessName: { type: string }
+        businessState: { type: string }
+        membership: { type: string, enum: [active, removed, expired] }
+        roles:
+          type: array
+          items: { type: string }
+    OperatorRole:
+      type: string
+      enum: [owner, support, billing]
+    Operator:
+      type: object
+      required: [operatorId, email, role, state, createdAt, disabledAt, authenticatorSet, inviteExpiresAt]
+      additionalProperties: false
+      properties:
+        operatorId: { type: string, format: uuid }
+        email:
+          type: [string, 'null']
+          description: The operator's address, for owners on Our team only (never in a URL, a log or the activity log).
+        role: { $ref: '#/components/schemas/OperatorRole' }
+        state: { type: string, enum: [invited, active, disabled] }
+        createdAt: { type: string, format: date-time }
+        disabledAt: { type: [string, 'null'], format: date-time }
+        authenticatorSet: { type: boolean }
+        inviteExpiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: For an invited operator, when the invite stops working (an owner can send it again); null otherwise.
+    ActivityEntry:
+      type: object
+      required: [id, at, operatorId, operatorRole, action, businessId, businessName, reasonCode, ticket, result, resultCode, correlationId, durationMinutes]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        operatorId: { type: string, format: uuid }
+        operatorRole: { $ref: '#/components/schemas/OperatorRole' }
+        action: { type: string }
+        businessId: { type: [string, 'null'], format: uuid }
+        businessName:
+          type: [string, 'null']
+          description: The business's name for the list on screen (null when it cannot be read); the CSV keeps the id only.
+        reasonCode: { type: [string, 'null'] }
+        ticket: { type: [string, 'null'] }
+        result: { type: string, enum: [attempted, done, refused, failed, preview] }
+        resultCode: { type: [string, 'null'] }
+        correlationId: { type: [string, 'null'], format: uuid }
+        durationMinutes: { type: [integer, 'null'] }
+    ReasonOnly:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string }
+        ticket: { type: string }
+    SignupLimit:
+      type: object
+      required: [value, deploymentValue, changedAt]
+      properties:
+        value: { type: [integer, 'null'] }
+        deploymentValue: { type: integer }
+        changedAt: { type: [string, 'null'], format: date-time }
+    SignupLimitChange:
+      type: object
+      required: [value, reason]
+      additionalProperties: false
+      properties:
+        value: { type: integer, minimum: 0, maximum: 100000 }
+        reason: { type: string }
+        ticket: { type: string }
+    PlatformKeyState:
+      type: object
+      required: [name, set, changedAt, inDeployment]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        set: { type: boolean }
+        changedAt: { type: [string, 'null'], format: date-time }
+        inDeployment: { type: boolean }
+    PlatformSettings:
+      type: object
+      required: [signupDailyLimit, keys, secretStore]
+      properties:
+        signupDailyLimit: { $ref: '#/components/schemas/SignupLimit' }
+        keys:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformKeyState' }
+        secretStore: { type: boolean }
+    PlatformKeyChange:
+      type: object
+      required: [value, reason]
+      additionalProperties: false
+      properties:
+        value: { type: string, minLength: 8, maxLength: 4096, writeOnly: true }
+        reason: { type: string }
+        ticket: { type: string }
+    PlatformKeySaved:
+      type: object
+      required: [name, set, changedAt]
+      additionalProperties: false
+      properties:
+        name: { type: string }
+        set: { type: boolean, const: true }
+        changedAt: { type: string, format: date-time }
+    BusinessSwitches:
+      type: object
+      required: [adResultsMeta, adResultsGoogle]
+      properties:
+        adResultsMeta: { type: string, enum: [none, running, stopped_business, stopped_platform] }
+        adResultsGoogle: { type: string, enum: [none, running, stopped_business, stopped_platform] }
+    ConfigView:
+      type: object
+      required: [settings]
+      properties:
+        settings:
+          type: array
+          items:
+            type: object
+            required: [name, value]
+            properties:
+              name: { type: string }
+              value: { type: string }
+    MaintenanceJob:
+      type: object
+      required: [mode, reason]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [preview, run] }
+        reason: { type: string }
+        ticket: { type: string }
+    SecretOrphansJob:
+      type: object
+      required: [mode, reason, businessId]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [preview, run] }
+        reason: { type: string }
+        ticket: { type: string }
+        businessId: { type: string, format: uuid }
+        deleteCount: { type: integer, minimum: 0 }
+    SecretOrphansResult:
+      type: object
+      properties:
+        outcome: { type: string, enum: [listed, deleted] }
+        removable:
+          type: array
+          items:
+            type: object
+            properties:
+              purpose: { type: string }
+              createdAt: { type: string, format: date-time }
+        unknownPurpose: { type: integer }
+        keptUnknownDay: { type: integer }
+        deleted: { type: integer }
+    PerBusinessCounts:
+      type: object
+      required: [businesses]
+      properties:
+        businesses:
+          type: array
+          items:
+            type: object
+            required: [businessId]
+            properties:
+              businessId: { type: string, format: uuid }
+            additionalProperties: { type: [integer, boolean] }
+    RenewFeedResult:
+      type: object
+      required: [count, businesses]
+      properties:
+        count: { type: integer }
+        businesses:
+          type: array
+          items:
+            type: object
+            properties:
+              businessId: { type: string, format: uuid }
+              failed: { type: boolean }
+    AdResultsStopJob:
+      type: object
+      required: [mode, platform, stopReason, reason]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [preview, stop, resume] }
+        platform: { type: string, enum: [meta, google] }
+        stopReason: { type: string, enum: [incident, platform_request, abuse, other] }
+        reason: { type: string }
+        ticket: { type: string }
+    AdResultsStopResult:
+      type: object
+      required: [businesses]
+      properties:
+        businesses:
+          type: array
+          items:
+            type: object
+            required: [businessId, outcome]
+            properties:
+              businessId: { type: string, format: uuid }
+              outcome: { type: string, enum: [would_stop, stopped, resumed, unchanged, failed] }
+              open: { type: integer }
+    LeadCheckResult:
+      type: object
+      required: [moved, openedAt, pagesWaiting, missing, openBefore]
+      properties:
+        moved: { type: boolean }
+        openedAt: { type: [string, 'null'], format: date-time }
+        pagesWaiting: { type: integer }
+        missing:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              receivedAt: { type: string, format: date-time }
+        openBefore: { type: [string, 'null'], format: date-time }
+    ClearIpAllowlistResult:
+      type: object
+      required: [entries, removed, state]
+      properties:
+        entries: { type: integer }
+        removed: { type: integer }
+        state: { type: string }
+    PartnerKeyCheck:
+      type: object
+      required: [publicJwk, reason]
+      additionalProperties: false
+      properties:
+        publicJwk: { type: object }
+        reason: { type: string }
+        ticket: { type: string }
+    PartnerKeyCheckResult:
+      type: object
+      required: [usable, algorithm, thumbprint]
+      properties:
+        usable: { type: boolean }
+        algorithm: { type: [string, 'null'] }
+        thumbprint: { type: [string, 'null'] }
+    EmailOverview:
+      type: object
+      required: [sender, mails]
+      properties:
+        sender:
+          type: [object, 'null']
+          properties:
+            from: { type: string }
+            server: { type: string }
+            tls: { type: string }
+        mails:
+          type: array
+          items:
+            type: object
+            required: [kind, group]
+            properties:
+              kind: { type: string }
+              group: { type: string }
+    EmailPreview:
+      type: object
+      required: [kind, group, subject, text]
+      properties:
+        kind: { type: string }
+        group: { type: string }
+        subject: { type: string }
+        text: { type: string }
+    TestSend:
+      type: object
+      required: [to, reason]
+      additionalProperties: false
+      properties:
+        to: { type: string, format: email, maxLength: 254 }
+        reason: { type: string }
+        ticket: { type: string }
+    TestSent:
+      type: object
+      required: [sent]
+      properties:
+        sent: { type: boolean, const: true }
+    DeliveryCount:
+      type: object
+      required: [sent, failed, bounced]
+      properties:
+        sent: { type: integer }
+        failed: { type: integer }
+        bounced: { type: integer }
+    DeliveryCounts:
+      type: object
+      required: [days, byKind, byBusiness]
+      properties:
+        days: { type: integer }
+        byKind:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/DeliveryCount'
+              - type: object
+                required: [kind]
+                properties:
+                  kind: { type: string }
+        byBusiness:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/DeliveryCount'
+              - type: object
+                required: [businessId]
+                properties:
+                  businessId: { type: string, format: uuid }
+    EmailLookup:
+      type: object
+      required: [address, reason]
+      additionalProperties: false
+      properties:
+        address: { type: string, format: email, maxLength: 254 }
+        reason: { type: string }
+        ticket: { type: string }
+    EmailLookupResult:
+      type: object
+      required: [deliveries]
+      properties:
+        deliveries:
+          type: array
+          items:
+            type: object
+            required: [at, kind, result, errorCode, businessId]
+            properties:
+              at: { type: string, format: date-time }
+              kind: { type: string }
+              result: { type: string, enum: [sent, failed, bounced] }
+              errorCode: { type: [string, 'null'] }
+              businessId: { type: [string, 'null'], format: uuid }

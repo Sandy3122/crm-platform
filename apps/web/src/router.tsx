@@ -178,6 +178,12 @@ export const routes: RouteObject[] = [
         handle: title('title.invite', 'Join your team'),
       },
       {
+        // M17-16/17: the operator hand-off (a one-time code in the fragment); no session needed, like the invite link
+        path: 'handoff',
+        lazy: () => import('./pages/handoff.tsx'),
+        handle: title('title.handoff', 'Opening read-only view'),
+      },
+      {
         element: <AppShell />,
         loader: requireSession,
         errorElement: <SessionCheckError />,

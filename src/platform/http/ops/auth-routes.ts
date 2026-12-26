@@ -11,6 +11,7 @@ import {
   csrfFor,
   csrfMatches,
   endOperatorSession,
+  endViewsOfOperator,
   knownDeviceCookie,
   type NewOperatorSession,
   OPS_KNOWN_COOKIE,
@@ -244,6 +245,8 @@ export function opsAuthRoutes(router: OpsRouter): void {
       if (!csrfMatches(deps.keys.identity, cookie, csrfHeader(req))) throw new OpsProblem('csrf_failed');
       await deps.db.withPlatform(async (tx) => {
         await endOperatorSession(tx, principal.sessionId, 'logout', deps.clock.now());
+        // M17-16/17: signing out of the console also closes this operator's read-only windows in the CRM
+        await endViewsOfOperator(tx, principal.operatorId, deps.clock.now());
         await recordOperatorAction(
           tx,
           {

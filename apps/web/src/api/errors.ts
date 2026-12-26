@@ -65,7 +65,10 @@ export const isIpBlocked = (e: { status: number; code?: string | null }): boolea
  * `problemMessage` say what to do).
  */
 export const isForbidden = (e: { status: number; code?: string | null }): boolean =>
-  e.status === 403 && e.code !== 'ip_not_allowed' && e.code !== 'second_factor_required';
+  e.status === 403 &&
+  e.code !== 'ip_not_allowed' &&
+  e.code !== 'second_factor_required' &&
+  e.code !== 'operator_read_only';
 
 /** 403 `second_factor_required`: the sign-in policy holds the session, or a step-up write needs a fresh second factor. */
 export const isSecondFactorRequired = (e: { status: number; code?: string | null }): boolean =>
@@ -224,6 +227,8 @@ export function problemMessage(e: ApiError): string {
         : t('api.problem.rateLimited', 'Too many requests. Try again in a moment.');
     case 'forbidden':
       return t('api.problem.forbidden', 'You do not have permission to do this.');
+    case 'operator_read_only':
+      return t('api.problem.operatorReadOnly', 'This is a read-only view. Nothing can be changed from here.');
     case 'ip_not_allowed':
       return t(
         'api.problem.ipNotAllowed',

@@ -103,6 +103,7 @@ export {
   startGoogleSignIn,
   useGoogleSignIn,
 } from './google-sign-in.ts';
+export { adResultHealthSource } from './health.ts';
 // M16-12b: the log, "Send again", the rights, the routes and the warnings
 export {
   AD_RESULT_LOG_DEFAULT,
@@ -138,6 +139,7 @@ export {
   AD_RESULT_STOP_REASONS,
   type AdResultStopReason,
   type AdResultStopScope,
+  adResultStopState,
   adResultStopTarget,
   isAdResultOperatorCode,
   isStopMarker,

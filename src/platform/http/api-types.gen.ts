@@ -2356,6 +2356,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a read-only operator session from a one-time hand-off code
+         * @description For our own operators only (PADR-102 point 11): the operator console mints a one-time code for one support access the business approved, or one founder look, and opens this CRM in a new window with the code in the URL fragment; the staff client sends it here, so it never appears in a URL the server sees. 201 sets the session cookie: a read-only session of that business that ends when the access or the look ends. Such a session reads only: every write, export and download answers 403 `operator_read_only`. A code works once, for 60 seconds. Every refusal (unknown, used or expired code, an access or look that has ended) is the same 401.
+         */
+        post: operations["acceptOperatorHandoff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/signup/options": {
         parameters: {
             query?: never;
@@ -8261,6 +8281,29 @@ export interface components {
              * @description The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
              */
             membership_id?: string;
+            /**
+             * @description Present only for a read-only session of one of our operators (opened by `POST /v1/auth/handoff`): `support` for a support access the business approved, `look` for a founder look. The staff client shows a banner; every write answers 403 `operator_read_only`.
+             * @enum {string}
+             */
+            operator_view?: "support" | "look";
+        };
+        HandoffRequest: {
+            code: string;
+        };
+        HandoffStarted: {
+            /** @constant */
+            status: "signed_in";
+            /** Format: uuid */
+            tenant_id: string;
+            /**
+             * Format: date-time
+             * @description When the access or the look ends (the session ends then).
+             */
+            expires_at: string;
+            /** @description Echo in X-CSRF-Token on state changes. */
+            csrf_token: string;
+            /** @enum {string} */
+            operator_view: "support" | "look";
         };
         TenantStanding: {
             /**
@@ -16424,6 +16467,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionStarted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    acceptOperatorHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandoffRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in, read only */
+            201: {
+                headers: {
+                    /** @description The session cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoffStarted"];
                 };
             };
             400: components["responses"]["Problem"];

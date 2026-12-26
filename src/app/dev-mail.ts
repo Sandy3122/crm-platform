@@ -11,9 +11,11 @@ import type {
   InviteMail,
   LoginCodeMail,
   Mailer,
+  OperatorInviteMail,
   OperatorSignInMail,
   OpsDecisionDueMail,
   SecondFactorChangedMail,
+  TestMail,
 } from '../platform/mail/index.ts';
 
 /** Reserved or example domains only (RFC 2606 / 6761): a real person's address is never written to the file. */
@@ -47,5 +49,8 @@ export function createDevFileMailer(file: string): Mailer {
       write(to, `to: ${to}\noperator sign-in: ${at.toISOString()}\n`),
     sendOpsDecisionDue: ({ to, businesses, link }: OpsDecisionDueMail) =>
       write(to, `to: ${to}\nneeds a decision: ${businesses}\nlink: ${link}\n`),
+    sendTestMessage: ({ to, at }: TestMail) => write(to, `to: ${to}\ntest e-mail: ${at.toISOString()}\n`),
+    sendOperatorInvite: ({ to, consoleUrl }: OperatorInviteMail) =>
+      write(to, `to: ${to}\noperator invite: ${consoleUrl}\n`),
   };
 }

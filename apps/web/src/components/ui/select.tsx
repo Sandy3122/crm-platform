@@ -9,7 +9,9 @@ import {
   Popover,
   SelectValue,
 } from 'react-aria-components';
+import { FieldError } from '@/components/ui/field';
 import { Icon } from '@/components/ui/icon';
+import { FieldDescription, Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 
 export const popoverClass =
@@ -24,6 +26,14 @@ interface SelectProps<T extends object> extends Omit<AriaSelectProps<T>, 'childr
   placeholder?: string;
   items?: Iterable<T>;
   children: React.ReactNode | ((item: T) => React.ReactNode);
+  /** a visible label wired to the list (else name it with aria-label or aria-labelledby) */
+  label?: string;
+  /** a help line under the label, where a text field has its own */
+  description?: string;
+  /** the error under the list; also marks the list invalid */
+  errorMessage?: string;
+  /** so a screen can move focus to the list when its error appears */
+  triggerRef?: React.Ref<HTMLButtonElement>;
 }
 
 export function Select<T extends object>({
@@ -31,17 +41,31 @@ export function Select<T extends object>({
   placeholder,
   items,
   children,
+  label,
+  description,
+  errorMessage,
+  triggerRef,
   ...props
 }: SelectProps<T>) {
   return (
     <AriaSelect
       className={(values) =>
-        cn('group flex w-full flex-col', typeof className === 'function' ? className(values) : className)
+        cn(
+          'group flex w-full flex-col',
+          label && 'gap-1',
+          typeof className === 'function' ? className(values) : className,
+        )
       }
       placeholder={placeholder}
+      {...(errorMessage ? { isInvalid: true } : {})}
       {...props}
     >
-      <Button className="flex h-[var(--row-height)] w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-3 text-start text-[length:var(--text-base)] text-[color:var(--color-ink)] outline-none transition-colors duration-[var(--duration-fast)] data-[focused]:outline-2 data-[focused]:outline-offset-1 data-[focused]:outline-[color:var(--color-focus)] group-data-[invalid]:border-[color:var(--color-danger)] data-[disabled]:opacity-50">
+      {label ? <Label>{label}</Label> : null}
+      {description ? <FieldDescription>{description}</FieldDescription> : null}
+      <Button
+        ref={triggerRef}
+        className="flex h-[var(--row-height)] w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-3 text-start text-[length:var(--text-base)] text-[color:var(--color-ink)] outline-none transition-colors duration-[var(--duration-fast)] data-[focused]:outline-2 data-[focused]:outline-offset-1 data-[focused]:outline-[color:var(--color-focus)] group-data-[invalid]:border-[color:var(--color-danger)] data-[disabled]:opacity-50"
+      >
         <SelectValue className="truncate data-[placeholder]:text-[color:var(--color-muted)]" />
         <Icon
           icon={ChevronDown}
@@ -49,6 +73,7 @@ export function Select<T extends object>({
           className="size-4 shrink-0 text-[color:var(--color-muted)]"
         />
       </Button>
+      {errorMessage ? <FieldError>{errorMessage}</FieldError> : null}
       <Popover className={popoverClass}>
         <ListBox items={items} className={listBoxClass}>
           {children}

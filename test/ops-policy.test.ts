@@ -9,6 +9,8 @@
 import { readFileSync } from 'node:fs';
 import yaml from 'js-yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildPermissionCatalogue } from '../src/app/compose.ts';
+import { opsPlatformRoutes } from '../src/app/ops-platform-routes.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { OpsRoutes } from '../src/platform/http/ops/router.ts';
 import { decideOps, OPS_ACTIONS, runPlatformAction } from '../src/platform/ops/index.ts';
@@ -62,7 +64,17 @@ const browser = (h: ApiHarness) => new OpsBrowser(h.server.app, { ip: `10.40.0.$
 
 beforeAll(async () => {
   t = await createTestDb();
-  api = await startApi(t.db, clock, { ops: { host: OPS_HOST, identityKeys: keys, mailer } });
+  // the routes the composition root adds (the contract check below covers them too)
+  const platform = opsPlatformRoutes({
+    catalogue: buildPermissionCatalogue(),
+    signupDailyCap: 200,
+    keyInDeployment: () => false,
+    configView: () => [],
+    sender: null,
+  });
+  api = await startApi(t.db, clock, {
+    ops: { host: OPS_HOST, identityKeys: keys, mailer, routes: [platform] },
+  });
   probeApi = await startApi(t.db, clock, {
     ops: { host: OPS_HOST, identityKeys: keys, mailer, routes: [probe] },
   });

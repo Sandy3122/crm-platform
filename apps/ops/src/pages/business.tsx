@@ -47,8 +47,12 @@ import { Icon } from '@/components/ui/icon';
 const BusinessActionPanels = lazy(() =>
   import('@ops/components/business-action-panels').then((m) => ({ default: m.BusinessActionPanels })),
 );
+// M17-16/17: the access panels are used on live businesses by owner and support only; kept out of this page's first load.
+const BusinessAccess = lazy(() => import('@ops/pages/business-access'));
 // M17-11: the billing panel, loaded only for owner and billing (the console's bundle stays small)
 const BusinessBillingPanel = lazy(() => import('@ops/pages/business-billing'));
+// M17-19: the business's health (counts and ages), loaded only for owner and support
+const BusinessHealthPanel = lazy(() => import('@ops/components/business-health'));
 
 type Load =
   | { kind: 'loading' }
@@ -319,6 +323,13 @@ export function BusinessPage() {
       >
         <BusinessActionPanels business={b} role={me?.role} onChanged={refreshActions} />
       </Suspense>
+      {/* M17-16/17: support access with the business's approval, and the founder look (owners only) */}
+      {b.state === 'active' ? (
+        <Suspense fallback={null}>
+          <BusinessAccess businessId={b.id} role={me?.role} />
+        </Suspense>
+      ) : null}
+
       {canOpen(me?.role, 'money') ? (
         <Suspense
           fallback={
@@ -328,6 +339,18 @@ export function BusinessPage() {
           }
         >
           <BusinessBillingPanel businessId={b.id} />
+        </Suspense>
+      ) : null}
+
+      {canOpen(me?.role, 'health') ? (
+        <Suspense
+          fallback={
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t('ops.health.loading', 'Checking…')}
+            </p>
+          }
+        >
+          <BusinessHealthPanel businessId={b.id} />
         </Suspense>
       ) : null}
 

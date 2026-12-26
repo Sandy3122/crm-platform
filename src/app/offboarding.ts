@@ -9,6 +9,8 @@
 //             row that names it
 //   ad_result_connections (M16 C0) the token of every connection to Meta and Google: secret first, then the reference. No
 //             call to Meta or Google: the business ends its access there itself (the report says so)
+//   operator_views (M17-16/17) our own view sessions of the business end and its look-read rows lose their record ids (who
+//             looked, when and why stay in our logs). No outside system: platform tables that name the business by id
 //   payment_subscriptions (M17-13) every automatic renewal the provider may still charge is cancelled at Razorpay or Stripe,
 //             and our row ends cancelled (also done at the freeze by tools/ops/offboard-tenant.ts; here again, to be sure)
 //   setup_requests (M12-07, always last) the key pair or Page token of a WhatsApp or Meta setup that never finished: only
@@ -36,6 +38,7 @@ import {
   removeConnectionByHand,
   requestSecrets,
 } from '../platform/messaging/index.ts';
+import { forgetOperatorViewsOf } from '../platform/ops/index.ts';
 import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
 import {
   AD_RESULT_CONNECTIONS,
@@ -50,6 +53,9 @@ import {
 import { removeWebhookKey } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { connectionDeps } from './template-ports.ts';
+
+/** M17-16/17: the step that ends our operator view sessions of the business (platform tables only, no outside call). */
+const OPERATOR_VIEWS = 'operator_views';
 
 export interface OffboardingOutsideOptions {
   db: Database;
@@ -213,6 +219,13 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
           { db, clock, secrets, ...(o.paymentsFetch ? { fetch: o.paymentsFetch } : {}) },
           tenantId,
         );
+      },
+    },
+    {
+      // M17-16/17: our own read-only view sessions of the business end; the look-read rows lose their record ids
+      system: OPERATOR_VIEWS,
+      async run(tenantId) {
+        return forgetOperatorViewsOf(db, tenantId, clock.now());
       },
     },
     {

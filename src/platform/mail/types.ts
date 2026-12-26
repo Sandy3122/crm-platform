@@ -9,6 +9,8 @@ export interface LoginCodeMail {
 export interface InviteMail {
   to: string;
   link: string;
+  /** M17-21: the business the invite is for, for the delivery counts only (never in the mail) */
+  businessId?: string;
 }
 
 /**
@@ -98,13 +100,17 @@ export type AdminNoticeFacts =
   | WebhookNoticeFacts
   | AdResultNoticeFacts;
 
-export type AdminNoticeMail =
-  | { to: string; kind: PaymentNoticeKind; facts: LifecycleNoticeFacts }
-  | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
-  | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
-  | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
-  | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
-  | { to: string; kind: AdResultNoticeKind; facts: AdResultNoticeFacts };
+/** M17-21: the business a notice is about, for the delivery counts only (never in the mail) */
+type About = { businessId?: string };
+export type AdminNoticeMail = About &
+  (
+    | { to: string; kind: PaymentNoticeKind; facts: LifecycleNoticeFacts }
+    | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
+    | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
+    | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
+    | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
+    | { to: string; kind: AdResultNoticeKind; facts: AdResultNoticeFacts }
+  );
 
 /**
  * M17-03 (PADR-102, section 50): the notice to an operator that their account was used to sign in to the operator console (no other facts)
@@ -131,6 +137,22 @@ export interface OpsDecisionDueMail {
   link: string;
 }
 
+/** M17-21 (PADR-102): the operator console's test send: the product name and the time only */
+export interface TestMail {
+  to: string;
+  at: Date;
+}
+
+/**
+ * M17-18 (PADR-102 point 3): the invite to our own operator console: its address only (no name, no role, no
+ * code): the person signs in there with this e-mail address and sets up an authenticator app at the first sign-in.
+ */
+export interface OperatorInviteMail {
+  to: string;
+  /** the console's own address, e.g. https://ops.example.com */
+  consoleUrl: string;
+}
+
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
   /** M11-15: the self-serve signup code (its own fixed text: the code and the product name, nothing else) */
@@ -146,4 +168,8 @@ export interface Mailer {
   sendOperatorSignIn(mail: OperatorSignInMail): Promise<void>;
   /** M17-09: the daily "Needs a decision" mail to our active owners (counts and a link only) */
   sendOpsDecisionDue(mail: OpsDecisionDueMail): Promise<void>;
+  /** M17-21: the operator console's test send to one address an owner typed */
+  sendTestMessage(mail: TestMail): Promise<void>;
+  /** M17-18: the invite to the operator console (its own fixed text) */
+  sendOperatorInvite(mail: OperatorInviteMail): Promise<void>;
 }

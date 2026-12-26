@@ -15,7 +15,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isUuid } from '../ids.ts';
+import { isUuid, NIL_UUID } from '../ids.ts';
 
 declare const refBrand: unique symbol;
 /** An opaque reference to a stored secret. Safe to keep in the database; reveals nothing. */
@@ -104,6 +104,14 @@ export async function isStored(store: SecretStore, ref: SecretRef, tenantId?: st
   }
 }
 
+/**
+ * M17-20 (PADR-102): the owner of the platform's own secrets (the platform app keys an owner enters in the operator console;
+ * M17-12's payment provider keys use it too). The nil uuid: no business has it, so no offboarding or business secret listing
+ * ever reaches these (`removeAllOf` and `listOwn` refuse it, provisioning and platform.tenant refuse it as a business id), and
+ * a business's id can never open one (`secret_of_other_business`).
+ */
+export const PLATFORM_SECRET_SCOPE = NIL_UUID;
+
 const PURPOSE = /^[a-z][a-z0-9._]{0,59}$/;
 const REF = /^sec_[a-z][a-z0-9._]{0,59}_[0-9a-f]{32}$/;
 
@@ -137,6 +145,15 @@ export function checkRef(ref: string): void {
 /** The same rule for both stores: a whole tenant id, so an empty or shortened one can never stand for more than one tenant. */
 export function checkTenant(tenantId: string): void {
   if (!isUuid(tenantId)) throw new SecretError('invalid');
+}
+
+/**
+ * For the calls that act on everything a business holds (`removeAllOf`, `listOwn`): a whole business id and never the platform
+ * scope, so erasing or listing a business can never reach the platform app keys.
+ */
+export function checkBusiness(tenantId: string): void {
+  checkTenant(tenantId);
+  if (tenantId === PLATFORM_SECRET_SCOPE) throw new SecretError('invalid');
 }
 
 export class InMemorySecretStore implements SecretStore {
@@ -182,7 +199,7 @@ export class InMemorySecretStore implements SecretStore {
   }
 
   async removeAllOf(tenantId: string): Promise<number> {
-    checkTenant(tenantId);
+    checkBusiness(tenantId);
     const refs = this.refs(tenantId);
     for (const ref of refs) this.#values.delete(ref);
     return refs.length;
@@ -320,7 +337,7 @@ export class LocalFileSecretStore implements SecretStore {
   }
 
   async removeAllOf(tenantId: string): Promise<number> {
-    checkTenant(tenantId);
+    checkBusiness(tenantId);
     return this.#exclusive(async () => {
       const all = await this.#load();
       const kept = Object.entries(all).filter(([, v]) => entryTenant(v) !== tenantId);
