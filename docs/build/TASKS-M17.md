@@ -293,20 +293,48 @@ Reviewers: ui-reviewer.
 # Part B — Businesses
 
 ## M17-06 Business list and business page
-Status: todo · Depends on: M17-05 · Migration: maybe (read functions)
+Status: built 2026-12-26 (Claude Code), branch `m17-06-businesses`, waits for isolation-auditor and ui-reviewer · Depends on: M17-05 · Migration: no
 Steps: list of businesses (name of the business, country, state, mode, plan, staff seats used, locations used, bundle
 end, decision-due flag, created); filters by state, plan, country, decision-due; search by business name or id;
 business page with the same facts plus recent ops actions. Counts through approved platform read functions.
-- [ ] Shows no customer data; counts only (test).
-- [ ] Support and billing roles see the list; actions they may not do are not shown.
+Choices made (standing permission of 2026-12-26): no migration and no new database function. The ids and states come
+through the dispatcher role, then each business is read in its own `withTenant` transaction (row-level security holds;
+at most 4 at a time), as PADR-102 point 8 allows; a database read function only if this is measured slow. Reads write
+no activity-log row (actions do). "Mode" is the tenant's normal or maintenance; a test business shows a "Test" badge.
+Server: `src/platform/ops/businesses.ts` (list, facts, recent actions, options), routes
+`src/platform/http/ops/business-routes.ts` (all through `router.route`), `api/ops-openapi.yaml` (tag Businesses).
+Screens: `apps/ops/src/pages/businesses.tsx` (filters and page in the address, the business id in links, never the
+name), `apps/ops/src/pages/business.tsx`; the tab title is the page name only.
+- [x] Shows no customer data; counts only (test). Evidence: `test/ops-businesses.test.ts:122` (only the allowed keys on
+  list rows and the page; a synthetic customer of the business never appears), `:150` (recent actions are codes and
+  ids), `:233` (filters, search, paging on the server), `:285` (no session and a CRM session: 401 on every route),
+  `:303` (unknown and malformed id: the same 404), `:310` (unknown on the CRM address).
+- [x] Support and billing roles see the list; actions they may not do are not shown. Evidence: server
+  `test/ops-businesses.test.ts:174` (support and billing read), `:185` (billing refused and logged); screens
+  `apps/ops/src/lib/business-filters.test.ts` (what each role may start; filters in the address), browser specs
+  `apps/ops/tests/businesses.spec.ts` (billing sees no create buttons and no resend; written for the milestone close,
+  not run per task).
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M17-07 Create a business from the panel
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 (Claude Code), branch `m17-06-businesses` (with M17-06), waits for isolation-auditor · Depends on: M17-06 · Migration: no
 Steps: "New business" form (business name, country, time zone, currency, plan, first admin's e-mail) → the
 `create-tenant` function plus the first admin's invite; resend the invite; "New test business" (`create-sandbox`).
-- [ ] A business created in the panel equals one created by the command (same rows, same audit).
-- [ ] The first admin gets the invite and can sign in to the CRM.
+Choices made: the panel and `tools/ops/create-tenant.ts` both call `createBusiness` (`src/app/provision.ts`), which
+gained the time zone, currency and plan (the command got `--time-zone`, `--currency`, `--plan`); the test business
+calls `createSandbox`. Every create needs a reason and a ticket (`src/platform/ops/policy.ts`; the commands store the
+ticket in the audit), and the steps are logged as attempted, then the result (`runBusinessSteps`). A plan other than
+the starting plan needs the owner (`plan.set`). A test business also invites its admin when it is made. The admin's
+address goes only into the request body and the invite: never into the activity log, a URL or a log line.
+- [x] A business created in the panel equals one created by the command (same rows, same audit). Evidence:
+  `test/ops-create-business.test.ts:175` (the command run as a process against the panel: the same row counts in every
+  business table, the same audit rows and the same tenant, location and plan rows; the invite is the only addition).
+- [x] The first admin gets the invite and can sign in to the CRM. Evidence: `test/ops-create-business.test.ts:232`
+  (the link from the dev mail file signs the admin in, `POST /v1/auth/invite` answers `signed_in`; a resend voids the
+  earlier link; after use a resend is refused 409), `:259` (plan needs the owner), `:290` (422 names fields only; the
+  address is in no answer, log line or activity-log row), `:340` (test business made once, repeat changes nothing,
+  another address 409). Screens: `apps/ops/src/pages/new-business.tsx`, `new-test-business.tsx`, unit tests
+  `apps/ops/src/lib/business-form.test.ts`, browser specs in `apps/ops/tests/businesses.spec.ts`.
 Reviewers: isolation-auditor.
 
 ## M17-08 Plans and limits
