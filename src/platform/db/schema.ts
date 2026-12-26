@@ -879,6 +879,63 @@ export interface OperatorActionTable {
 }
 type OperatorActionResultValue = 'attempted' | 'done' | 'refused' | 'failed' | 'preview';
 
+/** M17-17 (05f section 49): one founder look (platform-scoped, hidden from the business); ended stays ended (trigger) */
+export interface FounderLookTable {
+  id: Generated<string>;
+  operator_id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  reason_code: ColumnType<string, string, never>;
+  ticket: ColumnType<string, string, never>;
+  duration_minutes: ColumnType<number, number, never>;
+  started_at: ColumnType<Date, Date | string, never>;
+  expires_at: ColumnType<Date, Date | string, never>;
+  ended_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
+  end_reason: ColumnType<
+    FounderLookEndReason | null,
+    FounderLookEndReason | null | undefined,
+    FounderLookEndReason
+  >;
+}
+export type FounderLookEndReason = 'ended' | 'expired' | 'operator_disabled';
+
+/**
+ * M17-16 (PADR-102 point 11): a one-time hand-off code (HMAC only) and the read-only CRM view session it becomes at its use.
+ * Bound to one support-access grant (`grant_id`) or one founder look (`look_id`), exactly one of the two.
+ */
+export interface OperatorHandoffTable {
+  id: Generated<string>;
+  code_hash: ColumnType<Buffer, Buffer, never>;
+  operator_id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  /** the grant's operator Membership; null for a look (a look touches no Membership) */
+  membership_id: ColumnType<string | null, string | null | undefined, never>;
+  look_id: ColumnType<string | null, string | null | undefined, never>;
+  grant_id: ColumnType<string | null, string | null | undefined, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+  code_expires_at: ColumnType<Date, Date | string, never>;
+  used_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
+  session_token_hash: ColumnType<Buffer | null, Buffer | null | undefined, Buffer>;
+  last_seen_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
+  ended_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
+  end_reason: ColumnType<HandoffEndReason | null, HandoffEndReason | null | undefined, HandoffEndReason>;
+}
+export type HandoffEndReason = 'logout' | 'ended' | 'refused' | 'expired';
+
+/** M17-17 (05f section 49 point 6): the add-only log of each read of a view session (route template and uuids only) */
+export interface OperatorLookReadTable {
+  id: Generated<string>;
+  at: ColumnType<Date, Date | string, never>;
+  handoff_id: ColumnType<string, string, never>;
+  look_id: ColumnType<string | null, string | null | undefined, never>;
+  grant_id: ColumnType<string | null, string | null | undefined, never>;
+  operator_id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  method: ColumnType<'GET' | 'HEAD' | 'POST', 'GET' | 'HEAD' | 'POST', never>;
+  route: ColumnType<string, string, never>;
+  /** emptied only by the offboarding of the business (the trigger allows nothing else) */
+  path_ids: ColumnType<string[], string[] | undefined, string[]>;
+}
+
 /** M17-20 (PADR-102): a platform-wide number an owner sets in the operator console (no row = the deployment setting) */
 export interface PlatformSettingTable {
   name: ColumnType<'signup_daily_cap', 'signup_daily_cap', never>;
@@ -2917,6 +2974,9 @@ export interface DB {
   'platform.operator': OperatorTable;
   'platform.operator_session': OperatorSessionTable;
   'platform.operator_action': OperatorActionTable;
+  'platform.founder_look': FounderLookTable;
+  'platform.operator_handoff': OperatorHandoffTable;
+  'platform.operator_look_read': OperatorLookReadTable;
   'platform.platform_setting': PlatformSettingTable;
   'platform.platform_key': PlatformKeyTable;
   'platform.mail_delivery': MailDeliveryTable;

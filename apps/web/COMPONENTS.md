@@ -296,6 +296,7 @@ File: `src/components/patterns/states.tsx`
 - **OmittedFieldGuard**: renders nothing only for `undefined`; `null` and `''` reach the child.
 - **OfflineBanner**: sticky, `navigator.onLine` plus online/offline events, says what still works.
 - **SuspendedTenantBanner** (M11-16): persistent warning bar in the app shell, `role="status"`, words from `api/errors.ts` (`suspendedWords`, also the answer to a refused change). **MaintenanceBanner** (M11-16): the same bar in the info look for maintenance. Which one shows comes from the session (`tenant_state`, `tenant_mode`) and from refusals (`api/standing.ts`). Project code on the existing `Banner`; no new package.
+- **OperatorViewBanner** (M17-16/17): see "Operator views" below.
 - **FirstRunChecklist** (`pages/first-run.tsx`, M11-16): four-step card on Today for administrators; reuses `RecordSection`, `SheetForm`, `FormField`, `SelectField`; "Hide" is in memory only. Project code, no new package.
 - **VersionConflict**: inline alert banner for 412 with reload and optional dismiss (a banner, not a modal, so edits stay visible).
 - **PendingSyncState**: "Saved, waiting for {target}" badge.
@@ -748,6 +749,40 @@ console code (`apps/ops/build/check-web-bundle.ts`).
 - Gallery: none (console) · Tests: `apps/ops/src/api/client.test.ts`, `apps/ops/src/session/store.test.ts`
 - Used in: `apps/ops/src/main.tsx`
 
+## Operator views (M17-16/17)
+
+### OperatorViewBanner
+- Source: project (`src/components/patterns/states.tsx`; lucide `ScanEye`, `Headset`) · URL: n/a · Date: 2026-12-26
+- Licence: project code (lucide-react ISC) · Dependencies added: none
+- Bundle cost (first load, it is in the shell): about 1 kB gzip, estimated from the sources (the component ~0.5 kB, the
+  two icons ~0.4 kB); not measured with a production build
+- Adaptations: deliberately not a business `Banner`: a solid bar in the console's own colours from tokens (ink for a
+  founder look, accent for a support view, the other colour as a 4px edge), an "Operator console" label, its own icon,
+  and "Until 14:30 GMT+4" from the session's `expires_at` in `<bdi>`. The shell keeps its `role="status"` region mounted
+  from the first render, so the banner is announced when it appears. No personal data in it.
+- Gallery: none · Tests: `tests/operator-view.spec.ts` (milestone close: banner in light, dark, right-to-left and the
+  support view, one axe check; screenshots local only)
+- Used in: `src/components/layout/app-shell.tsx`
+
+### /handoff page
+- Source: project (`src/pages/handoff.tsx`, lazy route) · Date: 2026-12-26 · Dependencies added: none
+- Adaptations: takes the one-time code from the address fragment and clears it before anything else, posts it in the
+  body, then opens the read-only session; "link not valid" and "cannot reach the server" states
+- Tests: `tests/operator-view.spec.ts`
+- Used in: `src/router.tsx`
+
+### BusinessAccess, SupportAccessPanel, LookPanel (operator console)
+- Source: project (`apps/ops/src/pages/business-access.tsx`, on `Badge`, `Button`, `FormErrorSummary`, `WhyFields`,
+  `LabelledSelect`, `CodeField`) · Date: 2026-12-26 · Dependencies added: none
+- Bundle cost: a lazy chunk of the console's business page (`React.lazy`), not in its first load
+- Adaptations: lists have loading and "could not be loaded" + Try again states; failures of open and end are shown at the
+  panel and focused; busy buttons stay focusable (`isPending`, so `aria-disabled`) and only one hand-off code is made at
+  a time; Cancel returns focus to "Ask for access" or "Start a look"; a success note is focused and read out; dates in
+  `<bdi>`; the blocked-window link is cleared after a minute or once used; ending another owner's look asks first,
+  naming the ticket
+- Gallery: none (console) · Tests: `apps/ops/tests/access.spec.ts` (one axe check on the two panels),
+  `apps/ops/src/lib/access.test.ts`, `apps/ops/tests/access-screenshots.spec.ts` (local only)
+- Used in: `apps/ops/src/pages/business.tsx`
 ### ActionDialog
 - Source: project (on `DialogContent` with `role="alertdialog"`, `FormErrorSummary`, `ReasonField`, `TicketField`,
   `Button`) · URL: n/a · Date: 2026-12-26

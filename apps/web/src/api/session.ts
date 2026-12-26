@@ -7,6 +7,11 @@ export interface ClientSession {
   tenantId: string;
   expiresAt: string;
   csrfToken: string;
+  /**
+   * M17-16/17: set only for a read-only session of one of the platform's operators, opened by the hand-off (`support`: a
+   * support access the business approved; `look`: a founder look). The shell shows a banner; every write is refused.
+   */
+  operatorView?: 'support' | 'look';
 }
 
 let current: ClientSession | null = null;

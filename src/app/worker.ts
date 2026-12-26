@@ -90,6 +90,7 @@ import {
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { sweepOperatorViews } from '../platform/ops/index.ts';
 import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
 import { type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
@@ -801,6 +802,12 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       } catch (e) {
         log.warn('billing.decision_due_failed', { error_code: errorCode(e) });
       }
+    }
+    // M17-16/17: founder looks whose time is over get their end row in our log; unused codes and idle view sessions end
+    try {
+      await sweepOperatorViews(db, clock);
+    } catch (e) {
+      log.warn('ops.view_sweep_failed', { error_code: errorCode(e) });
     }
     // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
     await ensureMessagingChecks(db, registry, clock, (tenantId, e) =>

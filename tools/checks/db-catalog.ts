@@ -45,6 +45,14 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'server-side operator sessions (PADR-102, M17-02): the HMAC of the cookie secret, times and an end reason; no tenant',
   'platform.operator_action':
     'the add-only activity log of operator actions (PADR-102, M17-02): codes, ids and times only, never personal data',
+  // M17-16/17 (PADR-102 point 11, 05f section 49; the owner's standing permission for M17): our own records of looking into
+  // a business. They name a business by id (business_id, not tenant_id) because the business must never see them
+  'platform.founder_look':
+    'founder looks (05f section 49, M17-17): owner, business id, reason code, ticket, length and times; hidden from the business by design',
+  'platform.operator_handoff':
+    'one-time hand-off codes and the read-only CRM view sessions they become (PADR-102 point 11, M17-16): HMACs, ids and times only; ended (never deleted) when unused, idle or the business is deleted',
+  'platform.operator_look_read':
+    'the add-only log of every read in a founder look or support view (05f section 49 point 6): route template and uuids only',
   // M17-20/21 (PADR-102; the owner's standing permission for M17 of 2026-12-26): platform settings, keys, mail delivery
   'platform.platform_setting':
     'platform-wide numbers an owner sets in the operator console (M17-20): the sign-up daily limit; no business data',
@@ -324,6 +332,9 @@ const APPEND_ONLY = [
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
   'platform.tenant_offboarding_event', // M11-14: the record of each offboarding step, never rewritten
   'platform.operator_action', // M17-02 (PADR-102): the operator activity log; a trigger also refuses every role
+  // M17-17 (05f section 49 point 6): the look read log; a trigger also refuses every role. One column grant: path_ids, which
+  // the trigger lets offboarding (step 5) empty for the business being deleted, and nothing else
+  'platform.operator_look_read',
   // M17-12: the payment callback log; no table UPDATE or DELETE (its work item writes the outcome once through a column
   // grant, and a trigger refuses every other change and every delete, whatever the role)
   'platform.payment_provider_event',

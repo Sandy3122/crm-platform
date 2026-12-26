@@ -106,7 +106,10 @@
 // the operator sign-in and Our team read platform.operator.invited_at, which schema 101 does not have (42703 on 101).
 // M17-20/21: both move to 103. Sign-up reads platform.platform_setting, the mail recorder writes platform.mail_delivery and
 // the console reads and writes platform.platform_key, which schema 102 does not have (42P01 on 102).
-export const SUPPORTED_SCHEMA = { min: 103, latest: 103 } as const;
+// M17-16/17: both move to 104. The hand-off exchange, the view gate, the support and look routes, the hourly view sweep
+// and the offboarding step read and write platform.founder_look, operator_handoff and operator_look_read, which schema 103
+// does not have (42P01 on 103).
+export const SUPPORTED_SCHEMA = { min: 104, latest: 104 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

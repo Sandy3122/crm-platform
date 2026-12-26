@@ -43,6 +43,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 
+// M17-16/17: the access panels are used on live businesses by owner and support only; kept out of this page's first load.
+const BusinessAccess = lazy(() => import('@ops/pages/business-access'));
 // M17-11: the billing panel, loaded only for owner and billing (the console's bundle stays small)
 const BusinessBillingPanel = lazy(() => import('@ops/pages/business-billing'));
 // M17-19: the business's health (counts and ages), loaded only for owner and support
@@ -306,6 +308,13 @@ export function BusinessPage() {
 
       {can.resendInvite && (b.state === 'provisioning' || b.state === 'active') ? (
         <ResendInvite businessId={b.id} onSent={refreshActions} />
+      ) : null}
+
+      {/* M17-16/17: support access with the business's approval, and the founder look (owners only) */}
+      {b.state === 'active' ? (
+        <Suspense fallback={null}>
+          <BusinessAccess businessId={b.id} role={me?.role} />
+        </Suspense>
       ) : null}
 
       {canOpen(me?.role, 'money') ? (

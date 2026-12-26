@@ -455,4 +455,9 @@ export class RateLimiter {
   ui(tenantId: string): void {
     this.#take([[`ui:${tenantId}`, this.#cfg.uiPerMinute]]);
   }
+
+  /** M17-16/17: a read-only operator view session (support view or founder look): its own bucket, never the business's. */
+  view(handoffId: string): void {
+    this.#take([[`view:${handoffId}`, this.#cfg.uiPerMinute]]);
+  }
 }

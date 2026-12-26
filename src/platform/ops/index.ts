@@ -10,8 +10,8 @@ export {
   recordOpsRefusal,
   runAcrossBusinesses,
   runBusinessAction,
-  runLoggedAction,
   runBusinessSteps,
+  runLoggedAction,
   runPlatformAction,
   runPlatformSteps,
 } from './activity.ts';
@@ -41,6 +41,28 @@ export {
   listOperatorActions,
   operatorActionsCsv,
 } from './activity-log.ts';
+// M17-16/17: support access with the business's approval, the founder look, and the hand-off to a read-only CRM session
+export {
+  endLook,
+  type FounderLook,
+  LOOK_DEFAULT_MINUTES,
+  LOOK_MAX_MINUTES,
+  LOOK_MIN_MINUTES,
+  LookRefused,
+  listLooks,
+  openLook,
+  startLook,
+  sweepOperatorViews,
+} from './founder-look.ts';
+export {
+  admitView,
+  endViewsOfOperator,
+  exchangeHandoff,
+  expireHandoffs,
+  forgetOperatorViewsOf,
+  HANDOFF_CODE_TTL_MS,
+  type ViewKind,
+} from './handoff.ts';
 export {
   changeOperatorRole,
   createFirstOwner,
@@ -141,3 +163,9 @@ export {
   signOutStaffEverywhere,
   staffUserView,
 } from './staff.ts';
+export {
+  listSupportAccess,
+  openSupportAccess,
+  type SupportGrant,
+  SupportOpenRefused,
+} from './support-access.ts';

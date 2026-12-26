@@ -15,6 +15,7 @@ import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Mailer } from '../mail/index.ts';
 import type { OpsBusinessPorts } from '../ops/business-ports.ts';
+import { admitView } from '../ops/handoff.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
@@ -22,12 +23,20 @@ import type { SecretStore } from '../secrets/index.ts';
 import { createPlatformSigner } from '../security/jwt.ts';
 import type { WebAuthnSite } from '../security/webauthn.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
+import {
+  createPipeline,
+  type OperatorViewGate,
+  type Pipeline,
+  refuseOperatorViewDownloads,
+  refuseOperatorViewWrites,
+  rejectQueryCredentials,
+} from './auth.ts';
 import { ClientUsage, problemCodeOf, type UsageFlushPort } from './client-usage.ts';
 import { createDeprecations, type DeprecatedPart } from './deprecation.ts';
 import { checkReadiness } from './health.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
+import { opsAccessRoutes } from './ops/access-routes.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
 import { opsBillingRoutes } from './ops/billing-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
@@ -49,6 +58,7 @@ import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
+import { registerOperatorViewRoutes } from './routes/operator-view.ts';
 import { registerPaymentHookRoutes } from './routes/payment-hooks.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
@@ -111,6 +121,11 @@ export interface ApiServer {
   readonly usage: ClientUsage | undefined;
   /** M17-04: every /ops/v1 route and the action it declared (filled when the app is ready; empty without `ops`) */
   readonly opsRoutes: readonly OpsRouteInfo[];
+  /**
+   * M17-16/17: every route of the app as Fastify registered it (method and pattern), for the proof that a read-only operator
+   * session is refused on every write route (test/proofs/m17-operator-view-read-only.test.ts); filled as routes register.
+   */
+  readonly routes: readonly { method: string; url: string }[];
   /** start listening; resolves to the bound port */
   listen(): Promise<number>;
   shutdown(): Promise<void>;
@@ -235,6 +250,14 @@ export function buildServer(deps: {
       : {}),
   });
   let shuttingDown = false;
+  // M17-16/17: a hand-off session (support view, founder look) never writes; refused before the body is even read
+  app.addHook('onRequest', async (req) => refuseOperatorViewWrites(req));
+  // ... and never takes a file away: whatever a route answers it, a download becomes 403 (registered first: the others see it)
+  app.addHook('onSend', async (req, reply, payload) => refuseOperatorViewDownloads(req, reply, payload));
+  const routes: { method: string; url: string }[] = [];
+  app.addHook('onRoute', (r) => {
+    for (const method of [r.method].flat()) routes.push({ method: String(method), url: r.url });
+  });
 
   // While stopping, tell clients to drop the connection after each response so keep-alive sockets cannot
   // hold shutdown open.
@@ -339,8 +362,12 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
     ...(usage ? { usage } : {}),
+    // M17-16/17 (PADR-102 point 11): hand-off sessions exist only where the operator console does
+    ...(deps.ops ? { views: operatorViewGate(db, deps.ops.identityKeys) } : {}),
   });
   registerLocationRoutes(app, pipeline, clock);
+  // M17-16/17: the CRM side of the hand-off (a one-time code from /ops/v1 -> a read-only session)
+  if (deps.ops) registerOperatorViewRoutes(app, { db, clock, keys: deps.ops.identityKeys, limiter });
   registerChangeFeedRoutes(app, pipeline, { clock, log, rules: deps.feedRules ?? {} });
   registerReportRoutes(app, {
     pipeline,
@@ -503,10 +530,12 @@ export function buildServer(deps: {
           host: deps.ops.host,
           keys: { identity: deps.ops.identityKeys, secondFactor: sfKeys },
           mailer: deps.ops.mailer,
+          crmOrigin: passkeySite(deps.webauthn).origin,
         },
         [
           opsAuthRoutes,
           opsBusinessRoutes(deps.ops.businesses),
+          opsAccessRoutes(),
           opsBillingRoutes({
             secrets: deps.ops.billing?.secrets,
             registry: deps.registry,
@@ -541,6 +570,7 @@ export function buildServer(deps: {
     limiter,
     usage,
     opsRoutes,
+    routes,
     async listen() {
       if (tokens) await tokens; // a service-token key that does not import stops the start, loudly
       await app.listen({ host: config.host, port: config.port });
@@ -572,4 +602,9 @@ export function buildServer(deps: {
       return stopped;
     },
   };
+}
+
+/** M17-16/17: the pipeline's gate for hand-off sessions (src/platform/ops/handoff.ts admitView, log first). */
+function operatorViewGate(db: Database, keys: IdentityKeys): OperatorViewGate {
+  return { admit: (input) => admitView(db, keys, input) };
 }

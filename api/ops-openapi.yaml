@@ -33,6 +33,10 @@ tags:
     description: The signed-in operator's own session.
   - name: Businesses
     description: The businesses we run (M17-06, M17-07); platform data and counts only.
+  - name: Access
+    description: >
+      Support access with the business's approval (M17-16) and the founder look (M17-17, owners only, hidden from the
+      business); both open the business read-only in the CRM through a one-time hand-off code.
   - name: Money
     description: >
       Manual billing, payment links, automatic renewal and the payment providers (M17-11 to M17-13). No card data, ever.
@@ -1746,6 +1750,208 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/support-access:
+    get:
+      operationId: opsListSupportAccess
+      tags: [Access]
+      summary: The business's operator access requests (pending, approved, ended), newest first
+      description: >
+        Read under the business's row level security: status `ended` is an approved request past its end. `mine` marks the
+        requests of the signed-in operator (only those can be opened). Codes, ids and times only.
+      x-ops-action: support_access.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/SupportGrant' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: opsRequestSupportAccess
+      tags: [Access]
+      summary: Ask the business for read-only access for some minutes (the business approves it in the CRM)
+      description: >
+        The same function as `tools/ops/request-operator-access.ts`: one pending request in the business and one row in the
+        business's own audit log. 1 to 480 minutes (120 by default). `location` is the operator's self-declared location
+        label, checked against the business's allowed list (409 `conflict` with `location_not_allowed`).
+      x-ops-action: support_access.request
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, ticket]
+              additionalProperties: false
+              properties:
+                minutes: { type: integer, minimum: 1, maximum: 480 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+                location: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '201':
+          description: Requested; it waits for the business's approval.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/support-access/{grantId}/open:
+    post:
+      operationId: opsOpenSupportAccess
+      tags: [Access]
+      summary: Open an approved support access read-only in the CRM (a one-time hand-off address)
+      description: >
+        Only for an approved request of the signed-in operator that has not ended (404 for another operator's or an unknown
+        request, 409 `conflict` with `not_approved` otherwise). Answers the CRM address with a one-time code in its fragment:
+        single use, 60 seconds, bound to this request. The CRM window gets a read-only session that ends with the access.
+      x-ops-action: support_access.open
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - name: grantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '200': { $ref: '#/components/responses/Handoff' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/looks:
+    get:
+      operationId: opsListLooks
+      tags: [Access]
+      summary: The founder looks into this business, newest first (owners only)
+      description: Looks whose time is over are ended first, each with its end row in our activity log.
+      x-ops-action: founder_look.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The looks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/FounderLook' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: opsStartLook
+      tags: [Access]
+      summary: Start a founder look (owners only; read only, hidden from the business)
+      description: >
+        Needs the authenticator code entered now (`code`; an earlier step-up does not count: 400 `totp_invalid` when wrong),
+        a reason and a ticket. 60 to 480 minutes, 120 by default; it ends by itself. 409 `conflict` with `look_open` (this
+        owner already has an open look, in this business or another: one at a time), `business_not_active` or `location_not_allowed`. Nothing is written in the
+        business: no Membership, no audit row, nothing in its lists.
+      x-ops-action: founder_look.start
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, ticket, code]
+              additionalProperties: false
+              properties:
+                minutes: { type: integer, minimum: 60, maximum: 480 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+                code: { type: string, pattern: '^[0-9]{6}$' }
+                location: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '201':
+          description: Started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, expiresAt]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid }
+                  expiresAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/looks/{lookId}/open:
+    post:
+      operationId: opsOpenLook
+      tags: [Access]
+      summary: Open my founder look read-only in the CRM (a one-time hand-off address)
+      description: Only the owner who started the look, while it is open (409 `conflict` with `look_ended` after).
+      x-ops-action: founder_look.open
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/LookId'
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '200': { $ref: '#/components/responses/Handoff' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/looks/{lookId}/end:
+    post:
+      operationId: opsEndLook
+      tags: [Access]
+      summary: End a founder look now (any owner may end any look of the business)
+      description: Its CRM windows stop at their next request. 409 `conflict` with `look_ended` when it already ended.
+      x-ops-action: founder_look.end
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/LookId'
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '204': { description: Ended. }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 components:
   securitySchemes:
     opsSession:
@@ -1778,6 +1984,11 @@ components:
       schema: { type: string, format: uuid }
     OperatorId:
       name: operatorId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    LookId:
+      name: lookId
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -1832,6 +2043,19 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Me' }
+    Handoff:
+      description: >
+        The CRM address to open in a new window, with a one-time code in its fragment (never sent to a server; the CRM page
+        clears it at once). Single use, 60 seconds.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [url, expiresAt]
+            additionalProperties: false
+            properties:
+              url: { type: string }
+              expiresAt: { type: string, format: date-time }
     Problem:
       description: A problem with a stable code.
       content:
@@ -2179,6 +2403,36 @@ components:
         mode: { type: string, enum: [test, live] }
         keysEntered: { type: boolean, description: Both references are set (never a key). }
         changedAt: { type: [string, 'null'], format: date-time }
+    SupportGrant:
+      type: object
+      required: [id, status, mine, requestedMinutes, reasonCode, ticket, createdAt, decidedAt, expiresAt, revokedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, approved, denied, revoked, ended] }
+        mine: { type: boolean }
+        requestedMinutes: { type: integer, minimum: 1, maximum: 480 }
+        reasonCode: { type: string }
+        ticket: { type: string }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: [string, 'null'], format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+    FounderLook:
+      type: object
+      required: [id, mine, status, reasonCode, ticket, durationMinutes, startedAt, expiresAt, endedAt, endReason]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        mine: { type: boolean }
+        status: { type: string, enum: [open, ended] }
+        reasonCode: { type: string }
+        ticket: { type: string }
+        durationMinutes: { type: integer, minimum: 60, maximum: 480 }
+        startedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
+        endReason: { type: [string, 'null'], enum: [ended, expired, operator_disabled, null] }
     Me:
       type: object
       required: [operatorId, role, sessionExpiresAt, idleExpiresAt, stepUpValidUntil, csrfToken]

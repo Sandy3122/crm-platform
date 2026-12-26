@@ -96,7 +96,7 @@ export function WhyFields({
   onTicket,
   errors,
 }: {
-  kind: 'create' | 'test' | 'invite';
+  kind: 'create' | 'test' | 'invite' | 'access';
   reason: string;
   ticket: string;
   onReason: (v: string) => void;
