@@ -6622,6 +6622,7 @@ export interface components {
             automation_stages: boolean;
             send_phone_hash: boolean;
             send_email_hash: boolean;
+            /** @description Meta only: website leads that came from a Meta ad are sent by their stored click (`fbc`). Off at first. */
             send_website_leads: boolean;
             /** @description Also the ETag; 0 before the first save. */
             version: number;
@@ -6640,7 +6641,7 @@ export interface components {
             connections: components["schemas"]["AdResultConnection"][];
             /** @description Whether this system can send to this platform at all yet. While false, results wait and end `too_old`. */
             sending_available: boolean;
-            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`, `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is), `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the same way, and not for a token that was only not checked). */
+            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads` (website leads are on: the website's own Pixel may already report a lead, which would count twice), `meta_test_without_test_connection`, `whatsapp_double_count`, `whatsapp_no_test` (test mode with a WhatsApp rule on: Meta has no test way for WhatsApp ad leads, so their results wait until live), `silent_limits`, `no_connection_main` and `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is), `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the same way, and not for a token that was only not checked). */
             warnings: string[];
         };
         AdResultPlatformChange: {
@@ -6649,6 +6650,7 @@ export interface components {
             automation_stages?: boolean;
             send_phone_hash?: boolean;
             send_email_hash?: boolean;
+            /** @description Meta only: website leads that came from a Meta ad are sent by their stored click (`fbc`). Off at first. */
             send_website_leads?: boolean;
             locations?: {
                 /** Format: uuid */
@@ -6697,7 +6699,10 @@ export interface components {
             platform: "meta" | "google";
             /** @enum {string} */
             channel?: "main" | "whatsapp";
-            /** @enum {string} */
+            /**
+             * @description For the `whatsapp` channel only `lead_received` and `stage_entered`; another event answers 400 `bad_request` with `errors[]` `event`/`whatsapp_not_possible` (Meta takes from a WhatsApp ad only what happens in the chat).
+             * @enum {string}
+             */
             event: "lead_received" | "stage_entered" | "visit_booked" | "visit_attended" | "won";
             /** Format: uuid */
             stage_id?: string | null;
@@ -6716,7 +6721,10 @@ export interface components {
         AdResultRuleChange: {
             /** @enum {string} */
             channel?: "main" | "whatsapp";
-            /** @enum {string} */
+            /**
+             * @description For the `whatsapp` channel only `lead_received` and `stage_entered`; another event answers 400 `bad_request` with `errors[]` `event`/`whatsapp_not_possible` (Meta takes from a WhatsApp ad only what happens in the chat).
+             * @enum {string}
+             */
             event?: "lead_received" | "stage_entered" | "visit_booked" | "visit_attended" | "won";
             /** Format: uuid */
             stage_id?: string | null;
