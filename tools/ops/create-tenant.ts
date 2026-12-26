@@ -36,11 +36,12 @@ import {
   resumeTenantForEmailAdmin,
 } from '../../src/app/provision.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { type Config, loadConfig } from '../../src/platform/config/index.ts';
+import type { Config } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { normalizeEmail } from '../../src/platform/identity/index.ts';
 import { isUuid, uuidv7 } from '../../src/platform/ids.ts';
 import { findPack } from '../../src/platform/locale/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: npm run ops:create-tenant -- --operator <handle> --ticket <OPS-1234> (--name <tenant name> --country <code> --location <name> [--location <name> ...] | --resume <tenant uuid>) [--yes]   (the admin e-mail address on stdin)';
@@ -111,7 +112,7 @@ if (resume !== undefined) {
 // the settings come only from the environment it is given (the API's), never from a local file
 let config: Config;
 try {
-  config = loadConfig();
+  config = loadOpsConfig();
 } catch (e) {
   fail((e as Error).message); // names the setting, never its value
 }

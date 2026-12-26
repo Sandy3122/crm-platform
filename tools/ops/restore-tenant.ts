@@ -67,7 +67,6 @@ import {
 import { buildToolRuntime, setupsNotStartedLines } from '../../src/app/tool-runtime.ts';
 import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { TENANT_EXPORT_KIND, tenantExportKind, waitingLine } from '../../src/platform/export/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
@@ -101,6 +100,7 @@ import { commandLines } from '../../src/platform/tenancy/after-export.ts';
 import { entriesHeld, entriesSinceExport, entryLines } from '../../src/platform/tenancy/entries-left.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
 import { notHereLines } from './lead-lines.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: node tools/ops/restore-tenant.ts restore --tenant <uuid> --export <uuid> --operator <handle> --ticket <ref> [--confirm]\n' +
@@ -556,7 +556,7 @@ function print(r: RestoreReport): void {
 }
 
 // the database and files settings come only from the environment it is given (the API's), never from a local file
-const config = loadConfig();
+const config = loadOpsConfig();
 const db = new Database(config.db);
 const clock = systemClock;
 // the platform kinds (the feed sequencer, the reporting rebuild) and the kinds the derived-data rebuilds queue: this tool
