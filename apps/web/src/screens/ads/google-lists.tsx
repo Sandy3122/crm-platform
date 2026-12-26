@@ -420,10 +420,7 @@ export default function GoogleLists({
               ) : (
                 <>
                   <p className={QUIET}>
-                    {t(
-                      'ads.google.list.useName',
-                      'In a rule, type one of these names under “Name sent”.',
-                    )}
+                    {t('ads.google.list.useName', 'In a rule, type one of these names under “Name sent”.')}
                   </p>
                   <ul className="flex flex-col gap-3" data-list-actions>
                     {acts.data.map((x) => (
