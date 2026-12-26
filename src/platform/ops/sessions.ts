@@ -79,6 +79,39 @@ export function startTokenValid(
   return age <= OPS_START_TTL_MS && age >= -SKEW_MS;
 }
 
+/**
+ * The known-device cookie `__Host-crm_ops_known` (M17-03 review): set at each successful sign-in, valid 30 days, an HMAC of
+ * the operator id and its issue time (no address, nothing readable). A code request or check for THAT operator carrying it
+ * is exempt from the per-address ceiling, so an attack spread over many internet addresses cannot lock the operator out of
+ * a browser they signed in from (the pair and internet-address limits still apply). Not a credential: it skips no step.
+ */
+export const OPS_KNOWN_COOKIE = '__Host-crm_ops_known';
+export const OPS_KNOWN_TTL_MS = 30 * 24 * 3_600_000;
+const KNOWN_VALUE = /^k1\.([0-9]{1,12})\.([A-Za-z0-9_-]{43})$/;
+
+export function knownDeviceCookie(
+  keys: Pick<IdentityKeys, 'hmacKey'>,
+  operatorId: string,
+  now: Date,
+): string {
+  const t = String(Math.floor(now.getTime() / 1000));
+  return `k1.${t}.${b64(mac(keys, 'ops_known', `${operatorId}.${t}`))}`;
+}
+
+/** Whether a known-device cookie was issued to this operator less than 30 days ago. */
+export function knownDeviceFor(
+  keys: Pick<IdentityKeys, 'hmacKey'>,
+  sent: string | undefined,
+  operatorId: string,
+  now: Date,
+): boolean {
+  const m = sent ? KNOWN_VALUE.exec(sent) : null;
+  if (!m?.[1] || !m[2]) return false;
+  if (!sameText(b64(mac(keys, 'ops_known', `${operatorId}.${m[1]}`)), m[2])) return false;
+  const age = now.getTime() - Number(m[1]) * 1000;
+  return age <= OPS_KNOWN_TTL_MS && age >= -SKEW_MS;
+}
+
 export interface PreAuth {
   operatorId: string;
   issuedAt: Date;

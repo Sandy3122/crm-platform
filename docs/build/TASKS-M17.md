@@ -231,11 +231,16 @@ the same as a known one); TOTP enrolment forced at first sign-in, TOTP at every 
 for sensitive actions; rate limits on code requests and attempts; e-mail to the operator on every new sign-in;
 `CRM_OPERATOR_ISSUERS` accepts `crm-ops`.
 - [x] Sign-in fails without the TOTP code; a disabled operator cannot sign in; old sessions end when disabled —
-  `test/ops-sign-in.test.ts:61,116,143,193`; a role change and an authenticator reset end them too — `:216,226`.
-- [x] An ops session is refused on `/v1`; a CRM session is refused on `/ops/v1` — `test/ops-sign-in.test.ts:286`; on any
-  other address the ops routes answer like an unknown route — `:322`.
-- [x] Brute force: attempts limited per address and per internet address — codes `test/ops-sign-in.test.ts:348,368`,
-  authenticator codes `:386`; CSRF `:434`; idle and 8 h ends `:253`.
+  `test/ops-sign-in.test.ts:61,122,174,224`; a role change and an authenticator reset end them too — `:247,257`; refused
+  app codes (sign-in and step-up) are logged — `:122`; a new enrolment voids the earlier secret — `:157`.
+- [x] An ops session is refused on `/v1`; a CRM session is refused on `/ops/v1` — `test/ops-sign-in.test.ts:317` (and `/v1`
+  is a plain 404 on the ops address); on any other address the ops routes answer like an unknown route — `:366`.
+- [x] Brute force: attempts limited per address and per internet address — codes `test/ops-sign-in.test.ts:392,443`,
+  per (address, internet address) pair so another place is not locked out, plus a 50/100 ceiling per address — `:412,430`;
+  authenticator codes `:461`; CSRF `:509`; idle and 8 h ends `:284`.
+- [x] (isolation review HIGH-1, PADR-102 point 12) An active console operator resets a lost staff second factor and asks a
+  business for access, also with only `CRM_OPS_HOST` set; a crm-ops identity without an active operator row is refused —
+  `test/ops-operator-powers.test.ts:85,108,132,192` (functions and both terminal commands).
 Choices made (BRIEF, owner points 4-6 as recommended): own address `CRM_OPS_HOST` (dev/test default `ops.localhost:<port>`);
 30 min idle, 8 h at most, step-up 10 min (the sign-in counts as one). The e-mail code reuses `iam.login_challenge` keyed by
 the operator address HMAC (`operator_email` domain); counters in `iam.login_attempt` (own domains); the authenticator in
@@ -251,12 +256,13 @@ Status: review (claude-code, branch m17-03-ops-signin) · Depends on: M17-03 · 
 Steps: `/ops/v1` router served only for the ops host; `api/ops-openapi.yaml` and its generated client; the one role
 check `src/platform/ops/policy.ts` (action → roles, step-up); the one log helper writing
 `operator_action` in the same transaction as the action.
-- [x] Every ops route is in the policy table (a check fails the build if one is missing) — `test/ops-policy.test.ts:77,104`
-  (routes, actions and `api/ops-openapi.yaml` agree both ways; an unknown action refuses to register).
+- [x] Every ops route is in the policy table (a check fails the build if one is missing) — `test/ops-policy.test.ts:88,121`
+  (only `route()` sets the policy marker; the routes without it must be exactly the 7 pinned public ones; routes, actions
+  and `api/ops-openapi.yaml` agree both ways; an unknown action or an unpinned public route refuses to register).
 - [x] An action and its log row are saved together or not at all — `test/ops-activity.test.ts:53,72,86`; inside one
   business the `attempted` row comes first and the action does not run without it — `:119,142,160`.
-- [x] A sensitive action without a recent authenticator code is refused — `test/ops-policy.test.ts:194` (403
-  `step_up_required`, logged), wrong role `:227`, role table `:120,165`.
+- [x] A sensitive action without a recent authenticator code is refused — `test/ops-policy.test.ts:217` (403
+  `step_up_required`, logged), wrong role and 401 before 422 `:250`, role table `:143,188`.
 Choices made: the router is an encapsulated plugin (`src/platform/http/ops/router.ts`) checking the raw Host header; every
 route goes through `route()` (session, CSRF, `decideOps`, refusal logged). `api:lint` lints both contracts; the generated
 types are `src/platform/http/ops/api-types.gen.ts` (`npm run api:ops-types`), for `apps/ops`. `business.read` is open to every

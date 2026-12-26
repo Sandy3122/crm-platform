@@ -138,14 +138,29 @@ export interface OpsContext {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+/**
+ * The only routes of /ops/v1 that skip the permission point: the sign-in steps (no session yet) and sign-out (always
+ * answers 204). Pinned here and in test/ops-policy.test.ts; `publicRoute` refuses any other path.
+ */
+export const OPS_PUBLIC_ROUTES: readonly string[] = [
+  'GET /auth/start',
+  'POST /auth/code-request',
+  'POST /auth/code-verify',
+  'POST /auth/totp/enrol/start',
+  'POST /auth/totp/enrol/confirm',
+  'POST /auth/totp/verify',
+  'POST /auth/sign-out',
+];
+
+/** Set only by `route()`: a registered /ops/v1 route without it never passed the permission point (the test catches it). */
+const POLICY_MARK: unique symbol = Symbol('ops-policy-checked');
+
 export interface OpsRouter {
   readonly deps: OpsDeps;
-  /** the plugin's own Fastify instance (routes added here are under /ops/v1 and its rules) */
-  readonly app: FastifyInstance;
   /**
-   * A route that needs a session: session, CSRF (non-GET), the one permission point for `action` (refusals logged), then
-   * the handler. `path` is relative to /ops/v1. The handler writes its own activity-log row through
-   * src/platform/ops/activity.ts (runPlatformAction / runBusinessAction).
+   * A route that needs a session: session and CSRF (non-GET) before the body is validated (401 before 422), then the one
+   * permission point for `action` (refusals logged), then the handler. `path` is relative to /ops/v1. The handler writes its
+   * own activity-log row through src/platform/ops/activity.ts (runPlatformAction / runBusinessAction).
    */
   route<B = unknown>(
     method: Method,
@@ -154,26 +169,36 @@ export interface OpsRouter {
     opts: Pick<RouteShorthandOptions, 'schema'>,
     handler: (req: FastifyRequest<{ Body: B }>, reply: FastifyReply, ctx: OpsContext) => Promise<unknown>,
   ): void;
+  /**
+   * One of the pinned `OPS_PUBLIC_ROUTES` (sign-in and sign-out), with no permission point; the handler does its own checks.
+   * `action` names the activity-log action of the route, for the contract (sign-out), or null.
+   */
+  publicRoute<B = unknown>(
+    method: Method,
+    path: string,
+    opts: Pick<RouteShorthandOptions, 'schema' | 'preValidation'> & { action?: string },
+    handler: (req: FastifyRequest<{ Body: B }>, reply: FastifyReply) => Promise<unknown>,
+  ): void;
 }
 
-/** One registered /ops/v1 route and the action it declared (null: a sign-in route before any session). */
+/** One registered /ops/v1 route: the action it declared, and whether it went through the permission point. */
 export interface OpsRouteInfo {
   method: string;
   url: string;
   action: string | null;
-  /** a sign-in route before any session (declared with config.opsSignIn) */
-  signIn: boolean;
+  /** true only for routes added with `route()` (the marker); false for the pinned public routes and anything else */
+  policy: boolean;
 }
 
-/** Adds routes to the ops router (the sign-in routes, and later tasks' routes). */
+/** Adds routes to the ops router (the sign-in routes, and later tasks' routes). Later files get the router, never the app. */
 export type OpsRoutes = (router: OpsRouter) => void;
 
 declare module 'fastify' {
   interface FastifyContextConfig {
     /** M17-04: the ops action a /ops/v1 route declares (src/platform/ops/policy.ts) */
     opsAction?: string;
-    /** M17-04: a sign-in route of /ops/v1 that runs before any session (no action) */
-    opsSignIn?: true;
+    /** M17-04: set by the ops router's route() only */
+    opsPolicy?: symbol;
   }
 }
 
@@ -207,6 +232,18 @@ export function registerOps(
     return typeof h === 'string' && h.toLowerCase() === host;
   };
 
+  // defence in depth: the CRM API (/v1) is never answered on the ops address (its own 404, like any unknown route)
+  app.addHook('onRequest', async (req, reply) => {
+    const path = req.url.split('?')[0] ?? '';
+    // the matched route too: a percent-encoded path (/%761/...) reaches a /v1 route without starting with /v1
+    const route = req.routeOptions?.url ?? '';
+    if (
+      onOpsHost(req) &&
+      (path === '/v1' || path.startsWith('/v1/') || route === '/v1' || route.startsWith('/v1/'))
+    )
+      return sendAppNotFound(reply);
+  });
+
   app.register(
     async (ops) => {
       ops.addHook('onRoute', (r) => {
@@ -217,7 +254,7 @@ export function registerOps(
             method: m,
             url: r.url,
             action: r.config?.opsAction ?? null,
-            signIn: r.config?.opsSignIn === true,
+            policy: r.config?.opsPolicy === POLICY_MARK,
           });
         }
       });
@@ -268,20 +305,27 @@ export function registerOps(
         return sendOps(reply, 'internal_error');
       });
 
+      const sessions = new WeakMap<FastifyRequest, { principal: OperatorPrincipal; cookie: string }>();
       const router: OpsRouter = {
         deps,
-        app: ops,
         route(method, path, action, opts, handler) {
           if (!isOpsAction(action)) throw new Error(`ops action ${action} is not in the policy table`);
           ops.route({
             method,
             url: path,
-            config: { opsAction: action },
+            config: { opsAction: action, opsPolicy: POLICY_MARK },
             ...(opts.schema ? { schema: opts.schema } : {}),
-            handler: async (req, reply) => {
-              const { principal, cookie } = await requireOperator(deps, req);
-              if (method !== 'GET' && !csrfMatches(deps.keys.identity, cookie, csrfHeader(req)))
+            // before the body is validated: no session is 401 and a forged request 403, never a 422 that probes the schema
+            preValidation: async (req) => {
+              const current = await requireOperator(deps, req);
+              if (method !== 'GET' && !csrfMatches(deps.keys.identity, current.cookie, csrfHeader(req)))
                 throw new OpsProblem('csrf_failed');
+              sessions.set(req, current);
+            },
+            handler: async (req, reply) => {
+              const current = sessions.get(req);
+              if (!current) throw new OpsProblem('session_required');
+              const { principal, cookie } = current;
               const body = (req.body ?? {}) as { reason?: unknown; ticket?: unknown; businessId?: unknown };
               const actor: OpsActor = {
                 operatorId: principal.operatorId,
@@ -310,6 +354,20 @@ export function registerOps(
                 actor,
               });
             },
+          });
+        },
+        publicRoute(method, path, opts, handler) {
+          if (!OPS_PUBLIC_ROUTES.includes(`${method} ${path}`))
+            throw new Error(`${method} ${path} is not one of the pinned public ops routes`);
+          if (opts.action !== undefined && !isOpsAction(opts.action))
+            throw new Error(`ops action ${opts.action} is not in the policy table`);
+          ops.route({
+            method,
+            url: path,
+            config: opts.action === undefined ? {} : { opsAction: opts.action },
+            ...(opts.schema ? { schema: opts.schema } : {}),
+            ...(opts.preValidation ? { preValidation: opts.preValidation } : {}),
+            handler: (req, reply) => handler(req as FastifyRequest<{ Body: never }>, reply),
           });
         },
       };
