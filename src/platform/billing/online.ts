@@ -13,8 +13,8 @@
 //    (platform.payment_attention); nothing here ever changes a business's state (point 8, PADR-031).
 // No card data: provider ids, amounts, currencies, states and times only.
 import type { Clock } from '../clock/index.ts';
-import { type Database, sql, type TenantTx } from '../db/index.ts';
-import type { PaymentAttentionReason, PaymentEventKind } from '../db/schema.ts';
+import { type Database, type PlatformTx, sql, type TenantTx } from '../db/index.ts';
+import type { PaymentAttentionReason, PaymentEventKind, PaymentSubscriptionState } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import type { SecretStore } from '../secrets/index.ts';
 import { tenantStateOf } from '../tenancy/index.ts';
@@ -22,6 +22,7 @@ import { enqueue, type WorkRegistry } from '../work/index.ts';
 import { BUNDLE_TERMS } from './admin.ts';
 import { isPaymentProvider, type PaymentProviderName, type ProviderEvent } from './provider-http.ts';
 import { providerKeysStored } from './provider-keys.ts';
+import { DAY_MS } from './read.ts';
 
 export const PROVIDER_CALL_KIND = 'billing.provider_call';
 export const PROVIDER_EVENT_KIND = 'billing.provider_event';
@@ -45,7 +46,8 @@ export type OnlinePaymentRefusal =
   | 'bad_amount'
   | 'bad_currency'
   | 'bad_provider'
-  | 'unknown_attention';
+  | 'unknown_attention'
+  | 'test_mode_in_production';
 
 export class OnlinePaymentRefused extends Error {
   readonly code: OnlinePaymentRefusal;
@@ -101,9 +103,25 @@ export async function setProviderEnabled(
   db: Database,
   secrets: SecretStore,
   clock: Clock,
-  input: { provider: PaymentProviderName; enabled: boolean; operatorId?: string | null | undefined },
+  input: {
+    provider: PaymentProviderName;
+    enabled: boolean;
+    operatorId?: string | null | undefined;
+    /** the deployment's `config.production`: test-mode keys never take money there */
+    production?: boolean | undefined;
+  },
 ): Promise<{ changed: boolean }> {
   if (!isPaymentProvider(input.provider)) throw new OnlinePaymentRefused('bad_provider');
+  if (input.enabled && input.production) {
+    const mode = await db.withPlatform((tx) =>
+      tx.db
+        .selectFrom('platform.payment_provider_setting')
+        .select('mode')
+        .where('provider', '=', input.provider)
+        .executeTakeFirst(),
+    );
+    if (mode?.mode !== 'live') throw new OnlinePaymentRefused('test_mode_in_production');
+  }
   if (input.enabled && !(await providerKeysStored(db, secrets, input.provider)))
     throw new OnlinePaymentRefused('keys_missing');
   return db.withPlatform(async (tx) => {
@@ -237,6 +255,14 @@ export async function requestPaymentLink(
   try {
     await db.withTenant(tenantId, async (tx) => {
       if (!(await providerOn(tx, provider))) throw new OnlinePaymentRefused('provider_off');
+      // a request whose work item expired (a day) never got its link: it gives way to this one
+      await tx.db
+        .updateTable('platform.payment_link')
+        .set({ state: 'failed', failure_code: 'stale_request', updated_at: now })
+        .where('bundle_id', '=', bundleId)
+        .where('state', '=', 'requested')
+        .where('created_at', '<=', new Date(now.getTime() - DAY_MS))
+        .execute();
       await tx.db
         .insertInto('platform.payment_link')
         .values({
@@ -347,6 +373,14 @@ export async function startAutoRenewal(
   try {
     await db.withTenant(tenantId, async (tx) => {
       if (!(await providerOn(tx, provider))) throw new OnlinePaymentRefused('provider_off');
+      // a request whose work item expired never got its page: it gives way to this one
+      await tx.db
+        .updateTable('platform.payment_subscription')
+        .set({ state: 'failed', failure_code: 'stale_request', updated_at: now })
+        .where('business_id', '=', tenantId)
+        .where('state', '=', 'requested')
+        .where('created_at', '<=', new Date(now.getTime() - DAY_MS))
+        .execute();
       await tx.db
         .insertInto('platform.payment_subscription')
         .values({
@@ -446,16 +480,26 @@ export async function autoRenewalOf(db: Database, tenantId: string): Promise<Aut
 // ---------------------------------------------------------------------------------------------------------------------------
 // Provider callbacks (point 7): the route has checked the signature on the raw body BEFORE calling this.
 
-export type AcceptAnswer = 'stored' | 'duplicate' | 'unmatched' | 'not_yet';
+export type AcceptAnswer = 'stored' | 'duplicate' | 'unmatched' | 'not_yet' | 'mode_mismatch';
+
+/**
+ * How long a Stripe charge for a subscription we have not been told about yet is answered "not yet" (503, Stripe retries for
+ * days): after this the charge is stored and put on the decision-due list, so money is never left unrecorded in silence.
+ */
+export const NOT_YET_WINDOW_MS = 6 * 60 * 60 * 1000;
+const WAITING: PaymentSubscriptionState[] = ['requested', 'awaiting_customer'];
+const PAID_KINDS = ['link_paid', 'charge_paid'];
 
 /**
  * Stores a verified callback once and queues its work item. The business comes ONLY from our link or subscription row,
- * matched by the provider's object id; a payload naming another business, bundle or row of ours changes nothing.
+ * matched by the provider's object id; a payload naming another business, bundle or row of ours records nothing.
  *  - `stored`: new, matched; its work item records the payment (or the failure) later.
- *  - `duplicate`: this provider event id was stored before: nothing more happens.
- *  - `unmatched`: no row of ours has that object id: stored once with no business, nothing is recorded.
+ *  - `duplicate`: this provider event id, or this payment under another event id, was stored before: nothing more happens.
+ *  - `unmatched`: no row of ours has that object id: stored once with no business, nothing is recorded. When it is a payment
+ *    whose metadata names a row of ours, that row's business goes on the decision-due list (a person looks; never recorded).
  *  - `not_yet`: a Stripe charge for a subscription whose id we have not been told yet (its checkout event comes later);
- *    nothing is stored, the route answers 503 and Stripe sends it again.
+ *    nothing is stored, the route answers 503 and Stripe sends it again, for NOT_YET_WINDOW_MS at most.
+ *  - `mode_mismatch`: a live event for test keys or the other way round: stored, never recorded, on decision-due.
  */
 export async function acceptProviderEvent(
   db: Database,
@@ -463,7 +507,12 @@ export async function acceptProviderEvent(
   clock: Clock,
   ev: ProviderEvent,
 ): Promise<AcceptAnswer> {
-  const match = await db.withPlatform(async (tx) => {
+  const { match, mode } = await db.withPlatform(async (tx) => {
+    const setting = await tx.db
+      .selectFrom('platform.payment_provider_setting')
+      .select('mode')
+      .where('provider', '=', ev.provider)
+      .executeTakeFirst();
     if (ev.kind === 'link_paid' && ev.linkId) {
       const link = await tx.db
         .selectFrom('platform.payment_link')
@@ -471,11 +520,14 @@ export async function acceptProviderEvent(
         .where('provider', '=', ev.provider)
         .where('provider_link_id', '=', ev.linkId)
         .executeTakeFirst();
-      return link ? { businessId: link.business_id, linkId: link.id, subscriptionId: null } : null;
+      return {
+        mode: setting?.mode,
+        match: link ? { businessId: link.business_id, linkId: link.id, subscriptionId: null } : null,
+      };
     }
     const q = tx.db
       .selectFrom('platform.payment_subscription')
-      .select(['id', 'business_id', 'state', 'provider_subscription_id'])
+      .select(['id', 'business_id'])
       .where('provider', '=', ev.provider);
     const sub =
       ev.kind === 'subscription_bound' && ev.linkId
@@ -483,45 +535,109 @@ export async function acceptProviderEvent(
         : ev.subscriptionId
           ? await q.where('provider_subscription_id', '=', ev.subscriptionId).executeTakeFirst()
           : undefined;
-    if (sub) return { businessId: sub.business_id, linkId: null, subscriptionId: sub.id };
-    return null;
+    return {
+      mode: setting?.mode,
+      match: sub ? { businessId: sub.business_id, linkId: null, subscriptionId: sub.id } : null,
+    };
   });
+  const now = clock.now();
+
+  // a live event for test keys (or a test event for live keys): never recorded, a person looks
+  if (ev.live !== undefined && mode !== undefined && ev.live !== (mode === 'live')) {
+    const row = { ...eventRow(ev, now), outcome: 'mode_mismatch', processed_at: now };
+    if (!match) {
+      const stored = await db.withPlatform((tx) =>
+        tx.db
+          .insertInto('platform.payment_provider_event')
+          .values(row)
+          .onConflict((oc) => oc.doNothing())
+          .returning('id')
+          .executeTakeFirst(),
+      );
+      return stored ? 'mode_mismatch' : 'duplicate';
+    }
+    return db.withTenant(match.businessId, async (tx) => {
+      const stored = await tx.db
+        .insertInto('platform.payment_provider_event')
+        .values({
+          ...row,
+          business_id: match.businessId,
+          link_id: match.linkId,
+          subscription_id: match.subscriptionId,
+        })
+        .onConflict((oc) => oc.doNothing())
+        .returning('id')
+        .executeTakeFirst();
+      if (!stored) return 'duplicate' as const;
+      await openAttention(tx, now, {
+        businessId: match.businessId,
+        reason: 'mode_mismatch',
+        provider: ev.provider,
+        eventId: stored.id,
+        linkId: match.linkId,
+        subscriptionId: match.subscriptionId,
+      });
+      return 'mode_mismatch' as const;
+    });
+  }
 
   if (!match) {
-    // Stripe can send the first invoice before the checkout event that tells us the subscription's id: when the metadata
-    // names one of OUR rows still waiting for its id, answer "not yet" so Stripe retries. The metadata only delays; it
-    // never decides the business.
+    // the row of ours the metadata names, if any: it only delays (not yet) or flags (decision-due); it never records
+    const hinted = await db.withPlatform(async (tx) => {
+      if (isUuid(ev.ourSubscriptionHint)) {
+        const r = await tx.db
+          .selectFrom('platform.payment_subscription')
+          .select(['id', 'business_id', 'state', 'provider_subscription_id'])
+          .where('id', '=', ev.ourSubscriptionHint as string)
+          .where('provider', '=', ev.provider)
+          .executeTakeFirst();
+        return r ? { of: 'subscription' as const, ...r } : null;
+      }
+      if (isUuid(ev.ourLinkHint)) {
+        const r = await tx.db
+          .selectFrom('platform.payment_link')
+          .select(['id', 'business_id'])
+          .where('id', '=', ev.ourLinkHint as string)
+          .where('provider', '=', ev.provider)
+          .executeTakeFirst();
+        return r ? { of: 'link' as const, ...r } : null;
+      }
+      return null;
+    });
+    // Stripe can send the first invoice before the checkout event that tells us the subscription's id: "not yet", so Stripe
+    // retries; bounded, so a charge is never lost in silence
+    const young = ev.createdAt === undefined || now.getTime() - ev.createdAt * 1000 < NOT_YET_WINDOW_MS;
     if (
       ev.provider === 'stripe' &&
       (ev.kind === 'charge_paid' || ev.kind === 'charge_failed') &&
-      isUuid(ev.ourSubscriptionHint)
-    ) {
-      const waiting = await db.withPlatform((tx) =>
-        tx.db
-          .selectFrom('platform.payment_subscription')
-          .select('id')
-          .where('id', '=', ev.ourSubscriptionHint as string)
-          .where('provider', '=', 'stripe')
-          .where('provider_subscription_id', 'is', null)
-          .where('state', 'in', ['requested', 'awaiting_customer'])
-          .executeTakeFirst(),
-      );
-      if (waiting) return 'not_yet';
-    }
-    const now = clock.now();
-    const stored = await db.withPlatform((tx) =>
-      tx.db
+      hinted?.of === 'subscription' &&
+      hinted.provider_subscription_id === null &&
+      WAITING.includes(hinted.state) &&
+      young
+    )
+      return 'not_yet';
+    return db.withPlatform(async (tx) => {
+      const stored = await tx.db
         .insertInto('platform.payment_provider_event')
         .values({ ...eventRow(ev, now), outcome: 'unmatched', processed_at: now })
-        .onConflict((oc) => oc.constraint('payment_provider_event_once').doNothing())
+        .onConflict((oc) => oc.doNothing())
         .returning('id')
-        .executeTakeFirst(),
-    );
-    return stored ? 'unmatched' : 'duplicate';
+        .executeTakeFirst();
+      if (!stored) return 'duplicate' as const;
+      if (hinted && PAID_KINDS.includes(ev.kind))
+        await openAttention(tx, now, {
+          businessId: hinted.business_id,
+          reason: 'unmatched_payment',
+          provider: ev.provider,
+          eventId: stored.id,
+          linkId: hinted.of === 'link' ? hinted.id : null,
+          subscriptionId: hinted.of === 'subscription' ? hinted.id : null,
+        });
+      return 'unmatched' as const;
+    });
   }
 
   return db.withTenant(match.businessId, async (tx) => {
-    const now = clock.now();
     const stored = await tx.db
       .insertInto('platform.payment_provider_event')
       .values({
@@ -530,20 +646,51 @@ export async function acceptProviderEvent(
         link_id: match.linkId,
         subscription_id: match.subscriptionId,
       })
-      .onConflict((oc) => oc.constraint('payment_provider_event_once').doNothing())
+      .onConflict((oc) => oc.doNothing())
       .returning('id')
       .executeTakeFirst();
     if (!stored) return 'duplicate' as const;
-    // Stripe tells us the subscription's id with the checkout event: written on OUR row (found by our link id) at once,
-    // so the invoices that follow find it
-    if (ev.kind === 'subscription_bound' && match.subscriptionId && ev.subscriptionId)
-      await tx.db
-        .updateTable('platform.payment_subscription')
-        .set({ provider_subscription_id: ev.subscriptionId, state: 'active', updated_at: now })
+    // Stripe tells us the subscription's id with the checkout event: written on OUR row (found by our link id) at once, so
+    // the invoices that follow find it
+    if (ev.kind === 'subscription_bound' && match.subscriptionId && ev.subscriptionId) {
+      const sub = await tx.db
+        .selectFrom('platform.payment_subscription')
+        .select(['state', 'provider_subscription_id'])
         .where('id', '=', match.subscriptionId)
-        .where('provider_subscription_id', 'is', null)
-        .where('state', 'in', ['requested', 'awaiting_customer'])
-        .execute();
+        .forUpdate()
+        .executeTakeFirst();
+      if (sub && sub.provider_subscription_id === null) {
+        const waiting = WAITING.includes(sub.state);
+        await tx.db
+          .updateTable('platform.payment_subscription')
+          .set({
+            provider_subscription_id: ev.subscriptionId,
+            updated_at: now,
+            ...(waiting ? { state: 'active' as const } : {}),
+          })
+          .where('id', '=', match.subscriptionId)
+          .execute();
+        if (!waiting) {
+          // the business agreed after renewal was switched off (or the row had failed): stop it at the provider at once and
+          // let a person decide about any charge already made
+          await enqueue(tx, registry, clock, {
+            kind: PROVIDER_CALL_KIND,
+            correlationId: uuidv7(),
+            refType: 'payment_subscription_late_cancel',
+            refId: match.subscriptionId,
+            dedupeKey: `late-cancel:${match.subscriptionId}`,
+          });
+          await openAttention(tx, now, {
+            businessId: match.businessId,
+            reason: 'charge_after_cancel',
+            provider: ev.provider,
+            eventId: stored.id,
+            linkId: null,
+            subscriptionId: match.subscriptionId,
+          });
+        }
+      }
+    }
     await enqueue(tx, registry, clock, {
       kind: PROVIDER_EVENT_KIND,
       correlationId: uuidv7(),
@@ -553,6 +700,33 @@ export async function acceptProviderEvent(
     });
     return 'stored' as const;
   });
+}
+
+async function openAttention(
+  tx: TenantTx | PlatformTx,
+  now: Date,
+  a: {
+    businessId: string;
+    reason: PaymentAttentionReason;
+    provider: PaymentProviderName;
+    eventId: string;
+    linkId: string | null;
+    subscriptionId: string | null;
+  },
+): Promise<void> {
+  await tx.db
+    .insertInto('platform.payment_attention')
+    .values({
+      id: uuidv7(),
+      business_id: a.businessId,
+      reason: a.reason,
+      provider: a.provider,
+      event_id: a.eventId,
+      link_id: a.linkId,
+      subscription_id: a.subscriptionId,
+      created_at: now,
+    })
+    .execute();
 }
 
 function eventRow(ev: ProviderEvent, now: Date) {

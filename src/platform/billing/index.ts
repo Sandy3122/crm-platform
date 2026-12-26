@@ -39,6 +39,7 @@ export {
   autoRenewalOf,
   clearPaymentAttention,
   defaultProviderFor,
+  NOT_YET_WINDOW_MS,
   type OnlinePaymentRefusal,
   OnlinePaymentRefused,
   openPaymentAttention,
@@ -59,9 +60,11 @@ export {
 } from './online.ts';
 export {
   CHARGE_FAILED,
+  endAutoRenewalNow,
   ONLINE_PAYMENT_RECORDED,
   type OnlineDeps,
   onlinePaymentKinds,
+  PAYMENT_SUBSCRIPTIONS,
 } from './online-work.ts';
 export {
   isPaymentProvider,

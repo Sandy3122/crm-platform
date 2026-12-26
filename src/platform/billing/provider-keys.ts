@@ -4,6 +4,7 @@
 // a secret (test/secrets-boundary.test.ts). Test and live keys are told apart by their prefix, which must match the mode.
 import type { Clock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
+import { isUuid } from '../ids.ts';
 import {
   isStored,
   newSecretRef,
@@ -18,7 +19,7 @@ import type { StripeKeys } from './stripe.ts';
 export type ProviderMode = 'test' | 'live';
 export type ProviderApiKeys = RazorpayKeys | StripeKeys;
 
-export type ProviderKeysRefusal = 'bad_keys' | 'mode_mismatch' | 'keys_missing';
+export type ProviderKeysRefusal = 'bad_keys' | 'mode_mismatch' | 'keys_missing' | 'test_keys_in_production';
 export class ProviderKeysRefused extends Error {
   readonly code: ProviderKeysRefusal;
   constructor(code: ProviderKeysRefusal) {
@@ -63,9 +64,13 @@ export async function storeProviderKeys(
     apiKeys: ProviderApiKeys;
     hookSecret: string;
     operatorId?: string | null | undefined;
+    /** the deployment's `config.production`: test-mode keys are refused there (they never take real money) */
+    production?: boolean | undefined;
   },
 ): Promise<void> {
   const { provider, mode } = input;
+  if (input.production && mode !== 'live') throw new ProviderKeysRefused('test_keys_in_production');
+  const changedBy = input.operatorId && isUuid(input.operatorId) ? input.operatorId : null;
   const apiValue = apiKeyValue(provider, mode, input.apiKeys);
   if (typeof input.hookSecret !== 'string' || !NO_SPACE.test(input.hookSecret))
     throw new ProviderKeysRefused('bad_keys');
@@ -89,7 +94,7 @@ export async function storeProviderKeys(
         api_key_ref: api,
         hook_key_ref: hook,
         changed_at: now,
-        changed_by: input.operatorId ?? null,
+        changed_by: changedBy,
       })
       .onConflict((oc) =>
         oc.column('provider').doUpdateSet({
@@ -97,7 +102,7 @@ export async function storeProviderKeys(
           api_key_ref: api,
           hook_key_ref: hook,
           changed_at: now,
-          changed_by: input.operatorId ?? null,
+          changed_by: changedBy,
         }),
       )
       .execute();
@@ -165,6 +170,9 @@ export async function providerApiKeys(
 }
 
 /** The callback secret, kept in memory for a minute so a burst of callbacks does not read the store each time. */
+// The callback secret is cached for a minute. The process that stores new keys forgets its copy at once; another process
+// (the public API, when the ops address runs apart) uses the old secret for at most this long, so the provider's first
+// callbacks signed with a new secret may be refused (401) for up to a minute and are sent again by the provider.
 const HOOK_CACHE_MS = 60_000;
 const hookCache = new Map<PaymentProviderName, { value: string | null; until: number }>();
 
