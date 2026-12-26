@@ -16,8 +16,10 @@ import { Select, SelectItem } from '@/components/ui/select';
 import { TableBody, TableCaption, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { entityLabel } from '@/nav/labels';
 import { EmptyPlace } from '@/records/display';
+import { textLink } from '@/records/link-style';
 import { useLocations } from '@/records/lookups';
 import { lower, num, t } from '@/records/t';
+import { MEANING_PATH } from '../ads/rules';
 import { useCampaignGroups, useCampaignReport } from './campaigns-data';
 import {
   type CampaignRowView,
@@ -36,8 +38,6 @@ import type { MonthRange } from './range';
 const NUM = 'border-b border-[var(--color-line)] px-3 py-2 text-end tabular-nums';
 const ALL = '__all__';
 const STAGES_PAGE = '/settings/lead-settings/stages';
-/** Ads > Meaning of values: where a URL value gets its meaning (a person without the right is told so there) */
-const MEANING_PAGE = '/ads/meaning';
 
 const leads = (): string => lower(entityLabel('inquiry', 'many'));
 
@@ -186,7 +186,7 @@ export function CampaignSection({ range }: { range: MonthRange }) {
             'A grouping appears here once a URL value has a meaning.',
           )}
           action={
-            <Link to={MEANING_PAGE} className="underline underline-offset-2">
+            <Link to={MEANING_PATH} className={textLink}>
               {t('reports.campaigns.meaningLink', 'Give values a meaning')}
             </Link>
           }
@@ -344,7 +344,7 @@ export function CampaignSection({ range }: { range: MonthRange }) {
                         {k === 'not_mapped' ? (
                           <>
                             {' '}
-                            <Link to={MEANING_PAGE} className="underline underline-offset-2">
+                            <Link to={MEANING_PATH} className={textLink}>
                               {t('reports.campaigns.meaningLink', 'Give values a meaning')}
                             </Link>
                           </>

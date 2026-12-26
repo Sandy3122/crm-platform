@@ -29,9 +29,10 @@ import { FormSheet } from '@/records/form-sheet';
 import { num, t } from '@/records/t';
 import { SettingsPage } from '../settings/frame';
 import { useMayChangeTracking, useUrlValues } from './data';
-import { useFillState } from './fill-data';
+import { type Preview, useFillState, usePreviewFill } from './fill-data';
 import { FillDialog } from './fill-dialog';
-import { fillButton, waitingTab } from './fill-words';
+import { isRefusal } from './fill-rules';
+import { fillButton, stoppedLine, waitingTab } from './fill-words';
 import {
   deleteOne,
   type Kind,
@@ -448,6 +449,10 @@ export function Component() {
   const heading = useRef<HTMLHeadingElement>(null);
   const refused = values.error instanceof ApiError && isForbidden(values.error);
   const filling = useFillState(!refused);
+  const quiet = usePreviewFill();
+  // the count made quietly after a save, and whether the server refused it once (not asked again on this page)
+  const [counted, setCounted] = useState<Preview | undefined>();
+  const noFill = useRef(false);
   const kindOfTab: Kind = tab === 'rules' ? 'rule' : 'map';
 
   // the sheet works from the row as it was when it opened, so a list read again behind it (a colleague's change) never
@@ -460,18 +465,41 @@ export function Component() {
   const listed = sheet?.kind === 'map' ? maps.status === 'success' : rules.status === 'success';
   const gone = sheet?.id !== undefined && listed && !live;
 
+  const offerFill = async () => {
+    if (noFill.current || filling.data?.state === 'running') return;
+    try {
+      const count = await quiet.mutateAsync();
+      if (count.would_fill > 0) {
+        setCounted(count);
+        setFill('after');
+      }
+    } catch (error) {
+      if (isRefusal(error)) noFill.current = true;
+    }
+  };
+
   const names = values.data ?? [];
   const add = (may || waiting) && !refused && (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" isDisabled={waiting} onPress={() => setFill('button')}>
-        {fillButton(filling.data?.state === 'running')}
-      </Button>
-      <Button isDisabled={waiting} onPress={() => setSheet({ kind: kindOfTab })}>
-        <Icon icon={Plus} name="Plus" className="size-4" />
-        {tab === 'rules'
-          ? t('ads.meaning.add.rule', 'Add a rule')
-          : t('ads.meaning.add.map', 'Add a meaning')}
-      </Button>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          isDisabled={waiting}
+          onPress={() => {
+            setCounted(undefined);
+            setFill('button');
+          }}
+        >
+          {fillButton(filling.data?.state === 'running')}
+        </Button>
+        <Button isDisabled={waiting} onPress={() => setSheet({ kind: kindOfTab })}>
+          <Icon icon={Plus} name="Plus" className="size-4" />
+          {tab === 'rules'
+            ? t('ads.meaning.add.rule', 'Add a rule')
+            : t('ads.meaning.add.map', 'Add a meaning')}
+        </Button>
+      </div>
+      {filling.data?.state === 'stopped' ? <p className={QUIET}>{stoppedLine()}</p> : null}
     </div>
   );
   const common: TabProps = {
@@ -543,14 +571,16 @@ export function Component() {
           onClose={() => setSheet(null)}
           onSaved={(saved) => {
             toast(savedToast(saved.warnings));
-            // a meaning is saved: offer to give it to the older leads too (a source rule never reaches them)
-            if (form === 'map') setFill('after');
+            // a meaning is saved: count quietly, and offer the older leads only when some would get a value (a source rule
+            // never reaches them; a refusal is remembered; an error says nothing, the button is still there)
+            if (form === 'map') void offerFill();
           }}
         />
       </FormSheet>
       <FillDialog
         open={fill !== null}
         afterSave={fill === 'after'}
+        {...(fill === 'after' && counted ? { initial: counted } : {})}
         onClose={() => setFill(null)}
         fallbackFocus={() => heading.current}
       />
