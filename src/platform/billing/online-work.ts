@@ -21,7 +21,7 @@ import type { Mailer } from '../mail/index.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import type { SecretStore } from '../secrets/index.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
-import { RecordBundleRefused, recordBundle, recordBundlePayment } from './admin.ts';
+import { PROVIDER_RECORDER, RecordBundleRefused, recordBundle, recordBundlePayment } from './admin.ts';
 import { PAYMENT_FAILED_MAIL_KIND, PROVIDER_CALL_KIND, PROVIDER_EVENT_KIND } from './online.ts';
 import { type OnlineProviderClient, type PaymentProviderName, ProviderCallError } from './provider-http.ts';
 import { providerApiKeys } from './provider-keys.ts';
@@ -309,7 +309,7 @@ async function cancelSubscription(
         .set(
           failure
             ? { failure_code: failure, updated_at: now }
-            : { state: 'cancelled', cancelled_at: now, updated_at: now },
+            : { state: 'cancelled', cancelled_at: now, updated_at: now, failure_code: null },
         )
         .where('id', '=', id)
         .where('state', '=', 'cancel_requested')
@@ -359,13 +359,19 @@ async function lateCancelSubscription(
           .set({ failure_code: failure, updated_at: now })
           .where('id', '=', id)
           .execute();
-      else
+      else {
+        await tx.db
+          .updateTable('platform.payment_subscription')
+          .set({ failure_code: null, updated_at: now })
+          .where('id', '=', id)
+          .execute();
         await tx.db
           .updateTable('platform.payment_subscription')
           .set({ state: 'cancelled', cancelled_at: now, updated_at: now })
           .where('id', '=', id)
           .where('state', '=', 'cancel_requested')
           .execute();
+      }
       await ctx.completeIn(tx);
       return { status: 'done' } as const;
     });
@@ -395,12 +401,18 @@ export async function endAutoRenewalNow(
   tenantId: string,
 ): Promise<number> {
   if (!isUuid(tenantId)) return 0;
+  // live rows, and rows whose cancel at the provider was never confirmed (it failed, died, or came late after a bind)
   const rows = await deps.db.withTenant(tenantId, (tx) =>
     tx.db
       .selectFrom('platform.payment_subscription')
       .select(['id', 'provider', 'state', 'provider_subscription_id', 'provider_link_id'])
       .where('business_id', '=', tenantId)
-      .where('state', 'in', ['requested', 'awaiting_customer', 'active', 'past_due', 'cancel_requested'])
+      .where((w) =>
+        w.or([
+          w('state', 'in', LIVE_STATES),
+          w.and([w('provider_subscription_id', 'is not', null), w('failure_code', 'in', CANCEL_UNCONFIRMED)]),
+        ]),
+      )
       .execute(),
   );
   for (const row of rows) {
@@ -414,18 +426,37 @@ export async function endAutoRenewalNow(
         if (!(e instanceof ProviderCallError && e.code === 'not_found')) throw e;
       }
     }
+    // only after the provider confirmed (or never had it): the row says offboarding ended it
     const now = deps.clock.now();
-    await deps.db.withTenant(tenantId, (tx) =>
-      tx.db
+    await deps.db.withTenant(tenantId, async (tx) => {
+      await tx.db
         .updateTable('platform.payment_subscription')
-        .set({ state: 'cancelled', cancelled_at: now, updated_at: now, failure_code: 'offboarding' })
+        .set({ state: 'cancelled', cancelled_at: now })
         .where('id', '=', row.id)
         .where('state', '<>', 'cancelled')
-        .execute(),
-    );
+        .execute();
+      await tx.db
+        .updateTable('platform.payment_subscription')
+        .set({ failure_code: 'offboarding', updated_at: now })
+        .where('id', '=', row.id)
+        .execute();
+    });
   }
   return rows.length;
 }
+
+const LIVE_STATES = ['requested', 'awaiting_customer', 'active', 'past_due', 'cancel_requested'] as const;
+/** failure codes a cancel at the provider can end with: the subscription may still charge */
+const CANCEL_UNCONFIRMED = [
+  'cancel_dead',
+  'cancel_refused',
+  'keys_missing',
+  'outcome_unknown',
+  'provider_unavailable',
+  'auth_failed',
+  'bad_answer',
+  'unknown',
+];
 
 // ---------------------------------------------------------------------------------------------------------------------------
 
@@ -573,6 +604,7 @@ async function linkPaid(
       tenantId: ctx.item.tenantId,
       bundleId: link.bundle_id,
       actor: { operator: recorder, ticket: AUTO_TICKET },
+      recorder: PROVIDER_RECORDER,
       confirm: true,
       clock: deps.clock,
     });
@@ -667,6 +699,7 @@ async function chargePaid(
         currency: sub.currency,
         paid: true,
         actor: { operator: recorder, ticket: AUTO_TICKET },
+        recorder: PROVIDER_RECORDER,
         confirm: true,
         clock: deps.clock,
       });
