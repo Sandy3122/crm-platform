@@ -41,6 +41,7 @@ export const LEFT_OUT_TAGS = [
   'Retention',
   'Usage',
   'Billing',
+  'Notices', // M17-22: the platform team's notices to staff; staff sessions only
   'Exports',
   'Saved views',
   'Integrations',

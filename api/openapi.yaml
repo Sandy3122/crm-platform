@@ -101,6 +101,10 @@ tags:
       records purchases and payments; nothing here is written through the API, and no card data exists. Renewal
       reminders go to holders of `billing.view` 30, 7 and 1 days before a bundle ends; a bundle's end never suspends
       the tenant by itself.
+  - name: Notices
+    description: >
+      Notices the platform team writes for businesses (planned work, new features), shown to the staff of the businesses a
+      notice is for, from its start to its end. Each staff member can dismiss one for themselves. Staff sessions only.
   - name: Exports
     description: >
       The tenant export: one JSON Lines file per entity type with stable UUIDs, plus a manifest with the
@@ -6286,6 +6290,53 @@ paths:
               schema: { $ref: '#/components/schemas/Usage' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notices:
+    get:
+      operationId: listPlatformNotices
+      tags: [Notices]
+      summary: The platform team's notices for this business that run now
+      description: >
+        Needs a staff session (a service client is 403 `forbidden`); no permission beyond being a member. The caller's own
+        tenant only: which notices it gets is decided from the tenant of the session (its plan and country), never from
+        the request. Notices the caller dismissed are left out; at most 20, the newest start first. Plain text: show the
+        title and text as text, never as markup. Never cached.
+      responses:
+        '200':
+          description: The notices.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformNoticeList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notices/{id}/dismiss:
+    post:
+      operationId: dismissPlatformNotice
+      tags: [Notices]
+      summary: Dismiss a notice for yourself
+      description: >
+        Needs a staff session (a service client is 403 `forbidden`). Hides the notice for the signed-in person in this
+        tenant only; everyone else still sees it. Only a notice the caller is shown now can be dismissed: another tenant's
+        notice, a scheduled or ended one, an unknown and a malformed id all answer the same 404. Dismissing it again is 204
+        too. A repeat with the same `Idempotency-Key` returns the first answer.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Dismissed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/billing:
@@ -15478,6 +15529,24 @@ components:
           oneOf:
             - $ref: '#/components/schemas/BillingRenewal'
             - type: 'null'
+    PlatformNoticeList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [id, title, text, starts_at, ends_at]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              title: { type: string, description: 'Plain text, one line.' }
+              text: { type: string, description: Plain text; new lines are kept. }
+              starts_at: { type: string, format: date-time }
+              ends_at: { type: string, format: date-time }
     Usage:
       type: object
       required: [plan, period, limits, whatsapp]
