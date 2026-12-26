@@ -327,5 +327,7 @@ where kind = 'ad_sharing'`. If the answer is not 0, choices ticked while the old
 
 **Going back below schema 96 (M16-08f):** the old code makes leads without the mark of how the request came in, and nothing fills it later: such a lead gets no automatic answer. It also does not know the webhook mapping "submitted at" and dates those leads at their arrival. The same holds for old copies that still run during a release: start the new workers first, then the new API (step B8 says it). No message goes out by mistake in either case.
 
+**Going back below schema 97 (M16-08d B6):** the old code does not read the click mark of a lead, so a condition "is there a click id" again answers by the lead's age (a click older than the lead can read "empty" after its id was deleted), and it makes admin Tasks without the link to their automation. The triggers keep setting the mark while old code runs, so nothing is lost: going forward again, the marks are right. Start the new workers first, then the new API (step B8). No message goes out by mistake.
+
 **Loading the backup of B1 is the last way.** Everything the clinics did since then is lost, and messages that already went out are not known any more. Only with the owner's yes. Afterwards, before the API is
 opened: `docs/runbooks/restore-tenant.md`, section 6 (a new id for every change feed; webhook keys). [never]

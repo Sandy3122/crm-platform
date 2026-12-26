@@ -72,6 +72,9 @@ export const inquiryHistorySources: readonly ExportSource[] = [
       'wa_clicked_at',
       'wa_ad_id',
       'wa_ad_type',
+      // M16-08d B6 (format 17): the names of the click ids the Lead ever held; an older export loads it as null (no mark: the
+      // age rule decides whether "no click id" may be answered), the triggers add the names of the ids it loads
+      'had_click_ids',
     ],
     key: BY_INQUIRY,
     where: NOT_ERASED('t'),

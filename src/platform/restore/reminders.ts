@@ -124,7 +124,7 @@ export interface SetUpRemindersDeps {
 /** The Task to the tenant's administrators the composition root wires (the Task module's `adminAlertTasks`). */
 export type NotifyAdmins = (
   tx: TenantTx,
-  alert: { code: string; key: string; correlationId?: string },
+  alert: { code: string; key: string; correlationId?: string; workflowId?: string },
 ) => Promise<void>;
 
 /**
@@ -1142,6 +1142,8 @@ export async function remindNewVisits(
       code: NEW_VISITS_NOT_STARTED,
       key: `wf_setups_not_started:${workflowId}:${NEW_VISITS_AFTER_OPENING}:${DAY_KEY(now)}`,
       correlationId,
+      // M16-08d B6: the Task names its automation (it has no run to reach it through)
+      workflowId,
     });
   }
   const forAPerson = new Set(lines.filter((l) => l.group === 'call').map((l) => l.bookingId));

@@ -101,6 +101,8 @@ export function registerWorkflowMessaging(
     name: 'send_message',
     module: 'messaging',
     kind: 'send_message',
+    // M16-08d B6: the template it names (by its code), for the "used by" warning
+    usesOf: (p) => (p.template ? [{ kind: 'template', id: p.template }] : []),
     guards: ['record_state'],
     expiry: { dropAfterMs: DAY },
     idempotencyKey: 'run_step_anchor',

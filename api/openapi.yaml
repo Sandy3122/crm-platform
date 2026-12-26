@@ -547,6 +547,66 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-examples:
+    get:
+      operationId: listWorkflowExamples
+      tags: [Workflows]
+      summary: Starting examples for a new automation
+      description: >
+        Needs `workflows.view`. Whole definitions a business may copy into a new automation (with the create route and the
+        draft save); the copy is a draft, so it is off until the business publishes it. The same for every tenant: no tenant
+        data and no record id. `key` is a code (`google_lead`, `facebook_lead`, `lead_without_source`, `repeated_lead`);
+        `needs` lists the rows the business must fill before publishing (empty when it may publish the copy as it is).
+      parameters:
+        - name: entity_type
+          in: query
+          description: Only the examples about this record type (for example `inquiry`).
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '200':
+          description: The examples
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowExamples' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-uses:
+    get:
+      operationId: listWorkflowUses
+      tags: [Workflows]
+      summary: Which automations use a record (before it is retired)
+      description: >
+        A warning before a stage, a custom field or one of its options, a Contact tag, a message template or a URL name is
+        retired; retiring is never blocked. It reads every automation that is not archived: its published version and its
+        draft, the conditions of every Setup, the conditions and settings of its steps, and the start filter. Needs the right
+        that retires that kind of record (`inquiry_settings.manage` for a stage, `custom_fields.manage` for a field or option,
+        `contacts.manage` for a tag, `tracking.manage` for a URL name, `workflows.view` for a template). The automations are
+        named only for a caller with `workflows.view`; otherwise `automations` is empty and `used` still says whether one
+        uses it. Another tenant's id or an unknown one finds nothing, the same as an unused one. Not cached (`no-store`).
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema: { type: string, enum: [stage, field, option, tag, template, url_name] }
+        - name: id
+          in: query
+          required: true
+          description: The record's id (a stage, a field definition, an option, a tag), or a template's or a URL name's code.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: Whether, and which, automations use it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowUses' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/workflow-catalogue:
     get:
       operationId: getWorkflowCatalogue
@@ -1215,6 +1275,12 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [waiting, completed, exited, dropped, blocked] }
+        - name: setup_id
+          in: query
+          description: >
+            Only the runs of this Setup (M16-08d). `setup_1` also gives the runs made before Setups existed: they belong to
+            the first Setup. A run the caller may not see stays left out (`some_hidden`), as without the filter.
+          schema: { type: string, minLength: 1, maxLength: 64 }
       responses:
         '200':
           description: A page of runs
@@ -2888,6 +2954,33 @@ paths:
         '412': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tasks/{id}/automation:
+    get:
+      operationId: getTaskAutomation
+      tags: [Tasks]
+      summary: The automation a task is about
+      description: >
+        For an administrator task an automation raised (a warning, a stop, Setups that did not start): which automation it
+        is about. Needs `tasks.view` as for reading the task, and `workflows.view` for the whole business. A task without an
+        automation, a caller without `workflows.view`, another tenant's id, an unknown or malformed id, a task outside the
+        caller's Locations and a held Contact's task (without `retention_hold.view`) answer the same 404. Ids and codes only;
+        the name is the business's own name of the automation. Not cached (`no-store`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The automation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskAutomation' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/tasks/{id}:
@@ -15482,6 +15575,14 @@ components:
           type: array
           items: { $ref: '#/components/schemas/InquiryBulkItem' }
         next_cursor: { type: [string, 'null'] }
+    TaskAutomation:
+      type: object
+      required: [workflow_id, name, status]
+      additionalProperties: false
+      properties:
+        workflow_id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, description: 'The automation''s state, as `status` of a workflow.' }
     Task:
       type: object
       required: [id, type_code, title, state, location_id, contact_id, inquiry_id, booking_id, assignee_membership_id, due_at, origin, workflow_run_id, completion_note, done_at, done_by, cancelled_at, version, created_at, updated_at]
@@ -17589,6 +17690,56 @@ components:
         recipients: { type: integer }
         armed_at: { type: [string, 'null'], format: date-time }
         armed: { type: integer, description: 'How many runs this call armed; 0 when it had already run.' }
+    WorkflowExamples:
+      type: object
+      required: [examples]
+      additionalProperties: false
+      properties:
+        examples:
+          type: array
+          items:
+            type: object
+            required: [key, entity_type, trigger_event, definition, needs]
+            additionalProperties: false
+            properties:
+              key: { type: string }
+              entity_type: { type: string }
+              trigger_event: { type: string }
+              # sent as it is with the create route and the draft save
+              definition: { $ref: '#/components/schemas/WorkflowDefinitionInput' }
+              needs:
+                type: array
+                items:
+                  type: object
+                  required: [setup_id, row_id, field]
+                  additionalProperties: false
+                  properties:
+                    setup_id: { type: string }
+                    row_id: { type: string }
+                    field: { type: string }
+    WorkflowUses:
+      type: object
+      required: [used, automations]
+      additionalProperties: false
+      properties:
+        used: { type: boolean }
+        automations:
+          type: array
+          items:
+            type: object
+            required: [id, name, status, in, where]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              status: { type: string, enum: [draft, active, paused] }
+              in:
+                type: array
+                description: '`published` (the version that runs) and/or `draft`.'
+                items: { type: string, enum: [published, draft] }
+              where:
+                type: array
+                items: { type: string, enum: [condition, start_filter, step] }
     WorkflowDefinition:
       type: object
       required: [steps]

@@ -174,6 +174,15 @@ export interface FactChoice {
   retired: boolean;
 }
 
+/** M16-08d B6: the kinds of record an automation can name, for the "used by" warning before one is retired. */
+export const USE_KINDS = ['stage', 'field', 'option', 'tag', 'template', 'url_name'] as const;
+export type UseKind = (typeof USE_KINDS)[number];
+/** A record a definition names: a uuid (stage, field definition, option, tag) or a code (template, URL name). */
+export interface RecordUse {
+  kind: UseKind;
+  id: string;
+}
+
 /**
  * How the engine asks a module about the facts of its record type, without importing it (M16-08b). The composition
  * root registers it in the API AND the worker (src/app/workflow-facts.ts); left out, every `fact` condition blocks.
@@ -200,6 +209,11 @@ export interface RecordFactsPort {
    * Without it, the list is not offered.
    */
   choices?: (tx: TenantTx, factId: string) => Promise<readonly FactChoice[]>;
+  /**
+   * M16-08d B6: the records a condition on this fact names (a stage by id, a URL name by code), for the "used by" warning
+   * before one is retired. `values` are the condition's value(s) as text. Optional: a fact without it names nothing.
+   */
+  usesOf?: (factId: string, values: readonly string[]) => readonly RecordUse[];
   /**
    * the fact's value now: a value, null (empty), or why it cannot be read (never "empty" when in doubt). `at.now` is the
    * platform clock's time (M16-08b part 2: whether a click id may have been deleted yet); a reader that needs no time ignores it.

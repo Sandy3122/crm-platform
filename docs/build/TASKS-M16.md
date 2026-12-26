@@ -633,7 +633,7 @@ For the screens: words for the notice `inquiry.working_source_field_limit`.
 Reviewers: isolation-auditor.
 
 ## M16-08d The builder screen
-Status: in progress (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; part 2, the screen, done and reviewed 2026-12-25 on `m16-08d-builder-model`; open: turning on several Setups (B4), trying it (B5), examples, "used by" and the warnings for retired stages (B6)) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
+Status: in progress (Claude Code; part 1, the routes the screen needs, done 2026-12-25 on branch `m16-08d-builder-api`; part 2, the screen, done and reviewed 2026-12-25 on `m16-08d-builder-model`; B4 and the server of B6 built 2026-12-26 on branch `m16-08d-b6-history-examples` (migration 000097); open: the B6 screens) · Depends on: M16-07a, M16-08b, M16-08c, decision 5 · Migration: no · Decisions: PADR-070
 Steps: screen 5 with all its states; the box "Assign lead field" with Field name and Field value, where a value or a path is typed or picked, and an example value is shown next to it; lists with search; the record type first, then only what fits it; keyboard use for adding and moving; the sentence that sums up each Setup in plain words.
 - [ ] The example "Setup 1 Google implants, Setup 2 Facebook" is built, saved, opened again and published with no code.
 - [ ] An older automation opens without loss, and a part this screen does not know is kept as it is. Until this task the present editor reads only `steps`: a draft with Setups that arrives by a move would look empty and be overwritten by "Save" (found in M16-08a1).
@@ -654,10 +654,25 @@ Browser tests: 18 in `tests/settings-automation-builder.spec.ts` (above the usua
 B4 built 2026-12-26 (branch `m16-08d-b4-several-setups`, no migration): automations with several Setups, and Setups with conditions, publish and resume (400 `setups` `not_yet` is gone; an unreadable definition is still 400). A Setup id that a later published version dropped and that comes back with other conditions or
 steps while runs of it are kept is refused (400 `setups.id` `reused`, also in the check's `publish_errors` with its `setup_id`); the same id with the same content (going back to a version) publishes, and the builder gives every new Setup a new id, so a normal click never meets it. Staff words for the notice codes
 (`automation.setups_not_started`, `setup_not_found`, `hand_on_failed`, `run_blocked`, `breaker_tripped`) and for `reused` are on the screen side. Tests: `test/workflow-several-setups-api.test.ts`, `workflow-several-setups-cap-api.test.ts` and the changed `workflow-setups`, `workflow-builder-api`. Reviews (isolation-auditor, independent-reviewer, ui-reviewer) still to run.
+B6 server built 2026-12-26 (branch `m16-08d-b6-history-examples`, outline `.local/m16-plans/m16-08d-b6-outline.md`, migration 000097, schema 97, export format 17), four parts that merge
+alone. (B6-0) The click mark: `inquiry.first_touch_identifier.had_click_ids` lists the names of the click ids a lead ever held (codes, never an id), set by two database triggers for every writer
+(website script, webhook, form, WhatsApp, chat fill, ad click fill, import, restore, move), names only ever added, erased with the row. A condition "is there a <click id>" now reads "empty"
+only when the lead never held that name, whatever its age; held and gone is `blocked_value_expired`. A row from before 000097 or an older export has no list and keeps the 90-day age rule.
+(B6a) `GET /v1/workflows/{id}/runs?setup_id=` (in the query, so paging stays right; `setup_1` also gives the runs from before Setups; the hidden-run rule unchanged), and
+`GET /v1/workflow-examples`: four lead examples a business copies as a draft (off): Google lead and Facebook lead (source type `google_ads` / `meta_ads`: a Task "call this lead" due in 1 hour),
+lead without source (source type `unknown`: a Task to check the source, due in 24 hours), repeated lead (`repeated` true: a staff notice Task). They name no record and need none (`needs` is
+empty), so a copy publishes as it is; with nobody named, the Task is open and unassigned on the lead at the Contact's Location, in the task list of everyone with `tasks.view` there. (B6b)
+`GET /v1/workflow-uses?kind=stage|field|option|tag|template|url_name&id=`: which automations (published version and draft, not archived) name the record, and where (condition, start filter,
+step), read only through `setups.ts`; facts and actions declare what they name (`usesOf` hooks). A warning before retiring, never a block. It needs the right that retires that kind
+(`inquiry_settings.manage`, `custom_fields.manage`, `contacts.manage`, `tracking.manage`; a template: `workflows.view`); names only with `workflows.view`. (B6c) `task.task.workflow_id`: an admin
+Task names its automation (the engine's notices and the restore notice about new visits, which has no run); `GET /v1/tasks/{id}/automation` (Task rule and `workflows.view`, else 404; older Tasks
+are found through their run). The `Task`, `WorkflowRun` and `WorkflowRunPage` schemas are closed, so only new routes and one optional query parameter were added. Tests (test-writer):
+`test/inquiry-had-click.test.ts`, `test/workflow-b6-runs-examples.test.ts`, `test/workflow-b6-uses.test.ts`, `test/task-automation-route.test.ts`. The box about retired stages closes with the
+retire dialogs (screen), which use `workflow-uses`.
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
-Status: in progress (Claude Code; part 1, the server of "try it", built 2026-12-26 on branch `m16-08e-try-it`; open: the try panel, run history, examples) · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
+Status: in progress (Claude Code; part 1, the server of "try it", built 2026-12-26 on branch `m16-08e-try-it`; the server of run history per Setup and of the examples built 2026-12-26 with M16-08d B6; open: the try panel and the run-history and example screens) · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
 Steps: (1) "Try with a lead": which Setups match and which condition failed, only for a lead the person may see; (2) run history per Setup; (3) four examples, off: Google lead, Facebook lead, lead without
 source, repeated lead.
 - [ ] A try changes nothing, sends nothing and leaves no run.
