@@ -164,10 +164,12 @@ Needs from the owner: yes to the `.github/` change; which scanner (recommended: 
 
 ## M15-B3 Deploy workflow
 Status: to do · Depends on: B1, D7 · Migration: no · Changes `.github/`: **owner's yes**
-Steps: GitHub OIDC, short-lived role, no stored AWS key. Order: push the image by digest, the migration as the one-off `migrate` task, check the schema number (`migrate` does not print it), the worker, then the API. Started by hand, from a release tag,
+Steps: GitHub OIDC, short-lived role, no stored AWS key. Order: push the image by digest; **stop until a person has migrated**; the worker, then the API. Started by hand, from a release tag,
 with a named approver in the protected GitHub environment. One deployment at a time (GitHub concurrency lock).
 - AWS trusts only this repository plus the protected GitHub environment; separate roles for "push image", "deploy" and "Terraform". The exact form of the OIDC `sub` claim: see D2 (the roles are in `infra/modules/github-roles`).
-  AWS accepts one file per role, each a reusable workflow (`on: workflow_call`): `release-push.yml`, `release-deploy.yml`, `infra-plan.yml`; never reached from `pull_request_target` or `workflow_run` (they run on `main`).
+  AWS accepts one file per role, each a reusable workflow (`on: workflow_call`): `release-push.yml`, `release-deploy.yml`, `infra-plan.yml`; never reached from `pull_request_target` or `workflow_run` (they run on `main`; only the approval would stop them).
+- The stop: the deploy job waits for its approval in the protected environment. The person first applies the new `migrate` task definition, runs `migrate` and checks the schema number (it prints none: B3 settles how to ask), then approves
+  (`infra/README.md`, "One owner of the running version"). The job refuses a plan that changes anything but `api`, `web` and `worker`, so a forgotten `migrate` definition stops it; whether the migration ran, only the approver knows.
 - Required reviewers work because the repository is public. On Free, Pro or Team they are lost if it becomes private [GitHub]; then the approval needs another way.
 - [ ] A pull request cannot assume any of the roles (tried with the trust policy's own test, or by reading the claim) [needs AWS for the real proof].
 - [ ] The workflow refuses anything but a `release/*` tag.
@@ -247,7 +249,9 @@ Steps: only the two Indian regions (exceptions for global services), CloudTrail,
 As built: CloudTrail for all accounts and regions in the main account; no leaving, no work as root, no access keys but those of the two named SMTP users, who can do nothing but send mail; in the backup account only the break-glass role removes copies, the lock or the key; the switch for backup copies between accounts. The rules do not bind the main account itself.
 Three GitHub roles (push, deploy, plan), each only for a job of this repository's number, in the protected environment, from a `release/*` tag (`plan`: `main`) and from its own workflow file. This repository uses GitHub's `sub` form with numbers (asked GitHub 2026-12-26;
 [OIDC](https://docs.github.com/en/actions/reference/security/oidc)); AWS checks the claims `ref`, `environment` and `job_workflow_ref` too ([condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html), read 2026-12-26).
-The deploy role applies new image digests through Terraform and nothing else; it runs `migrate` only, and can neither run `ops` or `bootstrap` nor pass their roles.
+The deploy role applies new image digests through Terraform and nothing else; it reaches `api`, `web` and `worker` only.
+**Decision (coordinator, 2026-12-26, after the re-check):** GitHub neither registers nor runs `migrate` and cannot pass its roles; a person runs the migration, as `ops` and `bootstrap`. Neither deploy nor plan reads a task log. Reason: who may
+start or register `migrate` can replace its environment or its image and so run any code as the owner of the tables, who can switch off row security. Price: every release needs a person with an AWS sign-in between push and deployment.
 - [ ] To be seen on AWS, unproven today: a pull request, another workflow file and another branch are refused each role; a deployment goes through with the deploy role's narrow rights (two AWS pages disagree on whether
   `ecs:RegisterTaskDefinition` can be limited to named tasks; if not, it is refused); an administrator of the backup account cannot remove a copy, while AWS Backup still removes expired ones.
 Reviewers: independent-reviewer.
@@ -316,9 +320,8 @@ The identity-remover password goes to the ops task only. Read-only root for ever
 - [ ] The worker's stop time (`stopTimeout`) is at least `CRM_WORKER_STOP_GRACE_MS` (default 100 s) plus 10 s for the give-back; the Fargate maximum is 120 s [CHECK].
 - [ ] Secrets come from Secrets Manager at container start; after a change of a secret the service is restarted [CHECK: ECS reads them only at start].
 - [ ] The certificate test of runbook A0: without `NODE_EXTRA_CA_CERTS` `/readyz` says 503.
-As built: `services_enabled` = false first (cluster, roles, task definitions), then secrets, bootstrap, migration, then true. One-off tasks: `migrate` (fixed entry point, only the password of the table owner, `CRM_DB_OWNER_PASSWORD`; the one a deployment
-starts), `ops` (operator commands, no owner password) and `bootstrap` (the only one with the RDS master user; it also gets the owner's and the identity-remover's password, because it sets them). `ops` and `bootstrap` are started
-by a person only and use `operator_image_digest`, so a deployment does not touch them. A failed deployment goes back by itself; the order is worker, API, web. **Needs C1 and C2 in the image** (`CRM_SECRET_STORE`, `CRM_FILES_S3_BUCKET`): without them the API and the worker stop at the start on `FILES_ENCRYPTION_KEY`.
+As built: `services_enabled` = false first (cluster, roles, task definitions), then secrets, bootstrap, migration, then true. One-off tasks: `migrate` (fixed entry point, only the password of the table owner, `CRM_DB_OWNER_PASSWORD`), `ops` (operator commands, no owner password) and `bootstrap` (the only one with the RDS master user; it also gets the owner's and the identity-remover's password, because it sets them). All three are started
+by a person only; `ops` and `bootstrap` use `operator_image_digest`, so a release does not touch them. A failed deployment goes back by itself; the order is worker, API, web. **Needs C1 and C2 in the image** (`CRM_SECRET_STORE`, `CRM_FILES_S3_BUCKET`): without them the API and the worker stop at the start on `FILES_ENCRYPTION_KEY`.
 [CHECK] answered, read 2026-12-26: ARM on Fargate is missing only in one zone of us-east-1, so it is there in Mumbai ([ARM](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html)); `stopTimeout` at most 120 s
 ([ContainerDefinition](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ContainerDefinition.html)); ECS sends the image's own stop signal ([task lifecycle](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-lifecycle-explanation.html));
 secrets are read only at the start, a change needs new tasks (`secrets_revision`) ([secrets](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)); Fargate has no `tmpfs`
@@ -358,6 +361,8 @@ Steps: copy of the automated backups to Hyderabad; a daily AWS Backup copy to th
 - [x] One copy step to another account **and** another region for an RDS instance: yes, also Multi-AZ ([page](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html), read 2026-12-26).
 - [x] Vault Lock on copies: "backup and copy jobs" outside the allowed days fail ([page](https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html), read 2026-12-26). The page does not speak of copies from another account by name: see it once in the drill.
 - [ ] The management account switches cross-account backup on (in the files: `infra/modules/organization`; [page](https://docs.aws.amazon.com/aws-backup/latest/devguide/create-cross-account-backup.html), read 2026-12-26).
+- [ ] First drill: expired copies in the backup account are deleted on time, although the policy of the vault refuses deletion to everybody but the break-glass role and the service role of AWS Backup.
+- [ ] First drill: the guard rule in the backup account (`<prefix>-vault-guard`) receives the events of the organization's trail: one refused call there, and the mail arrives.
 - [ ] Before the first real clinic: one restore from each copy, really done.
 Reviewers: independent-reviewer.
 Needs from the owner: the backup account (item 3).

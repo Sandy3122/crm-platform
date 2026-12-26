@@ -89,13 +89,14 @@ deleted afterwards: never typed in the command, never sent by chat. Output `secr
 | Role | Job started from | Workflow file | May |
 |---|---|---|---|
 | `<prefix>-github-push` | `release/*` tag, protected environment | `release-push.yml` | push the three images |
-| `<prefix>-github-deploy` | `release/*` tag, protected environment | `release-deploy.yml` | apply new image digests: the task definitions `migrate`, `api`, `web`, `worker`, the three services, the state of this environment; run the `migrate` task |
-| `<prefix>-github-plan` | `main`, protected environment | `infra-plan.yml` | compare files and account; read no secret, no file and no log but the one of `migrate` |
+| `<prefix>-github-deploy` | `release/*` tag, protected environment | `release-deploy.yml` | apply new image digests to `api`, `web` and `worker` (task definitions and services); write the state of this environment |
+| `<prefix>-github-plan` | `main`, protected environment | `infra-plan.yml` | compare files and account; read no secret, file or task log |
 
 AWS gives a role only to a job in that one file under `.github/workflows/`, and GitHub names the file only for **reusable workflows**: each of the three is `on: workflow_call`, called from this repository. None may be reached from
-`pull_request_target` or `workflow_run`: those run on `main`, so the check of the branch does not stop them, only the approval and the file do. A plain `pull_request` runs on `refs/pull/...` and gets nothing.
+`pull_request_target` or `workflow_run`: those run on `main` and could call the file there, so neither the check of the branch nor that of the file stops them, **only the approval in the protected environment does**. A plain `pull_request` runs on `refs/pull/...` and gets nothing.
 
-Everything but a new version is applied by a person: the deploy role is refused any other change. The tasks `ops` and `bootstrap` are started by a person; no GitHub role can start them, hand out their roles or read their log.
+Everything but a new version is applied by a person: the deploy role is refused any other change. The tasks `migrate`, `ops` and `bootstrap` are started by a person; no GitHub role can register or start
+them or hand out their roles, and none reads the log of any task. Reason (decided 2026-12-26 after the independent review): whoever may start or register `migrate` can run any code as the owner of the tables, who can switch off row security.
 Both deploy and plan read the Terraform state, and the addresses in `alarm_email_addresses` stand in it: a workflow must never print a plan or the state.
 
 ## One owner of the running version
@@ -104,9 +105,12 @@ Both deploy and plan read the Terraform state, and the addresses in `alarm_email
 old images back. A deployment (the workflow of B3 is not written yet) is:
 
 1. Push the images; note their three digests.
-2. `terraform apply -target='module.services.aws_ecs_task_definition.this["migrate"]'` with the new digests: only the migration gets the new version.
-3. Run the `migrate` task and wait for exit code 0. **It prints no schema number**, so step B7 of the runbook needs another way to ask `select platform.schema_version()`; B3 has to settle it, nothing here does it yet.
-4. The full `terraform apply` with the same digests: worker, then API, then web. A version that does not become healthy goes back by itself, and the apply ends with an error.
+2. **The workflow stops here** and waits for the approval of the deploy job in the protected environment. Meanwhile a person, with their own sign-in and not through GitHub, runs
+   `terraform apply -target='module.services.aws_ecs_task_definition.this["migrate"]'` with the new digests: only the migration gets the new version. Before applying, the person compares each new digest, above all `ops` (it runs as the owner of the tables), with the digests of the release that was built: the role that pushes images also supplied them.
+3. The same person runs the `migrate` task, waits for exit code 0, reads its log and checks the schema number. **It prints no schema number**, so step B7 of the runbook needs another way to ask `select platform.schema_version()`; B3 has to settle it, nothing here does it yet.
+4. Only then the deploy job is approved. It makes a plan first and stops if the plan changes anything but the task definitions and services of `api`, `web` and `worker`: a change of `migrate` in it means that step 2 was left out.
+   It cannot see whether step 3 was done; the approver answers for that.
+5. The full `terraform apply` of that plan, by the deploy job: worker, then API, then web. A version that does not become healthy goes back by itself, and the apply ends with an error.
 
 **Before an apply by hand** take the digests from the state, or an old local value brings old images back:
 `terraform output -json image_digests | jq '{image_digests: .}' > images.auto.tfvars.json` (Git ignores the file). After a failed deployment the state holds the digests that failed: give the good ones.
