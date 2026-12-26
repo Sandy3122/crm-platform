@@ -169,6 +169,203 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/staff-users/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find a staff user by their exact sign-in address
+         * @description The address goes in the body only (never in the URL) and is never answered back, stored or logged. Only one whole address is accepted: a partial address, a wildcard or a domain alone is refused (422, field `email`, code `exact_email_required`). An unknown address is 404. Every lookup is in the activity log with its reason and ticket.
+         */
+        post: operations["opsStaffUserLookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff-users/{staffUserId}/second-factor-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset the staff user's second factor (as ops:reset-second-factor)
+         * @description Revokes every second-factor credential, ends their sessions in every business with one audit row in each, and e-mails them the notice. 503 when some business could not be reached: run it again (safe to repeat).
+         */
+        post: operations["opsStaffUserSecondFactorReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff-users/{staffUserId}/sign-out-everywhere": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End every session of the staff user in every business */
+        post: operations["opsStaffUserSignOutEverywhere"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff-users/{staffUserId}/sign-in-block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Block the staff user's sign-in everywhere (and end their sessions) */
+        post: operations["opsStaffUserSignInBlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff-users/{staffUserId}/sign-in-unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let the staff user sign in again */
+        post: operations["opsStaffUserSignInUnblock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Our operators (owners only) */
+        get: operations["opsOperatorList"];
+        put?: never;
+        /** Invite an operator (state invited; they set up an authenticator at their first sign-in) */
+        post: operations["opsOperatorInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operators/{operatorId}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change an operator's role (their sessions end); never the last active owner (409 last_owner) */
+        post: operations["opsOperatorRoleChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operators/{operatorId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable an operator (their sessions end); never the last active owner (409 last_owner) */
+        post: operations["opsOperatorDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operators/{operatorId}/second-factor-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset another operator's authenticator (their sessions end; they set up a new one at the next sign-in) */
+        post: operations["opsOperatorSecondFactorReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The activity log, newest first, filtered and paged */
+        get: operations["opsActivityList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The filtered activity log as CSV (owners; codes, ids and times only; at most 10,000 rows)
+         * @description Newest first. The header `X-Rows-Truncated: true` says more rows matched than the file holds. The download is itself in the activity log.
+         */
+        get: operations["opsActivityExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -191,7 +388,7 @@ export interface components {
             title: string;
             status: number;
             /** @enum {string} */
-            code: "validation_failed" | "code_invalid" | "totp_invalid" | "session_required" | "csrf_failed" | "role_forbidden" | "step_up_required" | "not_found" | "conflict" | "rate_limited" | "internal_error" | "unavailable";
+            code: "validation_failed" | "code_invalid" | "totp_invalid" | "session_required" | "csrf_failed" | "role_forbidden" | "step_up_required" | "not_found" | "conflict" | "last_owner" | "rate_limited" | "internal_error" | "unavailable";
             errors?: {
                 field: string;
                 code: string;
@@ -199,6 +396,61 @@ export interface components {
             retryAfterSeconds?: number;
             /** @constant */
             stepUpRequired?: true;
+        };
+        /** @description A short lower-case reason code (never free text). */
+        ReasonCode: string;
+        /** @description A ticket reference like OPS-1234. */
+        Ticket: string;
+        StaffUser: {
+            /** Format: uuid */
+            staffUserId: string;
+            signInBlocked: boolean;
+            businesses: components["schemas"]["StaffBusiness"][];
+        };
+        StaffBusiness: {
+            /** Format: uuid */
+            businessId: string;
+            businessName: string;
+            businessState: string;
+            /** @enum {string} */
+            membership: "active" | "removed" | "expired";
+            roles: string[];
+        };
+        /** @enum {string} */
+        OperatorRole: "owner" | "support" | "billing";
+        Operator: {
+            /** Format: uuid */
+            operatorId: string;
+            /** @description The operator's address, for owners on Our team only (never in a URL, a log or the activity log). */
+            email: string | null;
+            role: components["schemas"]["OperatorRole"];
+            /** @enum {string} */
+            state: "invited" | "active" | "disabled";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            disabledAt: string | null;
+            authenticatorSet: boolean;
+        };
+        ActivityEntry: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            at: string;
+            /** Format: uuid */
+            operatorId: string;
+            operatorRole: components["schemas"]["OperatorRole"];
+            action: string;
+            /** Format: uuid */
+            businessId: string | null;
+            reasonCode: string | null;
+            ticket: string | null;
+            /** @enum {string} */
+            result: "attempted" | "done" | "refused" | "failed" | "preview";
+            resultCode: string | null;
+            /** Format: uuid */
+            correlationId: string | null;
+            durationMinutes: number | null;
         };
     };
     responses: {
@@ -234,10 +486,21 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The staff user's id from a lookup (never an address). */
+        StaffUserId: string;
+        OperatorId: string;
         /** @description The csrfToken that belongs to this step (see the API description). */
         Csrf: string;
     };
     requestBodies: {
+        ReasonTicket: {
+            content: {
+                "application/json": {
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
         Code: {
             content: {
                 "application/json": {
@@ -493,6 +756,402 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
+        };
+    };
+    opsStaffUserLookup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description The staff user (ids, business names and states, role names; never an address). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserSecondFactorReset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The staff user's id from a lookup (never an address). */
+                staffUserId: components["parameters"]["StaffUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The staff user after the action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserSignOutEverywhere: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The staff user's id from a lookup (never an address). */
+                staffUserId: components["parameters"]["StaffUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The staff user after the action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserSignInBlock: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The staff user's id from a lookup (never an address). */
+                staffUserId: components["parameters"]["StaffUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The staff user after the action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserSignInUnblock: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The staff user's id from a lookup (never an address). */
+                staffUserId: components["parameters"]["StaffUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The staff user after the action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every operator, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Operator"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    role: components["schemas"]["OperatorRole"];
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket?: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description Invited; the invite e-mail is sent after the commit. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorRoleChange: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                operatorId: components["parameters"]["OperatorId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    role: components["schemas"]["OperatorRole"];
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket?: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description The operator after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorDisable: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                operatorId: components["parameters"]["OperatorId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket?: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description The operator after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorSecondFactorReset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                operatorId: components["parameters"]["OperatorId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The operator after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsActivityList: {
+        parameters: {
+            query?: {
+                operatorId?: string;
+                action?: string;
+                businessId?: string;
+                /** @description From this day (UTC), inclusive. */
+                from?: string;
+                /** @description To this day (UTC), inclusive. */
+                to?: string;
+                /** @description The nextCursor of the page before. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ActivityEntry"][];
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsActivityExport: {
+        parameters: {
+            query?: {
+                operatorId?: string;
+                action?: string;
+                businessId?: string;
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The CSV file. */
+            200: {
+                headers: {
+                    /** @description true when more rows matched than the file holds. */
+                    "X-Rows-Truncated"?: "true" | "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
 }

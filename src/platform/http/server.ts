@@ -27,7 +27,9 @@ import { checkReadiness } from './health.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
+import { opsPeopleRoutes } from './ops/people-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
+import { opsTeamRoutes } from './ops/team-routes.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
@@ -458,7 +460,7 @@ export function buildServer(deps: {
           keys: { identity: deps.ops.identityKeys, secondFactor: sfKeys },
           mailer: deps.ops.mailer,
         },
-        [opsAuthRoutes, ...(deps.ops.routes ?? [])],
+        [opsAuthRoutes, opsPeopleRoutes, opsTeamRoutes, ...(deps.ops.routes ?? [])],
       )
     : [];
 
