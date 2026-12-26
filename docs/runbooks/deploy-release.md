@@ -373,9 +373,19 @@ What the code does:
     (and `Key=crm:tenant,Value=<tenant uuid>` when that one is wrong). Write it in the ticket. Run the step again.
   - It really is another deployment's (production's, seen from a copy): do not touch it. In the copy, the business is ended without
     it; ask the developers to clear that row's reference by hand, with the ticket. Never re-tag a secret to make a step pass.
-- The orphan command decides per secret: a secret is offered only when this database has an audit entry of the business from the
-  secret's making until a day after. Otherwise it is kept and counted apart ("kept: this database knows nothing of that day"), never
-  deleted; the others go on. A copy restored from an older backup has such a hole for the days between the backup and the restore.
+- **A restored copy gets its own `CRM_DEPLOYMENT_ID` before its first start** (for example `crm-copy-<date>`), never production's.
+  Then it cannot read, change or remove one of production's secrets or files: they carry production's id.
+- The orphan command decides per secret: a secret is offered only when this database has an audit entry of the business, from the
+  secret's making until a day after, of an action that makes or rotates a secret of that purpose (a connect, a reconnect, a key made
+  or rotated: `SECRET_MADE_ACTIONS` in `src/app/secret-references.ts`), written by the business's own people or service clients.
+  Logins, system rows and operator steps do not count: a restored copy writes those itself. Otherwise the secret is kept and counted
+  apart ("kept: this database knows nothing of that day") and never deleted; the others go on. When in doubt, it keeps.
+- **Deleting a kept secret by hand**, only after looking: find it in the AWS console (Secrets Manager, filter by the tags
+  `crm:tenant` = the business and `crm:deployment` = this id; the command never prints names). Check that no row of the live database
+  names it (ask the developers to search the seven reference columns) and that the business made no connection that day. Then delete
+  it with a recovery window, never forced: `aws secretsmanager delete-secret --secret-id <name> --recovery-window-in-days 7`. Write the
+  name's last 6 characters, the reason and your name in the ticket. `aws secretsmanager restore-secret --secret-id <name>` brings it
+  back within the 7 days.
 
 The IAM policy of the task roles (API, worker, operations host), [CHECK] in the AWS documentation before use:
 - every `secretsmanager:*` action on `arn:aws:secretsmanager:<region>:<account>:secret:sec_*` only;
