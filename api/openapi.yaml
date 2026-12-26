@@ -11743,7 +11743,8 @@ paths:
         sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or
         `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing
         messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention
-        hold. `history` holds the person's records, newest first. A merged Contact answers 301 to the survivor's.
+        hold. `history` holds the person's records, newest first. The `Allow` header names POST when the caller may
+        record a choice. A merged Contact answers 301 to the survivor's.
       parameters:
         - name: id
           in: path
@@ -11752,6 +11753,10 @@ paths:
       responses:
         '200':
           description: OK.
+          headers:
+            Allow:
+              description: What the caller may do here, `GET, POST` or `GET`.
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ContactAdSharing' }

@@ -15,10 +15,12 @@ import { useLocations } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
 import { ContactRecordHeader } from './actions';
+import { AdSharingSkeleton } from './ad-sharing-skeleton';
 import { ContactTimeSkeleton } from './contact-time-skeleton';
 import { type Contact, useContactRecord } from './shared';
 
 const ContactTime = lazy(() => import('./contact-time.tsx'));
+const AdSharing = lazy(() => import('./ad-sharing.tsx'));
 
 /** "en" -> "English" in the active language; an unknown code is shown as it is. */
 function languageName(code: string): string {
@@ -123,6 +125,9 @@ function Overview({ contact }: { contact: Contact }) {
         </RecordSection>
         <Suspense fallback={<ContactTimeSkeleton />}>
           <ContactTime contactId={contact.id} />
+        </Suspense>
+        <Suspense fallback={<AdSharingSkeleton />}>
+          <AdSharing contactId={contact.id} locationId={contact.location_id ?? null} />
         </Suspense>
         {customFields.length > 0 ? (
           <RecordSection title={t('contacts.detail.custom', 'Other details')}>

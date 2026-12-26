@@ -717,7 +717,7 @@ Reviewers: independent-reviewer.
 # Part B — the sending engine
 
 ## M16-11a Opt-out from sharing results
-Status: in progress (Claude Code; part 1 of 2, the server, done 2026-12-25 on branch `m16-11a-ad-sharing`; part 2, the panel on the person's page and the choice in the form map, to do) · Depends on: nothing (it no longer waits for M16-10) · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
+Status: in progress (Claude Code; part 1 of 2, the server, done 2026-12-25 on branch `m16-11a-ad-sharing`; part 2, the panel on the person's page and the choice in the form map, built 2026-12-26 on branch `m16-11a-ad-sharing-panel`, waiting for the review) · Depends on: nothing (it no longer waits for M16-10) · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
 Steps: (1) an append-only record in the Contact module: "no" or "yes" to sharing with ad platforms, with its source (form field, staff, webhook); (2) staff set it on the person's page; (3) a person who opted out of marketing messages on any channel counts
 as opted out here too; (4) a "yes" is kept because Google asks for it; (5) merge, erasure, history.
 - [ ] A person without any record may be sent; a person with an opt-out never is.
@@ -728,7 +728,8 @@ Part 1 built 2026-12-25 (migration 000091; export format 13; `src/modules/contac
 Decided on the way (amendment 8 to PADR-101, `05f` section 45): a "yes" from a form, Meta lead or webhook never beats a "no", because anybody who knows a phone number can send one; it waits on the person, unconfirmed, until staff record a "yes".
 When a number with a STOP leaves a person, the person keeps a "no" of their own. A form's "no" counts from its arrival, its "yes" from when it was sent. After a move the newest choice of everybody comes across, also of merged people.
 The boxes close when M16-11b and M16-12a send by this answer. Release the workers before the API; going back below schema 91: `docs/runbooks/deploy-release.md`.
-Reviewers: migration-reviewer, isolation-auditor.
+Part 2 built 2026-12-26 (web only, no migration), repaired after the ui-review: a section "Sharing with ad platforms" on the person's page (`screens/contact/ad-sharing.tsx`, its own lazy chunk) and the choice "Sharing with ad platforms" in the field map of a hosted form and of an incoming webhook (the shared `lead-forms-target.tsx`; sent as a `consent` with the purpose `ad_sharing`; "A tick allows sharing" or "A tick stops sharing"). The section asks "May ad platforms be told?" and says yes, no or no choice, since when and from where for the person's own choice, an opt-out from marketing messages or a hold in one sentence each, a form's yes that waits behind an earlier no, and a yes that does not count while an opt-out or a hold comes first. Staff can record a no or a yes, each with one sentence of what it does (and when a yes counts); the buttons are drawn only when the read says the `Allow` header, and the answer is read again before each press, so a stale page never puts a yes over a colleague's no and nothing is sent when that read fails. Meta lead forms have no map screen in the web app, so the choice is not offered there (follow-up; their API takes the same choice). Tests: unit for the rules and words, 6 browser tests in `tests/ad-sharing.spec.ts`.
+Reviewers: migration-reviewer, isolation-auditor (part 1); ui-reviewer (part 2).
 
 ## M16-11b Rules and the send record
 Status: done 2026-12-25 (Claude Code; part 1, the storage, the rules and the record; part 2, events fill the record, on branch `m16-11b-events-to-record`; both audited; the open boxes need the sender and close with M16-12a) · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101

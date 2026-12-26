@@ -667,6 +667,8 @@ export function registerContactRoutes(
   // ---- sharing results with ad platforms (M16-11a; PADR-101) -------------------------------------------------------------
   // Read with contacts.view (the same doors as the Contact), recorded with contacts.manage in the Contact's Location. The answer
   // is the one rule of ad-sharing.ts: `state` (`no`, `yes`, `none`), why, and the records, newest first (codes and ids only).
+  // GET says in its `Allow` header whether the caller may record: not in the body, whose fields are closed for partners
+  // (`additionalProperties: false`), and not on a write, whose answer is kept for replays and depends on nobody's rights.
   const adSharingSchema = {
     type: 'object',
     required: ['contact_id', 'state', 'reason', 'history'],
@@ -696,7 +698,8 @@ export function registerContactRoutes(
     return {
       contact_id: contactId,
       state: status.state,
-      // a person who is not active never gets here (301 or 410)
+      // a person who is not active never gets here (301 or 410); `held` reaches only a holder of retention_hold.view, for
+      // everybody else a person under a hold is unknown (404, the gate in `visible`)
       reason: status.reason === 'not_active' ? null : status.reason,
       history: history.slice(0, AD_SHARING_HISTORY).map((h) => ({
         id: h.id,
@@ -721,7 +724,10 @@ export function registerContactRoutes(
           if (!mergedInto) throw new ProblemError('not_found');
           return { mergedInto };
         }
-        return { body: await presentAdSharing(p, rec.id) };
+        return {
+          body: await presentAdSharing(p, rec.id),
+          mayRecord: await p.access.can('contacts.manage', rec.locationId ?? undefined),
+        };
       });
       if ('mergedInto' in result)
         return reply
@@ -730,7 +736,10 @@ export function registerContactRoutes(
           .header('cache-control', 'no-store')
           .type(PROBLEM_CONTENT_TYPE)
           .send({ ...problemBody('record_merged', { merged_into: result.mergedInto }), status: 301 });
-      return reply.header('cache-control', 'no-store').send(result.body);
+      return reply
+        .header('allow', result.mayRecord ? 'GET, POST' : 'GET')
+        .header('cache-control', 'no-store')
+        .send(result.body);
     },
   );
 
