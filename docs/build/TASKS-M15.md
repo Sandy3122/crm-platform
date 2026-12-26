@@ -166,7 +166,7 @@ Needs from the owner: yes to the `.github/` change; which scanner (recommended: 
 Status: to do · Depends on: B1, D7 · Migration: no · Changes `.github/`: **owner's yes**
 Steps: GitHub OIDC, short-lived role, no stored AWS key. Order: push the image by digest, the migration as a one-off `ops` task, check the schema number, the worker, then the API. Started by hand, from a release tag,
 with a named approver in the protected GitHub environment. One deployment at a time (GitHub concurrency lock).
-- AWS trusts only this repository plus the protected GitHub environment; separate roles for "push image", "deploy" and "Terraform". The exact form of the OIDC `sub` claim [CHECK].
+- AWS trusts only this repository plus the protected GitHub environment; separate roles for "push image", "deploy" and "Terraform". The exact form of the OIDC `sub` claim: see D2 (the roles are in `infra/modules/github-roles`).
 - Required reviewers work because the repository is public. On Free, Pro or Team they are lost if it becomes private [GitHub]; then the approval needs another way.
 - [ ] A pull request cannot assume any of the roles (tried with the trust policy's own test, or by reading the claim) [needs AWS for the real proof].
 - [ ] The workflow refuses anything but a `release/*` tag.
@@ -229,47 +229,60 @@ For all of D today: write, `terraform validate`, `terraform test` with a mock pr
 A real `plan` needs an account. Everything is made by Terraform; by hand only: the accounts, the first sign-in, the secret values. Every apply needs the owner's yes. Changes go under `infra/`: **owner's yes**.
 
 ## M15-D1 Folders, versions, state, names, tags, budget
-Status: to do · Depends on: the owner's yes to start · Migration: no
+Status: files written and tested with a mock provider 2026-12-26 (`infra/`, `infra/envs`, `infra/modules/state`, `budget`); not applied, nothing ran on AWS · Depends on: the owner's yes to start · Migration: no
 Steps: folder layout per account; Terraform and provider versions fixed; one state bucket per account (encrypted, versioned, locked, private); names and tags; a budget alarm.
-- [ ] `terraform validate` and `terraform test` pass with a mock provider; the policy scan has no high finding.
-- [ ] No account number, address or secret in the repository (the account ids come from the environment or a git-ignored file).
+- [x] `terraform validate` and `terraform test` pass with a mock provider; the policy scan has no high finding but two accepted in the files (public load balancer, outgoing calls). (`infra/check.sh`, 2026-12-26)
+- [x] No account number, address or secret in the repository (the account ids come from the environment or a git-ignored file).
+As built: `infra/README.md` (first run, secret values, one owner of the running version), `infra/check.sh` (containers with fixed digests, no network), Terraform 1.17.3, AWS provider 6.75.0. The state's lock is a file beside it:
+DynamoDB locking is deprecated ([S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3), read 2026-12-26). `envs/nonproduction` and `envs/production` differ in `settings.tf` only.
 Reviewers: independent-reviewer.
 Needs from the owner: the monthly budget limit (owner list, item 1).
 
 ## M15-D2 Organization rules and OIDC roles
-Status: to do · Depends on: D1 · Migration: no
+Status: files written and tested with a mock provider 2026-12-26 (`infra/modules/organization`, `github-roles`); not applied, nothing ran on AWS · Depends on: D1 · Migration: no
 Steps: only the two Indian regions (exceptions for global services), CloudTrail, no leaving the organization, the OIDC roles of B3.
-- [ ] The region rule is tried in non-production first; the exceptions for global services are listed with their page [CHECK].
+- [ ] The region rule is tried in non-production first (`region_rule_on` starts with non-production only).
+- [x] The exceptions for global services are listed with their page: `infra/modules/organization/main.tf`, the part we need of the AWS example ([region deny](https://docs.aws.amazon.com/controltower/latest/controlreference/primary-region-deny-policy.html), read 2026-12-26).
+As built: CloudTrail for all accounts and regions in the main account; no leaving, no work as root, no access keys but the SMTP user's; the switch for backup copies between accounts. The rules do not bind the main account itself.
+Three GitHub roles (push, deploy, plan), each only for a job of this repository's number, in the protected environment, from a `release/*` tag (`plan`: `main`). This repository uses GitHub's `sub` form with numbers (asked GitHub 2026-12-26;
+[OIDC](https://docs.github.com/en/actions/reference/security/oidc)); AWS checks the claims `ref` and `environment` too ([condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html), read 2026-12-26).
+The deploy role applies new image digests through Terraform and nothing else; it can neither run the bootstrap task nor pass its roles.
 Reviewers: independent-reviewer.
 Needs from the owner: the organization and the three accounts (items 2 to 4).
 
 ## M15-D3 Network
-Status: to do · Depends on: D1 · Migration: no
+Status: files written 2026-12-26 (`infra/modules/network`), nothing applied · Depends on: D1 · Migration: no
 Steps: 3 zones; public, private and database subnets; one NAT gateway with a fixed IP; security groups; S3 gateway endpoint.
-- [ ] No database port is open to anybody but the API, worker and ops tasks; no jump server.
+- [x] (in the files, with a test; look again after the first apply) No database port is open to anybody but the API, worker and ops tasks; no jump server.
 Reviewers: independent-reviewer.
 Needs from the owner: nothing beyond the accounts.
 
 ## M15-D4 Keys, secret entries, image registry, files bucket
-Status: to do · Depends on: D1 (beside D3) · Migration: no
+Status: files written and tested with a mock provider 2026-12-26 (`infra/modules/keys`, `backup-key`, `secrets`, `registry`, `files-bucket`); not applied, nothing ran on AWS · Depends on: D1 (beside D3) · Migration: no
 Steps: customer-managed KMS keys; empty secret entries; ECR; the files bucket (lifecycle: old versions removed, total life at most 35 days for exports); ECR and secrets copied to Hyderabad.
-- [ ] Terraform never holds a secret value.
-- [ ] The backup account has its own key, which production cannot use.
+- [x] Terraform never holds a secret value (`check.sh` refuses the resources that would).
+- [x] (in the files, with a test; look again after the first apply) The backup account has its own key, which production cannot use.
+- [ ] The copy into the backup account works with the database key opened to that account only through AWS Backup and RDS (`kms:ViaService`) [CHECK in the first drill]. That the key must be shared: [copies](https://docs.aws.amazon.com/aws-backup/latest/devguide/create-cross-account-backup.html), read 2026-12-26.
+As built: one key per kind of data. Removed files are gone 5 days later, so an export lives at most 35 days in all. The repositories in Hyderabad are made by Terraform, because one that replication makes has changeable tags and AWS's own encryption
+([templates](https://docs.aws.amazon.com/AmazonECR/latest/userguide/repository-creation-templates.html), read 2026-12-26).
 Reviewers: independent-reviewer.
 Needs from the owner: who keeps the keys (item 10).
 
 ## M15-D5 The database (RDS PostgreSQL 18)
-Status: to do · Depends on: D3, D4 · Migration: no
+Status: files written 2026-12-26 (`infra/modules/database`), nothing applied · Depends on: D3, D4 · Migration: no
 Steps: private; encrypted with our own KMS key; forced TLS with certificate check (`rds.force_ssl` 1); deletion protection; 35 days of backups; log settings without row values (as `compose.yaml`);
 the first database name left empty; RDS manages the master password (no read replica possible with it [AWS]: switch it off before the later Hyderabad replica); a second zone in production from the start, in
 non-production only for the drill.
-- [ ] PostgreSQL 18 with db.t4g.medium in both regions, and the exact minor version [CHECK].
+- [ ] PostgreSQL 18 with db.t4g.medium in both regions [CHECK, still open]: the AWS table of instance classes names PostgreSQL 13 to 17 for it and says nothing about 18, for any class
+  ([page](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.DBInstanceClass.Support.html), read 2026-12-26). Per region AWS only names a command: run `describe-orderable-db-instance-options` for both regions at the first sign-in.
+- [x] Exact minor version: 18.7, on RDS since 26 November 2026 ([release calendar](https://docs.aws.amazon.com/AmazonRDS/latest/PostgreSQLReleaseNotes/postgresql-release-calendar.html), read 2026-12-26).
+- [ ] `log_parameter_max_length` and `log_parameter_max_length_on_error` are not in the RDS list of parameters ([page](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Parameters.html), read 2026-12-26): the first apply shows whether RDS takes them.
 - [ ] A1's proof runs here on an empty test database first.
 Reviewers: isolation-auditor (roles), independent-reviewer.
 Needs from the owner: approval of the apply; the limits of a new account (item 8).
 
 ## M15-D6 Load balancer, certificate, WAF
-Status: to do · Depends on: D3, the domain · Migration: no
+Status: files written and tested with a mock provider 2026-12-26 (`infra/modules/edge`); not applied, nothing ran on AWS · Depends on: D3, the domain · Migration: no
 Steps: HTTPS only; ACM certificate; WAF with managed rules and a rate per IP. Path rules (read in `src/app` and `src/platform/http`, 2026-12-26):
 
 | Path | Goes to | Note |
@@ -284,39 +297,63 @@ The API serves no other path outside `/v1` today (searched: every route constant
 its public address is an open owner item.
 - [ ] Load-balancer and WAF logs off, or on without query strings.
 - [ ] A request to `/v1/...` never reaches `web`, a request to `/` never reaches the API (checked with `curl` after the apply).
+As built: port 443 only (no port 80, not even a redirect); the certificate first, the listener after its DNS record (`certificate_validated`). Managed rule groups only count (`waf_blocking_rule_groups` moves one to blocking); one address may send
+10,000 requests in 5 minutes, then 429; `/webhooks/` is outside every WAF rule. Logs and samples off, and WAF replaces the query string in all it puts out.
+Read 2026-12-26: the load balancer's log holds the whole request line and is off by default ([access logs](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html)); path rules see the path without the query and
+are case-sensitive ([rule conditions](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/rule-condition-types.html)); the common rule set refuses bodies above 8 KB, so that rule only counts ([baseline groups](https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-baseline.html));
+data protection works for every output of WAF ([data protection](https://docs.aws.amazon.com/waf/latest/developerguide/data-protection-masking.html)).
 Reviewers: independent-reviewer.
 Needs from the owner: the domain and who changes its DNS (item 6).
 
 ## M15-D7 ECS Fargate services
-Status: to do · Depends on: B1, D4 to D6 · Migration: no
+Status: files written and tested with a mock provider 2026-12-26 (`infra/modules/services`); not applied, nothing ran on AWS · Depends on: B1, D4 to D6 · Migration: no
 Steps: 2 API, 2 web, 1 worker (one per pool later, C4), the `ops` image as a one-off task; one IAM role per task; the load balancer asks `/readyz`, the container check `/livez`; stop time above 25 seconds;
 automatic rollback. Settings: `CRM_HTTP_HOST=0.0.0.0`, `CRM_HTTP_TRUST_PROXY_HOPS=1`, `CRM_API_COPIES=2`, `PGSSLMODE=verify-full`, `NODE_EXTRA_CA_CERTS=/etc/ssl/rds/global-bundle.pem`, `CRM_SIGNUP_DAILY_CAP=0`.
 The identity-remover password goes to the ops task only. Read-only root for every task; `web` gets a small writable volume for `/tmp` [CHECK the Fargate form]. ARM (Graviton) if Fargate on ARM is in Mumbai, else x86 [CHECK].
 - [ ] The worker's stop time (`stopTimeout`) is at least `CRM_WORKER_STOP_GRACE_MS` (default 100 s) plus 10 s for the give-back; the Fargate maximum is 120 s [CHECK].
 - [ ] Secrets come from Secrets Manager at container start; after a change of a secret the service is restarted [CHECK: ECS reads them only at start].
 - [ ] The certificate test of runbook A0: without `NODE_EXTRA_CA_CERTS` `/readyz` says 503.
+As built: `services_enabled` = false first (cluster, roles, task definitions), then secrets, bootstrap, migration, then true. A second one-off task, `bootstrap`, is the only one with the RDS master user; it gets the identity-remover
+password too, because `tools/db/bootstrap.ts` sets it. A failed deployment goes back by itself; the order is worker, API, web. **Needs C1 and C2 in the image** (`CRM_SECRET_STORE`, `CRM_FILES_S3_BUCKET`): without them the API and the worker stop at the start on `FILES_ENCRYPTION_KEY`.
+[CHECK] answered, read 2026-12-26: ARM on Fargate is missing only in one zone of us-east-1, so it is there in Mumbai ([ARM](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html)); `stopTimeout` at most 120 s
+([ContainerDefinition](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ContainerDefinition.html)); ECS sends the image's own stop signal ([task lifecycle](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-lifecycle-explanation.html));
+secrets are read only at the start, a change needs new tasks (`secrets_revision`) ([secrets](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)); Fargate has no `tmpfs`
+([Fargate differences](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-tasks-services.html)), and an empty task volume belongs to root with 0755 unless the image declares it ([bind mounts](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/bind-mounts.html)):
+a first container of the `web` task therefore runs `chmod 1777 /tmp` once. To try in the dry run: `web` starts; a missing file answers "not found" with the `s3:prefix` condition on the bucket listing.
 Reviewers: independent-reviewer.
 Needs from the owner: approval of the apply and of the first deployment.
 
 ## M15-D8 Mail (SES)
-Status: to do · Depends on: the domain · Migration: no
+Status: files written and tested with a mock provider 2026-12-26 (`infra/modules/mail`); not applied, nothing ran on AWS · Depends on: the domain · Migration: no
 Steps: SES domain and DNS records; a sending-only SMTP user, kept in Secrets Manager and changed on a schedule. If SES production access is late, PADR-094 allows any SMTP provider with TLS; no new decision.
 - [ ] Until production access: mail only to verified addresses, 200 a day [AWS] — enough for the empty environment.
+As built: domain, DKIM, own MAIL FROM, TLS required, an SMTP user that may only send as our one sender, and an empty secret. Terraform makes no access key (it would stand in the state): the operator makes it, turns it into the SMTP
+password and stores `username` and `password`. "Changed on a schedule" is therefore a calendar task of the operator, not automatic.
+Read 2026-12-26: 200 mails a day, 1 a second, verified addresses only until production access ([sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html)); the address in Mumbai is `email-smtp.ap-south-1.amazonaws.com` ([endpoints](https://docs.aws.amazon.com/general/latest/gr/ses.html));
+the SMTP password is made from the access key for one region ([SMTP credentials](https://docs.aws.amazon.com/ses/latest/dg/smtp-credentials.html)).
 Reviewers: independent-reviewer.
 Needs from the owner: the sender address (item 9); the request for SES production access (item 7).
 
 ## M15-D9 Logs and first alarms
-Status: to do · Depends on: D5, D7 · Migration: no
+Status: files written and tested with a mock provider 2026-12-26 (`infra/modules/observability`); not applied, nothing ran on AWS · Depends on: D5, D7 · Migration: no
 Steps: logs with an end date; first alarms (API 5xx, `/readyz` unhealthy, worker stopped, `worker.schema_not_usable`, `reason_code = fingerprint_key_missing`, the database's CPU and storage); a message to a person.
 - [ ] No personal data in any log group (the privacy scan's rules).
+As built: four log groups, 30 days (longer than 30 is refused), our key; alarms on 5xx, `/readyz` unhealthy, no healthy copy, worker stopped, the schema line, a missing or wrong erasure key, secrets of another deployment, a deployment that went back,
+the database's CPU, storage and credits. The alarm on logins of the master user is written but waits for the database's log in CloudWatch.
+Read 2026-12-26: ECS sends no number for a service without a running task, so silence is the alarm ([metrics](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/available-metrics.html)); the failed-deployment event
+([deployment events](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_service_deployment_events.html)); an encrypted topic needs the key opened to EventBridge ([troubleshooting](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-troubleshooting.html)).
 Reviewers: independent-reviewer.
 Needs from the owner: who gets the alarms (item 10).
 
 ## M15-D10 Backup copies
-Status: to do · Depends on: D2, D5 · Migration: no
+Status: files written 2026-12-26 (`infra/modules/backup`), nothing applied · Depends on: D2, D5 · Migration: no
 Steps: copy of the automated backups to Hyderabad; a daily AWS Backup copy to the backup account (Vault Lock in governance mode first, PADR-058 B).
-- [ ] Automated backup copy to Hyderabad with our own key **and** an RDS-managed master password, and whether 35 days are kept there [CHECK].
-- [ ] One copy step to another account **and** another region for RDS in AWS Backup; Vault Lock on copies from another account [CHECK].
+- [ ] Automated backup copy to Hyderabad with our own key **and** an RDS-managed master password, and whether 35 days are kept there. Read 2026-12-26: Mumbai to Hyderabad is supported
+  ([page](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ReplicateBackups.html)), with a key in Hyderabad ([page](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/AutomatedBackups.Replicating.Enable.html)). The limits of the managed password
+  ([page](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html)) do not name this copy, but none of these pages says that both work together or gives the longest time a copy is kept [CHECK in the first drill].
+- [x] One copy step to another account **and** another region for an RDS instance: yes, also Multi-AZ ([page](https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html), read 2026-12-26).
+- [x] Vault Lock on copies: "backup and copy jobs" outside the allowed days fail ([page](https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html), read 2026-12-26). The page does not speak of copies from another account by name: see it once in the drill.
+- [ ] The management account switches cross-account backup on (in the files: `infra/modules/organization`; [page](https://docs.aws.amazon.com/aws-backup/latest/devguide/create-cross-account-backup.html), read 2026-12-26).
 - [ ] Before the first real clinic: one restore from each copy, really done.
 Reviewers: independent-reviewer.
 Needs from the owner: the backup account (item 3).

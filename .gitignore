@@ -28,3 +28,17 @@ docs/unite-conversations/
 # vitest / Playwright output at the repository root
 test-results/
 .vitest/
+
+# Terraform (infra/): state, plans, variable values and backend settings hold account numbers and never go into Git
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+backend.hcl
+*_override.tf
+infra/modules/**/.terraform.lock.hcl
+crash.log
+crash.*.log
