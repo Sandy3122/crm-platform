@@ -6,6 +6,7 @@
 // read from the code before the database (http/rate-limit.ts), so their bounds always say overridable false.
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
+import { lockPlanCatalogue } from '../tenancy/plan.ts';
 import { LIMITS, type LimitKind, type LimitName, type PlanLimits } from './index.ts';
 import { mergeLimits } from './resolver.ts';
 
@@ -159,7 +160,15 @@ export async function previewPlanEdit(
  */
 export async function savePlan(db: Database, preview: PlanEditPreview): Promise<{ created: boolean }> {
   if (preview.overridesOutside > 0) throw new PlanEditRefused('overrides_outside_bounds');
-  return db.withProvisioner(uuidv7(), (tx) => writePlan(tx, preview));
+  return db.withProvisioner(uuidv7(), async (tx) => {
+    // under the lock set-plan also takes: count again, so an override set since the preview is not left outside
+    await lockPlanCatalogue(tx);
+    if (!preview.created) {
+      const { overridesOutside } = await businessesOnPlan(db, preview.code, preview.bounds);
+      if (overridesOutside > 0) throw new PlanEditRefused('overrides_outside_bounds');
+    }
+    return writePlan(tx, preview);
+  });
 }
 
 async function writePlan(tx: TenantTx, preview: PlanEditPreview): Promise<{ created: boolean }> {
