@@ -1,0 +1,36 @@
+# What the image build may see (M15-B1). An allow-list: everything is left out, then only what the three images need is
+# let in. A new file in the repository stays out of every image until somebody adds it here on purpose.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!.gmrc
+!src/
+!migrations/committed/
+!tools/db/
+!tools/ops/
+!tools/env.ts
+!tools/dev/seed-guard.ts
+!tools/images/web-headers.ts
+!tools/images/prune-packages.ts
+!tools/images/nginx.conf
+!apps/web/
+
+# Never, also not inside a folder that is let in above: settings and secrets, git, local notes, tests, screenshots,
+# documents, installed packages and earlier build output (the build installs and compiles for itself).
+**/.env*
+**/.git
+**/.local
+**/node_modules
+**/dist
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
+**/screenshots
+**/test-results
+**/playwright-report
+**/docs
+**/*.md
+apps/web/tests
+apps/web/playwright.config.ts
