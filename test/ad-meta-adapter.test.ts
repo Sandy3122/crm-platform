@@ -821,8 +821,10 @@ describe('9. the port contract over the fake', () => {
       noTestMode: ['ctwaClid' as PlatformIdKind],
     };
   };
-  // `later` is Google's answer to a click that is too new (a check after a taken request); Meta answers at once and never says it
-  const notForMeta = (name: string) => name.startsWith('too new when sending');
+  // `later` is Google's answer to a click that is too new (a check after a taken request); Meta answers at once and never says it.
+  // `daily_limit`: Meta has no daily limit (its limits answer busy), so the adapter never says it (the error table, group 4)
+  const notForMeta = (name: string) =>
+    name.startsWith('too new when sending') || name.startsWith('daily_limit, scope');
   for (const c of adResultsContract.filter((x) => !notForMeta(x.name)))
     it(c.name, async () => c.run(harnessOf(rig())));
 

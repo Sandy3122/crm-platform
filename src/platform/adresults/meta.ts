@@ -27,6 +27,7 @@ import {
   checkAdResultMessage,
   type PlatformIdKind,
   platformIdOf,
+  platformIdOrNull,
   type SenderLimits,
   type SendOptions,
 } from './types.ts';
@@ -211,7 +212,9 @@ export function createMetaSender(o: MetaSenderOptions): AdResultSender {
     limits: META_LIMITS,
     async send(input, so): Promise<AdResultAnswer> {
       const m = checkAdResultMessage(input);
-      const id = platformIdOf(m);
+      // a result with only a hashed phone or e-mail: not carried before M16-13a part 2 (no `matchKeys` either)
+      const id = platformIdOrNull(m);
+      if (!id) throw new AdResultsError('not_supported');
       const rule = META_LIMITS[id.kind];
       if (!rule) throw new AdResultsError('not_supported');
       // Meta has no test dataset for WhatsApp ad leads: a test would count live (M16-13b decides the test way)
