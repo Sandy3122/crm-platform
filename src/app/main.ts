@@ -4,12 +4,14 @@
 import { systemClock } from '../platform/clock/index.ts';
 import { assertApiProductionConfig, loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
-import { createEmailCodeProvider } from '../platform/identity/index.ts';
+import { createEmailCodeProvider, type IdentityKeys } from '../platform/identity/index.ts';
+import type { InviteService } from '../platform/identity/invite.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { composeApi } from './compose.ts';
 import { erasureKeyStartCheck } from './erasure-key-check.ts';
 import { configuredMailer } from './mailer.ts';
+import { opsBusinessPorts } from './ops-businesses.ts';
 import { createSignupService, signupCapAlert, signupSettings } from './signup.ts';
 import { devSecretStoreInUse, secretDeploymentRefusal, secretStoreFromConfig } from './stores.ts';
 import { messagingConfigWarnings } from './template-ports.ts';
@@ -84,6 +86,13 @@ const { server } = composeApi({
   clock: systemClock,
   ...(identity ? { identity } : {}),
   ...(signup ? { signup } : {}),
+  // M17-07: the operator console makes businesses with the commands' own functions
+  ...(config.identity
+    ? {
+        opsBusinesses: (invites: InviteService) =>
+          opsBusinessPorts({ db, keys: config.identity as IdentityKeys, clock: systemClock, invites }),
+      }
+    : {}),
   ...(secrets ? { secrets } : {}),
   mailer,
 });

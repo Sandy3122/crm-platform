@@ -96,7 +96,7 @@ import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
-import { createInviteService } from '../platform/identity/invite.ts';
+import { createInviteService, type InviteService } from '../platform/identity/invite.ts';
 import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
@@ -123,6 +123,7 @@ import {
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
 import { registerNotificationRoutes } from '../platform/notifications/routes.ts';
+import type { OpsBusinessPorts } from '../platform/ops/business-ports.ts';
 import {
   breakGlassAlert,
   type PermissionCatalogue,
@@ -459,6 +460,11 @@ export function composeApi(deps: {
    * which itself uses this file, so it cannot be built here); absent = the routes are not served.
    */
   signup?: SignupService;
+  /**
+   * M17-07: the operator console's "New business" and "New test business" (src/app/ops-businesses.ts), built by main.ts for
+   * the same reason as signup (they provision through provision.ts); given the staff invite service built here.
+   */
+  opsBusinesses?: (invites: InviteService) => OpsBusinessPorts;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
   // M10-13a (review HIGH-1): production refuses to start without staff invites rather than answer 404 to every invite
@@ -583,7 +589,15 @@ export function composeApi(deps: {
     },
     // M17-03/04 (PADR-102): the operator console's API on its own address (CRM_OPS_HOST), with the identity keys and the mailer
     ...(config.identity && deps.mailer && config.http.opsHost
-      ? { ops: { host: config.http.opsHost, identityKeys: config.identity, mailer: deps.mailer } }
+      ? {
+          ops: {
+            host: config.http.opsHost,
+            identityKeys: config.identity,
+            mailer: deps.mailer,
+            // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
+            ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
+          },
+        }
       : {}),
     // M10-04c (PADR-091): the one platform-wide passkey site; absent outside production = the development one
     ...(config.webauthn ? { webauthn: config.webauthn } : {}),
