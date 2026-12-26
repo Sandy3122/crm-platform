@@ -85,7 +85,11 @@ async function openWindow(op: { operatorId: string; identityId: string }) {
     reasonCode: 'audit_check',
     ticket: 'OPS-9002',
   });
-  const { code } = await openLook(t.db, keys, clock, { businessId, lookId: look.id, operatorId: op.operatorId });
+  const { code } = await openLook(t.db, keys, clock, {
+    businessId,
+    lookId: look.id,
+    operatorId: op.operatorId,
+  });
   const view = await exchangeHandoff(t.db, keys, { code, now: clock.now(), correlationId: 'c-glass' });
   if (!view) throw new Error('the hand-off was refused');
 }
