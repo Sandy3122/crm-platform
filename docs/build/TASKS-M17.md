@@ -380,12 +380,20 @@ Reviewers: isolation-auditor, ui-reviewer.
 # Part D — People and access
 
 ## M17-15 Staff users across businesses
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-06 · Migration: yes (draft in `current.sql`, number at db:commit)
 Steps: People → find a staff user by their exact e-mail (no partial search, no browsing list); see their businesses and
 roles; reset their second factor (`reset-second-factor`), sign them out everywhere, block or unblock sign-in; reason and
 ticket each time.
-- [ ] Partial e-mail search is refused; each action is logged.
-Reviewers: isolation-auditor.
+- [x] Partial e-mail search is refused; each action is logged. Evidence: `test/ops-people.test.ts:142` (partial, wildcard
+  and domain-only refused 422 `exact_email_required`, unknown 404, all logged with no address), `:102` (owner and support
+  find; business and role names only), `:178` (billing 403, CRM session and no session 401), `:206`, `:230`, `:254`
+  (sign-out, block/unblock, second-factor reset: each logged attempted then done, an audit row in every business).
+Choices: the block is a new column `iam.identity.sign_in_blocked_at` (crm_app may update that column only), read by the one
+session rule (`activeMembership`) and the per-request session check, so no sign-in path makes a session and a live one
+stops. The lookup needs a reason and a ticket too (it reveals a person's businesses). The reset passes
+`operatorIssuers: [OPERATOR_ISSUER]` until the M17-03 fix (`isPlatformOperator`) is merged; harmless after it.
+Screens: `apps/ops/src/pages/people.tsx` (address cleared after the answer, never in the URL, title or storage).
+Reviewers: isolation-auditor, migration-reviewer (the draft), ui-reviewer.
 
 ## M17-16 Support access with the business's approval
 Status: todo · Depends on: M17-06 · Migration: no
@@ -405,11 +413,20 @@ the business's log.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M17-18 Our team and the activity log
-Status: todo · Depends on: M17-04 · Migration: no
+Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-04 · Migration: yes (same draft as M17-15)
 Steps: Our team → invite an operator, set role, disable, reset their sign-in (owner, authenticator code again);
 Activity log screen with filters (operator, action, business, date) and a CSV download for owners.
-- [ ] The last owner cannot be disabled or demoted.
-- [ ] The log cannot be edited from any screen or route.
+- [x] The last owner cannot be disabled or demoted. Evidence: `test/ops-team.test.ts:191` (route 409 `last_owner`, logged;
+  the one helper `refuseLastActiveOwner` in `disableOperator`/`changeOperatorRole`; and a statement trigger
+  `platform.operator_last_owner_guard` refuses it for crm_app and crm_owner, 23514). This replaces the "code, not a
+  trigger" note of M17-02: both now.
+- [x] The log cannot be edited from any screen or route. Evidence: `test/ops-team.test.ts:280` (no PUT, PATCH or DELETE
+  route; the activity routes are GET only; crm_app UPDATE/DELETE refused 42501) with the add-only trigger of M17-02.
+Also tested: invite, role change, disable, authenticator reset and 403/401 for other roles and a CRM session
+(`test/ops-team.test.ts:79`, `:106`, `:153`); filters and pages (`:233`); the CSV is owner-only, codes and ids only, and
+formula-safe (`:259`). Choices: owners see operators' addresses on Our team (answer body only, no-store); the invite
+e-mail is texts-as-code (`sendOperatorInvite`).
+Screens: `apps/ops/src/pages/team.tsx`, `apps/ops/src/pages/activity.tsx`; browser specs written, not run (milestone close).
 Reviewers: isolation-auditor, ui-reviewer.
 
 # Part E — Platform
