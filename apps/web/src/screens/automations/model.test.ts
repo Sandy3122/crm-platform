@@ -27,6 +27,7 @@ import {
   limitReason,
   limitsFrom,
   locateRefusal,
+  mayTakeFirstId,
   misfitProblems,
   moveRow,
   moveSetup,
@@ -738,6 +739,33 @@ describe('what is not complete', () => {
   });
 });
 
+describe('the way out of the refusal of a Setup id that comes back', () => {
+  it('a copy takes a new id, so copying, removing the original and publishing never brings an old id back', () => {
+    const live = {
+      setups: [
+        { id: 'setup_aaaaaaaaaaaa', title: '', mode: 'none', conditions: [], steps: [SET_FIELD] },
+        {
+          id: 'setup_bbbbbbbbbbbb',
+          title: 'Second',
+          mode: 'none',
+          conditions: [],
+          steps: [{ ...SET_FIELD, id: 'set_2' }],
+        },
+      ],
+    };
+    const earlier = new Set(idsOfDefinition(live));
+    const doc = read(live);
+    const copied = copySetup(doc, 'setup_bbbbbbbbbbbb', ENV);
+    const copyId = copied.setups[2]?.id ?? '';
+    expect(earlier.has(copyId)).toBe(false);
+    const without = removeSetup(copied, 'setup_bbbbbbbbbbbb');
+    const written = (writeDefinition(without) as { setups: { id: string }[] }).setups.map((x) => x.id);
+    expect(written).toEqual(['setup_aaaaaaaaaaaa', copyId]);
+    // the one that was dropped is not in what is sent, and the new one was never in an earlier version
+    expect(written.filter((id) => id !== 'setup_aaaaaaaaaaaa' && earlier.has(id))).toEqual([]);
+  });
+});
+
 describe('a Setup back to the only one', () => {
   const two = () =>
     read({
@@ -750,6 +778,12 @@ describe('a Setup back to the only one', () => {
     const again = removeSetup(two(), 'setup_aaaaaaaaaaaa', new Set()).setups;
     expect(again.map((x) => x.id)).toEqual([OLD_FORM_SETUP_ID]);
     expect(again[0]?.title).toBe('Second');
+  });
+  it('takes setup_1 again only when nothing was published or the live version still has it', () => {
+    expect(mayTakeFirstId(0, new Set())).toBe(true);
+    expect(mayTakeFirstId(3, new Set(['setup_1', 'setup_x']))).toBe(true);
+    // a later version dropped setup_1: it must not come back with other steps (the server refuses it)
+    expect(mayTakeFirstId(3, new Set(['setup_x']))).toBe(false);
   });
   it('keeps an id that a published version had, since a waiting run hangs on it', () => {
     const kept = removeSetup(two(), 'setup_aaaaaaaaaaaa', new Set(['setup_bbbbbbbbbbbb'])).setups;

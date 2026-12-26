@@ -154,3 +154,13 @@ describe('problems and refusals in words', () => {
     );
   });
 });
+
+describe('the refusal of a Setup that comes back', () => {
+  it('tells the person what to do, in plain words with no id in them', () => {
+    const words = refusalWords('setups.id', 'reused');
+    expect(words).toContain('Copy it, remove the original, then publish');
+    expect(words).not.toMatch(/setup_/);
+    // the older refusals of an id keep their own sentence
+    expect(refusalWords('setups.id', 'duplicate')).not.toBe(words);
+  });
+});

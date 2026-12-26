@@ -6,6 +6,7 @@ import {
   type StoredOptOut,
   takeOverOptOuts,
 } from '../modules/contact/index.ts';
+import { adminAlertTasks } from '../modules/task/index.ts';
 import type { HandOn } from '../platform/automation/engine.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database, TenantTx } from '../platform/db/index.ts';
@@ -46,8 +47,12 @@ export const setUpRemindersDeps = (o: {
   ...(o.handOn ? { handOn: o.handOn } : {}),
 });
 
-/** The same parts for the first polls after the opening: the reminders of the visits such a poll has just made. */
-export const remindNew =
-  (o: { clock: Clock; registry: WorkRegistry; handOn?: HandOn }) =>
-  (tx: TenantTx, bookingIds: readonly string[], correlationId: string): Promise<Set<string>> =>
-    remindNewVisits(tx, { ...o, ports }, bookingIds, correlationId);
+/**
+ * The same parts for the first polls after the opening: the reminders of the visits such a poll has just made. A Setup that is
+ * no reminder does not start for such a visit (no event tells the engine of it): the administrators get an `admin_alert` Task.
+ */
+export const remindNew = (o: { clock: Clock; registry: WorkRegistry; handOn?: HandOn }) => {
+  const notifyAdmins = adminAlertTasks({ clock: o.clock, registry: o.registry });
+  return (tx: TenantTx, bookingIds: readonly string[], correlationId: string): Promise<Set<string>> =>
+    remindNewVisits(tx, { ...o, ports, notifyAdmins }, bookingIds, correlationId);
+};

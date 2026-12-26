@@ -509,7 +509,11 @@ async function runSetUpReminders(): Promise<void> {
     ...(acceptMessages !== undefined ? { acceptUnprocessedMessages: acceptMessages } : {}),
   });
   for (const line of reminderLines(r, clock.now())) console.log(line);
-  for (const line of setupsNotStartedLines(tool.setupsNotStarted, r.dryRun)) console.log(line);
+  // a dry run says what would not start; a real one only what its committed transaction wrote (an undone try says nothing)
+  const notStarted = r.dryRun
+    ? tool.setupsNotStarted
+    : await tool.committedSetupsNotStarted(db, args.tenant as string);
+  for (const line of setupsNotStartedLines(notStarted, r.dryRun)) console.log(line);
   console.log(
     r.dryRun
       ? 'Dry run: nothing was set up and nothing changed. Run again with --confirm.'
@@ -558,7 +562,12 @@ const clock = systemClock;
 // the platform kinds (the feed sequencer, the reporting rebuild) and the kinds the derived-data rebuilds queue: this tool
 // only queues them; the worker runs them once the tenant leaves maintenance
 // one runtime for operator tools (src/app/tool-runtime.ts): the workflow triggers, the engine's notices and its log
-const tool = buildToolRuntime(clock, 'restore-tenant-tool');
+// its log lines name the business it works on (a move, which has two, keeps `platform`)
+const tool = buildToolRuntime(
+  clock,
+  'restore-tenant-tool',
+  (args.tenant as string | undefined) ?? 'platform',
+);
 const runtime = tool.runtime;
 const registry = runtime.registry;
 registerRestoreRebuildKinds(registry);
