@@ -37,14 +37,14 @@ export function conflictWords(kind: ConflictKind): { title: string; body: string
         title: t('builder.conflict.title', 'Someone else saved this automation'),
         body: t(
           'builder.conflict.body',
-          'Another person, or you in another window, saved it, renamed it or published it after you opened it. Your changes are still here and nothing was lost.',
+          'Someone, or you in another window, changed it after you opened it. Your changes are still here.',
         ),
       }
     : {
         title: t('builder.conflict.requiredTitle', 'This page cannot tell which version it started from'),
         body: t(
           'builder.conflict.requiredBody',
-          'The version it started from was not kept, so it cannot tell whether someone else saved in the meantime. Your changes are still here.',
+          'The version it started from was not kept, so we cannot tell whether someone else saved. Your changes are still here.',
         ),
       };
 }
