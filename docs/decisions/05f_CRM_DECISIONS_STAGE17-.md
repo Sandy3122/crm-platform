@@ -4165,9 +4165,12 @@ Recorded under the same instruction, the recommended option taken; owner-decisio
   operator's list gives the number per automation. **A message step about a lead runs at most 24 hours after it became
   due**: past that it is `expired` on the run (staff read "It was too late to do this"), no Task, and the Setup goes on, so
   resuming a paused automation never sends an old chase.
-- **F. The same 24 hours hold for a message step about a booking:** more than 24 hours past its due time (a paused automation
+- **F. The same 24 hours hold for a transactional message step about a booking (a reminder, a confirmation) that has no
+  window of its own** (`drop_after`): more than 24 hours past its due time (a paused automation
   resumed, a long worker stop) it is `expired`, no Task, and the run goes on; a reminder before a visit still ends at the
-  visit's start, and no booking message goes out after the visit started (as before). PADR-088 is otherwise unchanged.
+  visit's start, and no booking message goes out after the visit started (as before). PADR-088 is otherwise unchanged. A marketing message about a booking (a review
+  request, a check-in after the visit) keeps the business's own window and, as in M6-10, is held and not lost while the
+  allowance is used up.
 
 Also built with F2, inside points 5 to 7 as written: the run of a lead whose answer is refused by the action's own checks goes on (an author's explicit `consent` or `template_usable` guard that fails still stops the Setup there, as for a booking, and makes the Task); the guard `contact_not_erased` now passes for a live lead (before, every lead failed it);
 an answer refused for a STOP or a full day makes one Task per automation, person and day; a lead message refused by the
