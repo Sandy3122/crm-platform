@@ -9,6 +9,9 @@
 // M16-12a adds two notices about a connection (ref `ad_result_connection`): `ad_results_access_expired` and `ad_results_blocked`,
 // queued by the sender in the transaction that records the answer, at most once a day per connection and code (the key holds the
 // UTC day). Still true when sent: the connection is active and its health still says so.
+// M16-12a part 2b adds `ad_results_none_accepted` (ref the `results` connection; daily.ts `noneAcceptedCheck`): once per dry spell,
+// the key holds the minute of the last accepted result (0: never). Still true when sent: live, the connection active and healthy,
+// and nothing accepted since.
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
@@ -63,12 +66,14 @@ export async function queueAdResultConnectionNotice(
   registry: WorkRegistry,
   clock: Clock,
   n: {
-    code: 'ad_results_access_expired' | 'ad_results_blocked';
+    code: 'ad_results_access_expired' | 'ad_results_blocked' | 'ad_results_none_accepted';
     connectionId: string;
     correlationId: string;
+    /** the last part of the key instead of the UTC day (`ad_results_none_accepted`: the minute of the last accepted result) */
+    keyPart?: number | undefined;
   },
 ): Promise<boolean> {
-  const day = Math.floor(clock.now().getTime() / DAY_MS);
+  const day = n.keyPart ?? Math.floor(clock.now().getTime() / DAY_MS);
   const key = `${n.code}:${n.connectionId}:${day}`;
   const told = await sql<{ told: boolean }>`
     select exists (select 1 from platform.work_item
@@ -131,10 +136,24 @@ async function stillTrue(tx: TenantTx, code: string, refId: string, version: num
       c.health === (code === 'ad_results_blocked' ? 'blocked' : 'access_expired')
     );
   }
+  if (code === 'ad_results_none_accepted') {
+    const c = await getAdConnection(tx, refId);
+    if (!c || c.status !== 'active' || c.health !== 'ok') return false;
+    const s = await tx.db
+      .selectFrom('adresult.setting')
+      .select(['mode', 'last_accepted_at'])
+      .where('platform', '=', c.platform)
+      .executeTakeFirst();
+    return s?.mode === 'live' && acceptedMinute(s.last_accepted_at) === version;
+  }
   if (code !== 'ad_results_rule_off') return false;
   const r = await getAdRule(tx, refId);
   return r !== undefined && r.version === version && r.enabled && !r.inForce;
 }
+
+/** The minute of the last accepted result in a notice key (0: never accepted). */
+export const acceptedMinute = (at: Date | string | null | undefined): number =>
+  at ? Math.floor(new Date(at).getTime() / 60_000) : 0;
 
 export function adResultNoticeKind(deps: AdResultNoticeDeps): WorkKind {
   return {

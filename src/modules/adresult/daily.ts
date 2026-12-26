@@ -1,0 +1,53 @@
+// M16-12a part 2b: the notice "nothing was accepted for a day" (`ad_results_none_accepted`), from the worker's hourly ad-results block.
+// Per platform, only when all of these hold:
+//   * the mode is live (test mode never);
+//   * at least one result was first tried more than 24 hours ago and is not still `checking` (a result the platform is still
+//     checking is not an answer yet);
+//   * nothing was accepted in the last 24 hours (`last_accepted_at` older, or never);
+//   * the `results` connection is active and its health is ok (an expired or blocked connection has its own notice).
+// Once per dry spell: the key holds the connection and the minute of the last accepted result (0: never), so the hourly call may run
+// as often as the worker likes, and a new acceptance followed by a new dry spell is a new notice. It goes as a Task first, then an
+// e-mail to the holders of the notice permission, codes only (notice.ts). Still true when sent: live, healthy, nothing accepted since.
+import type { Clock } from '../../platform/clock/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
+import type { WorkRegistry } from '../../platform/work/index.ts';
+import { acceptedMinute, queueAdResultConnectionNotice } from './notice.ts';
+import { AD_PLATFORMS } from './types.ts';
+
+const DAY_MS = 86_400_000;
+
+/** The hourly check of one business; answers how many notices it queued. */
+export async function noneAcceptedCheck(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  correlationId: string,
+): Promise<number> {
+  const now = clock.now();
+  const dayAgo = new Date(now.getTime() - DAY_MS);
+  let queued = 0;
+  for (const platform of AD_PLATFORMS) {
+    const r = await sql<{ connection_id: string; last_accepted_at: Date | null }>`
+      select c.id as connection_id, s.last_accepted_at
+        from adresult.setting s
+        join adresult.connection c on c.platform = s.platform and c.purpose = 'results'
+                                  and c.status = 'active' and c.health = 'ok'
+       where s.platform = ${platform} and s.mode = 'live'
+         and (s.last_accepted_at is null or s.last_accepted_at < ${dayAgo})
+         and exists (select 1 from adresult.ad_result a
+                      where a.platform = s.platform and a.first_attempt_at < ${dayAgo} and a.state <> 'checking')
+       limit 1`.execute(tx.db);
+    const row = r.rows[0];
+    if (!row) continue;
+    if (
+      await queueAdResultConnectionNotice(tx, registry, clock, {
+        code: 'ad_results_none_accepted',
+        connectionId: row.connection_id,
+        correlationId,
+        keyPart: acceptedMinute(row.last_accepted_at),
+      })
+    )
+      queued++;
+  }
+  return queued;
+}

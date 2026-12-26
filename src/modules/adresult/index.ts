@@ -7,7 +7,9 @@ export {
   AD_RESULT_LIMITS,
   type AdClickId,
   type AdClickIdKind,
+  type AdMatchKeys,
   type AdPlatformLimits,
+  type AdSendKey,
   type CheckDeps,
   checkBeforeSending,
   chooseClickId,
@@ -63,6 +65,8 @@ export {
   startOf,
   subscribeAdResults,
 } from './consumer.ts';
+// M16-12a part 2b: the hashed keys, the reopening of no_click_id rows, the none-accepted notice and the operations stop
+export { noneAcceptedCheck } from './daily.ts';
 export { adResultErasureHook, eraseAdResultsOfInquiries } from './erasure.ts';
 export { AD_RESULT_EVENT_ID_VERSION, adResultEventId, eventIdOrReason, lengthPrefixed } from './event-id.ts';
 export {
@@ -71,6 +75,15 @@ export {
   adResultExportSources,
   adResultRestoreSinks,
 } from './export-sources.ts';
+export {
+  AD_MATCH_KEY_MAX_AGE_MS,
+  type HashedKeys,
+  hashedKeysOf,
+  type MatchKeySkip,
+  matchKeysPresent,
+  normalisedEmail,
+  normalisedPhone,
+} from './match-keys.ts';
 export { adResultValue, buildAdResultMessage, PLATFORM_ID_KIND_OF } from './message.ts';
 export {
   AD_RESULT_CONNECTION_REF,
@@ -83,7 +96,17 @@ export {
   queueAdResultConnectionNotice,
   queueAdResultNotice,
 } from './notice.ts';
+export {
+  AD_RESULT_STOP_REASONS,
+  type AdResultStopReason,
+  type AdResultStopScope,
+  adResultStopTarget,
+  resumeAdResults,
+  stopAdResults,
+  stopMarker,
+} from './ops-stop.ts';
 export { type OutcomeCtx, questionsAsked, type Recorded, recordAdResultAnswer } from './outcome.ts';
+export { reopenNoClickIdRows } from './reopen.ts';
 export {
   type AdResultRecord,
   adResultsOfInquiry,
@@ -146,6 +169,7 @@ export {
   AD_RESULT_LEASE_MS,
   type AdResultTurn,
   endLeaseExpired,
+  matchKeysRepeat,
   nextAdResultTurnAt,
   noAnswerStreak,
   purposeOf,
