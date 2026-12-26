@@ -318,6 +318,9 @@ export class LastOwnerRefused extends Error {
  * and the second one sees the first one's change. Refuses when `operatorId` is an active owner and no other active owner
  * exists. Called by disableOperator and changeOperatorRole, so no caller can skip it.
  */
+// RULE: every code path that changes an operator's role or state MUST call refuseLastActiveOwner first, in the same
+// transaction (as disableOperator and changeOperatorRole do), so the refusal is a clean 409 last_owner. The database
+// trigger operator_last_owner_guard is the backstop, not the path: its 23514 is mapped by lastOwnerGuarded.
 export async function refuseLastActiveOwner(tx: PlatformTx, operatorId: string): Promise<void> {
   const owners = await tx.db
     .selectFrom('platform.operator')

@@ -52,6 +52,8 @@ comment on column platform.operator.invited_at is
   'M17-18/PADR-102: when the invite was last sent; null = created_at. An invite works for 7 days';
 grant update (invited_at) on platform.operator to crm_app;
 
+-- Code that changes an operator's role or state must call refuseLastActiveOwner (src/platform/ops/operators.ts) first;
+-- this trigger is the backstop for any path that forgets.
 drop trigger if exists operator_last_owner_guard on platform.operator;
 create or replace function platform.operator_last_owner_guard() returns trigger
   language plpgsql
