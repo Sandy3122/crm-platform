@@ -40,8 +40,14 @@ export default defineConfig({
   server: {
     port: 5180,
     proxy: {
-      // the API on this machine; it answers /ops/v1 only for the ops address (CRM_API_ORIGIN as in apps/web)
-      '/ops/v1': { target: process.env.CRM_API_ORIGIN ?? 'http://localhost:3000', changeOrigin: false },
+      // The API on this machine (CRM_API_ORIGIN as in apps/web). It answers /ops/v1 only when the raw Host header is
+      // its CRM_OPS_HOST (dev default ops.localhost:3000), so the proxy sends that Host; set CRM_OPS_HOST here too when
+      // the server uses another one.
+      '/ops/v1': {
+        target: process.env.CRM_API_ORIGIN ?? 'http://localhost:3000',
+        changeOrigin: false,
+        headers: { host: process.env.CRM_OPS_HOST ?? 'ops.localhost:3000' },
+      },
     },
   },
   build: {
