@@ -1,6 +1,7 @@
 // The rules of the Incoming webhooks page: what state a source is in, when a refusal is still shown, how the rows of the
 // field step are made, and that a change of one path sends every other path again (the API replaces the whole map).
 import { describe, expect, it } from 'vitest';
+import { ApiError, problemMessage } from '@/api/errors';
 import { checkUrlValueName } from '../settings/lead-forms-rules';
 import {
   addressOf,
@@ -27,6 +28,7 @@ import {
   valuesOfSource,
   warningKind,
 } from './incoming-rules';
+import { sourceRefusal } from './incoming-words';
 
 const base = {
   status: 'testing' as const,
@@ -240,5 +242,15 @@ describe('the edit sheet and a colleague who changed the source meanwhile', () =
     const seenAgain = keysOfMap(after);
     expect(pathChangedMeanwhile(after, 'a.b', seenAgain)).toBe(false);
     expect(pathChangedMeanwhile([{ path: 'a.b', kind: 'ignore', target: {} }], 'a.b', seenAgain)).toBe(true);
+  });
+});
+
+describe('a write refused because the person lacks integrations.manage', () => {
+  // useSourceWrite shows `messageFor(error) ?? problemMessage(error)` (records/write.ts): the page has no words of its own for a 403,
+  // so the shared sentence about the permission is what the person reads, never a code or an empty message
+  it('is said in words', () => {
+    const refused = new ApiError({ status: 403, code: 'forbidden' });
+    expect(sourceRefusal(refused)).toBeNull();
+    expect(problemMessage(refused)).toBe('You do not have permission to do this.');
   });
 });
