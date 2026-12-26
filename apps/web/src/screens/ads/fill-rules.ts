@@ -59,6 +59,18 @@ export function fillEnd(state: { state: string; reason: string | null }, ran: bo
   return 'done';
 }
 
+/**
+ * A run that stopped while the screen was closed. It is told above the new count (`idle` is not: nothing went wrong), so a
+ * stop is never lost. A stop this screen saw itself is `fillEnd`'s `changed` or `failed`.
+ */
+export function earlierStop(
+  state: { state: string; reason: string | null },
+  ran: boolean,
+): 'changed' | 'failed' | null {
+  if (ran || state.state !== 'stopped') return null;
+  return state.reason === 'settings_changed' ? 'changed' : 'failed';
+}
+
 /** A refusal for the person's rights: no right on every Location (403) is "not offered", never "failed". */
 export const isRefusal = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { status?: number }).status === 403;

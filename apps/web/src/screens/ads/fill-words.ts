@@ -73,7 +73,7 @@ export const scannedLine = (n: number): string =>
 export const partialNote = (): string =>
   t(
     'ads.fill.partial',
-    'The check stopped early to stay fast, so the real number is higher. Filling still goes through all {leads}.',
+    'The check stopped early to stay fast, so the real number may be higher. Filling still goes through all {leads}.',
     { leads: leadsWord() },
   );
 
@@ -97,12 +97,12 @@ export const willChange = (): string[] => [
   t('ads.fill.will.again', 'A field that someone emptied by hand is filled again.'),
 ];
 export const willNot = (): string[] => [
-  t('ads.fill.not.typed', 'A value that a person set is never changed.'),
+  t('ads.fill.not.typed', 'A field that already has a value is never changed.'),
   t('ads.fill.not.source', 'The source of a {lead} is not changed. Source rules work for new {leads} only.', {
     lead: lower1(),
     leads: leadsWord(),
   }),
-  t('ads.fill.not.skipped', '{Leads} that are on hold, erased or merged are left alone.', {
+  t('ads.fill.not.skipped', '{Leads} under a retention hold, erased or merged are left alone.', {
     Leads: leadsTitle(),
   }),
   t(
@@ -169,7 +169,6 @@ export function startRefusal(error: ApiError): string | null {
       'ads.fill.stale',
       'A meaning changed after the count, so nothing was filled. Count again to see the new numbers.',
     );
-  if (error.status === 403) return notOfferedWords();
   return null;
 }
 
@@ -228,3 +227,21 @@ export const waitingSearch = (): string => t('ads.waiting.search', 'Search the v
 export const waitingValueHead = (): string => t('ads.waiting.col.value', 'Value');
 export const waitingLeadsHead = (): string => t('ads.waiting.col.leads', 'Count');
 export const waitingActionsHead = (): string => t('ads.waiting.col.actions', 'Action');
+
+/** The last run stopped while the window was closed: said above the new count. */
+export const earlierStopWords = (reason: 'changed' | 'failed'): string =>
+  reason === 'changed'
+    ? t(
+        'ads.fill.earlier.changed',
+        'The last fill stopped because someone changed a meaning. What it filled stays. Check the new count, then start again.',
+      )
+    : t(
+        'ads.fill.earlier.failed',
+        'The last fill stopped because of a problem on our side. What it filled stays. Check the new count, then start again.',
+      );
+
+/** One line by the page button while the last fill is stopped. */
+export const stoppedLine = (): string =>
+  t('ads.fill.stoppedLine', 'The last fill stopped. Open "Fill older {leads}" to count again.', {
+    leads: leadsWord(),
+  });

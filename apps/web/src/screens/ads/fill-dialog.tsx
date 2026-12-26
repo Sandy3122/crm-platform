@@ -17,7 +17,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useFallbackFocus } from '@/records/focus';
 import { t } from '@/records/t';
 import { FILL, type Preview, useFillState, usePreviewFill, useStartFill } from './fill-data';
-import { fieldCounts, fillEnd, isRefusal, previewOutcome } from './fill-rules';
+import { earlierStop, fieldCounts, fillEnd, isRefusal, previewOutcome } from './fill-rules';
 import {
   changedTitle,
   changedWords,
@@ -27,6 +27,7 @@ import {
   countHeadline,
   doneTitle,
   doneWords,
+  earlierStopWords,
   errorHelp,
   errorTitle,
   failedTitle,
@@ -55,6 +56,7 @@ import { useChoiceFields } from './meaning-data';
 import { QUIET } from './parts';
 
 const HEAD = 'text-[length:var(--text-sm)] font-semibold text-[var(--color-ink)]';
+const WARN = 'text-[length:var(--text-sm)] text-[var(--color-warning)]';
 const BODY = 'text-[length:var(--text-sm)] text-[var(--color-ink)]';
 
 function Lines({ heading, lines }: { heading: string; lines: readonly string[] }) {
@@ -72,23 +74,31 @@ function Lines({ heading, lines }: { heading: string; lines: readonly string[] }
 
 function Busy({ children }: { children: string }) {
   return (
-    <p role="status" className={`${BODY} flex items-center gap-3`}>
+    <p className={`${BODY} flex items-center gap-3`}>
       <Spinner decorative size="sm" />
       {children}
     </p>
   );
 }
 
-function Said({ title, children, alert = false }: { title: string; children: string; alert?: boolean }) {
+function Said({ title, children }: { title: string; children: string }) {
   return (
-    <div role={alert ? 'alert' : 'status'} className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <p className={HEAD}>{title}</p>
       <p className={BODY}>{children}</p>
     </div>
   );
 }
 
-function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => void }) {
+function FillBody({
+  afterSave,
+  initial,
+  onClose,
+}: {
+  afterSave: boolean;
+  initial?: Preview;
+  onClose: () => void;
+}) {
   const queryClient = useQueryClient();
   const fields = useChoiceFields();
   const state = useFillState();
@@ -96,13 +106,19 @@ function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => v
   // seen running, or started here: an `idle` after that is the end of this run, not an old one
   const [ran, setRan] = useState(false);
   const [stale, setStale] = useState(false);
-  const checked = useRef(false);
+  // a count made quietly right after the save, shown until a new count is asked for
+  const [seed, setSeed] = useState<Preview | null>(initial ?? null);
+  // a stop that happened while the window was closed: told above the first count, once
+  const [earlier, setEarlier] = useState<'changed' | 'failed' | null>(null);
+  const earlierRead = useRef(false);
+  const checked = useRef(Boolean(initial));
 
   const write = useStartFill({
     answers: (error) => {
       if (error.code === 'preview_stale') {
         // a meaning changed after the count: count again, and say so above the new numbers
         setStale(true);
+        setSeed(null);
         check.mutate();
         return true;
       }
@@ -126,6 +142,11 @@ function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => v
     checked.current = true;
     check.mutate();
   }, [state.status, end, check]);
+  useEffect(() => {
+    if (earlierRead.current || state.status !== 'success') return;
+    earlierRead.current = true;
+    setEarlier(earlierStop(state.data, false));
+  }, [state.status, state.data]);
   // the end of a run: leads changed, so what is shown of them is read again
   useEffect(() => {
     if (end === 'done') void queryClient.invalidateQueries({ queryKey: ['inquiries'] });
@@ -135,6 +156,7 @@ function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => v
   const again = () => {
     setRan(false);
     setStale(false);
+    setSeed(null);
     check.reset();
     check.mutate();
   };
@@ -156,13 +178,9 @@ function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => v
   } else if (state.status === 'error' || (end === 'none' && check.status === 'error')) {
     const refused = isRefusal(state.error) || isRefusal(check.error);
     body = refused ? (
-      <Said title={notOfferedTitle()} alert>
-        {notOfferedWords()}
-      </Said>
+      <Said title={notOfferedTitle()}>{notOfferedWords()}</Said>
     ) : (
-      <Said title={errorTitle()} alert>
-        {errorHelp()}
-      </Said>
+      <Said title={errorTitle()}>{errorHelp()}</Said>
     );
     if (!refused)
       footer = (
@@ -187,13 +205,9 @@ function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => v
   } else if (end === 'changed' || end === 'failed') {
     body =
       end === 'changed' ? (
-        <Said title={changedTitle()} alert>
-          {changedWords()}
-        </Said>
+        <Said title={changedTitle()}>{changedWords()}</Said>
       ) : (
-        <Said title={failedTitle()} alert>
-          {failedWords()}
-        </Said>
+        <Said title={failedTitle()}>{failedWords()}</Said>
       );
     footer = (
       <>
@@ -203,21 +217,25 @@ function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => v
         <Button onPress={again}>{countAgain()}</Button>
       </>
     );
-  } else if (check.status === 'success') {
-    const preview = check.data;
+  } else if (check.status === 'success' || seed) {
+    const preview = check.status === 'success' ? check.data : (seed as Preview);
     if (previewOutcome(preview) === 'nothing') {
-      body = <Said title={nothingTitle()}>{nothingWords(preview.leads_scanned)}</Said>;
+      body = (
+        <div className="flex flex-col gap-4">
+          {earlier ? <p className={WARN}>{earlierStopWords(earlier)}</p> : null}
+          <Said title={nothingTitle()}>{nothingWords(preview.leads_scanned)}</Said>
+        </div>
+      );
     } else {
       const rows = fieldCounts(preview, labels);
       body = (
         <div className="flex flex-col gap-4">
+          {earlier ? <p className={WARN}>{earlierStopWords(earlier)}</p> : null}
           {stale ? (
-            <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
-              {staleNote()}
-            </p>
+            <p className="text-[length:var(--text-sm)] text-[var(--color-danger)]">{staleNote()}</p>
           ) : null}
           <div className="flex flex-col gap-1">
-            <p role="status" className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]">
+            <p className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]">
               {countHeadline(preview.would_fill, preview.complete)}
             </p>
             <p className={QUIET}>{scannedLine(preview.leads_scanned)}</p>
@@ -229,9 +247,7 @@ function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => v
           <Lines heading={willChangeHeading()} lines={willChange()} />
           <Lines heading={willNotHeading()} lines={willNot()} />
           {write.message ? (
-            <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
-              {write.message}
-            </p>
+            <p className="text-[length:var(--text-sm)] text-[var(--color-danger)]">{write.message}</p>
           ) : null}
         </div>
       );
@@ -265,7 +281,10 @@ function FillBody({ afterSave, onClose }: { afterSave: boolean; onClose: () => v
         <DialogTitle>{fillTitle(afterSave)}</DialogTitle>
         <DialogDescription>{fillIntro(afterSave)}</DialogDescription>
       </DialogHeader>
-      <div className="px-6 pt-4">{body}</div>
+      {/* one live region for the whole dialog: only its text changes, so each step (the count, running, done) is read out */}
+      <div role="status" aria-live="polite" className="px-6 pt-4">
+        {body}
+      </div>
       <DialogFooter>{footer}</DialogFooter>
     </>
   );
@@ -281,12 +300,15 @@ const staleNote = (): string =>
 export function FillDialog({
   open,
   afterSave,
+  initial,
   onClose,
   fallbackFocus,
 }: {
   open: boolean;
   /** opened right after a meaning was saved: "Also fill older leads?" */
   afterSave: boolean;
+  /** the count made quietly before the dialog opened (after a save) */
+  initial?: Preview;
   onClose: () => void;
   fallbackFocus?: () => HTMLElement | null;
 }) {
@@ -300,7 +322,7 @@ export function FillDialog({
       isDismissable={false}
     >
       {/* mounted only while open: a new count every time, and nothing is kept after it closes */}
-      {open ? <FillBody afterSave={afterSave} onClose={onClose} /> : null}
+      {open ? <FillBody afterSave={afterSave} onClose={onClose} {...(initial ? { initial } : {})} /> : null}
     </DialogContent>
   );
 }
