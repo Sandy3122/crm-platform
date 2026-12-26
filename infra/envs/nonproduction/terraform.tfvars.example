@@ -12,4 +12,4 @@ service_token_key_id    = "key-1"
 certificate_validated = false
 services_enabled      = false
 # image_digests = { app = "sha256:...", web = "sha256:...", ops = "sha256:..." }
-# bootstrap_image_digest = "sha256:..." # the ops digest of the first run; stays when image_digests change
+# operator_image_digest = "sha256:..." # the ops digest of the first run; stays when image_digests change
