@@ -4173,3 +4173,16 @@ Also built with F2, inside points 5 to 7 as written: the run of a lead whose ans
 an answer refused for a STOP or a full day makes one Task per automation, person and day; a lead message refused by the
 hourly count or for a missing marketing yes makes none; an unknown first name is filled with "there" (English; Arabic has
 its own word; other languages fall back to English).
+
+### Amendment line (2026-12-26, M16-08f part F5: messages about a customer)
+Point 5's "one about a customer later, marketing only" is built: an automation about a customer (a Contact) may send a
+marketing message with a recorded yes, under the same strict rule (STOP on any number, one an hour per automation and number,
+10 a day per number), filled from the first name and the Location name only; never an answer. It goes from the customer's own
+Location. **A customer without a Location gets no message only when the business has more than one Location** (skipped,
+`no_location`, never another Location's number); **with exactly one, that one is used**: the sender and the quiet hours are
+then clear, and a small business must not lose messages for a missing field (owner, 2026-12-26). A customer merged away before
+the step stops the run; a step more than 24 hours late is skipped; a restore or a move ends waiting customer runs with a message
+ahead, as for a lead. No Task for a missing yes, a STOP or a full count; one Task per automation and day when the business's own
+setup refuses the message (no connection, a template missing, not approved or of the other category). The builder warns
+(`may_message_twice`, never a block) when a "new customer" and a "new lead" automation both send a message, since one new lead
+starts both; it names the other automation only to a person who may see automations. Owner-decision list item 150.
