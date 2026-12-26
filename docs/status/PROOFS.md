@@ -472,7 +472,7 @@ whole proof.
 | Full browser run | All four browser shards and the report passed, 2026-12-26; the run as a whole is red | GitHub run 51925985360 on `main` `734ac6fe`. Its secret scan stopped at three made-up values in `test/google-oauth-client.test.ts` (#358, open) |
 | The Meta paths end to end with planted click and visitor ids | 11 of 11 on the developer's machine, 2026-12-26; not yet on GitHub | `test/ad-meta-paths-end-to-end.test.ts` (commit `1dd5bf96`), run with `ad-google-end-to-end` (6) and `m16-part-a-end-to-end` (7): 24 of 24. The release-gate privacy scan does not look for click or visitor ids; these tests do |
 
-### M17-16/17 (2026-12-26, branch `m17-16-access-look`, not merged): the read-only operator view
+### M17-16/17 (2026-12-26, branch `m17-16-access-look`, merged into `m17-operator-console` as `dddce614`): the read-only operator view
 
 New proof `test/proofs/m17-operator-view-read-only.test.ts` (3 passed, `--maxWorkers=2`, PostgreSQL 18): every non-read `/v1`
 route of the composed API (collected from the server, over 150) answers 403 `operator_read_only` to a founder-look and a
@@ -482,7 +482,7 @@ the pipeline; a sweep of every read with the look session writes no row in the b
 `platform.operator_handoff`, `platform.operator_look_read`: `test/proofs/a1-m17-founder-look.test.ts` (6 passed: no tenant_id,
 exact grants, the read log add-only even for the owner role, ended stays ended, other roles refused, no code in plain text).
 
-### M17-22 (not closed, 2026-12-27): A1 rows of the notice tables
+### M17-22 (2026-12-27, merged into `m17-operator-console` as `e2b10931`): A1 rows of the notice tables
 
 Run on `m17-22-notices`, PostgreSQL 18, `--maxWorkers=2`, one run. No label changes: A1 stays PARTIAL (its coverage closes at the M17 exit).
 
@@ -490,3 +490,24 @@ Run on `m17-22-notices`, PostgreSQL 18, `--maxWorkers=2`, one run. No label chan
 |---|---|---|
 | A1, `platform.ops_notice` (a platform table: no `tenant_id`, the app's rights listed per column, no delete) and the two tenant tables `platform.ops_notice_dismissal`, `platform.ops_notice_mail` (forced RLS, the standard policy, `tenant_id` in every key, select and insert only, B cannot write for A) | 5 of 5 passed, 2026-12-27 (after the merge with the M17 branch; NULL list elements refused) | `test/proofs/a1-m17-notices.test.ts` |
 | The notice routes and banner isolation (by plan, country, chosen businesses; dismissal per person; roles; e-mail once) | 10 of 10 passed, 2026-12-27 | `test/notices.test.ts`; contract rows for `/v1/notices` in `test/proofs/a1-m12-contract.test.ts` |
+
+### M17 exit (M17-24, 2026-12-27): A1 rows and proofs of the operator console
+
+Run on the milestone branch `m17-operator-console` (M17-23 run and the whole-milestone re-check on `01d97ff7`), schema 106,
+PostgreSQL 18 (docker lane), `--maxWorkers=2`. No label changes: A1 stays PARTIAL as a whole; M17's part of its coverage
+(the 19 tables of migrations 000100-000106 and the ops routes) is complete. GitHub's full run and the browser close run of
+M17 are still open (`docs/status/M17-CLOSE.md`).
+
+| Check | Result | Evidence |
+|---|---|---|
+| a1-m17-operator: `platform.operator`, `operator_session`, `operator_action` (add-only even for the owner role, 23514; crm_app 42501), no address in plain text; crm_app's only updatable identity column is the sign-in block (000102) | Green, 2026-12-27 | `test/proofs/a1-m17-operator.test.ts` |
+| a1-m17-payments: the payment tables (no `tenant_id`, crm_app's listed rights only, no DELETE or TRUNCATE, the provider event log add-only) | Green, 2026-12-27 | `test/proofs/a1-m17-payments.test.ts` |
+| a1-m17-platform: `platform_setting`, `platform_key`, `mail_delivery` (no address column, no UPDATE on deliveries) | Green, 2026-12-27 | `test/proofs/a1-m17-platform.test.ts` |
+| a1-m17-founder-look: `founder_look`, `operator_handoff`, `operator_look_read` (row above, M17-16/17) | Green, 2026-12-27 | `test/proofs/a1-m17-founder-look.test.ts` |
+| a1-m17-notices (row above, M17-22) | Green, 2026-12-27 | `test/proofs/a1-m17-notices.test.ts` |
+| a1-m17-coverage: every table of the committed M17 migrations named in an A1 proof; the 2 tenant tables forced row security with exactly the standard policy; the 17 platform tables in `tools/checks/db-catalog.ts` with no policy; the 3 add-only logs without UPDATE, DELETE or TRUNCATE for crm_app | 3 of 3, 2026-12-27 | `test/proofs/a1-m17-coverage.test.ts:41,54,94`. Limit (re-check, low): "named in an A1 proof" is a name match only |
+| The a1-m17 files together | 41 tests green, 2026-12-27 (M17-23 run) | the six files above |
+| m17-ops-no-tenant-data: owner, support and billing sessions on all 84 session routes of `/ops/v1` get no customer name, contact point, message, company, task text or staff address; the ops cookie on every `/v1` route gets what no cookie gets; a look reads with the read-only template and any write is 403 `operator_read_only` | 4 of 4, 2026-12-27 | `test/proofs/m17-ops-no-tenant-data.test.ts:123,155,181,215` |
+| m17-operator-view-read-only: every non-read `/v1` route (over 150) refuses a look and a support session; a sweep of reads writes nothing in the business and logs each read first | 3 of 3, 2026-12-27 | `test/proofs/m17-operator-view-read-only.test.ts` |
+| The whole-milestone isolation re-check after the M17-23 fixes | SAFE TO MERGE, no open high or medium finding, 2026-12-27 | 67 of 67 on the 8 fix and proof files; catalog check clean on a fresh template from `01d97ff7`; plus `test/ops-reset-operator-factor.test.ts` (the break-glass reset ends open views, 3 of 3) |
+| Payments end to end (exit criterion 4) | Green against **simulated** provider answers only | `test/payments-online.test.ts`, `test/ops-billing.test.ts`, `test/billing-pay.test.ts`. The real Razorpay and Stripe test modes were never run: a follow-up before the first deployment |

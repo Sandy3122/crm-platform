@@ -1,6 +1,7 @@
 // The break-glass command tools/ops/reset-operator-factor.ts (M17-03, orchestrator decision 2026-12-26): resets ONE
 // operator's authenticator from the terminal, even the only owner's. Run as a program, the way an operator does:
-//   - a dry run changes nothing; --yes revokes the app, ends every live console session (factor_reset) and logs one row;
+//   - a dry run changes nothing; --yes revokes the app, ends every live console session (factor_reset) and every open
+//     read-only window in the CRM (M17-23), and logs one row;
 //   - an unknown address and a disabled operator are refused with the same output, nothing changed;
 //   - the address is read from stdin and never printed.
 // Synthetic data only.
@@ -12,8 +13,14 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { newTotpCredential } from '../src/platform/identity/second-factor.ts';
-import { createOperatorSession, disableOperator } from '../src/platform/ops/index.ts';
-import { createTestDb, type TestDb } from './support/db.ts';
+import {
+  createOperatorSession,
+  disableOperator,
+  exchangeHandoff,
+  openLook,
+  startLook,
+} from '../src/platform/ops/index.ts';
+import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { DB_PASSWORD } from './support/env.ts';
 import { testKeys } from './support/identity.ts';
 import { makeOperator } from './support/ops.ts';
@@ -23,6 +30,7 @@ const clock = new TestClock('2026-12-26T18:00:00Z');
 const ONLY_OWNER = 'only.owner.glass@ops.example.invalid';
 const MAIL_FILE = join(tmpdir(), `ops-glass-mail-${process.pid}-${Date.now()}.txt`);
 let t: TestDb;
+let businessId = '';
 
 function run(args: string[], input: string) {
   const r = spawnSync(process.execPath, ['tools/ops/reset-operator-factor.ts', ...args], {
@@ -67,6 +75,32 @@ async function operatorWithFactor(email: string) {
   );
   return op;
 }
+/** a founder look of the business, opened in the CRM (an open read-only window of this operator) */
+async function openWindow(op: { operatorId: string; identityId: string }) {
+  const look = await startLook(t.db, clock, {
+    businessId,
+    operatorId: op.operatorId,
+    identityId: op.identityId,
+    minutes: 60,
+    reasonCode: 'audit_check',
+    ticket: 'OPS-9002',
+  });
+  const { code } = await openLook(t.db, keys, clock, {
+    businessId,
+    lookId: look.id,
+    operatorId: op.operatorId,
+  });
+  const view = await exchangeHandoff(t.db, keys, { code, now: clock.now(), correlationId: 'c-glass' });
+  if (!view) throw new Error('the hand-off was refused');
+}
+async function openWindows(operatorId: string) {
+  const root = await t.raw('postgres');
+  const r = await root.query(
+    'select count(*)::int n from platform.operator_handoff where operator_id = $1 and ended_at is null',
+    [operatorId],
+  );
+  return Number(r.rows[0].n);
+}
 async function stateOf(op: { operatorId: string; identityId: string }) {
   const root = await t.raw('postgres');
   const q = async (text: string, id: string) => (await root.query(text, [id])).rows;
@@ -78,7 +112,9 @@ async function stateOf(op: { operatorId: string; identityId: string }) {
       await q('select end_reason from platform.operator_session where operator_id = $1', op.operatorId)
     ).map((r) => r.end_reason),
     log: await q(
-      `select action, reason_code, ticket, result, result_code from platform.operator_action where operator_id = $1`,
+      // the reset's own rows (the look opened for the window test logs its own codes)
+      `select action, reason_code, ticket, result, result_code from platform.operator_action
+        where operator_id = $1 and action like 'operator.%'`,
       op.operatorId,
     ),
   };
@@ -86,6 +122,7 @@ async function stateOf(op: { operatorId: string; identityId: string }) {
 
 beforeAll(async () => {
   t = await createTestDb();
+  businessId = (await makeTenant(t.db, 'Glassco Studio', 'AE')).tenantId;
 }, 180_000);
 afterAll(async () => {
   await t?.dispose();
@@ -94,10 +131,13 @@ afterAll(async () => {
 describe('tools/ops/reset-operator-factor.ts', () => {
   it('the only owner: a dry run changes nothing; --yes revokes the app, ends the sessions and logs one row', async () => {
     const op = await operatorWithFactor(ONLY_OWNER);
+    await openWindow(op);
+    expect(await openWindows(op.operatorId)).toBe(1);
     const dry = run(ARGS, `${ONLY_OWNER}\n`);
     expect(dry.code, dry.out).toBe(0);
     expect(dry.out).toMatch(/Dry run: would revoke 1 authenticator\(s\) and end 1 session\(s\)/);
     expect(await stateOf(op)).toEqual({ credentials: ['active'], sessions: [null], log: [] });
+    expect(await openWindows(op.operatorId)).toBe(1);
 
     const done = run([...ARGS, '--yes'], `${ONLY_OWNER}\n`);
     expect(done.code, done.out).toBe(0);
@@ -117,6 +157,8 @@ describe('tools/ops/reset-operator-factor.ts', () => {
         },
       ],
     });
+    // M17-23: the break-glass reset also ends the operator's open read-only windows in the CRM
+    expect(await openWindows(op.operatorId)).toBe(0);
   });
 
   it('an unknown address and a disabled operator are refused with the same output; nothing changes', async () => {

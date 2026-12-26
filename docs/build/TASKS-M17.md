@@ -1,13 +1,16 @@
 # Tasks — M17 Operator console (our own admin panel)
 
-Status: **APPROVED 2026-12-26 by the owner ("Approved, start M17").** Planned from the owner's
+Status: **APPROVED 2026-12-26 by the owner ("Approved, start M17").** M17-01 to M17-23 done and merged into the milestone
+branch `m17-operator-console` (2026-12-27); M17-24 (exit) open: the browser close run, GitHub's full run and the release.
+Close note: `docs/status/M17-CLOSE.md`. Planned from the owner's
 answers of 2026-12-26 (recorded below). One task = one branch from the latest `main` = one pull request.
 Format follows `docs/build/TASKS-M12.md`. M17 is a new milestone, not in `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`.
 
 ## What M17 is
 
 A separate, locked web panel for **our own team** (the company that runs the CRM). Every job our team does today with
-a terminal command in `tools/ops/` moves into the panel, so we see all businesses in one place, act on them with
+a terminal command in `tools/ops/` in normal work moves into the panel (the restore and move loads and connecting Unite
+stay terminal commands, owner 2026-12-27, see exit criterion 3), so we see all businesses in one place, act on them with
 buttons, and every action is logged with who, what, when and why. It also adds online payments (Razorpay and Stripe),
 platform settings, system health, e-mail settings and notices to businesses.
 
@@ -21,10 +24,16 @@ and takes over from there.
    the terminal (bootstrap).
 2. Our team signs in with an e-mail code plus an authenticator-app code; roles owner, support and billing are enforced
    on every action at ONE enforcement point; every action lands in the operator activity log.
-3. A business can be created, planned, billed (manual, Razorpay or Stripe), suspended, reactivated, put in maintenance,
-   offboarded, restored and moved from the panel, with the same human gates as today.
+3. A business can be created, planned, billed (manual, Razorpay or Stripe), suspended, reactivated, put in maintenance
+   and offboarded from the panel, with the same human gates as today. For a restore or a move the panel shows where the
+   business stands and runs the light steps (export for a move, cancel a move); the loads themselves, and connecting
+   Unite, stay terminal commands for M17, because a restore holds the whole export in the web server's memory (owner,
+   2026-12-27, asked as multiple choice: "Yes, keep them as commands"). Follow-up: a background job with progress.
+   (Was: "... offboarded, restored and moved from the panel".)
 4. Razorpay and Stripe work end to end in their test modes: payment link per bundle, optional automatic renewal,
    signed provider callbacks, one payment recorded once. Both stay OFF until an owner switches them on.
+   (M17 proves this against simulated provider answers, not the providers' real test modes; the run against the real
+   test modes is a follow-up before the first deployment, `docs/status/M17-CLOSE.md`.)
 5. Isolation and security tests green (new platform tables, the ops routes, the founder look being read-only, the ops
    session never reaching `/v1`, a tenant session never reaching `/ops/v1`).
 6. Independent review passed; status files and `docs/status/PROJECT_STATUS.md` updated.
@@ -193,9 +202,9 @@ be asked at the milestone close. Not scored.
 Reviewers: independent-reviewer.
 
 ## M17-02 Operator accounts, roles and the activity log (data)
-Status: review (claude-code, branch m17-02-operator-data; migration committed as
+Status: done 2026-12-26 (Claude Code), branch `m17-02-operator-data`, merged into `m17-operator-console` (`b3038b6e`); migration
 `migrations/committed/000100-m17-02-operator-accounts-sessions-and-the-add-only-operator-.sql` after migration-reviewer and
-isolation-auditor fixes) · Depends on: M17-01 · Migration: yes
+isolation-auditor fixes; tests green in the reviews and in the M17-23 run (a1-m17-operator) · Depends on: M17-01 · Migration: yes (000100)
 Steps: `platform.operator` (id, issuer `crm-ops`, encrypted e-mail plus a keyed lookup value, role owner|support|billing,
 state active|disabled, created, disabled_at); `platform.operator_session`; `platform.operator_action` (add-only). Grants: the app role
 inserts actions and never updates or deletes them. Catalog entries (owner approval). Bootstrap command
@@ -224,7 +233,8 @@ trigger.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M17-03 Operator sign-in: e-mail code and authenticator code
-Status: review (claude-code, branch m17-03-ops-signin) · Depends on: M17-02 · Migration: no (reuses 000100 and the iam tables)
+Status: done 2026-12-26 (Claude Code), branch `m17-03-ops-signin`, merged into `m17-operator-console` (`d9d766d6`, review
+follow-ups `fe587a93`); isolation-auditor findings fixed · Depends on: M17-02 · Migration: no (reuses 000100 and the iam tables)
 Steps: issuer `crm-ops` behind the identity seam; code only to an active operator's address (unknown address answers
 the same as a known one); TOTP enrolment forced at first sign-in, TOTP at every sign-in; session cookie
 `__Host-crm_ops_session` (HttpOnly, Secure, SameSite=Strict), 30 min idle, 8 h max; CSRF; step-up (TOTP within 10 min)
@@ -234,13 +244,14 @@ for sensitive actions; rate limits on code requests and attempts; e-mail to the 
   `test/ops-sign-in.test.ts:61,122,174,224`; a role change and an authenticator reset end them too — `:247,257`; refused
   app codes (sign-in and step-up) are logged — `:122`; a new enrolment voids the earlier secret — `:157`.
 - [x] An ops session is refused on `/v1`; a CRM session is refused on `/ops/v1` — `test/ops-sign-in.test.ts:317` (and `/v1`
-  is a plain 404 on the ops address); on any other address the ops routes answer like an unknown route — `:366`.
-- [x] Brute force: attempts limited per address and per internet address — codes `test/ops-sign-in.test.ts:392,443`,
-  per (address, internet address) pair so another place is not locked out, plus a 50/100 ceiling per address — `:412,430`;
-  authenticator codes `:461`; CSRF `:509`; idle and 8 h ends `:284`.
+  is a plain 404 on the ops address); on any other address the ops routes answer like an unknown route — `:372`.
+- [x] Brute force: attempts limited per address and per internet address — code requests and wrong codes
+  `test/ops-sign-in.test.ts:398,479`, per (address, internet address) pair so another place is not locked out, plus a
+  ceiling per address — `:418,436` (a known browser is not held by it, `:449`); authenticator codes `:497`; CSRF `:548`;
+  idle and 8 h ends `:284` (line numbers refreshed 2026-12-27).
 - [x] (isolation review HIGH-1, PADR-102 point 12) An active console operator resets a lost staff second factor and asks a
   business for access, also with only `CRM_OPS_HOST` set; a crm-ops identity without an active operator row is refused —
-  `test/ops-operator-powers.test.ts:85,108,132,192` (functions and both terminal commands).
+  `test/ops-operator-powers.test.ts:112,136,196` (functions and both terminal commands; refreshed 2026-12-27).
 Choices made (BRIEF, owner points 4-6 as recommended): own address `CRM_OPS_HOST` (dev/test default `ops.localhost:<port>`);
 30 min idle, 8 h at most, step-up 10 min (the sign-in counts as one). The e-mail code reuses `iam.login_challenge` keyed by
 the operator address HMAC (`operator_email` domain); counters in `iam.login_attempt` (own domains); the authenticator in
@@ -252,7 +263,7 @@ active at the first sign-in. Ops problems have their own registry (not in the pu
 Reviewers: isolation-auditor.
 
 ## M17-04 Ops API skeleton: routes, roles, log
-Status: review (claude-code, branch m17-03-ops-signin) · Depends on: M17-03 · Migration: no
+Status: done 2026-12-26 (Claude Code), branch `m17-03-ops-signin` (with M17-03), merged into `m17-operator-console` (`d9d766d6`) · Depends on: M17-03 · Migration: no
 Steps: `/ops/v1` router served only for the ops host; `api/ops-openapi.yaml` and its generated client; the one role
 check `src/platform/ops/policy.ts` (action → roles, step-up); the one log helper writing
 `operator_action` in the same transaction as the action.
@@ -271,7 +282,8 @@ role (support and billing need the list for their work). Helpers `disableOperato
 Reviewers: isolation-auditor.
 
 ## M17-05 Ops web app shell
-Status: built 2026-12-26 (Claude Code), branch `m17-05-ops-shell`, review findings repaired · Depends on: M17-04 (built in parallel against `.local/m17-plans/ops-api-contract.md`) · Migration: no
+Status: done 2026-12-26 (Claude Code), branch `m17-05-ops-shell`, review findings repaired, merged (`3bdee382`); size
+budget changed by the owner 2026-12-27 (below) · Depends on: M17-04 (built in parallel against `.local/m17-plans/ops-api-contract.md`) · Migration: no
 Steps: `apps/ops` (Vite, Tailwind 4, shared components and tokens), sign-in and TOTP enrolment screens, layout and
 menu (Home, Businesses, People, Money, Our team, Platform, Activity log), the four states, i18n, its own build and size
 limit, no service-worker caching of answers, nothing personal in the browser's storage. CI builds it (`.github/`,
@@ -283,7 +295,10 @@ Menu by role: Home and Businesses all roles, People owner and support, Money own
 Activity log owners only (the server's 403 stays the judge). QR code drawn in the page with `uqr` 0.1.3 (MIT, no
 dependencies). No service worker at all. Idle: warning at 28 minutes, sign-out at 30, activity shared across tabs.
 - [x] Builds separately; the CRM's bundle contains no ops code (size check). Evidence: `apps/ops/package.json` scripts
-  and `size-limit` (all JavaScript 175 kB, measured 165.3 kB gzip after the review repairs; CSS 15 kB, measured 10.4 kB); CI job `ops`
+  and `size-limit`: two limits since the owner's decision of 2026-12-27 ("Two limits, like the CRM"; commit `63cc60e9`):
+  first load (entry chunk) 215 kB, measured 206.7 kB gzip, and all JavaScript 300 kB, measured 251.8 kB gzip, replacing the
+  single 175 kB all-chunks limit (the shared libraries alone are about 150 kB; the size work of `01608c1e` took it from
+  266.5 to 244.4 kB before the later screens); CSS 15 kB, measured 10.4 kB; CI job `ops`
   (`.github/workflows/ci.yml:183`) and the web job's step `apps/ops/build/check-web-bundle.ts` (`ci.yml:181`; local run:
   "155 files, no operator-console code"; the same script on the ops build finds its marks); dependency-cruiser rules
   `web-never-imports-ops`, `ops-shares-only-the-web-ui-kit` (`.dependency-cruiser.cjs:79,93,102`); storage rule
@@ -308,7 +323,7 @@ Reviewers: ui-reviewer.
 # Part B — Businesses
 
 ## M17-06 Business list and business page
-Status: built 2026-12-26 (Claude Code), branch `m17-06-businesses`, waits for isolation-auditor and ui-reviewer · Depends on: M17-05 · Migration: no
+Status: done 2026-12-26 (Claude Code), branch `m17-06-businesses`, isolation-auditor and ui-reviewer findings fixed, merged (`0854c784`) · Depends on: M17-05 · Migration: no
 Steps: list of businesses (name of the business, country, state, mode, plan, staff seats used, locations used, bundle
 end, decision-due flag, created); filters by state, plan, country, decision-due; search by business name or id;
 business page with the same facts plus recent ops actions. Counts through approved platform read functions.
@@ -338,7 +353,7 @@ name), `apps/ops/src/pages/business.tsx`; the tab title is the page name only.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M17-07 Create a business from the panel
-Status: built 2026-12-26 (Claude Code), branch `m17-06-businesses` (with M17-06), waits for isolation-auditor · Depends on: M17-06 · Migration: no
+Status: done 2026-12-26 (Claude Code), branch `m17-06-businesses` (with M17-06), isolation-auditor passed, merged (`0854c784`) · Depends on: M17-06 · Migration: no
 Steps: "New business" form (business name, country, time zone, currency, plan, first admin's e-mail) → the
 `create-tenant` function plus the first admin's invite; resend the invite; "New test business" (`create-sandbox`).
 Choices made: the panel and `tools/ops/create-tenant.ts` both call `createBusiness` (`src/app/provision.ts`), which
@@ -362,8 +377,8 @@ address goes only into the request body and the invite: never into the activity 
 Reviewers: isolation-auditor.
 
 ## M17-08 Plans and limits
-Status: built 2026-12-26 on `m17-08-business-actions` (Claude Code), in review · Depends on: M17-06 · Migration: yes, a draft in
-`migrations/current.sql` (not committed; the orchestrator numbers it at `db:commit`)
+Status: done 2026-12-26 on `m17-08-business-actions` (Claude Code), security, migration and UI reviews done, merged (`4f00d69c`) ·
+Depends on: M17-06 · Migration: yes, committed as `000105-m17-08-09-10-plan-editor-guard-provisioner-plan-grants-and-t.sql` (schema 105)
 Steps: business → plan and per-business limits within bounds (`set-plan`, preview, reason); Platform → plan editor
 (limits and their bounds for plan 1 and plan 2; add a plan), owner only.
 What was built: `src/platform/http/ops/plan-routes.ts` calls `setTenantPlan` (the function of `tools/ops/set-plan.ts`);
@@ -383,8 +398,8 @@ Screens: `apps/ops/src/components/plan-panel.tsx`, `apps/ops/src/pages/plans.tsx
 Reviewers: isolation-auditor, migration-reviewer (before `db:commit`), ui-reviewer.
 
 ## M17-09 State: suspend, reactivate, extend, maintenance, decision-due
-Status: built 2026-12-26 on `m17-08-business-actions` (Claude Code), in review · Depends on: M17-06 · Migration: yes (the
-daily mail's claim table, in the same draft)
+Status: done 2026-12-26 on `m17-08-business-actions` (Claude Code), reviews done, merged (`4f00d69c`) · Depends on: M17-06 ·
+Migration: yes (the daily mail's claim table, in 000105)
 Steps: business → State with the impact preview (counts only) and the allowed actions (`tenant-lifecycle`); Home →
 "Needs a decision" (`decision-due`); daily e-mail to owners listing it.
 What was built: `src/platform/http/ops/state-routes.ts` calls the functions of `tools/ops/tenant-lifecycle.ts`
@@ -404,7 +419,8 @@ a link and no business name or id (`Mailer.sendOpsDecisionDue`, text in code). S
 Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-10 Close, restore and move a business
-Status: built 2026-12-26 on `m17-08-business-actions` (Claude Code), in review · Depends on: M17-04, M17-09 · Migration: no
+Status: done 2026-12-26 on `m17-08-business-actions` (Claude Code), reviews done, merged (`4f00d69c`); the restore and move
+loads stay commands (owner, 2026-12-27, exit criterion 3) · Depends on: M17-04, M17-09 · Migration: no
 Steps: close account (`offboard-tenant`; the business admin's export confirmation still required), restore over a
 business, move (`restore-tenant`, `move-connections`); owner only, with reason, preview and the authenticator code again.
 What was built: `src/platform/http/ops/close-routes.ts` runs the five steps of `tools/ops/offboard-tenant.ts` (request,
@@ -425,7 +441,8 @@ Reviewers: isolation-auditor, ui-reviewer.
 # Part C — Money
 
 ## M17-11 Manual billing in the panel
-Status: built, reviews pending (Claude Code, branch m17-11-billing-panel) · Depends on: M17-06 · Migration: no
+Status: done 2026-12-26 (Claude Code, branch `m17-11-billing-panel`), isolation-auditor passed after three rounds, merged
+(`ce306d38`); its one nested transaction is PADR-103 (`05f` §52, accepted 2026-12-27) · Depends on: M17-06 · Migration: no
 Steps: business → Billing: record a bundle (3, 6, 12 months), a payment, a correction (add-only, as today); invoice
 list per business and for all businesses; billing role allowed.
 - [x] Same rules as `record-bundle` (one invoice number sequence, no reuse, add-only corrections). Evidence:
@@ -436,7 +453,9 @@ list per business and for all businesses; billing role allowed.
 Reviewers: isolation-auditor.
 
 ## M17-12 Razorpay and Stripe: payment links
-Status: built, reviews pending (core m17-12-payments-core; ops routes and UI m17-11-billing-panel) · Depends on: M17-11 · Migration: yes
+Status: done 2026-12-26 (core `m17-12-payments-core`, merged `b5c55d49`; ops routes and UI `m17-11-billing-panel`, merged
+`ce306d38`); isolation and migration reviews passed; tested against simulated provider answers only · Depends on: M17-11 ·
+Migration: yes, `000101-m17-12-13-online-payments-provider-settings-links-subscripti.sql`
 Steps: `razorpay` and `stripe` adapters on the payment port; Platform → Payments: an owner enters keys (into the
 locked safe, never shown again), switches each provider on or off (owner, authenticator code again); provider per business
 (rupees → Razorpay, else Stripe, changeable); "Send payment link" for a due bundle; provider callbacks at
@@ -452,7 +471,8 @@ business, "Send payment link" and the link list on the business billing panel.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-13 Automatic renewal (optional per business)
-Status: built, reviews pending (core m17-12-payments-core; ops side m17-11-billing-panel) · Depends on: M17-12 · Migration: yes
+Status: done 2026-12-26 (core `m17-12-payments-core`, ops side `m17-11-billing-panel`, both merged); tested against
+simulated provider answers only · Depends on: M17-12 · Migration: yes (in 000101)
 Steps: Stripe subscriptions and Razorpay subscriptions (card, UPI AutoPay mandate); switch per business; each
 successful charge records the next bundle and invoice; a failed charge e-mails the business admin and puts the
 business on the decision-due list, never suspends; cancel from the panel or the business.
@@ -464,7 +484,7 @@ shown by `<PaymentIssues />` (`apps/ops/src/components/payment-issues.tsx`), rea
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-14 Paying from inside the CRM
-Status: built, reviews pending (Claude Code, branch m17-11-billing-panel) · Depends on: M17-12 · Migration: no
+Status: done 2026-12-26 (Claude Code, branch `m17-11-billing-panel`), isolation-auditor and ui-reviewer passed, merged (`ce306d38`) · Depends on: M17-12 · Migration: no
 Steps: the CRM's Billing screen shows "Pay now" for a due bundle and the automatic-renewal switch, for a new permission
 `billing.pay` (tenant admin by default).
 - [x] Refused without `billing.pay`; another business's bundle answers not found. Evidence: `test/billing-pay.test.ts`
@@ -476,7 +496,8 @@ Reviewers: isolation-auditor, ui-reviewer.
 # Part D — People and access
 
 ## M17-15 Staff users across businesses
-Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-06 · Migration: yes (draft in `current.sql`, number at db:commit)
+Status: done 2026-12-26 on `m17-15-people-team` (Claude Code), reviews passed, merged (`512a9853`) · Depends on: M17-06 ·
+Migration: yes, `000102-m17-15-18-sign-in-block-for-staff-users-operator-invite-expi.sql`
 Steps: People → find a staff user by their exact e-mail (no partial search, no browsing list); see their businesses and
 roles; reset their second factor (`reset-second-factor`), sign them out everywhere, block or unblock sign-in; reason and
 ticket each time.
@@ -503,7 +524,7 @@ chosen for the operator; focus on the first wrong field and on the result).
 Reviewers: isolation-auditor, migration-reviewer (the draft), ui-reviewer: findings fixed, see above.
 
 ## M17-16 Support access with the business's approval
-Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`; security, migration and UI reviews passed; merged with the M17 branch · Depends on: M17-06 · Migration: shares M17-17's (000104)
+Status: done 2026-12-26 (Claude Code), branch `m17-16-access-look`; security, migration and UI reviews passed; merged (`dddce614`) · Depends on: M17-06 · Migration: shares M17-17's (000104)
 Steps: business → Support access: request read-only access for N minutes (`request-operator-access`), see pending,
 approved, ended; open the business read-only once approved, in a new window with a clear "support view" banner.
 - [x] Without approval nothing opens; access ends by itself. Evidence: `test/ops-support-access.test.ts` (3: billing refused,
@@ -513,7 +534,7 @@ approved, ended; open the business read-only once approved, in a new window with
 Reviewers: isolation-auditor.
 
 ## M17-17 Founder look (owners only, hidden from the business)
-Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`; security, migration and UI reviews passed; migration committed as 000104 (schema 104) · Depends on: M17-01, M17-16 · Migration: yes (000104)
+Status: done 2026-12-26 (Claude Code), branch `m17-16-access-look`; security, migration and UI reviews passed; merged (`dddce614`); migration `000104-m17-16-17-support-access-hand-off-founder-look-and-the-add-o.sql` · Depends on: M17-01, M17-16 · Migration: yes (000104)
 Steps: business → Look inside: TOTP again, reason and ticket, 2 h default (8 h max); opens the business read-only with
 a banner; no edits, exports, downloads or sends; entries go to our activity log and not to
 the business's log.
@@ -534,7 +555,8 @@ the business's log.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M17-18 Our team and the activity log
-Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-04 · Migration: yes (same draft as M17-15)
+Status: done 2026-12-26 on `m17-15-people-team` (Claude Code), reviews passed, merged (`512a9853`); the ops-team test's
+"no PUT route" assert narrowed in M17-23 (M17-08 added `PUT /plans/:code`) · Depends on: M17-04 · Migration: yes (in 000102)
 Steps: Our team → invite an operator, set role, disable, reset their sign-in (owner, authenticator code again);
 Activity log screen with filters (operator, action, business, date) and a CSV download for owners.
 - [x] The last owner cannot be disabled or demoted. Evidence: `test/ops-team.test.ts:192` (route 409 `last_owner`, logged;
@@ -551,7 +573,7 @@ formula-safe (`:309`); an invite works 7 days (`platform.operator.invited_at`), 
 a run-out invite gets no sign-in code until it is sent again (`:354`). Choices: owners see operators' addresses on Our
 team (answer body only, no-store; owner confirmed); the invite e-mail is texts-as-code (`sendOperatorInvite`); the
 activity list shows the business name (read in that business's own transaction), the CSV keeps ids; all times in UTC,
-the same clock as the date filters. Schema 101 (`SUPPORTED_SCHEMA` {101, 101}).
+the same clock as the date filters. Migration numbered 000102 at commit.
 Screens: `apps/ops/src/pages/team.tsx`, `apps/ops/src/pages/activity.tsx`; browser specs `people`, `team`, `activity`
 (16, one axe check per screen) run green locally on 2026-12-26.
 Reviewers: isolation-auditor, ui-reviewer, migration-reviewer: findings fixed.
@@ -559,7 +581,7 @@ Reviewers: isolation-auditor, ui-reviewer, migration-reviewer: findings fixed.
 # Part E — Platform
 
 ## M17-19 System health
-Status: built 2026-12-26 (Claude Code), branch `m17-19-system-health`; isolation-auditor safe to merge, ui-reviewer findings repaired (partial read says Partly checked, worst first, per-source ages, 45-second shared system read, deleted business 404) · Depends on: M17-06 · Migration: no (no read function: `db-catalog` allows no SECURITY DEFINER; background tasks are one dispatcher query across businesses, the rest one tenant transaction per business, at most 500 per view, `complete: false` past that)
+Status: done 2026-12-26 (Claude Code), branch `m17-19-system-health`, merged (`1d829058`); isolation-auditor safe to merge, ui-reviewer findings repaired (partial read says Partly checked, worst first, per-source ages, 45-second shared system read, deleted business 404) · Depends on: M17-06 · Migration: no (no read function: `db-catalog` allows no SECURITY DEFINER; background tasks are one dispatcher query across businesses, the rest one tenant transaction per business, at most 500 per view, `complete: false` past that)
 Steps: per business and in total: failed and stuck background tasks, failing partner deliveries, broken WhatsApp,
 Meta, Google and Unite connections, held messages; counts and ages only; link to the business page.
 - [x] Counts only, no customer data (test). `test/ops-health.test.ts` "both answers carry only allowed fields and
@@ -572,8 +594,8 @@ Meta, Google and Unite connections, held messages; counts and ages only; link to
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M17-20 Platform settings and maintenance tools
-Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-06 · Migration: committed as
-`000103-m17-20-21-platform-settings-...` (schema 103): `platform.platform_setting`, `platform.platform_key`
+Status: done 2026-12-26 (Claude Code), branch `m17-20-platform`, reviews done, merged (`36df0d83`) · Depends on: M17-06 · Migration: committed as
+`000103-m17-20-21-platform-settings-platform-keys-and-the-system-mai.sql`: `platform.platform_setting`, `platform.platform_key`
 Steps: sign-up daily limit; platform app keys (Meta app, Google Ads, other providers) into the locked safe; feature
 switches per business; Maintenance page with the remaining commands (`secret-orphans`, `clear-erased-messages`,
 `backfill-role-templates`, `renew-feed`, `ad-results-stop`, `lead-lines`, `clear-ip-allowlist`, `register-client`)
@@ -595,7 +617,7 @@ the page says when a key is also there) - follow-up with M15. Ops-config shown o
 Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-21 E-mail settings and delivery
-Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-05 · Migration: in 000103
+Status: done 2026-12-26 (Claude Code), branch `m17-20-platform`, reviews done, merged (`36df0d83`) · Depends on: M17-05 · Migration: in 000103
 with M17-20 (`platform.mail_delivery`)
 Steps: sender settings and a test send; list of system e-mails (sign-in code, invite, renewal, usage, lifecycle...)
 with a preview of each; delivery counts (sent, failed, bounced) per kind and per business; look up one address's last
@@ -611,7 +633,7 @@ written are lost if the process stops within 10 seconds. E-mail pages are owner-
 Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-22 Notices to businesses
-Status: built 2026-12-27 (Claude Code), branch `m17-22-notices` (merged with the M17 branch at 000105), reviews done
+Status: done 2026-12-27 (Claude Code), branch `m17-22-notices`, merged (`e2b10931`), reviews done
 (security safe to merge, migration approved, UI fixes in); migration committed as
 `000106-m17-22-notices-to-businesses-per-person-dismissals-and-the-n.sql`, SUPPORTED_SCHEMA 106 · Depends on: M17-05 · Migration: yes
 Steps: create a notice (title, text, start and end time, who: all, by plan, by country, chosen businesses), shown as a
@@ -622,7 +644,7 @@ banner in the CRM, optional e-mail to business admins; staff can dismiss it.
   `:288`, `:314`, `:347` (owner and support only; no session, a CRM session and a service client refused), `:390` (the
   e-mail goes to the admins of the matched businesses only, once); A1 rows of the three tables
   `test/proofs/a1-m17-notices.test.ts:124`, `:158`, `:230`. Built: `platform.ops_notice` with per-business dismissals and
-  mail claims (`migrations/current.sql`), `src/platform/notices/index.ts`, ops routes `src/platform/http/ops/notice-routes.ts`
+  mail claims (migration 000106), `src/platform/notices/index.ts`, ops routes `src/platform/http/ops/notice-routes.ts`
   (`notice.read`, `notice.write`), CRM routes `src/platform/http/routes/notices.ts` (`GET /v1/notices`,
   `POST /v1/notices/{id}/dismiss`), work kind `platform.notice_mail`; console page `apps/ops/src/pages/notices.tsx`, CRM
   banner `apps/web/src/components/layout/platform-notices.tsx`. Browser specs (milestone close; run once with a mocked
@@ -635,11 +657,16 @@ Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 # Part F — Close
 
 ## M17-23 Security and isolation review
-Status: built 2026-12-27 on `m17-23-security-review` (Claude Code), in review · Depends on: all above
+Status: done 2026-12-27 on `m17-23-security-review` (Claude Code), merged (`01d97ff7`); whole-milestone isolation re-check
+SAFE TO MERGE · Depends on: all above
 Steps: A1 proof extended to the new tables; tests that an ops session never reaches tenant data except through a look
 or approved support access; a pass over logs, URLs and storage for personal data; `isolation-auditor` and
 `independent-reviewer` on the whole milestone.
-- [ ] No open high or medium finding.
+- [x] No open high or medium finding. Evidence: the whole-milestone isolation re-check after the fixes (2026-12-27, orchestrator):
+  SAFE TO MERGE, no open high or medium finding; 67 of 67 tests on the 8 fix and proof files, the catalog check clean on a fresh
+  template from `01d97ff7`. Asked at the re-check and added in M17-24: `test/ops-reset-operator-factor.test.ts` now proves the
+  break-glass reset ends the operator's open CRM views (a look opened first; the dry run leaves it, the reset ends it; fails
+  without `endViewsOfOperator`; 3 of 3 on the docker lane). Two low follow-ups in `docs/status/M17-CLOSE.md`.
 
 Build part (evidence):
 - A1: all 19 tables of 000100-000106 were already in an A1 proof (operator, payments, platform, founder-look, notices). Added
@@ -687,8 +714,39 @@ Tests run 2026-12-27 (docker lane): the A1 proofs a1-m17-* (41) and a1-pending-t
 Reviewers: isolation-auditor, independent-reviewer (the whole milestone).
 
 ## M17-24 Exit
-Status: todo · Depends on: M17-23
+Status: in progress 2026-12-27 (Claude Code), branch `m17-24-close` (documents part done; the browser close run, GitHub's
+full run and the release are open) · Depends on: M17-23
 Steps: browser tests for the new screens (at most 10 per screen) in the milestone-close run; close note
 `docs/status/M17-CLOSE.md`; `docs/status/PROJECT_STATUS.md`, `STAGE17.md`, `PROOFS.md` updated; release to `prod`
 after the owner's yes; ask the deferred M17-01 own-words check (sessions and the founder look) and score it.
-- [ ] Exit criteria 1 to 6 met, each with evidence.
+- [ ] Exit criteria 1 to 6 met, each with evidence (open until the browser close run and GitHub's full run are green):
+  - [x] 1. Every normal-work command has a panel action with the same checks, preview, reason and log entry: M17-07 (create,
+    test business), M17-08 (set-plan), M17-09 (tenant-lifecycle, decision-due), M17-10 (offboard, export-for-move,
+    cancel-move), M17-11 (record-bundle), M17-15 (reset-second-factor), M17-16 (request-operator-access), M17-18
+    (create-operator-identity), M17-20 (the Maintenance tools on the same functions, `src/app/ops-maintenance.ts`). Only the
+    first owner is made from the terminal (`tools/ops/create-first-owner.ts`, `test/ops-first-owner.test.ts`). Left as
+    commands by the owner's choice of 2026-12-27: the restore and move loads, connect-unite and the steps around them
+    (M17-10's list), and the unused sign-ins removal (`identities`, its own database role).
+  - [x] 2. Sign-in with the e-mail code and the app code every time (`test/ops-sign-in.test.ts`); one role check
+    (`src/platform/ops/policy.ts`, every route in it: `test/ops-policy.test.ts:88,121`); every action logged
+    (`test/ops-activity.test.ts`).
+  - [x] 3. As reworded on 2026-12-27: create (M17-07), plan (M17-08), bill (M17-11..13), suspend, reactivate, maintenance
+    (M17-09), offboard (M17-10) from the panel with the same gates; restore and move loads stay commands (follow-up:
+    a background job with progress).
+  - [ ] 4. Payments end to end: proven against **simulated** provider answers (a fake fetch in
+    `test/payments-online.test.ts`, `test/ops-billing.test.ts`, `test/billing-pay.test.ts`: links, renewal, signed
+    callbacks, forged and replayed refused, one payment once, both off by default). Not run against the real Razorpay
+    and Stripe test modes: a follow-up before the first deployment (needs test keys and a public callback address).
+  - [x] 5. Isolation and security: A1 rows of all 19 new tables and the coverage guard (`test/proofs/a1-m17-*.test.ts`), the
+    ops routes (`test/proofs/m17-ops-no-tenant-data.test.ts`), the look read-only
+    (`test/proofs/m17-operator-view-read-only.test.ts`), the ops session refused on `/v1` and a CRM session on `/ops/v1`
+    (`test/ops-sign-in.test.ts:317`, `m17-ops-no-tenant-data.test.ts`); all green in the M17-23 run and the re-check.
+  - [x] 6. Independent review of the whole milestone (2026-12-27): its status-file findings (stale statuses, migration
+    numbers, missing proof rows, the size figure, criteria 3 and 4) are fixed here; the isolation re-check passed (M17-23). Status files and `docs/status/PROJECT_STATUS.md` updated in this task.
+- [x] Close note `docs/status/M17-CLOSE.md`; `PROJECT_STATUS.md`, `STAGE17.md`, `PROOFS.md` updated (2026-12-27).
+- [x] PADR-103 recorded (`05f` §52), on the owner-decision list (item 155); the size budget and the ops scope decisions
+  recorded (items 156, 157); `AGENTS.md` next number PADR-104.
+- [ ] Browser close run (`npm run ci -- --browser` or `gh workflow run ci.yml`), the new screens at most 10 tests each.
+- [ ] GitHub's full run green on the milestone pull request's last commit.
+- [ ] Own-words check of M17-01 (sessions and the founder look) asked and scored: the question is in `docs/status/M17-CLOSE.md`.
+- [ ] Released: `prod` fast-forwarded from `main` and tag `release/M17`, after the merge into `main`.

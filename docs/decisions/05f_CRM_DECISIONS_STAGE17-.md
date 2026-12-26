@@ -4538,3 +4538,97 @@ More providers behind the same port; proration and reminders before a renewal ch
 `05f` 2998-3096 (PADR-097), 14 and 525; `08b` 52-58 (Q-052); `docs/build/TASKS-M17.md` 38-82 and 131-150; Razorpay, validate webhooks: https://razorpay.com/docs/webhooks/validate-test/ (signature
 header, HMAC-SHA256, `x-razorpay-event-id`); Stripe, receive events: https://docs.stripe.com/webhooks (`Stripe-Signature`, `v1` HMAC-SHA256, 5-minute default tolerance, duplicates by event id).
 The exact link, subscription and refund calls of each provider are verified in M17-12 and M17-13.
+
+## 52. PADR-103 — The one nested transaction: a bundle write takes the business's bundle lock, runs a read-only check as the business on a second connection, then writes (AMENDMENT of the "no nested transactions" rule and of PADR-069 point 5)
+
+Status: AMENDMENT, **ACCEPTED** by the owner on 2026-12-27. Asked as a multiple-choice question ("To stop two people paying for the same plan period at the same moment, the money code uses ONE exception to the
+rule 'no transaction inside another' ... Do you accept it?"); answer "Accept, record it" (the recommended option). On the owner-decision list (`docs/status/STAGE17.md`, item 155). Records what M17-11 built
+after its third review round, with the bounded wait added in M17-23. Refines PADR-097 (billing write path, §31); works next to PADR-102 (§48). Built and tested; nothing new to build.
+
+### Changes to accepted texts
+- `AGENTS.md` (line 65) "never set `app.tenant_id` outside that helper; no nested transactions." becomes "...; no nested transactions, except the one in PADR-103 (`withProvisionerChecked`, used only by
+  `src/platform/tenancy/billing.ts`, repo rule `provisioner-checked-only-in-billing`)." Changed in M17-24.
+- PADR-069 point 5 (`05f` 29), after "narrow platform helpers for non-tenant tables.", reads with this addition: "Transactions do not nest. One helper, `withProvisionerChecked`, may run one read-only
+  check as the tenant on the application pool while its provisioning transaction is open (PADR-103). Only the bundle write uses it." (Recorded here; the accepted text at line 29 is not edited.)
+- `.claude/rules/data-access.md` line 14 gains: "The one exception is `withProvisionerChecked` (PADR-103), allowed only in `src/platform/tenancy/billing.ts`." Changed in M17-24.
+- The snapshot in `docs/knowledge/`: owner refresh only (never edited here).
+- Code comments, already in place since M17-23: `src/platform/db/index.ts` 6 ("Transactions do not nest, except withProvisionerChecked (PADR-103)") and 229 ("PADR-103, accepted by the owner
+  2026-12-27"); `tools/checks/repo-rules.ts` 103.
+- Unchanged: PADR-003/019/020; PADR-097 insert-only bundles and invoices, corrections are new rows naming the replaced one; grants (the provisioning role inserts billing rows but never reads them;
+  `crm_app` only reads, migration 000065 135-142); every other path still throws `NestedTransactionError` (`src/platform/db/index.ts` 152); A1 "transactions do not nest"
+  (`test/proofs/a1-tenant-isolation.test.ts` 115-118) still passes.
+
+### Decision
+1. One helper in the data-access folder: `Database.withProvisionerChecked(tenantId, lockKey, check, write)` (`src/platform/db/index.ts` 221-272): (a) opens a provisioning transaction and sets the
+   tenant context; (b) takes `pg_advisory_xact_lock(hashtextextended(lockKey, 0))` until that transaction ends; (c) runs `check` in a second transaction on the APPLICATION pool, as the same tenant,
+   made read-only before `check` runs; (d) runs `write` in the provisioning transaction and commits. If `check` refuses, nothing is written.
+2. The only nested transaction is step (c). Any helper called inside `check` or `write` still throws `NestedTransactionError`.
+3. Step (c) is bounded (M17-23): it must finish within the statement timeout, the wait for an application-pool connection included; otherwise the write rolls back with `ProvisionerCheckTimeout`
+   and nothing is written, and a check that gets its connection later is dropped (`src/platform/db/index.ts` 67-75, 176, 250-268).
+4. Only caller: `writeBundle` in `src/platform/tenancy/billing.ts` (43-98), key `tenant_bundle:<tenant id>` (49). Every bundle reaches it through `recordBundle` (`src/platform/billing/admin.ts`
+   112-174): the panel, `tools/ops/record-bundle.ts`, corrections and the online renewal (`src/platform/billing/online-work.ts` 718). Repo rule `provisioner-checked-only-in-billing`
+   (`tools/checks/repo-rules.ts` 102-111, `test/repo-rules.test.ts` 109-120) refuses the call anywhere else under `src/`.
+5. The check (`checkEntry`, `src/platform/billing/admin.ts` 181-208): a correction must name one of this business's current, not-yet-replaced bundles; new dates must not overlap another current
+   bundle (not void, not replaced). Same rule as before; now it runs while the lock is held.
+6. A second use needs its own amendment and a new repo-rule entry.
+
+### Five layers
+Core platform: the helper, the transaction-scoped advisory lock, the bounded wait, the repo rule. Reusable platform: billing (`recordBundle`, `writeBundle`). Domain logic: the overlap and correction
+rule (platform billing). Tenant configuration: none. Vertical: none. Not dynamic on purpose: the lock key, the one caller, the order lock → check → write. Time limits are deployment settings
+(`CRM_DB_STATEMENT_TIMEOUT_MS`, default 5000 ms, `src/platform/config/index.ts` 958; the idle-in-transaction limit is derived from it, `src/platform/db/index.ts` 137).
+
+### Problem/Context
+Two writers can record a bundle for one business at the same moment (an online renewal payment and an operator correction, or two panel entries). Each could pass the overlap check before the other
+commits: two overlapping paid periods. Writer and reader are different roles on purpose (PADR-097, M11-06): the provisioning role may insert billing rows but cannot read them; the application role can
+read as the tenant but cannot write. So check and write cannot share one transaction without widening a role. M17-11's first fix checked, then wrote, with no lock; review found the race.
+
+### Alternatives
+- **Exclusion constraint on bundle dates** (gist, btree_gist). Strongest: the database refuses overlaps everywhere, no exception to the rule. Not chosen: "current" means not void and not replaced by a
+  LATER row; a partial index predicate may use only the row's own columns (no subqueries, only immutable functions; PostgreSQL 18 CREATE INDEX). Rows are insert-only, so a replaced row cannot be
+  marked; the constraint would refuse a paid renewal over dates a correction moved away from (`test/ops-billing.test.ts` 527-534 proves that must work). Fixing it needs UPDATE on billing rows,
+  reversing insert-only. The migration review of M17-11 rejected the draft constraint for this reason.
+- **SERIALIZABLE.** Not chosen: the read happens in another role's transaction, so no dependency is seen; it would need SELECT for the provisioning role and 40001 retries in every caller.
+- **One transaction with a row lock on `platform.tenant`.** Not chosen: the provisioning role still cannot read bundles (the same nesting or a wider role), and the lock queues bundle writes behind
+  lifecycle writes on a busy row.
+- **Chosen:** lock, read-only check on the application pool, write. No new grant, insert-only stays, the check runs as the tenant under row security, writers of one business go one at a time across
+  processes. Cost: one recorded, fenced exception.
+
+### Reason
+The only option that closes the race without giving the provisioning role read access, without updates to insert-only rows, and without a retry loop in every caller. The exception is small: one
+helper, one caller enforced by a repo rule, an inner transaction that cannot write and cannot wait longer than the statement timeout.
+
+### Trade-offs
+Reviewers must know the one named exception. Each bundle write holds two connections (one per pool) during the check. Correctness depends on every bundle writer taking the lock, fenced by the one
+path and the repo rule, not by a database constraint.
+
+### Risks
+1. **A wait with no limit on the Node side** (the check waiting for an application-pool connection; node-postgres waits forever by default): **mitigated in M17-23.** The check, its connection
+   included, is bounded by the statement timeout; the write then rolls back with `ProvisionerCheckTimeout` and the next write works (`test/provisioner-check-bounded.test.ts` 44, which hangs without
+   the change). The database side was already bounded by `idle_in_transaction_session_timeout` (the larger of twice the statement timeout and 10 s).
+2. A wait across the Node pool is invisible to PostgreSQL's deadlock detector. No cycle today: application-pool transactions never wait for the bundle lock; the check takes no locks; nested helpers
+   throw; and the bound of Risk 1 ends any wait.
+3. Lock waits are capped by `statement_timeout` (5 s by default; it counts lock waits). The online renewal retries (PADR-049); the panel shows an error.
+4. Key collisions (64-bit `hashtextextended`, a key space shared with the other advisory-lock sites) only cause unrelated waits.
+5. `transaction_read_only` stops data changes, `nextval`, row locks and DDL, not session-level side effects such as session advisory locks; the check is fixed billing code under the repo rule.
+
+### Operational Impact
+Nothing new to run. Watch for bundle writes failing with `ProvisionerCheckTimeout` or a cancellation (Risks 1, 3). The statement timeout also decides how long a second money writer waits.
+
+### Security/Scalability Impact
+Isolation unchanged: the check reads as the tenant under row security on the application role; the write inserts as the tenant under the standard policy on the provisioning role; the tenant id is a
+uuid from the caller's context (ops route, command or work item), never from the record. No new grants, no BYPASSRLS, no new policy. Scale: a few bundle writes per business per term; contention only
+between writers of one business.
+
+### Future Migration Path
+If bundles become updatable or gain a database-kept "current" flag, a partial exclusion constraint replaces lock, check and exception; delete the helper and the repo rule together. Works across
+processes sharing the database. A second use needs a new amendment.
+
+### Sources (read 2026-12-27, line numbers refreshed after the M17-23 merge, `01d97ff7`)
+Code: `src/platform/db/index.ts` 1-7, 60-75, 111, 128-137, 152, 176, 221-272; `src/platform/tenancy/billing.ts` 37-98; `src/platform/billing/admin.ts` 112-208; `src/platform/billing/online-work.ts`
+705-725; `src/platform/config/index.ts` 958; `tools/checks/repo-rules.ts` 102-111. Tests: `test/provisioner-check-bounded.test.ts` 43-44; `test/repo-rules.test.ts` 109-120;
+`test/ops-billing.test.ts` 398-534; `test/proofs/a1-tenant-isolation.test.ts` 115-118. Migrations: 000065 135-142; 000001 59-62; 000002 18-19. Decisions: `05f` 29 (PADR-069 point 5), 2998-3096
+(PADR-097), 4193-4324 (PADR-102); `AGENTS.md` 64-65; `.claude/rules/data-access.md` 14. PostgreSQL 18 manual: runtime-config-client, explicit-locking, functions-admin, sql-createindex,
+sql-createtable, transaction-iso. node-postgres Pool documentation (`connectionTimeoutMillis`, default 0 = no limit).
+
+### Classification
+Build for launch: built in M17-11, wait bounded in M17-23.

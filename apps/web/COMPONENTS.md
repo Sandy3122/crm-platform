@@ -701,9 +701,11 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 The console (`apps/ops`, PADR-102) imports this app's `components/ui`, `components/patterns` and `lib` through its `@/`
 alias and copies none of them; dependency-cruiser keeps it from reaching anything else here, even through indirect
 imports (`ops-never-reaches-web-internals`). Its own components live in `apps/ops/src/components/` and are listed here,
-so one register holds every component the two apps ship. Bundle figures are the console's (`apps/ops`, `size-limit`,
-measured 2026-12-26 after the review repairs): all JavaScript 165.3 of 175 kB gzip (157.9 before; the phone display
-menu brings in the popover and its positioning, about 7 kB), CSS 10.4 of 15 kB. The CRM's bundle is checked to hold no
+so one register holds every component the two apps ship (some console entries were added in `apps/ops/COMPONENTS.md`
+by M17-08; folding them into this register is an M17 follow-up). Bundle figures are the console's (`apps/ops`,
+`size-limit`, two limits since the owner's decision of 2026-12-27, like the CRM's): first load (entry chunk) 206.7 of
+215 kB gzip, all JavaScript 251.8 of 300 kB gzip (it was one 175 kB limit for all chunks; the shared libraries alone,
+React, react-aria and the router, are about 150 kB), CSS 10.4 of 15 kB. The CRM's bundle is checked to hold no
 console code (`apps/ops/build/check-web-bundle.ts`).
 
 ### uqr (library, console only)

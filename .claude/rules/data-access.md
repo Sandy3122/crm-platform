@@ -12,6 +12,7 @@ paths:
   - `withDispatcher` and `withProvisioner` only inside `src/platform/work` and `src/platform/tenancy`.
 - Do not import `pg` or `kysely` outside `src/platform/db` (re-exported: `sql`, `Insertable`, `Selectable`,
   `Updateable`). Do not open a transaction inside another (NestedTransactionError); pass the transaction instead.
+  The one exception is `withProvisionerChecked` (PADR-103), allowed only in `src/platform/tenancy/billing.ts`.
 - "Expected record not found" in a job is an error, not "nothing to do" (PADR-019).
 - Business time comes from the injected `Clock` and is passed to SQL as a parameter (`${clock.now()}`), so tests run
   on `TestClock`. Database defaults (`created_at`) may use `now()`.
