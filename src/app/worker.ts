@@ -119,7 +119,7 @@ import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
-import { configuredMailer } from './mailer.ts';
+import { configuredRecordedMailer } from './mailer.ts';
 import { senderErasedAt } from './message-erasure.ts';
 import { remindNew } from './restore-reminders.ts';
 import { secretReferenceCensus } from './secret-references.ts';
@@ -834,7 +834,10 @@ if (import.meta.main) {
     clock: systemClock,
     logger: rootLogger,
     ...(secrets ? { secrets } : {}),
-    mailer: configuredMailer(config),
+    // M17-21: every send noted for the operator console's delivery counts (never the address)
+    mailer: configuredRecordedMailer(config, db, systemClock, (code) =>
+      log.error('mail.delivery_record_failed', { error_code: code }),
+    ),
   });
   // PADR-074 Decision 3, the permission half: the delivery fence asks the ONE enforcement point whether the person
   // who started a work item still holds the permission its kind declares. Built here, at the composition root,
