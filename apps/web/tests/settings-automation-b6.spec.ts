@@ -329,6 +329,11 @@ test.describe('B6 screens', () => {
     await expect(page.getByRole('button', { name: 'New automation' })).toHaveCount(2);
     await page.getByRole('button', { name: 'New automation' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'New automation' });
+    // the name comes first, then "How to start" with its choices; a missing name is said and takes the focus
+    await expect(dialog.getByRole('heading', { name: 'How to start' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Make a draft' }).click();
+    await expect(dialog.getByText('Give the automation a name.')).toBeVisible();
+    await expect(dialog.getByLabel('Name of the new automation')).toBeFocused();
     await dialog.getByLabel('Name of the new automation').fill('My own');
     await chooseOption(page, dialog, 'What starts it', 'When a booking is made');
     // two presses make one draft
@@ -341,14 +346,15 @@ test.describe('B6 screens', () => {
       path: '/v1/workflows',
       body: { name: 'My own', trigger_event: 'booking.created', allow_chained: false, definition: empty },
     });
-    // not finished: the wait says so, and the save stops until a step does something
-    await expect(page.getByText('This does nothing yet.')).toBeVisible();
+    // not finished: the wait says so (a warning, nothing is blocked); the first step takes the placeholder out
+    await expect(page.getByText('This does nothing yet. Add a step.')).toBeVisible();
     await page.getByRole('button', { name: 'Add a step' }).click();
     await page.getByRole('menuitem', { name: /^Create / }).click();
     await page.getByRole('button', { name: 'Save draft' }).click();
     await expect.poll(() => draft.sent.length).toBe(1);
     const body = draft.sent[0]?.body as { definition: { setups: { steps: { id: string; action?: string }[] }[] } };
-    expect(body.definition.setups[0]?.steps.map((x) => x.action ?? x.id)).toEqual(['wait_placeholder', 'create_task']);
+    expect(JSON.stringify(body.definition)).not.toContain('wait_placeholder');
+    expect(body.definition.setups[0]?.steps.map((x) => x.action ?? x.id)).toEqual(['create_task']);
     // opened again from what was saved: finished, nothing to say
     const again = draftApi(draftView({ trigger_event: 'booking.created', definition: body.definition }));
     await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -387,7 +393,7 @@ test.describe('B6 screens', () => {
       });
       await page.goto(LIST);
       await page.getByRole('button', { name: /New automation/ }).click();
-      await page.getByRole('dialog').locator('label').first().click();
+      await page.getByRole('dialog').getByRole('radio').nth(1).click({ force: true });
       await page.waitForTimeout(500);
       await shot(page, `b6-examples-${scheme}-${dir}`);
       // the message step of a lead, in the same theme and direction
@@ -425,6 +431,33 @@ test.describe('B6 screens', () => {
       await expect(page.getByText(/may change while this waits/)).toBeVisible();
       await page.locator('#row-send_1').scrollIntoViewIfNeeded();
       await shot(page, `f3-message-${scheme}-${dir}`);
+      await context.close();
+    }
+    // the dialog on a desktop and on a phone: the name, then "How to start", then the fields of the choice
+    for (const [label, size] of [
+      ['desktop', { width: 1100, height: 900 }],
+      ['phone', { width: 390, height: 780 }],
+    ] as const) {
+      const { context, page } = await themedPage(browser, 'light', 'ltr', size);
+      await mockApi(page, {
+        ...automationsApi(),
+        ...builderReads(draftApi(draftView())),
+        '/v1/workflow-examples': json({
+          examples: [
+            { key: 'google_lead', entity_type: 'inquiry', trigger_event: 'inquiry.created', definition: { setups: [] }, needs: [] },
+          ],
+        }),
+      });
+      await page.goto(LIST);
+      await page.getByRole('button', { name: /New automation/ }).first().click();
+      const dialog = page.getByRole('dialog', { name: 'New automation' });
+      await dialog.getByRole('button', { name: 'Make a draft' }).click();
+      await expect(dialog.getByLabel('Name of the new automation')).toBeFocused();
+      const name = await dialog.getByLabel('Name of the new automation').boundingBox();
+      const how = await dialog.getByRole('heading', { name: 'How to start' }).boundingBox();
+      const start = await dialog.getByRole('button', { name: /What starts it/ }).boundingBox();
+      expect((name?.y ?? 1) < (how?.y ?? 0) && (how?.y ?? 1) < (start?.y ?? 0)).toBe(true);
+      await shot(page, `b6-new-${label}`);
       await context.close();
     }
   });
