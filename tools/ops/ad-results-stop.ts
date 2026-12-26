@@ -26,11 +26,11 @@ import {
   stopAdResults,
 } from '../../src/modules/adresult/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid, uuidv7 } from '../../src/platform/ids.ts';
 import { runnableTenantIds } from '../../src/platform/tenancy/index.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: node tools/ops/ad-results-stop.ts --platform <meta|google> --reason <incident|platform_request|abuse|other> --operator <code> [--tenant <id>] [--yes | --resume]';
@@ -85,7 +85,7 @@ if (args.yes && args.resume) fail('--yes and --resume cannot go together');
 const scope: AdResultStopScope = args.tenant ? 'business' : 'platform';
 
 // the database settings come only from the environment it is given (the worker's), never from a local file
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 const clock = systemClock;
 const correlationId = uuidv7();
 // the send kind is only queued here (a wake after a resume); no sender is made
