@@ -18,10 +18,17 @@
 //   POST   /v1/ad-results/:id/send-again                     manage   200 { id, state, can_send_again } (nothing a right shapes);
 //          400 field `state` code not_refused | too_old | restored | not_live | before_live | switched_off | not_connected (restored and
 //          before_live by the sender's own rules, checks.ts `beforeRestore` / `beforeLive`; the log's can_send_again uses them too)
+//   GET /v1/ad-results/platforms also sends `Allow`: `GET, PATCH` with ad_results.manage, else `GET` (M16-13a part 2).
 //   PUT    /v1/ad-results/connections/meta/:purpose          manage   person only, fresh second factor; If-Match "<version>" of the
 //          connection people see (active, or needs_token: entering the token again is this Swap) on a Swap, none on the first
 //          Connect; body { account_id, wa_account_id?, token }   200 connection + ETag + warnings; a connection has
 //          `connected_at`; 412 `connection: connect_ended` when the clean-up or another Connect ended this one meanwhile
+//          M16-13a part 2: after the checks and BEFORE anything is stored, the token is checked with Meta once (deps.checkMetaToken,
+//          outside every transaction): `token_refused` stores nothing, 400 field `token` code `refused_by_meta`; `unchecked` and
+//          `unavailable` save it with health_code `not_checked` and warning `token_not_checked`; `connected` as before (purpose
+//          `whatsapp`: every answer but `token_refused` is `not_checked`, that kind of token was never proved). Absent
+//          checker (development, tests without one): no check, as before. Warning `test_dataset_is_live` when Meta's test and
+//          results connections name one dataset (also a platform warning).
 //   DELETE /v1/ad-results/connections/:id                    manage   person only, fresh second factor; If-Match
 //          200 { removed, results_ended, mode } (the mode after it; Meta's `results` removed in test mode leaves test on)
 //   Platform warnings: `no_connection_main` / `no_connection_whatsapp` when a switched-on rule of that way has no connection to
@@ -38,6 +45,7 @@
 // Never in an answer, a log line or the audit: the token, its secret reference, an event id, a request id, a click id, a platform's
 // lead id or message, a name, phone or e-mail. The body of the PUT is not logged.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { MetaTokenCheck } from '../../platform/adresults/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
@@ -59,6 +67,7 @@ import {
   listAdConnections,
   removeAdConnection,
   reserveAdConnection,
+  setAdConnectionHealth,
   storeAdConnectionToken,
   typedAdId,
 } from './connections.ts';
@@ -98,6 +107,11 @@ export interface AdResultRouteDeps {
   wake?: AdResultWake | undefined;
   /** where connection tokens are kept; absent = a Connect or Swap answers 503 database_unavailable */
   secrets?: SecretStore | undefined;
+  /**
+   * M16-13a part 2: Meta's token check (platform/adresults `checkMetaToken`; production only, a fake in tests). Called once per
+   * Connect or Swap, after the checks and before anything is stored, with no transaction open. Absent: no check.
+   */
+  checkMetaToken?: ((o: { datasetId: string; token: string }) => Promise<MetaTokenCheck>) | undefined;
 }
 
 // ---- schemas ------------------------------------------------------------------------------------------------------
@@ -454,14 +468,18 @@ export function registerAdResultRoutes(
     `${BASE}/platforms`,
     { schema: { response: { 200: obj({ data: { type: 'array', items: platformSchema } }) } } },
     async (req, reply) => {
-      const body = await pipeline.run(req, async (p) => {
+      const { body, mayManage } = await pipeline.run(req, async (p) => {
         await p.access.require(VIEW);
         const data: PlatformBody[] = [];
         for (const platform of AD_PLATFORMS)
           data.push(await platformAnswer(p.tx, platform, sends(platform), clock.now()));
-        return { data };
+        return { body: { data }, mayManage: await p.access.can(MANAGE) };
       });
-      return reply.header('cache-control', 'no-store').send(body);
+      // the standard `Allow` header says whether this person may change things here (no new body field: closed answer)
+      return reply
+        .header('allow', mayManage ? 'GET, PATCH' : 'GET')
+        .header('cache-control', 'no-store')
+        .send(body);
     },
   );
 
@@ -795,16 +813,27 @@ export function registerAdResultRoutes(
       }
 
       let reserved: { id: string; secretRef: SecretRef } | undefined;
+      // M16-13a part 2: Meta did not let us check the token (or did not answer): saved, with `not_checked` and a warning
+      let notChecked = false;
       const pass = () =>
         pipeline.runWrite<ConnectAnswer>(req, async (p) => {
           const c = await checks(p);
           if (!reserved) throw new NeedsToken();
-          const { connection } = await activateAdConnection(ctx(req, p), reserved.id, {
+          const activated = await activateAdConnection(ctx(req, p), reserved.id, {
             replaces: c.replaces,
           });
+          let connection = activated.connection;
+          if (notChecked) {
+            await setAdConnectionHealth(p.tx, clock.now(), connection.id, 'ok', 'not_checked');
+            connection = (await getAdConnection(p.tx, connection.id)) ?? connection;
+          }
+          const others = await listAdConnections(p.tx, { platform: 'meta' });
           return {
             status: 200,
-            body: { ...presentConnection(connection), warnings: connectWarnings(connection, c.before) },
+            body: {
+              ...presentConnection(connection),
+              warnings: connectWarnings(connection, c.before, { others, notChecked }),
+            },
           };
         });
 
@@ -813,6 +842,16 @@ export function registerAdResultRoutes(
         r = await pass();
       } catch (e) {
         if (!(e instanceof NeedsToken) || !secrets) throw e;
+        // the checks above passed in a pass that has ended: no transaction is open while Meta is asked
+        if (deps.checkMetaToken) {
+          const checked = await deps.checkMetaToken({
+            datasetId: typedAdId('account_id', 'meta', req.body.account_id),
+            token: req.body.token,
+          });
+          if (checked === 'token_refused') throw bad('token', 'refused_by_meta');
+          // a WhatsApp token is checked against a dataset we never proved that kind of token can read: never shown as checked
+          notChecked = checked !== 'connected' || purpose === 'whatsapp';
+        }
         const run = runIn(req);
         // the row that names the secret, committed first; then the token, outside every transaction
         const made = await pipeline.run(req, async (p) => {

@@ -23,12 +23,22 @@ export const AD_RESULT_WARNINGS = [
   // a switched-on rule's way has no connection to send over (main: results, or Meta's test connection in test mode)
   'no_connection_main',
   'no_connection_whatsapp',
+  // the platform is on and a switched-on rule's way has its connection, but that connection cannot send (blocked by the platform,
+  // access expired, its token to be entered again or none): the page must not look live while nothing leaves. Never beside
+  // `no_connection_*` for the same way; `not_checked` is not this (health ok, it may well work)
+  'connection_not_working',
   // the platform is on but no rule is in force (switched on, and its stage and value field still there): nothing is ever sent
   'no_rule',
   'whatsapp_after_restore',
   'sending_not_available',
   // a connection that was just made
   'new_dataset',
+  // M16-13a part 2: Meta did not let us check the token (any answer but a refusal of the token, or no answer); it was saved, and
+  // the first result shows whether it works
+  'token_not_checked',
+  // M16-13a part 2 (a platform and a connection): Meta's test and results connections name the same dataset, so test events
+  // would count live (Meta's test code is not a sandbox)
+  'test_dataset_is_live',
   // a rule (besides its own `stage_retired`, `value_field_gone`, `purchase_without_value`)
   'target_looks_personal',
   'target_looks_contact',
@@ -68,14 +78,25 @@ export function platformWarnings(
     out.push('meta_test_without_test_connection');
   if (platform === 'meta' && active(connections, 'whatsapp')) out.push('whatsapp_double_count');
   if (platform === 'meta' && s.mode === 'live') out.push('silent_limits');
+  if (platform === 'meta' && sameDataset(active(connections, 'test'), active(connections, 'results')))
+    out.push('test_dataset_is_live');
   // per way that a switched-on rule uses: with nowhere to send, its results wait and end too_old. A business with only WhatsApp
   // rules needs only the WhatsApp connection.
   if (s.mode !== 'off') {
     const on = facts.rules.filter((r) => r.platform === platform && r.inForce);
     if (on.length === 0) out.push('no_rule');
-    for (const channel of ['main', 'whatsapp'] as const satisfies readonly AdChannel[])
-      if (on.some((r) => r.channel === channel) && !active(connections, purposeOf(platform, channel, s.mode)))
-        out.push(channel === 'main' ? 'no_connection_main' : 'no_connection_whatsapp');
+    let notWorking = false;
+    for (const channel of ['main', 'whatsapp'] as const satisfies readonly AdChannel[]) {
+      if (!on.some((r) => r.channel === channel)) continue;
+      const purpose = purposeOf(platform, channel, s.mode);
+      // the working one first; else one whose token must be entered again (it is there, it just cannot send)
+      const c =
+        active(connections, purpose) ??
+        connections.find((x) => x.status === 'needs_token' && x.purpose === purpose);
+      if (!c) out.push(channel === 'main' ? 'no_connection_main' : 'no_connection_whatsapp');
+      else if (c.status !== 'active' || c.health !== 'ok' || !c.hasSecret) notWorking = true;
+    }
+    if (notWorking) out.push('connection_not_working');
   }
   // nothing can be sent yet by this system: the results wait and end too_old
   if (s.mode !== 'off' && !facts.sendingAvailable) out.push('sending_not_available');
@@ -94,11 +115,29 @@ export function platformWarnings(
   return out;
 }
 
-/** The warnings of a connection that was just made: what every connection says, and a dataset other than the one before. */
-export function connectWarnings(made: AdConnection, before: AdConnection | undefined): AdResultWarning[] {
+/** Meta's test and results connections name one dataset (both active). */
+function sameDataset(test: AdConnection | undefined, results: AdConnection | undefined): boolean {
+  return test !== undefined && results !== undefined && test.accountId === results.accountId;
+}
+
+/**
+ * The warnings of a connection that was just made: what every connection says, and a dataset other than the one before.
+ * M16-13a part 2: `others`, the platform's connections after the save (the test or results one beside it); `notChecked`, the
+ * platform did not let us check the token.
+ */
+export function connectWarnings(
+  made: AdConnection,
+  before: AdConnection | undefined,
+  o: { others?: readonly AdConnection[]; notChecked?: boolean } = {},
+): AdResultWarning[] {
   const out: AdResultWarning[] = ['health_categories'];
   if (before && before.accountId !== made.accountId) out.push('new_dataset');
   if (made.purpose === 'whatsapp') out.push('whatsapp_double_count');
+  if (o.notChecked) out.push('token_not_checked');
+  if (made.platform === 'meta' && (made.purpose === 'test' || made.purpose === 'results')) {
+    const other = active(o.others ?? [], made.purpose === 'test' ? 'results' : 'test');
+    if (other && other.id !== made.id && other.accountId === made.accountId) out.push('test_dataset_is_live');
+  }
   return out;
 }
 
