@@ -2,7 +2,7 @@
 // dark and right-to-left (M17-08 to M17-10). Run with `npm run --workspace apps/ops test:screenshots`; pictures go to
 // apps/ops/screenshots/ (git-ignored, never committed).
 import { test } from '@playwright/test';
-import { BUSINESS_A, BUSINESS_B, mockBusinessActions } from './business-actions-mock';
+import { BUSINESS_A, BUSINESS_B, CLOSING_ROWS, mockBusinessActions } from './business-actions-mock';
 import { mockBusinesses } from './business-mock';
 import { mockOpsApi } from './mock-api';
 
@@ -21,7 +21,6 @@ for (const look of looks) {
     await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
     await mockBusinesses(page);
     await mockBusinessActions(page, {
-      closeStep: 3,
       decisionDue: [
         { businessId: BUSINESS_B, name: 'Northgate Fitness', state: 'suspended' },
         { businessId: BUSINESS_A, name: 'Harbour Smile Studio', state: 'active' },
@@ -33,6 +32,7 @@ for (const look of looks) {
 
     await page.goto(`/businesses/${BUSINESS_A}`);
     await page.getByRole('heading', { name: 'Close account' }).waitFor();
+    await page.getByText('Steps that run on the operations host').click();
     await page.screenshot({ path: `${OUT}/business-actions-${look.name}.png`, fullPage: true });
 
     await page.goto('/platform/plans');
@@ -54,6 +54,13 @@ for (const look of looks) {
       await page.goto(`/businesses/${BUSINESS_B}`);
       await page.getByRole('button', { name: 'Extend the suspension' }).waitFor();
       await page.screenshot({ path: `${OUT}/business-suspended-light.png`, fullPage: true });
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
+      await mockBusinesses(page, { rows: CLOSING_ROWS });
+      await mockBusinessActions(page, { closeStep: 4 });
+      await page.goto(`/businesses/${BUSINESS_A}`);
+      await page.getByRole('heading', { name: /5\. / }).waitFor();
+      await page.screenshot({ path: `${OUT}/business-close-delete-light.png`, fullPage: true });
     }
   });
 }

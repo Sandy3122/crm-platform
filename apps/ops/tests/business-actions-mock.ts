@@ -1,7 +1,13 @@
 // Plans, State, Close account, moves and Needs a decision mocked at the network layer (M17-08 to M17-10), on top of
 // mockOpsApi and mockBusinesses. Registered last, so these handlers run first and hand anything else on. Made-up values only.
 import type { Page, Request } from '@playwright/test';
-import { BUSINESS_A, BUSINESS_B } from './business-mock';
+import { BUSINESS_A, BUSINESS_B, ROWS } from './business-mock';
+
+/** The business rows while BUSINESS_A is being closed (step 1 or later): the list and the page say so too. */
+export const CLOSING_ROWS = ROWS.map((r) => (r.id === BUSINESS_A ? { ...r, state: 'offboarding' } : r));
+
+/** The made-up export id the mocked export for a move and the Close account standing answer with. */
+export const EXPORT_ID = '01900000-0000-7000-8000-0000000000e1';
 
 export const LIMITS = [
   { name: 'locations', kind: 'cap', overridable: true },
@@ -31,7 +37,7 @@ export const PLANS = [
 
 export interface ActionsMockOptions {
   /** refusals by "METHOD path" (path without /ops/v1), answered once each */
-  refuse?: Record<string, { status: number; code: string; errorCode?: string; ids?: string[] }>;
+  refuse?: Record<string, { status: number; code: string; errorCode?: string; ids?: string[]; count?: number }>;
   /** the Close account standing of BUSINESS_A */
   closeStep?: number | null;
   /** answer the first Close account step with 403 step_up_required */
@@ -70,6 +76,7 @@ export async function mockBusinessActions(page: Page, opts: ActionsMockOptions =
           code: r.code,
           errors: r.errorCode ? [{ field: 'request', code: r.errorCode }] : [],
           ...(r.ids ? { ids: r.ids } : {}),
+          ...(r.count !== undefined ? { count: r.count } : {}),
         }),
       });
     }
@@ -96,13 +103,16 @@ export async function mockBusinessActions(page: Page, opts: ActionsMockOptions =
       });
     if (key === 'GET /plans') return route.fulfill({ json: { limits: LIMITS, plans: PLANS } });
     if (method === 'GET' && /\/plan$/.test(path))
+      // the plan each business has in business-mock's rows: A on plan1 with a staff override, B on plan2 with none
       return route.fulfill({
-        json: {
-          planCode: 'plan1',
-          overrides: { staff: 12 },
-          effectiveFrom: '2026-11-02',
-          limits: { locations: 3, staff: 12, ui_per_minute: 120 },
-        },
+        json: path.includes(BUSINESS_B)
+          ? { planCode: 'plan2', overrides: {}, effectiveFrom: '2026-10-01', limits: PLANS[1]?.limits }
+          : {
+              planCode: 'plan1',
+              overrides: { staff: 12 },
+              effectiveFrom: '2026-11-02',
+              limits: { locations: 3, staff: 12, ui_per_minute: 120 },
+            },
       });
     if (method === 'POST' && /\/plan(\/preview)?$/.test(path)) {
       const body = req.postDataJSON() as { planCode: string; overrides: Record<string, number> };
@@ -147,14 +157,14 @@ export async function mockBusinessActions(page: Page, opts: ActionsMockOptions =
           mode: 'normal',
           step: closeStep,
           nextStep: next,
-          exportId: closeStep && closeStep >= 3 ? '01900000-0000-7000-8000-0000000000e1' : null,
+          exportId: closeStep && closeStep >= 3 ? EXPORT_ID : null,
           receiptConfirmed: (closeStep ?? 0) >= 4,
           waitUntil: null,
           deletedAt: null,
           movedTo: null,
           moveSource: null,
           moveLoaded: false,
-          notExported: closeStep === 4 ? [{ code: 'message_media' }] : [],
+          notExported: closeStep === 4 ? [{ code: 'messages' }] : [],
         },
       });
     const close = /^\/businesses\/[^/]+\/close\/([a-z]+)(\/preview)?$/.exec(path);
@@ -183,7 +193,16 @@ export async function mockBusinessActions(page: Page, opts: ActionsMockOptions =
       return route.fulfill({
         json:
           move[1] === 'export_for_move'
-            ? { step: move[1], dryRun: Boolean(move[2]), exportId: null, state: null, errorCode: null, damaged: false, requested: !move[2], workInFlight: false }
+            ? {
+                step: move[1],
+                dryRun: Boolean(move[2]),
+                exportId: move[2] ? null : EXPORT_ID,
+                state: move[2] ? null : 'queued',
+                errorCode: null,
+                damaged: false,
+                requested: !move[2],
+                workInFlight: false,
+              }
             : { step: move[1], dryRun: Boolean(move[2]), repeated: false, releaseStarted: !move[2], bookings: 4, entriesLeft: 0 },
       });
     return route.fallback();

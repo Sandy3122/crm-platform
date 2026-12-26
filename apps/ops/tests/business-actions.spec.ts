@@ -1,10 +1,17 @@
 // Plan and limits, State, Close account, Restore or move (business page), Home's Needs a decision and Platform -> Plans
 // (M17-08 to M17-10), with the API mocked. Runs only at the milestone close (owner, 2026-12-21). Budget: at most 10 tests
-// per screen (business page 7, Home 1, Plans 2).
+// per screen (business page 7, Home 1, Plans 2); one accessibility check per screen, inside those tests.
+import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
-import { BUSINESS_A, BUSINESS_B, mockBusinessActions } from './business-actions-mock';
+import { BUSINESS_A, BUSINESS_B, CLOSING_ROWS, mockBusinessActions } from './business-actions-mock';
 import { mockBusinesses } from './business-mock';
 import { mockOpsApi } from './mock-api';
+
+/** One accessibility check per screen (light, left to right): no WCAG 2.2 AA violation. */
+async function noAxeViolations(page: Page) {
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(r.violations.map((v) => v.id)).toEqual([]);
+}
 
 async function why(page: Page, reason: string, ticket = 'OPS-41') {
   await page.getByRole('button', { name: /Reason/ }).last().click();
@@ -60,7 +67,7 @@ test.describe('business page actions', () => {
     });
   });
 
-  test('owner: suspend previews its impact; a missing clinic phone is refused in plain words', async ({ page }) => {
+  test('owner: suspend previews its impact; a missing business phone is refused in plain words', async ({ page }) => {
     await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
     await mockBusinesses(page);
     await mockBusinessActions(page, {
@@ -80,9 +87,9 @@ test.describe('business page actions', () => {
     await expect(page.locator('dd', { hasText: /^14$/ })).toBeVisible();
     await why(page, 'Payment is missing');
     await page.getByRole('button', { name: 'Suspend' }).click();
-    await expect(page.getByRole('alert')).toContainText('Add a clinic phone first');
+    await expect(page.getByRole('alert')).toContainText('Add a business phone first');
     await expect(page.getByRole('alert')).toBeFocused();
-    await expect(page.getByRole('button', { name: 'Set the clinic phone' }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Set the business phone' }).first()).toBeVisible();
   });
 
   test('owner: a suspended business offers reactivate and extend, and says nothing changes by itself', async ({
@@ -101,7 +108,7 @@ test.describe('business page actions', () => {
 
   test('owner: confirm passes on the admin’s SHA-256 after the authenticator code', async ({ page }) => {
     await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
-    await mockBusinesses(page);
+    await mockBusinesses(page, { rows: CLOSING_ROWS });
     const { sent } = await mockBusinessActions(page, { closeStep: 3, stepUpFirst: true });
     await page.goto(`/businesses/${BUSINESS_A}`);
     const sha = 'AB'.repeat(32);
@@ -121,15 +128,20 @@ test.describe('business page actions', () => {
     expect(runs[1]?.postDataJSON()).toMatchObject({ sha256: sha.toLowerCase(), ticket: 'OPS-41' });
   });
 
-  test('owner: Restore or move shows the command lines with the id, never the name', async ({ page }) => {
+  test('owner: Restore or move shows the command lines with the id, never the name; the page passes axe', async ({
+    page,
+  }) => {
     await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
     await mockBusinesses(page);
     await mockBusinessActions(page);
     await page.goto(`/businesses/${BUSINESS_A}`);
+    await expect(page.getByRole('button', { name: 'Start closing this account' })).toBeVisible();
     await page.getByText('Steps that run on the operations host').click();
-    const lines = page.locator('section[aria-labelledby="move-panel"] pre');
+    const lines = page.locator('section[aria-labelledby="move-panel"] ol pre');
     await expect(lines.first()).toContainText(`--tenant ${BUSINESS_A}`);
+    await expect(page.getByRole('button', { name: /^Copy: Restore this business/ })).toBeVisible();
     await expect(page.locator('section[aria-labelledby="move-panel"]')).not.toContainText('Harbour Smile Studio');
+    await noAxeViolations(page);
   });
 });
 
@@ -145,6 +157,7 @@ test.describe('home', () => {
       `/businesses/${BUSINESS_B}`,
     );
     await expect(page).toHaveTitle('Home · Operator console');
+    await noAxeViolations(page);
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await mockOpsApi(page, { role: 'billing', next: 'totp', signedIn: true });
     await page.goto('/');
@@ -157,7 +170,10 @@ test.describe('plans', () => {
     await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
     const { sent } = await mockBusinessActions(page);
     await page.goto('/platform/plans');
+    await expect(page.getByRole('button', { name: 'Edit Plan 1' })).toBeVisible();
+    await noAxeViolations(page);
     await page.getByRole('button', { name: 'Edit Plan 1' }).click();
+    await expect(page.getByLabel('Screen requests a minute: Lowest override')).toHaveCount(0);
     await page.getByLabel('Staff seats: Value').fill('30');
     await page.getByRole('button', { name: 'Preview' }).click();
     await expect(page.getByText('Keep it between the lowest and the highest.')).toBeVisible();
