@@ -149,11 +149,35 @@ export async function runBusinessAction<T>(
  * the provisioning role, then the tenant, then the plan), so it cannot be handed one `withTenant`. The business id is
  * known first (the caller chooses it), so the 'attempted' row names it even before the business exists.
  */
-export async function runBusinessSteps<T>(
+export function runBusinessSteps<T>(
   db: Database,
   clock: Clock,
   actor: OpsActor,
   meta: OpsActionMeta & { businessId: string },
+  fn: () => Promise<T>,
+): Promise<T> {
+  return runSteps(db, clock, actor, meta, fn);
+}
+
+/**
+ * M17-08: the same rows for a platform action whose write runs as another role than the application role (the plan
+ * editor writes the catalogue as the provisioning role), so the write and the log row cannot share one transaction.
+ */
+export function runPlatformSteps<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return runSteps(db, clock, actor, meta, fn);
+}
+
+async function runSteps<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
   fn: () => Promise<T>,
 ): Promise<T> {
   const correlationId = actor.correlationId ?? uuidv7();

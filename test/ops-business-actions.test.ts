@@ -305,8 +305,9 @@ describe('plan and limits (M17-08)', () => {
     expect((await as('owner').call('POST', '/plans/plan3/preview', missing)).body.errors[0].code).toBe(
       'missing_limit',
     );
+    // the database refuses it again, as the writing role (the provisioning role; the application role only reads)
     await expect(
-      t.db.withPlatform(({ db }) =>
+      t.db.withProvisioner(uuidv7(), ({ db }) =>
         sql`update platform.plan set limits = limits || '{"staff": 999999999}'::jsonb where code = 'plan3'`.execute(
           db,
         ),

@@ -10,6 +10,7 @@ export {
   runBusinessAction,
   runBusinessSteps,
   runPlatformAction,
+  runPlatformSteps,
 } from './activity.ts';
 export {
   changeOperatorRole,
