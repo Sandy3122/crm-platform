@@ -852,6 +852,8 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 
 **M16-13a part 1 done 2026-12-26 (no migration):** the piece that speaks Meta's language: the exact request for a lead from a Meta form, a website click and a WhatsApp ad, what each answer of Meta means, and the check of an access token. Tested against a made-up Meta only; nothing in the product calls it yet (part 2).
 
+**M16 records brought in line with git, 2026-12-26:** M16 is built and in `main` (#348, #350, #351, #356). It is NOT closed: the final independent review is still to come. GitHub run 51924137151 (head of #356) was green; the full browser run 51925985360 on `734ac6fe` passed its four browser shards but is red at its secret scan (#358, open, waits for the owner). `test/ad-meta-paths-end-to-end.test.ts` is not yet on GitHub. Close note: `docs/status/M16-CLOSE.md`.
+
 ## M15 part 1 (first empty, safe environment on AWS): started 2026-12-26
 
 Task file `docs/build/TASKS-M15.md`, made from the approved plan: lanes A (repairs before the first release), B (images and pipeline), C (AWS adapters, worker pools) and D (Terraform). Nothing runs on AWS
