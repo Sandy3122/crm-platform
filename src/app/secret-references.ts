@@ -21,14 +21,26 @@ export const SECRET_REFERENCE_COLUMNS = [
   'platform.webhook_key.secret_ref',
 ] as const;
 
-/** Every purpose a secret of this program is made with; the operator's command deletes no secret of another purpose. */
-export const KNOWN_SECRET_PURPOSES: ReadonlySet<string> = new Set([
-  'unite_connection',
-  WEBHOOK_KEY_PURPOSE,
-  GALLABOX_SECRET_PURPOSE,
-  META_PAGE_TOKEN_PURPOSE,
-  ...Object.values(AD_CONNECTION_SECRET_PURPOSE),
-]);
+/**
+ * Every purpose a secret of this program is made with, and the audit actions written in the same step that makes (or rotates)
+ * one of them, by the business's own people or service clients. The operator's command deletes no secret of another purpose,
+ * and offers one only when the business wrote one of these actions in the day after its making (src/app/secret-orphans.ts).
+ * A new purpose without its actions fails test/secret-orphans.test.ts.
+ */
+export const SECRET_MADE_ACTIONS: Readonly<Record<string, readonly string[]>> = {
+  unite_connection: ['integration.unite.connection_created', 'integration.unite.credential_rotated'],
+  [WEBHOOK_KEY_PURPOSE]: ['webhook_endpoint.created', 'webhook_endpoint.key_rotated'],
+  [GALLABOX_SECRET_PURPOSE]: ['integration.whatsapp.connect_requested'],
+  [META_PAGE_TOKEN_PURPOSE]: [
+    'integration.lead_ads.page_connect_requested',
+    'integration.lead_ads.page_reconnect_requested',
+  ],
+  ...Object.fromEntries(
+    Object.values(AD_CONNECTION_SECRET_PURPOSE).map((p) => [p, ['ad_result_connection.connected']]),
+  ),
+};
+
+export const KNOWN_SECRET_PURPOSES: ReadonlySet<string> = new Set(Object.keys(SECRET_MADE_ACTIONS));
 
 /** The purpose inside a reference `sec_<purpose>_<32 hex>`, or undefined. */
 export function purposeOf(ref: string): string | undefined {

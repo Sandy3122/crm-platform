@@ -4,14 +4,19 @@
 // secret a row names, another tenant's, another deployment's, or anything when the catalogue has an unknown reference column.
 // Real PostgreSQL 18, the AWS store over the local fake, made-up values and keys only.
 import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ORPHAN_MIN_AGE_MS, secretOrphans } from '../src/app/secret-orphans.ts';
 import {
+  KNOWN_SECRET_PURPOSES,
   liveSecretReferenceColumns,
+  SECRET_MADE_ACTIONS,
   SECRET_REFERENCE_COLUMNS,
   secretReferenceCensus,
 } from '../src/app/secret-references.ts';
 import { secretStoreStartCheck } from '../src/app/secret-store-check.ts';
+import { AD_CONNECTION_SECRET_PURPOSE } from '../src/modules/adresult/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -107,13 +112,15 @@ const put = (tenantId: string, ref: string, createdAt: Date, deployment = D) =>
     createdAt,
   });
 const untouched = (ref: string) => fake.secrets.get(ref)?.deleted === false;
-/** an audit entry of the business at a time of the test clock (a sign-in): id and time as the database would make them then */
-const signedIn = (tenantId: string, at: Date) =>
+/** an audit entry of the business at a time of the test clock: id and time as the database would make them then */
+const audited = (tenantId: string, at: Date, action: string, actorType = 'membership') =>
   root.query(
     `insert into platform.audit_log (tenant_id, id, at, actor_type, action, correlation_id)
-     values ($1, uuidv7($2::timestamptz - clock_timestamp()), $2, 'membership', 'session.signed_in', gen_random_uuid())`,
-    [tenantId, at],
+     values ($1, uuidv7($2::timestamptz - clock_timestamp()), $2, $3, $4, gen_random_uuid())`,
+    [tenantId, at, actorType, action],
   );
+const WHATSAPP_CONNECT = 'integration.whatsapp.connect_requested';
+const PAGE_CONNECT = 'integration.lead_ads.page_connect_requested';
 
 /**
  * One row naming a fresh reference in each listed column (as root, triggers off for the two that need a route). A column added to
@@ -175,7 +182,7 @@ describe('a put whose create lands after the deadline', () => {
     const { tenantId } = await makeTenant(t.db, 'Orphan late create', 'AE');
     // the business's connection of today: this database is as new as its secrets
     await insertConnection(root, tenantId, { status: 'active', createdAt: clock.now() });
-    await signedIn(tenantId, new Date(clock.now().getTime() + 3_600_000)); // this database knows that day
+    await audited(tenantId, new Date(clock.now().getTime() + 3_600_000), WHATSAPP_CONNECT); // this database knows that day
     fake.fail('CreateSecret', 1, 1_000); // AWS answers after 1 s, and does create the secret
     const code = await store.put(tenantId, 'gallabox_keys', 'synthetic-pair').then(
       () => 'no error',
@@ -240,7 +247,7 @@ describe('a process that stopped between the create and its row', () => {
     const old = new Date(clock.now().getTime() - 8 * DAY);
     const orphan = newSecretRef('meta_page_token');
     put(tenantId, orphan, old); // created, then the process stopped: no row names it
-    await signedIn(tenantId, new Date(old.getTime() + 3_600_000));
+    await audited(tenantId, new Date(old.getTime() + 3_600_000), PAGE_CONNECT);
     const young = newSecretRef('meta_page_token');
     put(tenantId, young, new Date(clock.now().getTime() - DAY)); // counted, not yet removable
     const strange = newSecretRef('made_by_hand');
@@ -287,15 +294,20 @@ describe('a process that stopped between the create and its row', () => {
 });
 
 describe('a copy restored from an older backup: decided per secret, from the audit entries of that day', () => {
-  it('a secret made in the hole (no audit entry of the business that day) is kept and never deleted; the others go on', async () => {
+  it('a copy with logins, system and operator rows in the 24 hours after a secret: kept and never deleted; a real orphan goes on', async () => {
     const { tenantId } = await makeTenant(t.db, 'Orphan restored copy', 'AE');
-    const backupAt = new Date(clock.now().getTime() - 10 * DAY); // the copy knows nothing after this
-    await signedIn(tenantId, new Date(backupAt.getTime() - 2 * DAY + 3_600_000));
-    await signedIn(tenantId, backupAt);
+    const backupAt = new Date(clock.now().getTime() - 10 * DAY); // the copy knows nothing of the business after this
     const inHole = newSecretRef('meta_page_token'); // production made it after the backup; production's row names it
-    put(tenantId, inHole, new Date(clock.now().getTime() - 9 * DAY));
-    const real = newSecretRef('meta_page_token'); // made before the backup, named by no row of that day: a true orphan
-    put(tenantId, real, new Date(backupAt.getTime() - 2 * DAY));
+    const inHoleAt = new Date(clock.now().getTime() - 9 * DAY);
+    put(tenantId, inHole, inHoleAt);
+    // what the copy writes itself in that day: a login, a system row, an operator's restore step (even of a connect action)
+    await audited(tenantId, new Date(inHoleAt.getTime() + 3_600_000), 'session.signed_in');
+    await audited(tenantId, new Date(inHoleAt.getTime() + 2 * 3_600_000), 'tenant.restore_step', 'system');
+    await audited(tenantId, new Date(inHoleAt.getTime() + 3 * 3_600_000), PAGE_CONNECT, 'operator');
+    const real = newSecretRef('meta_page_token'); // made before the backup in a connect that then failed: a true orphan
+    const realAt = new Date(backupAt.getTime() - 2 * DAY);
+    put(tenantId, real, realAt);
+    await audited(tenantId, new Date(realAt.getTime() + 3_600_000), PAGE_CONNECT, 'service_client');
     const listed = await command(tenantId);
     expect(listed).toMatchObject({ outcome: 'listed', keptUnknownDay: 1, unknownPurpose: 0 });
     expect(listed.outcome === 'listed' && listed.removable.map((r) => r.ref)).toEqual([real]);
@@ -309,12 +321,12 @@ describe('a copy restored from an older backup: decided per secret, from the aud
     expect(started.rows[0].data).toMatchObject({ count: 1, unknown_day_kept: 1 });
   });
 
-  it('a quiet old business with one real orphan and a sign-in that day: offered', async () => {
+  it("a failed connect followed by a good one the same day: the failed one's secret is offered", async () => {
     const { tenantId } = await makeTenant(t.db, 'Orphan quiet business', 'AE');
     const madeAt = new Date(clock.now().getTime() - 40 * DAY); // nothing else has happened since
-    const orphan = newSecretRef('gallabox_keys');
+    const orphan = newSecretRef('gallabox_keys'); // the failed connect: its secret stayed, its audit row was rolled back
     put(tenantId, orphan, madeAt);
-    await signedIn(tenantId, new Date(madeAt.getTime() + 5 * 3_600_000));
+    await audited(tenantId, new Date(madeAt.getTime() + 5 * 3_600_000), WHATSAPP_CONNECT); // the good one
     const listed = await command(tenantId);
     expect(listed).toMatchObject({ outcome: 'listed', keptUnknownDay: 0 });
     expect(listed.outcome === 'listed' && listed.removable.map((r) => r.ref)).toEqual([orphan]);
@@ -384,7 +396,7 @@ describe('the start check of the deployment id', () => {
     const c = await webhookKey(tenantId);
     const check = (tags: Map<string, string | null>) => {
       lines.length = 0;
-      return secretStoreStartCheck(t.db, stub(tags), logger);
+      return secretStoreStartCheck(t.db, stub(tags), logger, { refs: 10_000 }); // earlier tests' businesses come first
     };
     const three = await check(
       new Map([
@@ -418,11 +430,31 @@ describe('the start check of the deployment id', () => {
     expect((await check(new Map())).refuse).toBeUndefined();
   });
 
+  it('three odd ones first and ours fourth: starts (only one of ours ends the look early)', async () => {
+    const { tenantId } = await makeTenant(t.db, 'Orphan start fourth', 'AE');
+    const refs = [
+      (await insertConnection(root, tenantId, { status: 'active' })).secretRef as string,
+      (await insertConnection(root, tenantId, { status: 'active', platform: 'google' })).secretRef as string,
+      await webhookKey(tenantId),
+      await webhookKey(tenantId),
+    ].sort();
+    lines.length = 0;
+    const r = await secretStoreStartCheck(
+      t.db,
+      stub(new Map(refs.map((x, n) => [x, n < 3 ? null : D] as [string, string | null]))),
+      logger,
+      { refs: 10_000 },
+    );
+    expect(r).toMatchObject({ ours: 1, others: 3, incomplete: false });
+    expect(r.refuse).toBeUndefined();
+    expect(lines.filter((l) => l.event === 'secrets.deployment_mixed').map((l) => l.count)).toEqual([3]);
+  });
+
   it('one odd secret alone (a damaged tag) starts and alarms', async () => {
     const { tenantId } = await makeTenant(t.db, 'Orphan start odd', 'AE');
     const a = (await insertConnection(root, tenantId, { status: 'active' })).secretRef as string;
     lines.length = 0;
-    const r = await secretStoreStartCheck(t.db, stub(new Map([[a, null]])), logger);
+    const r = await secretStoreStartCheck(t.db, stub(new Map([[a, null]])), logger, { refs: 10_000 });
     expect(r).toMatchObject({ ours: 0, others: 1, incomplete: false });
     expect(r.refuse).toBeUndefined();
     expect(lines.filter((l) => l.event === 'secrets.deployment_unconfirmed').map((l) => l.count)).toEqual([
@@ -494,6 +526,20 @@ describe('a reference column this program does not know (an older version during
 });
 
 describe('every column that holds a secret reference is in the one list', () => {
+  it('every purpose a secret is made with in src has its audit actions in the one list', () => {
+    const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
+    const made = new Set<string>(Object.values(AD_CONNECTION_SECRET_PURPOSE));
+    for (const f of files) {
+      const text = readFileSync(join('src', f), 'utf8');
+      for (const m of text.matchAll(/PURPOSE\s*=\s*'([a-z][a-z0-9._]*)'/g)) made.add(m[1] as string);
+      for (const m of text.matchAll(/\.put\([^,()]+,\s*'([a-z][a-z0-9._]*)'/g)) made.add(m[1] as string);
+      for (const m of text.matchAll(/newSecretRef\('([a-z][a-z0-9._]*)'\)/g)) made.add(m[1] as string);
+    }
+    expect(made.size).toBeGreaterThanOrEqual(6);
+    for (const p of made) expect([p, (SECRET_MADE_ACTIONS[p] ?? []).length > 0]).toEqual([p, true]);
+    expect([...KNOWN_SECRET_PURPOSES].sort()).toEqual(Object.keys(SECRET_MADE_ACTIONS).sort());
+  });
+
   it('the database has no text column of a secret or credential reference that the list leaves out, nor one with a sec_ check', async () => {
     const byName = await root.query(
       `select table_schema || '.' || table_name || '.' || column_name as c

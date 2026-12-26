@@ -8,10 +8,12 @@
 //  * Deletes WITH a recovery window of ORPHAN_RECOVERY_DAYS (RestoreSecret brings one back). Normal removals stay immediate.
 //  * Per secret, never the whole business: a copy restored from an older backup has a hole (nothing happened in it between the
 //    backup and the restore), and production's secrets of those days look like orphans there. So a secret is offered only when
-//    this database has at least one audit entry of the business from the secret's making until SEEN_WINDOW_MS after it (any
-//    entry: a sign-in, a change, an operator step). Otherwise it is kept and counted apart ("this database knows nothing of that
-//    day") and never deleted; the others go on. The look-up uses the primary key of platform.audit_log: its ids are uuidv7, so
-//    they sort by the time they were written, and a range of ids is a range of time (`at` is checked as well).
+//    this database has an audit entry of the business, from the secret's making until SEEN_WINDOW_MS after it, of an action that
+//    makes or rotates a secret of that purpose (SECRET_MADE_ACTIONS), written by the business's own people or service clients.
+//    Logins, system and operator rows do not count: a restored copy writes those itself. Otherwise the secret is kept and counted
+//    apart ("this database knows nothing of that day") and never deleted; the others go on. When in doubt, keep.
+//    The look-up uses the primary key of platform.audit_log: its ids are uuidv7, so they sort by the time they were written, and
+//    a range of ids is a range of time (`at` is checked as well).
 //  * One audit entry before anything is deleted (what is planned) and one after (what was really deleted, also after a failure
 //    half way, which is then thrown as OrphanRemovalStopped with both numbers). The counts, the operator and the ticket; never
 //    a name.
@@ -22,7 +24,12 @@ import { type Database, sql, type TenantTx } from '../platform/db/index.ts';
 import { ORPHAN_RECOVERY_DAYS } from '../platform/secrets/aws.ts';
 import type { SecretRef, SecretStore } from '../platform/secrets/index.ts';
 import { findSecretOrphans, REFERENCE_UNKNOWN } from '../platform/secrets/orphans.ts';
-import { KNOWN_SECRET_PURPOSES, purposeOf, secretReferenceCensus } from './secret-references.ts';
+import {
+  KNOWN_SECRET_PURPOSES,
+  purposeOf,
+  SECRET_MADE_ACTIONS,
+  secretReferenceCensus,
+} from './secret-references.ts';
 
 export const ORPHAN_MIN_AGE_MS = 7 * 86_400_000;
 export const SEEN_WINDOW_MS = 86_400_000;
@@ -35,14 +42,20 @@ function uuidv7Floor(ms: number): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-7000-8000-000000000000`;
 }
 
-/** Whether this database has an audit entry of the transaction's business in [from, from + SEEN_WINDOW_MS]. */
-export async function auditSeenAfter(tx: TenantTx, from: Date): Promise<boolean> {
+/**
+ * Whether this database has an audit entry of the transaction's business in [from, from + SEEN_WINDOW_MS] of one of `actions`,
+ * written by its own people or service clients.
+ */
+export async function auditSeenAfter(tx: TenantTx, from: Date, actions: readonly string[]): Promise<boolean> {
+  if (actions.length === 0) return false;
   const to = new Date(from.getTime() + SEEN_WINDOW_MS);
   const r = await sql<{ seen: boolean }>`
     select exists (
       select 1 from platform.audit_log
        where id >= ${uuidv7Floor(from.getTime())}::uuid and id < ${uuidv7Floor(to.getTime() + ID_SLACK_MS)}::uuid
-         and at >= ${from} and at <= ${to}) as seen`.execute(tx.db);
+         and at >= ${from} and at <= ${to}
+         and actor_type in ('membership', 'service_client')
+         and action = any(${[...actions]}::text[])) as seen`.execute(tx.db);
   return r.rows[0]?.seen === true;
 }
 
@@ -106,7 +119,12 @@ export async function secretOrphans(
   for (const o of found.orphans) {
     const purpose = purposeOf(o.ref);
     if (purpose === undefined || !KNOWN_SECRET_PURPOSES.has(purpose)) unknownPurpose++;
-    else if (!(await d.db.withTenant(i.tenantId, (tx) => auditSeenAfter(tx, o.createdAt)))) keptUnknownDay++;
+    else if (
+      !(await d.db.withTenant(i.tenantId, (tx) =>
+        auditSeenAfter(tx, o.createdAt, SECRET_MADE_ACTIONS[purpose] ?? []),
+      ))
+    )
+      keptUnknownDay++;
     else removable.push({ ...o, purpose });
   }
   if (i.deleteCount === undefined)
