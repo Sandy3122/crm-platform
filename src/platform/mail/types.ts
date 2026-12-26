@@ -112,7 +112,7 @@ export interface OperatorSignInMail {
 }
 
 /**
- * M17-18 (PADR-102 point 3): the invite to our own operator console. The console's address only (no name, no role, no
+ * M17-18 (PADR-102 point 3): the invite to our own operator console: its address only (no name, no role, no
  * code): the person signs in there with this e-mail address and sets up an authenticator app at the first sign-in.
  */
 export interface OperatorInviteMail {
