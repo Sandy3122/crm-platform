@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored). Every value here is made up.
+management_account_id = "000000000000"
+account_ids = {
+  nonproduction = "111111111111"
+  production    = "222222222222"
+  backup        = "333333333333"
+}
+region_rule_on = ["nonproduction"]
+break_glass_role_arn = "arn:aws:iam::333333333333:role/crm-break-glass"
