@@ -11,31 +11,68 @@ import pg from 'pg';
 import { EnvFileRefused, loadLocalEnv } from '../env.ts';
 import { BootstrapRefused, type BootstrapSettings, bootstrapSettings } from './settings.ts';
 
-const ROLES = [
-  // owner/migration role: owns every table; used only by migrations and audited tooling
-  { name: 'crm_owner', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+/** Which password a role gets: the owner and the identity remover each have one of their own, the others share one. */
+type Secret = 'owner' | 'remover' | 'application';
+export interface Role {
+  name: string;
+  attrs: string;
+  secret: Secret;
+}
+
+const ROLES: readonly Role[] = [
+  // owner/migration role: owns every table; used only by migrations and audited tooling. Its own password
+  // (CRM_DB_OWNER_PASSWORD), so a process that knows the application's cannot log in as the owner and switch RLS off
+  { name: 'crm_owner', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls', secret: 'owner' },
   // API and workers: owns nothing, no BYPASSRLS, cannot alter tables or policies
-  { name: 'crm_app', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  { name: 'crm_app', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls', secret: 'application' },
   // cross-tenant discovery: scheduling columns and claim columns only
-  { name: 'crm_dispatcher', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  {
+    name: 'crm_dispatcher',
+    attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls',
+    secret: 'application',
+  },
   // inbound router: reads the routing table only (PADR-045)
-  { name: 'crm_router', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  {
+    name: 'crm_router',
+    attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls',
+    secret: 'application',
+  },
   // provisioning: creates tenants, cannot read tenant data (PADR-021)
-  { name: 'crm_provisioner', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  {
+    name: 'crm_provisioner',
+    attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls',
+    secret: 'application',
+  },
   // erasure (PADR-029, M1-09, owner-approved 2026-11-06): deletes the consent records and contact points of an
   // erased person, which crm_app may never delete; under RLS, only the columns the catalog check allows
-  { name: 'crm_eraser', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  {
+    name: 'crm_eraser',
+    attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls',
+    secret: 'application',
+  },
   // connection setup (PADR-081, M4-03; owner-approved 2026-11-21): the only role that may write the routing table and
   // the messaging connection; used only by the connect-WhatsApp command, inside the tenant's own context
-  { name: 'crm_connector', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  {
+    name: 'crm_connector',
+    attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls',
+    secret: 'application',
+  },
   // tenant deletion (PADR-031 step 5, M11-14; owner-authorised 2026-12-22): deletes the rows of one offboarded tenant,
   // under RLS inside that tenant's context; DELETE only (no reads of tenant columns), never the kept invoice records.
   // Used only by the offboarding tool (src/platform/tenancy/offboarding.ts)
-  { name: 'crm_deleter', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
+  {
+    name: 'crm_deleter',
+    attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls',
+    secret: 'application',
+  },
   // unused sign-ins (M12-09; the owner decided on 2026-12-22 to build it, and was shown these lines before the merge):
   // deletes a sign-in identity and its links to a deleted clinic, nothing else; reads ids and the issuer, never an address. Used only by src/platform/tenancy/unused-identities.ts
-  { name: 'crm_identity_remover', attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls' },
-] as const;
+  {
+    name: 'crm_identity_remover',
+    attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls',
+    secret: 'remover',
+  },
+];
 
 /**
  * What the server stores for a password (SCRAM-SHA-256, RFC 5803), made here: the statement never carries the password itself, so
@@ -59,7 +96,7 @@ async function isSuperuser(c: pg.Client): Promise<boolean> {
  * to switch them off, so a master user without it leaves them out there. A role it made cannot have them (nobody without
  * SUPERUSER can give them), and `checkRoleAttributes` proves it after every run.
  */
-function attributes(r: (typeof ROLES)[number], superuser: boolean, exists: boolean): string {
+function attributes(r: Role, superuser: boolean, exists: boolean): string {
   if (superuser || !exists) return `${r.attrs} noreplication`;
   return r.attrs
     .split(' ')
@@ -68,11 +105,11 @@ function attributes(r: (typeof ROLES)[number], superuser: boolean, exists: boole
 }
 
 /** After every run, whoever ran it: no role of ours may have more than LOGIN. Names roles, never a password. */
-async function checkRoleAttributes(c: pg.Client): Promise<void> {
+async function checkRoleAttributes(c: pg.Client, roles: readonly Role[]): Promise<void> {
   const r = await c.query<{ name: string }>(
     `select rolname as name from pg_roles where rolname = any($1)
         and (rolsuper or rolbypassrls or rolreplication or rolcreatedb or rolcreaterole or not rolcanlogin) order by 1`,
-    [ROLES.map((x) => x.name)],
+    [roles.map((x) => x.name)],
   );
   if (r.rows.length > 0)
     throw new Error(
@@ -80,8 +117,18 @@ async function checkRoleAttributes(c: pg.Client): Promise<void> {
     );
 }
 
-/** Only with settings from `bootstrapSettings`, which refuses unsafe ones (M12-29). */
-export async function bootstrapRoles(s: BootstrapSettings): Promise<void> {
+/** The password of one role, from the settings of this run. */
+function passwordOf(r: Role, s: BootstrapSettings): string {
+  if (r.secret === 'owner') return s.ownerPassword;
+  if (r.secret === 'remover') return s.identityRemoverPassword;
+  return s.password;
+}
+
+/**
+ * Only with settings from `bootstrapSettings`, which refuses unsafe ones (M12-29). `roles`: the nine roles; a test passes stand-ins
+ * of its own, so the shared test server keeps the passwords every other test uses.
+ */
+export async function bootstrapRoles(s: BootstrapSettings, roles: readonly Role[] = ROLES): Promise<void> {
   const c = new pg.Client({ connectionString: s.rootUrl });
   await c.connect();
   try {
@@ -94,17 +141,17 @@ export async function bootstrapRoles(s: BootstrapSettings): Promise<void> {
       if ((await c.query("select 1 from pg_roles where rolname = 'crm_owner'")).rowCount === 1)
         await takeOwnerMembershipAway(c);
     }
-    for (const r of ROLES) {
+    for (const r of roles) {
       const exists = (await c.query('select 1 from pg_roles where rolname = $1', [r.name])).rowCount === 1;
       const verb = exists ? 'alter' : 'create';
       // password only for local/CI TCP connections; RDS uses Secrets Manager or IAM authentication
-      // M12-09: crm_identity_remover has its own, so a process that knows the password of the others cannot become it
-      const password = r.name === 'crm_identity_remover' ? s.identityRemoverPassword : s.password;
+      // M12-09: crm_identity_remover has its own, so a process that knows the password of the others cannot become it;
+      // M15: so has crm_owner (passwordOf)
       await c.query(
-        `${verb} role ${r.name} with ${attributes(r, superuser, exists)} password ${pg.escapeLiteral(scramVerifier(password))}`,
+        `${verb} role ${pg.escapeIdentifier(r.name)} with ${attributes(r, superuser, exists)} password ${pg.escapeLiteral(scramVerifier(passwordOf(r, s)))}`,
       );
     }
-    await checkRoleAttributes(c);
+    await checkRoleAttributes(c, roles);
   } finally {
     await c.end();
   }

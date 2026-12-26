@@ -27,7 +27,7 @@ export const CATALOGUE = {
       module: 'messaging',
       kind: 'send_message',
       permissions: ['conversations.manage'],
-      entity_types: ['booking'],
+      entity_types: ['booking', 'inquiry', 'contact'],
     },
     {
       name: 'contacts.tag_or_list',

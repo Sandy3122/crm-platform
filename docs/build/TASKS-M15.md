@@ -297,7 +297,7 @@ Steps: HTTPS only; ACM certificate; WAF with managed rules and a rate per IP. Pa
 |---|---|---|
 | `/v1/*` | API | Includes the public form, lead-source, website-tracking and WhatsApp-tap routes under `/v1/public/...` and the token endpoint `/v1/oauth/token` |
 | `/webhooks/meta`, `/webhooks/gallabox/*` | API | Inbound webhooks; one rule `/webhooks/*` |
-| `/oauth/google/callback` (exactly, GET) | API | M16-14a, not merged yet. Its query string carries a one-time code: **the load balancer and WAF logs must leave out query strings** |
+| `/oauth/google/callback` (exactly, GET) | API | M16-14a, in `main` since 2026-12-26 (#351; `src/modules/adresult/routes.ts`). Its query string carries a one-time code: **the load balancer and WAF logs must leave out query strings** |
 | `/livez`, `/readyz` | API, but **not routed from the internet** | The target-group health check asks `/readyz` on each copy directly; the container check asks `/livez` (runbook B9) |
 | everything else | `web` | The staff app, deep links and `/t/v1.js` (the tracking script). The web image answers 404 for every API path above, never the app's page |
 

@@ -33,6 +33,11 @@ export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 /** The one scope we ask for: sending conversions through the Data Manager API. */
 export const DATAMANAGER_SCOPE = 'https://www.googleapis.com/auth/datamanager';
+/**
+ * M16-14c: the Google Ads API scope, asked only by "Pick from a list" (a second sign-in with include_granted_scopes). Google has no
+ * read-only one: it allows writing, so reading only is held by google-ads-read.ts (two reading calls, nothing else).
+ */
+export const ADWORDS_SCOPE = 'https://www.googleapis.com/auth/adwords';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_ANSWER_BYTES = 65_536;
@@ -96,6 +101,8 @@ export type GoogleExchangeAnswer =
       readonly accessExpiresAt: Date;
       /** Set only when the person granted time-limited access. */
       readonly refreshExpiresAt: Date | null;
+      /** M16-14c: the person also granted the Google Ads scope (only a "Pick from a list" sign-in asks for it) */
+      readonly grantsAdwords: boolean;
     }
   /** The person did not grant the datamanager scope (or Google did not say it was granted): nothing to keep. */
   | { readonly kind: 'scope_missing' }
@@ -108,6 +115,15 @@ export type GoogleExchangeAnswer =
   | { readonly kind: 'no_answer' }
   /** Our own client is refused (wrong secret, deleted client, wrong return address): an operations matter. */
   | { readonly kind: 'unusable' };
+
+/**
+ * The stored refresh token itself, for the one step that moves a pick's token to its connection (google-list-routes.ts save).
+ * Read here, the sign-in client being the one Google place that reveals it; with the business (M15: its tag must match).
+ * Throws the store's error unchanged (the caller answers it as one refusal).
+ */
+export function readGoogleRefreshToken(source: GoogleRefreshSource): Promise<string> {
+  return source.secrets.reveal(source.secretRef, source.tenantId);
+}
 
 /** The answer of a refresh. Closed. In the words of the ad results port where they match (`access_expired`, `busy`). */
 export type GoogleRefreshAnswer =
@@ -124,7 +140,7 @@ export interface GoogleRefreshSource {
   /** The reference under which the caller stored the refresh token itself. */
   readonly secretRef: SecretRef;
   /** the business of the connection: its token must carry that business's tag (M15) */
-  readonly tenantId?: string;
+  readonly tenantId: string;
 }
 
 export interface GoogleCallOptions {
@@ -133,8 +149,11 @@ export interface GoogleCallOptions {
 }
 
 export interface GoogleOAuthClient {
-  /** A fresh state and verifier and the address with them. No request is made. */
-  start(): GoogleSignInStart;
+  /**
+   * A fresh state and verifier and the address with them. No request is made. M16-14c: `wider` also asks for the Google Ads scope,
+   * with include_granted_scopes (the new token holds both).
+   */
+  start(o?: { readonly wider?: boolean }): GoogleSignInStart;
   /** Exchanges the code from the return address once, with the verifier of the same sign-in. */
   exchange(
     input: { readonly code: string; readonly verifier: Concealed },
@@ -155,7 +174,12 @@ export function pkceChallenge(verifier: string): string {
 
 /** Whether a `scope` answer (space-delimited, case-sensitive) holds the datamanager scope. */
 export function grantsDataManager(scope: unknown): boolean {
-  return typeof scope === 'string' && scope.length <= 4_096 && scope.split(' ').includes(DATAMANAGER_SCOPE);
+  return grantsScope(scope, DATAMANAGER_SCOPE);
+}
+
+/** Whether a `scope` answer (space-delimited, case-sensitive) holds this scope. */
+export function grantsScope(scope: unknown, wanted: string): boolean {
+  return typeof scope === 'string' && scope.length <= 4_096 && scope.split(' ').includes(wanted);
 }
 
 /** Token-endpoint error codes we act on (RFC 6749 section 5.2 and Google's web server page). Anything else: unknown. */
@@ -332,7 +356,7 @@ export function createGoogleOAuthClient(opts: GoogleOAuthOptions): GoogleOAuthCl
     typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= max ? v : undefined;
 
   return {
-    start() {
+    start(so) {
       const state = b64url(randomBytes(32)); // 43 characters
       const verifier = b64url(randomBytes(48)); // 64 unreserved characters
       const url = new URL(authUrl);
@@ -340,7 +364,8 @@ export function createGoogleOAuthClient(opts: GoogleOAuthOptions): GoogleOAuthCl
       q.set('client_id', opts.clientId);
       q.set('redirect_uri', opts.redirectUri);
       q.set('response_type', 'code');
-      q.set('scope', DATAMANAGER_SCOPE);
+      q.set('scope', so?.wider ? `${DATAMANAGER_SCOPE} ${ADWORDS_SCOPE}` : DATAMANAGER_SCOPE);
+      if (so?.wider) q.set('include_granted_scopes', 'true');
       q.set('access_type', 'offline');
       q.set('prompt', 'consent');
       q.set('state', state);
@@ -381,6 +406,7 @@ export function createGoogleOAuthClient(opts: GoogleOAuthOptions): GoogleOAuthCl
         accessToken: new Concealed(t.access),
         accessExpiresAt: new Date(at + t.expiresIn * 1000),
         refreshExpiresAt: t.refreshExpiresIn === undefined ? null : new Date(at + t.refreshExpiresIn * 1000),
+        grantsAdwords: grantsScope(out.body.scope, ADWORDS_SCOPE),
       };
     },
 

@@ -52,6 +52,30 @@ nothing. Any other answer, or none, saves the connection with `health_code` `not
 Before the first real business: the owner's own test dataset (a second dataset: Meta's test code is not a sandbox), one lead-form
 lead, and Events Manager shows the event.
 
+## Google in production (M16-14b)
+
+Only the production worker sends to Google, and only when the sign-in client is set (`CRM_GOOGLE_OAUTH_CLIENT_ID` and `_SECRET`,
+and the public address); without it Google results wait and the page says sending is not available. Development, tests and CI
+cannot reach Google (the adapter refuses Google's address outside production).
+
+- Access tokens live only in the worker's memory, per connection and secret reference, renewed 5 minutes before they end; a
+  restart simply asks Google for new ones. Nothing to clean up.
+- Google says the sign-in was revoked (`invalid_grant`) or a policy forbids it: the connection shows "access expired", the
+  business's admins are told once and press Reconnect. Results wait for that; nothing is lost while they wait.
+- Google refuses our own client (`invalid_client`, a deleted client): operations log `ad_results.ops` with code `unusable`;
+  the businesses are not told. Fix the client in Google Cloud and the secret store, then the hourly check goes on by itself.
+- Fair share: while more than one business is sending, one business may use at most half of what the others left of the minute
+  and of the day; a business alone may use everything. Over its share it simply waits (no error, no back-off). Known and
+  accepted: when several businesses flood at the same moment, each holds back to its half, so part of the minute can stay
+  unused for that minute; nothing is lost, it goes in the next one.
+- **Several worker processes.** The counts (the 240 a minute of a process, the shares, the 10 requests in flight) are kept in
+  each process's memory. With N workers sending to Google, together they may reach N x 240 requests a minute: above Google's 300
+  from 2 workers on. Google then answers 429, every worker slows down and nothing is lost, but results come later. The day's
+  100,000 is not counted by us at all: Google's `daily_limit` answer pauses each worker on its first such answer. Before running
+  more than one Google-sending worker, give each a lower minute (a shared counter comes only when that is measured).
+- Before the first real business: the owner's own Google Ads test account, one lead with a gclid, and the conversion shows in
+  Google Ads (it can take hours).
+
 ## Daily limits
 
 A platform's `daily_limit` answer says whose limit it is:

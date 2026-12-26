@@ -85,7 +85,16 @@ const VARIABLE_WORDS: Record<string, () => string> = {
   location_name: () => t('automations.variable.location_name', 'name of the Location'),
 };
 
-export const categoryWords = (code: string): string => CATEGORY_WORDS[code]?.() ?? code;
+/** What a message about a lead or a customer is called: the answer to their request (`transactional`) or marketing. */
+const LEAD_CATEGORY_WORDS: Record<string, () => string> = {
+  transactional: () => t('automations.category.answer', 'Answer to their request'),
+  marketing: () => t('automations.category.marketing', 'marketing'),
+};
+export const categoryWords = (code: string, entity?: string): string =>
+  (entity === 'inquiry' || entity === 'contact' ? LEAD_CATEGORY_WORDS : CATEGORY_WORDS)[code]?.() ?? code;
+
+/** The two fields a message to a lead or a customer may be filled from (the server refuses any other). */
+export const LEAD_VARIABLE_FIELDS = ['first_name', 'location_name'] as const;
 export const recipientWords = (code: string): string => RECIPIENT_WORDS[code]?.() ?? code;
 export const variableWords = (code: string): string => VARIABLE_WORDS[code]?.() ?? code;
 
@@ -180,7 +189,7 @@ export function definitionErrorWords(field: string, code: string): string {
     'steps.action:not_for_this_record': () =>
       t(
         'automations.invalid.actionWrongRecord',
-        'One step cannot be used with what starts this automation: it only works on another kind of record.',
+        'One step does not fit what starts this automation: it works on another kind of record.',
       ),
     'steps.guards:unknown': () => t('automations.invalid.guards', 'One step names a check nobody knows.'),
     'steps.drop_after_ms:invalid': () =>
@@ -202,13 +211,13 @@ export function definitionErrorWords(field: string, code: string): string {
     'steps.params:reply_buttons_invalid': () =>
       t(
         'automations.invalid.replyButtons',
-        'Confirm buttons can only be put on a message about a {booking}, never on a marketing message.',
+        'Confirm buttons go only on a message about a {booking}, never marketing.',
         { booking: bookingWord() },
       ),
     'steps.params:field_not_approved': () =>
       t(
         'automations.invalid.fieldNotApproved',
-        'A message can only be filled from the few fields the platform approves.',
+        'A message can only be filled from the fields the platform approves.',
       ),
     'steps.params:param_unknown': () =>
       t('automations.invalid.paramUnknown', 'One step has a setting that does not belong to it.'),
@@ -236,7 +245,7 @@ export function definitionErrorWords(field: string, code: string): string {
     'steps.condition:value_personal': () =>
       t(
         'automations.invalid.valuePersonal',
-        'A value in a condition looks like an e-mail address or a phone number. Personal details cannot be saved here.',
+        'A condition value looks like an e-mail address or a phone number. Personal details cannot be saved here.',
       ),
     'steps.condition:value_too_long': () =>
       t('automations.invalid.valueTooLong', 'A value in a condition is longer than 200 characters.'),

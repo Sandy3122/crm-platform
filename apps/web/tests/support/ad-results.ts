@@ -129,6 +129,7 @@ type Kind =
   | 'changeRule'
   | 'removeRule'
   | 'connect'
+  | 'google'
   | 'disconnect'
   | 'sendAgain';
 
@@ -145,6 +146,12 @@ export interface AdWorld {
   refuse: Partial<Record<Kind, Answer>>;
   /** the `Allow` header of the platforms answer: `GET, PATCH` with the right to manage, `GET` without; null: no header (older server) */
   allow: string | null;
+  /** "Choose from a list" is on: the platforms answer carries `Ad-Result-Lists: google` */
+  lists: boolean;
+  /** the accounts and conversion actions Google would show, and what the list routes answer instead (once) */
+  accounts: { id: string; name: string; manager: boolean; level: number; login_account_id: string | null; test_account: boolean }[];
+  actions: Record<string, { owner_id: string; data: { id: string; name: string; type: string; category: string; counting_type: string; click_window_days: number | null; warnings: string[] }[]; warnings?: string[] }>;
+  listRefuse: Answer | null;
   /** a read answers with this instead */
   readRefuse: Partial<Record<'platforms' | 'rules' | 'log', Answer>>;
 }
@@ -157,6 +164,10 @@ export const adWorld = (over: Partial<AdWorld> = {}): AdWorld => ({
   logQueries: [],
   stepUp: false,
   allow: null,
+  lists: false,
+  accounts: [],
+  actions: {},
+  listRefuse: null,
   refuse: {},
   readRefuse: {},
   ...over,
@@ -216,9 +227,12 @@ export async function mockAdResults(page: Page, w: AdWorld): Promise<void> {
     }),
   );
   await page.route(/\/v1\/ad-results\/platforms$/, (route) =>
-    w.allow === null || w.readRefuse.platforms
+    w.readRefuse.platforms
       ? read('platforms', { data: w.platforms })(route)
-      : route.fulfill({ json: { data: w.platforms }, headers: { allow: w.allow } }),
+      : route.fulfill({
+          json: { data: w.platforms },
+          headers: { ...(w.allow === null ? {} : { allow: w.allow }), ...(w.lists ? { 'ad-result-lists': 'google' } : {}) },
+        }),
   );
   await page.route(/\/v1\/ad-results\/rules$/, (route) => {
     if (route.request().method() === 'GET') return read('rules', { data: w.rules })(route);
@@ -293,6 +307,67 @@ export async function mockAdResults(page: Page, w: AdWorld): Promise<void> {
       return route.fulfill({ json: { ...made, warnings }, headers: { etag: `"${made.version}"` } });
     }),
   );
+  // Google's sign-in: the answer is Google's address; the browser then leaves for it (a page of our own stands in for Google)
+  await page.route('https://accounts.google.com/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<title>Google</title><p>Synthetic Google sign-in</p>' }),
+  );
+  const listed = (route: Route, json: unknown) => {
+    const refusal = w.listRefuse;
+    if (refusal) return refusal(route);
+    return route.fulfill({ json });
+  };
+  await page.route(/\/v1\/ad-results\/connections\/google\/accounts$/, (route) => {
+    keep(route);
+    return listed(route, { data: w.accounts, truncated: false, warnings: [] });
+  });
+  await page.route(/\/v1\/ad-results\/connections\/google\/accounts\/\d{10}\/conversion-actions/, (route) => {
+    keep(route);
+    const id = new URL(route.request().url()).pathname.split('/').at(-2) ?? '';
+    const a = w.actions[id];
+    return listed(route, { owner_id: a?.owner_id ?? id, login_account_id: null, data: a?.data ?? [], truncated: false, warnings: a?.warnings ?? [] });
+  });
+  await page.route(/\/v1\/ad-results\/connections\/google\/pick$/, (route) => {
+    keep(route);
+    return route.fulfill({ json: { ended: true } });
+  });
+  await page.route(/\/v1\/ad-results\/connections\/google\/account$/, (route) =>
+    answer(route, 'google', (sent) => {
+      const p = platformOf('google');
+      if (!p) return NOT_FOUND(route);
+      const current = p.connections.find((c) => c.purpose === 'results');
+      if (current ? stale(route, current.version) || !sent.headers['if-match'] : sent.headers['if-match'] !== undefined) return STALE(route);
+      if (w.stepUp) return secondFactor(route);
+      const body = sent.body as { account_id: string };
+      const made = conn(70, { platform: 'google', account_id: body.account_id, version: (current?.version ?? 0) + 1 });
+      p.connections = [made];
+      return route.fulfill({ json: { ...made, warnings: [] }, headers: { etag: `"${made.version}"` } });
+    }),
+  );
+  await page.route(/\/v1\/ad-results\/connections\/google\/sign-in$/, (route) =>
+    answer(route, 'google', (sent) => {
+      const p = platformOf('google');
+      if (!p) return NOT_FOUND(route);
+      const body = sent.body as { account_id?: string; login_account_id?: string | null; wider?: boolean };
+      const current = p.connections.find((c) => c.purpose === 'results');
+      if (body.wider) {
+        if (!w.lists) return fieldProblem(400, [{ field: 'wider', code: 'not_available' }])(route);
+        if (w.stepUp) return secondFactor(route);
+        return route.fulfill({ json: { address: 'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic-wider' } });
+      }
+      // the server's rule: a connection that is shown needs its version; none shown, no version
+      if (current ? stale(route, current.version) || !sent.headers['if-match'] : sent.headers['if-match'] !== undefined)
+        return STALE(route);
+      if (w.stepUp) return secondFactor(route);
+      if (p.warnings.includes('google_sign_in_not_available'))
+        return fieldProblem(400, [{ field: 'platform', code: 'not_available' }])(route);
+      if (!/^\d{10}$/.test(body.account_id ?? ''))
+        return fieldProblem(400, [{ field: 'account_id', code: 'invalid' }])(route);
+      return route.fulfill({
+        json: { address: 'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic' },
+        headers: { 'cache-control': 'no-store' },
+      });
+    }),
+  );
   await page.route(/\/v1\/ad-results\/connections\/[0-9a-f-]{36}$/, (route) =>
     answer(route, 'disconnect', () => {
       const p = w.platforms.find((x) => x.connections.some((c) => c.id === lastPart(route)));
@@ -330,7 +405,7 @@ export async function mockAdResults(page: Page, w: AdWorld): Promise<void> {
 /** Opens a page with a world and waits for its heading. */
 export async function visitAds(
   browser: Browser,
-  path: (typeof PAGE)[keyof typeof PAGE],
+  path: (typeof PAGE)[keyof typeof PAGE] | string,
   w: AdWorld,
   opts: Parameters<typeof openWa>[1] = {},
 ): Promise<Page> {

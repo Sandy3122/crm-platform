@@ -1,6 +1,7 @@
 // M12-29: the role bootstrap decides what it may do before it connects. The real program, as an operator starts it.
 // Not covered here: that it makes a new database, and that no password reaches the server's log (tried by hand, see the task file).
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { cpSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,12 +17,15 @@ const ROOT_PW = 'RootPw-Quillon-77';
 const PW = 'AppPw-Quillon-78';
 const OWN = 'RemoverPw-Quillon-79';
 const KNOWN = 'dev-only-not-secret';
+/** M15: the owner's own password, made at run time (test/bootstrap-owner-password.test.ts) */
+const OWNER_PW = randomBytes(18).toString('base64url');
 const LOCAL = `postgres://postgres:${ROOT_PW}@127.0.0.1:1/postgres`; // nothing listens there
 const production = {
   NODE_ENV: 'production',
   ROOT_DATABASE_URL: `postgres://master:${ROOT_PW}@db.clinic.invalid:5432/postgres`,
   CRM_DB_PASSWORD: PW,
   CRM_DB_IDENTITY_REMOVER_PASSWORD: OWN,
+  CRM_DB_OWNER_PASSWORD: OWNER_PW,
   CRM_DB_NAME: 'crm',
 };
 
@@ -36,7 +40,8 @@ function expectRefused(env: Record<string, string>, names: RegExp, program = 'to
   expect(output).toMatch(/^bootstrap: refused, nothing was changed: .+\n$/);
   expect(output).toMatch(names);
   expect(run.status).toBe(1);
-  for (const value of [ROOT_PW, PW, OWN, KNOWN, 'clinic.invalid']) expect(output).not.toContain(value);
+  for (const value of [ROOT_PW, PW, OWN, OWNER_PW, KNOWN, 'clinic.invalid'])
+    expect(output).not.toContain(value);
 }
 
 describe('the bootstrap', () => {

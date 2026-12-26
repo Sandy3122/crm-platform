@@ -67,7 +67,7 @@ export function PublishDialog({
       title={t('automations.publish.title', 'Turn this automation on?')}
       description={t(
         'automations.publish.description',
-        'Publishing makes these steps the live version. From then on the automation acts by itself whenever its trigger happens.',
+        'Publishing makes these steps the live version. The automation then acts whenever its trigger happens.',
       )}
       confirmLabel={t('automations.publish.confirm', 'Publish and turn on')}
       pendingLabel={t('automations.publish.pending', 'Publishing')}
@@ -80,7 +80,7 @@ export function PublishDialog({
           <p role="alert" className="font-medium text-[var(--color-danger)]">
             {t(
               'builder.publish.changed',
-              'You changed something after the draft was saved. Close this, save the draft again, then publish.',
+              'You changed something after the draft was saved. Close this, save the draft, then publish.',
             )}
           </p>
         ) : null}
@@ -113,7 +113,7 @@ export function PublishDialog({
                 ? t('automations.publish.noFields', 'No condition reads a field of a record.')
                 : t(
                     'automations.publish.fields',
-                    'You must be able to read every field named in the {count, plural, one {# field condition} other {# field conditions}}.',
+                    'You must be able to read every field in the {count, plural, one {# field condition} other {# field conditions}}.',
                     { count: fieldConditions },
                   )}
             </li>
@@ -121,7 +121,7 @@ export function PublishDialog({
             <li>
               {t(
                 'automations.publish.loops',
-                'It is refused if it could start another automation that starts this one again.',
+                'Refused if it could start another automation that starts this one again.',
               )}
             </li>
           </ul>
@@ -135,7 +135,7 @@ export function PublishDialog({
               {caps
                 ? t(
                     'automations.publish.breaker',
-                    'For its first {days, plural, one {# day} other {# days}} it may act at most {cap, plural, one {# time} other {# times}} an hour. Past that it is paused by itself and you are told.',
+                    'For its first {days, plural, one {# day} other {# days}} it may act at most {cap, plural, one {# time} other {# times}} an hour, then it pauses.',
                     { days: caps.new_workflow_days, cap: caps.breaker_fixed_cap_per_hour },
                   )
                 : t(
@@ -147,7 +147,7 @@ export function PublishDialog({
               {caps
                 ? t(
                     'automations.publish.perConversation',
-                    'One person gets at most {hour, plural, one {# marketing message} other {# marketing messages}} an hour from this automation, and at most {day, plural, one {# automated message} other {# automated messages}} a day from all of them together.',
+                    'One person gets at most {hour, plural, one {# marketing message} other {# marketing messages}} an hour from this automation, and {day, plural, one {# automated message} other {# automated messages}} a day from all automations.',
                     {
                       hour: caps.per_conversation_per_hour_per_workflow,
                       day: caps.per_conversation_per_day,
@@ -164,7 +164,7 @@ export function PublishDialog({
           <Checkbox isSelected={cancelInFlight} onChange={setCancelInFlight}>
             {t(
               'automations.publish.cancelInFlight',
-              'End the runs still waiting on the old version instead of letting them finish',
+              'End runs still waiting on the old version instead of letting them finish',
             )}
           </Checkbox>
         ) : null}

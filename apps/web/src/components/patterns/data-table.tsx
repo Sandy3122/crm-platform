@@ -15,7 +15,6 @@ import {
   useReactTable,
   type VisibilityState,
 } from '@tanstack/react-table';
-import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ArrowDown,
   ArrowUp,
@@ -26,6 +25,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { useFixedRows } from '@/components/patterns/use-fixed-rows';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -373,17 +373,12 @@ export function DataTable<TData>({
   }
 
   /* Virtual rows: spacer rows keep a real <table> (screen-reader table semantics, sticky header). */
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
-    overscan: OVERSCAN,
-  });
-  const virtualItems = virtualizer.getVirtualItems();
-  const totalSize = virtualizer.getTotalSize();
-  const padStart = virtualItems.length > 0 ? (virtualItems[0]?.start ?? 0) : 0;
-  const padEnd = virtualItems.length > 0 ? totalSize - (virtualItems[virtualItems.length - 1]?.end ?? 0) : 0;
+  const virtual = useFixedRows({ count: rows.length, rowHeight, overscan: OVERSCAN });
+  const { padStart, padEnd, scrollToIndex, element } = virtual;
+  const virtualItems = Array.from(
+    { length: Math.max(virtual.last - virtual.first + 1, 0) },
+    (_, n) => virtual.first + n,
+  );
 
   /* Keyboard: one tab stop for the rows (roving), Arrow/Home/End move, Enter opens, Space selects. */
   const [activeIndex, setActiveIndex] = useState(0);
@@ -391,12 +386,12 @@ export function DataTable<TData>({
     (index: number) => {
       const clamped = Math.max(0, Math.min(rows.length - 1, index));
       setActiveIndex(clamped);
-      virtualizer.scrollToIndex(clamped);
+      scrollToIndex(clamped);
       requestAnimationFrame(() => {
-        scrollRef.current?.querySelector<HTMLElement>(`[data-row-index="${clamped}"]`)?.focus();
+        element()?.querySelector<HTMLElement>(`[data-row-index="${clamped}"]`)?.focus();
       });
     },
-    [rows.length, virtualizer],
+    [rows.length, scrollToIndex, element],
   );
 
   const onRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, row: Row<TData>, index: number) => {
@@ -475,7 +470,7 @@ export function DataTable<TData>({
           </EmptyState>
         ) : (
           <div
-            ref={scrollRef}
+            ref={virtual.ref}
             data-density={density}
             className="overflow-auto"
             style={{ maxBlockSize: maxBodyHeight }}
@@ -579,21 +574,21 @@ export function DataTable<TData>({
                         <td colSpan={leafColumns.length} />
                       </tr>
                     ) : null}
-                    {virtualItems.map((item) => {
-                      const row = rows[item.index];
+                    {virtualItems.map((index) => {
+                      const row = rows[index];
                       if (!row) return null;
                       const selected = row.getIsSelected();
                       return (
                         <TableRow
                           key={row.id}
-                          data-row-index={item.index}
+                          data-row-index={index}
                           data-selected={selected || undefined}
-                          aria-rowindex={pageState.pageIndex * pageState.pageSize + item.index + 2}
-                          tabIndex={item.index === Math.min(activeIndex, rows.length - 1) ? 0 : -1}
+                          aria-rowindex={pageState.pageIndex * pageState.pageSize + index + 2}
+                          tabIndex={index === Math.min(activeIndex, rows.length - 1) ? 0 : -1}
                           onFocus={(e) => {
-                            if (e.target === e.currentTarget) setActiveIndex(item.index);
+                            if (e.target === e.currentTarget) setActiveIndex(index);
                           }}
-                          onKeyDown={(e) => onRowKeyDown(e, row, item.index)}
+                          onKeyDown={(e) => onRowKeyDown(e, row, index)}
                           onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                           style={{ blockSize: rowHeight }}
                           className={cn(

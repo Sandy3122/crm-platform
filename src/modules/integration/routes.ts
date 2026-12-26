@@ -352,7 +352,7 @@ export function registerIntegrationRoutes(
           return { status: 201, body: presentConnection(conn) };
         } catch (e) {
           // nothing was stored: the secret goes too (best effort; an orphaned value holds no reference to it)
-          await secretStore.remove(ref).catch(() => undefined);
+          await secretStore.remove(ref, p.tx.tenantId).catch(() => undefined);
           throw e;
         }
       });

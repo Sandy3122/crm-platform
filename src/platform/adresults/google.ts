@@ -69,21 +69,27 @@ const REQUEST_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 export const GOOGLE_PER_MINUTE = 250;
 /** "We recommend sending up to 10 requests concurrently" (facts 6). */
 export const GOOGLE_IN_FLIGHT = 10;
+/** How long a request waits for a place in flight before it answers `busy` (part 2: a full cap is the process's, not the business's). */
+export const GOOGLE_IN_FLIGHT_WAIT_MS = 2_000;
 export type GoogleBucket = 'ingest' | 'status';
 
 /**
  * One per process, made by src/app and shared by every Google sender (part 2): a minute window per bucket and a cap on requests in
- * flight. A full minute or a full cap answers `busy` (not counted) without a request.
+ * flight. A full minute answers `busy` (not counted) without a request. A full cap first waits a short while for a place (part 2,
+ * audit: the cap is the whole process's, so one business must not get the engine's growing back-off for it); only then `busy`.
  */
 export class GooglePace {
   readonly #perMinute: number;
   readonly #maxInFlight: number;
+  readonly #waitMs: number;
   readonly #sent: Record<GoogleBucket, number[]> = { ingest: [], status: [] };
+  readonly #waiting: (() => void)[] = [];
   #inFlight = 0;
 
-  constructor(o: { perMinute?: number; inFlight?: number } = {}) {
+  constructor(o: { perMinute?: number; inFlight?: number; waitMs?: number } = {}) {
     this.#perMinute = Math.max(1, Math.floor(o.perMinute ?? GOOGLE_PER_MINUTE));
     this.#maxInFlight = Math.max(1, Math.floor(o.inFlight ?? GOOGLE_IN_FLIGHT));
+    this.#waitMs = Math.max(0, Math.floor(o.waitMs ?? GOOGLE_IN_FLIGHT_WAIT_MS));
   }
 
   #recent(b: GoogleBucket, now: Date): number[] {
@@ -101,9 +107,34 @@ export class GooglePace {
     return true;
   }
 
-  /** The request taken by `take` has ended (answered, failed or aborted). */
+  /**
+   * `take`, but when only the cap in flight is full it waits for a place (no back-off): until a request ends, at most `waitMs` real
+   * milliseconds, or until `signal` aborts. false: no room (nothing was taken).
+   */
+  async enter(b: GoogleBucket, now: Date, signal: AbortSignal): Promise<boolean> {
+    if (this.take(b, now)) return true;
+    if (this.freeAt(b, now) !== null || this.#waitMs === 0 || signal.aborted) return false;
+    const woken = await new Promise<boolean>((resolve) => {
+      const finish = (v: boolean) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', aborted);
+        const i = this.#waiting.indexOf(wake);
+        if (i >= 0) this.#waiting.splice(i, 1);
+        resolve(v);
+      };
+      const wake = () => finish(true);
+      const aborted = () => finish(false);
+      const timer = setTimeout(() => finish(false), this.#waitMs);
+      this.#waiting.push(wake);
+      signal.addEventListener('abort', aborted, { once: true });
+    });
+    return woken && !signal.aborted && this.take(b, now);
+  }
+
+  /** The request taken by `take` has ended (answered, failed or aborted); the first waiting request gets the place. */
   done(): void {
     this.#inFlight = Math.max(0, this.#inFlight - 1);
+    this.#waiting.shift()?.();
   }
 
   /** When the bucket has room again: null when only the cap in flight is full (the engine's own wait). */
@@ -346,7 +377,8 @@ export function createGoogleSender(o: GoogleSenderOptions): AdResultSender {
     read: (parsed: unknown) => AdResultAnswer,
   ): Promise<AdResultAnswer> {
     const now = o.clock.now();
-    if (!o.pace.take(bucket, now)) return { kind: 'busy', retryAt: o.pace.freeAt(bucket, now), taken: 'no' };
+    if (!(await o.pace.enter(bucket, now, signal)))
+      return { kind: 'busy', retryAt: o.pace.freeAt(bucket, now), taken: 'no' };
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     const both = AbortSignal.any([signal, ctl.signal]);

@@ -308,6 +308,13 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     tables: [],
     columns: ['task.task.workflow_id'],
   },
+  {
+    // M16-16: a new table
+    since: 18,
+    code: 'campaign_costs',
+    what: 'what each ad campaign cost per month, as the business typed it',
+    tables: ['inquiry.campaign_cost'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */

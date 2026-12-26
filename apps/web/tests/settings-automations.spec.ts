@@ -186,7 +186,7 @@ test.describe('publishing', () => {
       `For its first ${CATALOGUE.caps.new_workflow_days} days it may act at most ${CATALOGUE.caps.breaker_fixed_cap_per_hour} times an hour`,
     );
     await expect(dialog).toContainText(
-      `at most ${CATALOGUE.caps.per_conversation_per_day} automated messages a day`,
+      `${CATALOGUE.caps.per_conversation_per_day} automated messages a day`,
     );
     await dialog.getByRole('button', { name: 'Publish and turn on' }).click();
     await expect.poll(() => api.sent.length).toBe(1);

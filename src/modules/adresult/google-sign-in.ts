@@ -14,7 +14,7 @@
 //                                           the reserved reference; anything else ends the row being made and keeps nothing
 import { createHash } from 'node:crypto';
 import type { Concealed, GoogleOAuthClient } from '../../platform/adresults/index.ts';
-import type { TenantTx } from '../../platform/db/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { SecretRef } from '../../platform/secrets/index.ts';
 import {
   AD_GOOGLE_SIGN_INS_OPEN,
@@ -38,7 +38,8 @@ export interface GoogleSignInInput {
   memberId: string;
   /** SHA-256 of the session row's id (never the cookie) */
   sessionRef: Buffer;
-  accountId: string;
+  /** null: a "Pick from a list" sign-in (M16-14c), whose numbers are picked after the return */
+  accountId: string | null;
   loginAccountId: string | null;
   /** M16-14a part 2 (000097): the Google connection shown at the start and its version; null: none was shown */
   seen: { id: string; version: number } | null;
@@ -46,9 +47,11 @@ export interface GoogleSignInInput {
 
 export async function startGoogleSignIn(tx: TenantTx, now: Date, i: GoogleSignInInput): Promise<void> {
   await purgeGoogleSignIns(tx, now);
+  // a pick that holds a secret is not an open sign-in: it goes only through google-pick.ts (secret first, then the row)
   const open = await tx.db
     .selectFrom('adresult.google_sign_in')
     .select('id')
+    .where('secret_ref', 'is', null)
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .execute();
@@ -73,21 +76,34 @@ export async function startGoogleSignIn(tx: TenantTx, now: Date, i: GoogleSignIn
 export async function useGoogleSignIn(
   tx: TenantTx,
   now: Date,
-  a: { stateHash: Buffer; memberId: string; sessionRef: Buffer },
+  a: {
+    stateHash: Buffer;
+    memberId: string;
+    sessionRef: Buffer;
+    /** M16-14c: the reference a "Pick from a list" sign-in (one without numbers) keeps, written in this same update */
+    pickRef?: SecretRef | undefined;
+  },
 ): Promise<
   | { accountId: string; loginAccountId: string | null; seen: { id: string; version: number } | null }
+  | { pick: { id: string; secretRef: SecretRef } }
   | undefined
 > {
+  const ref = a.pickRef ?? null;
   const r = await tx.db
     .updateTable('adresult.google_sign_in')
-    .set({ used_at: now })
+    .set({
+      used_at: now,
+      secret_ref: sql<string | null>`case when account_id is null then ${ref}::text else null end`,
+    })
     .where('state_hash', '=', a.stateHash)
     .where('used_at', 'is', null)
     .where('expires_at', '>', now)
     .where('member_id', '=', a.memberId)
     .where('session_ref', '=', a.sessionRef)
-    .returning(['account_id', 'login_account_id', 'seen_connection_id', 'seen_version'])
+    .returning(['id', 'account_id', 'login_account_id', 'seen_connection_id', 'seen_version', 'secret_ref'])
     .executeTakeFirst();
+  if (r && r.account_id === null && r.secret_ref)
+    return { pick: { id: r.id, secretRef: r.secret_ref as SecretRef } };
   if (!r?.account_id) return undefined;
   const seen =
     r.seen_connection_id !== null && r.seen_version !== null
@@ -98,7 +114,7 @@ export async function useGoogleSignIn(
 
 /**
  * Outside every transaction (the caller committed the row being made): the code once, then the refresh token to the reserved
- * reference. `failed` for every other answer of Google (scope missing included) or a token that could not be kept: the row being
+ * reference. `failed` for every other answer of Google (scope missing included, or the wider Google Ads scope) or a token that could not be kept: the row being
  * made is ended and nothing is stored. The access token of the exchange is dropped here.
  */
 export async function finishGoogleSignIn(
@@ -109,7 +125,9 @@ export async function finishGoogleSignIn(
   input: { code: string; verifier: Concealed },
 ): Promise<'stored' | 'failed'> {
   const answer = await d.client.exchange(input).catch(() => undefined);
-  if (answer?.kind !== 'connected') {
+  // M16-14c: a sign-in that typed its numbers asked for Data Manager only; a token that also carries the Google Ads access is not
+  // kept (that access comes only through "Pick from a list", which the person chose)
+  if (answer?.kind !== 'connected' || answer.grantsAdwords) {
     await d.run((tx) => endAdConnectionBeingMade(tx, d.clock, reserved.id)).catch(() => undefined);
     return 'failed';
   }

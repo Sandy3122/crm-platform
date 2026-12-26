@@ -707,6 +707,12 @@ export function restoreWorlds(
         [uuidv7(), name, i],
       );
     }
+    // M16-16: the campaign costs the business typed, three months of the world's field (more than one batch is not needed: set-up)
+    for (const [i, month] of ['2031-01-01', '2031-02-01', '2031-03-01'].entries())
+      await q(
+        `insert into inquiry.campaign_cost (tenant_id, id, field_id, option_id, month, currency, amount_minor, updated_by) values ($1, $2, $3, 'implants', $4, 'AED', $5, $6)`,
+        [uuidv7(), s.fieldId, month, 125_000 + i, s.membershipId],
+      );
     for (const l of leads)
       for (const name of ['msclkid', 'ttclid'])
         await q(

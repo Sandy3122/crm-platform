@@ -209,7 +209,7 @@ test.describe('custom fields', () => {
     await page.getByRole('button', { name: 'Archive Test field 1' }).click();
     const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog', { name: /Archive "Test field 1"\?/ }));
     await expect(dialog).toContainText('It cannot be turned back on');
-    await expect(dialog).toContainText('does not check which workflows, saved views or API connections');
+    await expect(dialog).toContainText('Automations that use it are named below');
     expect(api.sent).toHaveLength(0);
     await dialog.getByRole('button', { name: 'Archive field' }).click();
     await expect(page.getByText('Field archived')).toBeVisible();

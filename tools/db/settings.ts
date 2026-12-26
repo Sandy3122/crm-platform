@@ -14,8 +14,10 @@ export class BootstrapRefused extends Error {}
 
 export interface BootstrapSettings {
   rootUrl: string;
-  /** every role but crm_identity_remover */
+  /** every role but crm_owner and crm_identity_remover */
   password: string;
+  /** crm_owner, the owner of every table: never given to the API or the worker. Outside production CRM_DB_PASSWORD stands in */
+  ownerPassword: string;
   identityRemoverPassword: string;
   database: string;
   /** development and CI only: production has no shadow database */
@@ -96,9 +98,23 @@ export function bootstrapSettings(
     : databaseName('CRM_SHADOW_DB_NAME', env.CRM_SHADOW_DB_NAME || 'crm_shadow');
   if (database === shadowDatabase)
     throw new BootstrapRefused('CRM_DB_NAME and CRM_SHADOW_DB_NAME must differ');
+
+  // the owner can switch row level security off: a process that knows the application's password must not become it.
+  // Its own password in production and for every database that is not on this machine, even under NODE_ENV=development
+  const ownOwner = production || !isLocal(rootUrl, env);
+  if (ownOwner && !env.CRM_DB_OWNER_PASSWORD)
+    throw new BootstrapRefused(
+      'CRM_DB_OWNER_PASSWORD must be set in production and for a database that is not on this machine',
+    );
+  const ownerPassword = checked('CRM_DB_OWNER_PASSWORD', password);
+  if (ownOwner && (ownerPassword === password || ownerPassword === identityRemoverPassword))
+    throw new BootstrapRefused(
+      'CRM_DB_OWNER_PASSWORD must differ from CRM_DB_PASSWORD and CRM_DB_IDENTITY_REMOVER_PASSWORD',
+    );
   return {
     rootUrl,
     password,
+    ownerPassword,
     identityRemoverPassword,
     database,
     shadowDatabase,

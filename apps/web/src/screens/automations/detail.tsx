@@ -49,6 +49,7 @@ import {
   runSetupOf,
   runSetupWords,
   runStateWord,
+  setupChoices,
   statusLine,
   statusTone,
   statusWord,
@@ -57,6 +58,7 @@ import {
 
 /** The builder is read only when an automation is opened: it is the largest screen. */
 const Builder = lazy(() => import('./builder.tsx'));
+const FailedCondition = lazy(() => import('./failed-condition.tsx'));
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const ROW =
@@ -166,7 +168,7 @@ function StateButtons({ workflow }: { workflow: Workflow }) {
         title={t('automations.archive.title', 'Archive this automation?')}
         description={t(
           'automations.archive.description',
-          'It stops for good: no new run starts, every run still waiting ends now, and there is no way back. Pause it instead if you may want it again.',
+          'It stops for good: no new run starts, waiting runs end now, and there is no way back. Pause it to use it again.',
         )}
         confirmLabel={t('automations.archive.confirm', 'Archive automation')}
         pendingLabel={t('automations.archive.pending', 'Archiving')}
@@ -197,7 +199,7 @@ function Versions({ id, trigger }: { id: string; trigger: string }) {
       title={t('automations.versions.title', 'Published versions')}
       description={t(
         'automations.versions.description',
-        'Every version that was ever published, newest first. A run follows the version it started on.',
+        'Every published version, newest first. A run follows the version it started on.',
       )}
       action={
         <Button variant="outline" onPress={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -256,6 +258,17 @@ function RunSteps({ workflowId, runId }: { workflowId: string; runId: string }) 
         <li key={`${s.step_id}-${s.outcome_code}-${s.created_at}`} className="text-[length:var(--text-sm)]">
           <span className="text-[var(--color-ink)]">{outcomeWord(s.outcome_code)}</span>{' '}
           <span className={QUIET}>{formatDateTime(s.created_at, place)}</span>
+          {s.outcome_code === 'setup_condition_false' && s.step_id ? (
+            <span className={`${QUIET} block`}>
+              <Suspense fallback={null}>
+                <FailedCondition
+                  workflowId={workflowId}
+                  version={run.data.workflow_version}
+                  stepId={s.step_id}
+                />
+              </Suspense>
+            </span>
+          ) : null}
         </li>
       ))}
     </ol>
@@ -318,9 +331,12 @@ function RunRow({ workflowId, run }: { workflowId: string; run: WorkflowRun }) {
   );
 }
 
-function Runs({ id }: { id: string }) {
+function Runs({ id, definition }: { id: string; definition: unknown }) {
   const [state, setState] = useState<'all' | WorkflowRun['state']>('all');
-  const list = useRuns(id, state === 'all' ? undefined : state);
+  const [setup, setSetup] = useState('all');
+  // the filter of the Setups is offered when the running version has several; the list is narrowed by the server
+  const setups = setupChoices(definition);
+  const list = useRuns(id, state === 'all' ? undefined : state, setup === 'all' ? undefined : setup);
   // the answer leaves out runs this viewer may not see; it says so once (`some_hidden`), never how many
   const someHidden = list.data?.pages.some((p) => (p as { some_hidden?: boolean }).some_hidden === true);
   return (
@@ -328,22 +344,40 @@ function Runs({ id }: { id: string }) {
       title={t('automations.runs.title', 'What it has done')}
       description={t(
         'automations.runs.description',
-        'One line per run, newest first. Each says what happened in words, never a name, a number or any message text.',
+        'One line per run, newest first, in words: never a name, a number or message text.',
       )}
       action={
-        <div className="w-56">
-          <Select
-            aria-label={t('automations.runs.filter', 'Show runs in this state')}
-            selectedKey={state}
-            onSelectionChange={(k) => setState(k as 'all' | WorkflowRun['state'])}
-          >
-            <SelectItem id="all">{t('automations.runs.filter.all', 'Every state')}</SelectItem>
-            {RUN_STATES.map((s) => (
-              <SelectItem key={s} id={s}>
-                {runStateWord(s)}
-              </SelectItem>
-            ))}
-          </Select>
+        <div className="flex flex-wrap gap-2">
+          {setups.length > 1 ? (
+            <div className="w-56">
+              <Select
+                aria-label={t('automations.runs.filterSetup', 'Show runs of this Setup')}
+                selectedKey={setup}
+                onSelectionChange={(k) => setSetup(String(k))}
+              >
+                <SelectItem id="all">{t('automations.runs.filterSetup.all', 'Every Setup')}</SelectItem>
+                {setups.map((x, i) => (
+                  <SelectItem key={x.id} id={x.id}>
+                    {runSetupWords({ kind: 'number', n: i + 1, title: x.title })}
+                  </SelectItem>
+                ))}
+              </Select>
+            </div>
+          ) : null}
+          <div className="w-56">
+            <Select
+              aria-label={t('automations.runs.filter', 'Show runs in this state')}
+              selectedKey={state}
+              onSelectionChange={(k) => setState(k as 'all' | WorkflowRun['state'])}
+            >
+              <SelectItem id="all">{t('automations.runs.filter.all', 'Every state')}</SelectItem>
+              {RUN_STATES.map((s) => (
+                <SelectItem key={s} id={s}>
+                  {runStateWord(s)}
+                </SelectItem>
+              ))}
+            </Select>
+          </div>
         </div>
       }
     >
@@ -353,13 +387,15 @@ function Runs({ id }: { id: string }) {
         padded={false}
         empty={
           <p className={QUIET}>
-            {someHidden
-              ? state === 'all'
-                ? t('automations.runs.emptyForYou', 'There is no run you can see.')
-                : t('automations.runs.emptyFilteredForYou', 'No run you can see is in that state.')
-              : state === 'all'
-                ? t('automations.runs.empty', 'It has not run yet.')
-                : t('automations.runs.emptyFiltered', 'No run is in that state.')}
+            {setup !== 'all'
+              ? t('automations.runs.emptySetup', 'No run you can see belongs to that Setup.')
+              : someHidden
+                ? state === 'all'
+                  ? t('automations.runs.emptyForYou', 'There is no run you can see.')
+                  : t('automations.runs.emptyFilteredForYou', 'No run you can see is in that state.')
+                : state === 'all'
+                  ? t('automations.runs.empty', 'It has not run yet.')
+                  : t('automations.runs.emptyFiltered', 'No run is in that state.')}
           </p>
         }
       >
@@ -372,10 +408,7 @@ function Runs({ id }: { id: string }) {
       </RecordList>
       {someHidden ? (
         <p className={`${QUIET} pt-3`}>
-          {t(
-            'automations.runs.someHidden',
-            'Some runs of this automation are not shown to you, because of what they check.',
-          )}
+          {t('automations.runs.someHidden', 'Some runs are not shown to you, because of what they check.')}
         </p>
       ) : null}
     </RecordSection>
@@ -423,7 +456,7 @@ export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<H
           onRetryWorkflow={() => void workflow.refetch()}
         >
           <Versions id={id} trigger={w.trigger_event} />
-          <Runs id={id} />
+          <Runs id={id} definition={w.definition} />
         </Builder>
       </Suspense>
     );
@@ -450,12 +483,12 @@ export function WorkflowView({ id, headingRef }: { id: string; headingRef: Ref<H
         <p className={`mt-3 ${QUIET}`}>
           {t(
             'automations.facts.system',
-            'This is one of the standard messages the platform owns. Its steps and its state are changed on the Standard messages page, not here, so a reminder cannot be edited into something else by accident.',
+            'This is a standard message. Change its steps and state on the Standard messages page, not here.',
           )}
         </p>
       </RecordSection>
       <Versions id={id} trigger={w.trigger_event} />
-      <Runs id={id} />
+      <Runs id={id} definition={w.definition} />
     </SettingsPage>
   );
 }

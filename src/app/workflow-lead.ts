@@ -19,6 +19,7 @@
 // Results: `done`; `skipped` (the run goes on) for a value that does not fit, a duplicate, a closed lead, a filled field;
 // `blocked` (the Setup blocks, one notice a day, the next Setup goes on) for a target that is gone; `stopped: record_gone`
 // for a lead or Contact merged away or erased. Codes and ids only: no value goes to history, audit, logs or notices.
+import { type ContactRecord, lockContactShared } from '../modules/contact/index.ts';
 import {
   type InquiryCtx,
   type InquiryRecord,
@@ -389,8 +390,29 @@ export async function lockLead(
   req: ActionRequest,
 ): Promise<InquiryRecord | { stopped: string } | 'busy'> {
   if (req.run.entityType !== 'inquiry') throw new Error('lead_action_unsupported_record');
+  return withoutWaiting(c.tx, () => lockInquiryForChange(c, req.run.entityId, { noWait: true }));
+}
+
+/**
+ * M16-08f F5: the same for an automation about a CONTACT: the Contact locked without waiting (`lockContactShared`, the
+ * contact module's one lock), with the same answers: `'busy'` while an erasure or a merge holds it, `record_gone` when it was
+ * merged away or erased (the run stops; it never follows a merge, so the survivor's own automations are the only ones).
+ */
+export async function lockContactRun(
+  c: { tx: TenantTx; clock: Clock },
+  req: ActionRequest,
+): Promise<ContactRecord | { stopped: string } | 'busy'> {
+  if (req.run.entityType !== 'contact') throw new Error('contact_action_unsupported_record');
+  return withoutWaiting(c.tx, () => lockContactShared(c, req.run.entityId, { noWait: true }));
+}
+
+/** One answer for every no-wait lock of an action: held now -> `'busy'` (tried again), merged away or erased -> stop. */
+async function withoutWaiting<T>(
+  tx: TenantTx,
+  lock: () => Promise<T>,
+): Promise<T | { stopped: string } | 'busy'> {
   try {
-    return await withSavepoint(c.tx, () => lockInquiryForChange(c, req.run.entityId, { noWait: true }));
+    return await withSavepoint(tx, lock);
   } catch (e) {
     if ((e as { code?: unknown }).code === LOCK_NOT_AVAILABLE) return 'busy';
     if (e instanceof ProblemError && GONE_CODES.includes(e.code)) return { stopped: LEAD_ACTION_CODES.gone };
