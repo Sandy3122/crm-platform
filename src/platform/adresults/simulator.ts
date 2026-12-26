@@ -15,8 +15,10 @@ import {
   type AdResultMessage,
   type AdResultSender,
   checkAdResultMessage,
+  MATCH_KEY_KINDS,
+  type MatchKeyKind,
   type PlatformIdKind,
-  platformIdOf,
+  platformIdOrNull,
   type SenderLimits,
   type SendMode,
   type SendOptions,
@@ -43,6 +45,24 @@ export const SIMULATED_LIMITS: Record<AdPlatform, Readonly<Partial<Record<Platfo
   },
 };
 
+/**
+ * M16-12a part 2b: the limits of a result matched by its hashes alone. Meta keeps the event id 48 hours as for its ids; Google
+ * takes a result matched by the hashed phone or e-mail for 63 days (TASKS-M16, the Google rules), and has no click age for it.
+ */
+export const SIMULATED_MATCH_KEYS: Record<
+  AdPlatform,
+  Readonly<Partial<Record<MatchKeyKind, SenderLimits>>>
+> = {
+  meta: {
+    phoneSha256: { eventMaxAgeMs: 7 * DAY, clickMaxAgeMs: null, repeat: { kind: 'within', ms: 48 * HOUR } },
+    emailSha256: { eventMaxAgeMs: 7 * DAY, clickMaxAgeMs: null, repeat: { kind: 'within', ms: 48 * HOUR } },
+  },
+  google: {
+    phoneSha256: { eventMaxAgeMs: 63 * DAY, clickMaxAgeMs: null, repeat: { kind: 'always' } },
+    emailSha256: { eventMaxAgeMs: 63 * DAY, clickMaxAgeMs: null, repeat: { kind: 'always' } },
+  },
+};
+
 /** How the simulated platform answers one request that reached it with valid access. */
 export type SimBehaviour =
   | { readonly kind: 'accept' }
@@ -56,7 +76,9 @@ export type SimBehaviour =
   /** received and counted, but the answer is lost on the way back: `no_answer` */
   | { readonly kind: 'lose' }
   /** received and counted; the answer waits for `release` (then `accepted`) or for the signal (then `no_answer`) */
-  | { readonly kind: 'hang' };
+  | { readonly kind: 'hang' }
+  /** M16-12a part 2b: the daily limit is used up; certainly not counted */
+  | { readonly kind: 'daily_limit' };
 
 /** How the simulated platform answers the next `check` of a taken request (instead of `taken` or `accepted`). */
 export type SimCheckBehaviour =
@@ -78,6 +100,8 @@ export interface AdResultsSimulatorOptions {
   readonly env: { readonly NODE_ENV?: string | undefined };
   /** Other limits than SIMULATED_LIMITS, for a test of one rule. */
   readonly limits?: Readonly<Partial<Record<PlatformIdKind, SenderLimits>>>;
+  /** Other match keys than SIMULATED_MATCH_KEYS (an empty object: a sender that matches by no hash). */
+  readonly matchKeys?: Readonly<Partial<Record<MatchKeyKind, SenderLimits>>>;
 }
 
 export interface AdResultsSimulatorControls {
@@ -124,6 +148,14 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
     throw new AdResultsError('refused_in_production');
 
   const limits = opts.limits ?? SIMULATED_LIMITS[opts.platform];
+  const matchKeys = opts.matchKeys ?? SIMULATED_MATCH_KEYS[opts.platform];
+  /** the rule of a hash-only message: the strictest of its hashes this sender matches by (none: not supported) */
+  const keyRule = (m: AdResultMessage): SenderLimits | undefined => {
+    const rules = MATCH_KEY_KINDS.filter((k) => (m as Partial<Record<MatchKeyKind, string>>)[k] !== undefined)
+      .map((k) => matchKeys[k])
+      .filter((r): r is SenderLimits => r !== undefined);
+    return rules.sort((a, b) => a.eventMaxAgeMs - b.eventMaxAgeMs)[0];
+  };
   const queue: SimBehaviour[] = [];
   let always: SimBehaviour | null = null;
   let expired: AccessProblem | null = null;
@@ -173,10 +205,11 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
   const sender: AdResultSender = {
     platform: opts.platform,
     limits,
+    matchKeys,
     async send(input, o) {
       const m = checkAdResultMessage(input);
-      const id = platformIdOf(m);
-      const rule = limits[id.kind];
+      const id = platformIdOrNull(m);
+      const rule = id ? limits[id.kind] : keyRule(m);
       if (!rule) throw new AdResultsError('not_supported');
       if (o.signal.aborted) return { kind: 'no_answer' }; // never left us
       requestCount += 1;
@@ -186,7 +219,7 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
       if (blocked) return { kind: 'blocked' };
       if (isTooOld({ limits: rule, eventTime: m.eventTime, now }))
         return { kind: 'refused', code: 'event_too_old' };
-      if (isTooOld({ limits: rule, eventTime: now, clickTime: clicks.get(id.value) ?? null, now }))
+      if (id && isTooOld({ limits: rule, eventTime: now, clickTime: clicks.get(id.value) ?? null, now }))
         return { kind: 'refused', code: 'click_too_old' };
 
       const b = queue.shift() ?? always ?? { kind: 'accept' };
@@ -200,6 +233,8 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
         }
         case 'later':
           return { kind: 'later', retryAt: new Date(b.retryAt.getTime()) };
+        case 'daily_limit':
+          return { kind: 'daily_limit' };
         case 'accept':
           arrive(m, o.mode, rule);
           return { kind: 'accepted' };
