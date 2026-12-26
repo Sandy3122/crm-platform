@@ -734,9 +734,12 @@ Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 Status: todo · Depends on: M16-01a to M16-09 (with M16-08a1 to 08e) · Migration: no
 Steps: one end-to-end test: link with UTM values, second page, form, lead, mapping, automation with two Setups, report, erasure; the same through the webhook and the WhatsApp button;
 independent review. A checkpoint, not a release (decision 10); the browser gate runs once, in M16-15.
-- [ ] The three paths pass end to end, and a link without UTM values too.
+- [x] The three paths pass end to end, and a link without UTM values too. (`test/m16-part-a-end-to-end.test.ts`, 7 tests, on the real composed API and the real worker kinds)
 - [ ] Proofs A1, A4 and A10 are run again on the changed code.
 - [ ] No high or medium finding is open.
+Test built 2026-12-26 (Claude Code; branch `m16-10-exit-part-a`): website (two pages, form), webhook and WhatsApp tap, each with UTM values and a click id, and a link without any. Found on the way: a lead made from a WhatsApp chat got its
+mapped field only from "fill older leads", and an automation on "new lead" runs before the chat is linked, so it sees no URL values; the test uses "stage changed". Proofs and review still open.
+Repaired 2026-12-26 (no migration, no contract change): when a link fills the lead's visit, its mapped fields are written at once, in the link's transaction, by the same rule and writer as lead intake and "fill older leads" (`mappedFields` through `resolveVisit`, `fillEmptyFields`): only empty fields, only fields an integration may write, origin `parameter_change` (a feed entry and an audit row; no "field changed" event, so no automation, exactly as at the fill of older leads); no "new lead" event; a second link changes nothing. Source rules are NOT applied on link: they set the first source, which is written once at creation (PADR-014, 018, 101; `inquiry.first_touch` has no update grant); applying them later is an owner decision. Tests: `test/chat-fill-mapping.test.ts`; the WhatsApp part of the end-to-end test no longer runs "fill older leads".
 Reviewers: proof-runner, independent-reviewer.
 
 ## M16-17 Texts in the finished web app (repair)
