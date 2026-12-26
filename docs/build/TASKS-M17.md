@@ -231,11 +231,16 @@ the same as a known one); TOTP enrolment forced at first sign-in, TOTP at every 
 for sensitive actions; rate limits on code requests and attempts; e-mail to the operator on every new sign-in;
 `CRM_OPERATOR_ISSUERS` accepts `crm-ops`.
 - [x] Sign-in fails without the TOTP code; a disabled operator cannot sign in; old sessions end when disabled —
-  `test/ops-sign-in.test.ts:61,116,143,193`; a role change and an authenticator reset end them too — `:216,226`.
-- [x] An ops session is refused on `/v1`; a CRM session is refused on `/ops/v1` — `test/ops-sign-in.test.ts:286`; on any
-  other address the ops routes answer like an unknown route — `:322`.
-- [x] Brute force: attempts limited per address and per internet address — codes `test/ops-sign-in.test.ts:348,368`,
-  authenticator codes `:386`; CSRF `:434`; idle and 8 h ends `:253`.
+  `test/ops-sign-in.test.ts:61,122,174,224`; a role change and an authenticator reset end them too — `:247,257`; refused
+  app codes (sign-in and step-up) are logged — `:122`; a new enrolment voids the earlier secret — `:157`.
+- [x] An ops session is refused on `/v1`; a CRM session is refused on `/ops/v1` — `test/ops-sign-in.test.ts:317` (and `/v1`
+  is a plain 404 on the ops address); on any other address the ops routes answer like an unknown route — `:366`.
+- [x] Brute force: attempts limited per address and per internet address — codes `test/ops-sign-in.test.ts:392,443`,
+  per (address, internet address) pair so another place is not locked out, plus a 50/100 ceiling per address — `:412,430`;
+  authenticator codes `:461`; CSRF `:509`; idle and 8 h ends `:284`.
+- [x] (isolation review HIGH-1, PADR-102 point 12) An active console operator resets a lost staff second factor and asks a
+  business for access, also with only `CRM_OPS_HOST` set; a crm-ops identity without an active operator row is refused —
+  `test/ops-operator-powers.test.ts:85,108,132,192` (functions and both terminal commands).
 Choices made (BRIEF, owner points 4-6 as recommended): own address `CRM_OPS_HOST` (dev/test default `ops.localhost:<port>`);
 30 min idle, 8 h at most, step-up 10 min (the sign-in counts as one). The e-mail code reuses `iam.login_challenge` keyed by
 the operator address HMAC (`operator_email` domain); counters in `iam.login_attempt` (own domains); the authenticator in
@@ -251,12 +256,13 @@ Status: review (claude-code, branch m17-03-ops-signin) · Depends on: M17-03 · 
 Steps: `/ops/v1` router served only for the ops host; `api/ops-openapi.yaml` and its generated client; the one role
 check `src/platform/ops/policy.ts` (action → roles, step-up); the one log helper writing
 `operator_action` in the same transaction as the action.
-- [x] Every ops route is in the policy table (a check fails the build if one is missing) — `test/ops-policy.test.ts:77,104`
-  (routes, actions and `api/ops-openapi.yaml` agree both ways; an unknown action refuses to register).
+- [x] Every ops route is in the policy table (a check fails the build if one is missing) — `test/ops-policy.test.ts:88,121`
+  (only `route()` sets the policy marker; the routes without it must be exactly the 7 pinned public ones; routes, actions
+  and `api/ops-openapi.yaml` agree both ways; an unknown action or an unpinned public route refuses to register).
 - [x] An action and its log row are saved together or not at all — `test/ops-activity.test.ts:53,72,86`; inside one
   business the `attempted` row comes first and the action does not run without it — `:119,142,160`.
-- [x] A sensitive action without a recent authenticator code is refused — `test/ops-policy.test.ts:194` (403
-  `step_up_required`, logged), wrong role `:227`, role table `:120,165`.
+- [x] A sensitive action without a recent authenticator code is refused — `test/ops-policy.test.ts:217` (403
+  `step_up_required`, logged), wrong role and 401 before 422 `:250`, role table `:143,188`.
 Choices made: the router is an encapsulated plugin (`src/platform/http/ops/router.ts`) checking the raw Host header; every
 route goes through `route()` (session, CSRF, `decideOps`, refusal logged). `api:lint` lints both contracts; the generated
 types are `src/platform/http/ops/api-types.gen.ts` (`npm run api:ops-types`), for `apps/ops`. `business.read` is open to every
@@ -265,7 +271,7 @@ role (support and billing need the list for their work). Helpers `disableOperato
 Reviewers: isolation-auditor.
 
 ## M17-05 Ops web app shell
-Status: built 2026-12-26 (Claude Code), branch `m17-05-ops-shell`, waits for ui-reviewer · Depends on: M17-04 (built in parallel against `.local/m17-plans/ops-api-contract.md`) · Migration: no
+Status: built 2026-12-26 (Claude Code), branch `m17-05-ops-shell`, review findings repaired · Depends on: M17-04 (built in parallel against `.local/m17-plans/ops-api-contract.md`) · Migration: no
 Steps: `apps/ops` (Vite, Tailwind 4, shared components and tokens), sign-in and TOTP enrolment screens, layout and
 menu (Home, Businesses, People, Money, Our team, Platform, Activity log), the four states, i18n, its own build and size
 limit, no service-worker caching of answers, nothing personal in the browser's storage. CI builds it (`.github/`,
@@ -277,13 +283,22 @@ Menu by role: Home and Businesses all roles, People owner and support, Money own
 Activity log owners only (the server's 403 stays the judge). QR code drawn in the page with `uqr` 0.1.3 (MIT, no
 dependencies). No service worker at all. Idle: warning at 28 minutes, sign-out at 30, activity shared across tabs.
 - [x] Builds separately; the CRM's bundle contains no ops code (size check). Evidence: `apps/ops/package.json` scripts
-  and `size-limit` (all JavaScript 175 kB, measured 157.9 kB gzip; CSS 15 kB, measured 10.2 kB); CI job `ops`
+  and `size-limit` (all JavaScript 175 kB, measured 165.3 kB gzip after the review repairs; CSS 15 kB, measured 10.4 kB); CI job `ops`
   (`.github/workflows/ci.yml:183`) and the web job's step `apps/ops/build/check-web-bundle.ts` (`ci.yml:181`; local run:
   "155 files, no operator-console code"; the same script on the ops build finds its marks); dependency-cruiser rules
-  `web-never-imports-ops`, `ops-shares-only-the-web-ui-kit` (`.dependency-cruiser.cjs:79,93`); storage rule
-  `ops-storage-only-display-choices` (`tools/checks/repo-rules.ts:50`, `test/repo-rules.test.ts`). Fetch client:
+  `web-never-imports-ops`, `ops-shares-only-the-web-ui-kit` (`.dependency-cruiser.cjs:79,93,102`); storage rule
+  `ops-storage-only-display-choices` (`tools/checks/repo-rules.ts:52`, `test/repo-rules.test.ts`). Fetch client:
   `apps/ops/src/api/client.test.ts:52-75` (CSRF), `:83-118` (one repeat after step-up), `:126-138` (401 -> sign-in);
   menu by role `apps/ops/src/nav/menu.test.ts:9-34`.
+- Review repairs (ui-reviewer, isolation-auditor, 2026-12-26): signing out (by hand, at the idle limit or on a 401)
+  closes the step-up prompt and signs out every open tab (`apps/ops/src/session/tabs.ts`, `store.ts`;
+  `apps/ops/src/session/store.test.ts`); keys and clicks do not close the idle warning; focus goes to the set-up
+  heading; skip link; display menu at phone width; state titles in heading order; the console's components and `uqr`
+  in `apps/web/COMPONENTS.md`; the boundary rule follows indirect imports (`ops-never-reaches-web-internals`; the
+  standing words moved to `apps/web/src/lib/standing-words.ts` so `states.tsx` no longer pulls in the API client) and
+  the storage rule also scans the staff UI's shared kit. The dev proxy sends `Host: ops.localhost:3000`
+  (`CRM_OPS_HOST`). For the server and infra (M17-04, M15): the console's host sends `Content-Security-Policy:
+  frame-ancestors 'none'` and `X-Frame-Options: DENY` as response headers and serves no `.map` files.
 - [x] Sign-in flow works in the browser (one browser spec). Evidence: `apps/ops/tests/sign-in.spec.ts:11` (enrolment:
   CSRF on every call, QR drawn in the page, address not in URL, title or storage, only display keys stored, no other
   origin, sign-out) and `:92` (support role, wrong code, menu, typed address shows no permission). Written for the

@@ -1,10 +1,13 @@
 // Idle sign-out on the screen (rules in session/idle.ts): a warning two minutes before the 30 minutes are over, then
-// sign-out with a notice on the sign-in page. Activity in any open tab of the console counts.
+// sign-out with a notice on the sign-in page. Activity in any open tab of the console counts. While the warning is
+// open, keys and clicks do not count: only "Stay signed in" (or Escape) keeps the session, so a keyboard user can
+// reach "Sign out now" without the warning closing under them.
 
 import { auth } from '@ops/api/ops';
 import { t } from '@ops/lib/t';
 import { type IdlePhase, idlePhase, needsKeepAlive } from '@ops/session/idle';
 import { session } from '@ops/session/store';
+import { tabs } from '@ops/session/tabs';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -15,7 +18,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-const CHANNEL = 'crm-ops-activity';
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
 /** How often one tab tells the others about activity (the warning needs minutes, not milliseconds). */
 const SHARE_EVERY_MS = 15_000;
@@ -24,8 +26,9 @@ export function IdleWatch() {
   const lastActivity = useRef(Date.now());
   const lastServerTouch = useRef(Date.now());
   const lastShared = useRef(0);
-  const channel = useRef<BroadcastChannel | null>(null);
   const [phase, setPhase] = useState<IdlePhase>({ kind: 'active' });
+  const warning = useRef(false);
+  warning.current = phase.kind === 'warning';
 
   const keepAlive = (force = false) => {
     const now = Date.now();
@@ -40,22 +43,18 @@ export function IdleWatch() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: set up once for the signed-in layout
   useEffect(() => {
-    const ch = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
-    channel.current = ch;
-    if (ch) {
-      ch.onmessage = (e: MessageEvent<unknown>) => {
-        const at =
-          typeof e.data === 'object' && e.data !== null ? (e.data as { at?: unknown }).at : undefined;
-        if (typeof at === 'number' && at > lastActivity.current)
-          lastActivity.current = Math.min(at, Date.now());
-      };
-    }
+    const unsubscribe = tabs.subscribe((message) => {
+      // another tab was used (or chose "Stay signed in"): this one counts it too
+      if (message.kind === 'activity' && message.at > lastActivity.current)
+        lastActivity.current = Math.min(message.at, Date.now());
+    });
     const onActivity = () => {
+      if (warning.current) return;
       const now = Date.now();
       lastActivity.current = now;
       if (now - lastShared.current >= SHARE_EVERY_MS) {
         lastShared.current = now;
-        ch?.postMessage({ at: now });
+        tabs.post({ kind: 'activity', at: now });
       }
       keepAlive();
     };
@@ -72,8 +71,7 @@ export function IdleWatch() {
     return () => {
       for (const name of ACTIVITY_EVENTS) window.removeEventListener(name, onActivity);
       window.clearInterval(timer);
-      ch?.close();
-      channel.current = null;
+      unsubscribe();
     };
   }, []);
 
@@ -87,7 +85,7 @@ export function IdleWatch() {
   if (phase.kind !== 'warning') return null;
   const stay = () => {
     lastActivity.current = Date.now();
-    channel.current?.postMessage({ at: lastActivity.current });
+    tabs.post({ kind: 'activity', at: lastActivity.current });
     keepAlive(true);
     setPhase({ kind: 'active' });
   };

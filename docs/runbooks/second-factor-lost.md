@@ -49,6 +49,35 @@ npm run ops:create-operator-identity -- --issuer <https issuer from CRM_OPERATOR
 - Exit 2 means refused and nothing stored: the issuer is not listed (the e-mail sign-in issuer never is), a value is
   malformed, or `CRM_OPERATOR_ISSUERS` is not set.
 
+### Operators of the operator console (M17-03, PADR-102 point 12)
+
+An active operator of the operator console (`apps/ops`, issuer `crm-ops`) needs no identity from this step: their
+`--operator` is the crm-ops identity id of their operator account, and the reset (and `tools/ops/request-operator-access.ts`) accepts
+it while that account is **active**, also when `CRM_OPERATOR_ISSUERS` is not set. An invited or disabled operator, or a
+crm-ops identity without an operator account, is refused and nothing changes.
+
+The console's own sign-in is limited per address and internet address (5 code requests and 10 wrong codes in 15 minutes
+from one place; 50 requests and 100 wrong codes for one address from everywhere; 20 requests, 30 wrong e-mail codes and
+30 wrong app codes per internet address). The per-internet-address budget of the API is on for the console address too.
+If an owner of the console loses their app, another active operator (or an operator of an issuer in
+`CRM_OPERATOR_ISSUERS`) resets it with this runbook (`--target` = the locked operator's crm-ops identity id); the reset
+ends that operator's console sessions and the next sign-in enrols a new app. `npm run ops:create-first-owner` is only for
+an empty console: it refuses once any owner exists, disabled ones included. Keep at least two active owners, so one can
+always reset the other. A lockout by the sign-in limits ends by itself after 15 minutes.
+
+Break glass, when no other operator can do it (for example the only owner lost their app): on an operations host with
+the API's database settings and identity keys, after step 2 (verify who asks, a second person confirms),
+
+```
+npm run ops:reset-operator-factor -- --reason lost_phone --ticket <OPS-1234>        # dry run: says what it would do
+npm run ops:reset-operator-factor -- --reason lost_phone --ticket <OPS-1234> --yes  # does it
+```
+
+and type the operator's address as one line on stdin (never a flag; it is never printed). It revokes that operator's app,
+ends their console sessions and writes `operator.factor_reset_break_glass` to the console's activity log; the next sign-in
+sets up a new app. An unknown address and a disabled operator get the same refusal (exit 2) and nothing changes. Paste the
+output into the ticket.
+
 ## 4. Run the reset
 
 ```

@@ -1,6 +1,8 @@
 // The signed-in operator, in memory only (PADR-102 point 8: nothing personal in browser storage). `Me` carries no
 // e-mail address and no name. The CSRF token lives here too and is renewed from every answer that carries one.
 import type { OpsRole } from '@ops/nav/menu';
+import { stepUp } from '@ops/session/step-up';
+import { tabs } from '@ops/session/tabs';
 
 export interface Me {
   operatorId: string;
@@ -30,11 +32,16 @@ export const session = {
     reason = null;
     notify();
   },
-  /** Forget everything about the session: sign-out, idle sign-out, a 401. */
-  clear(why: SignInReason): void {
+  /**
+   * Forget everything about the session: sign-out, idle sign-out, a 401. An open authenticator prompt closes (its
+   * request fails as cancelled) and the other tabs are told, unless the word came from one of them.
+   */
+  clear(why: SignInReason, from: 'this_tab' | 'other_tab' = 'this_tab'): void {
     me = null;
     csrf = null;
     reason = why;
+    if (stepUp.isOpen()) stepUp.settle(false);
+    if (from === 'this_tab') tabs.post({ kind: 'signed_out' });
     notify();
   },
   subscribe(listener: () => void): () => void {
@@ -52,3 +59,8 @@ export const session = {
     return r;
   },
 };
+
+// Another tab signed out: this one forgets the session too and shows the sign-in page.
+tabs.subscribe((message) => {
+  if (message.kind === 'signed_out' && session.get()) session.clear('signed_out', 'other_tab');
+});

@@ -4,6 +4,7 @@
 
 import { i18n } from '@lingui/core';
 import type { ProblemDetails } from '../components/patterns/form-pattern';
+import { maintenanceWords, suspendedWords } from '../lib/standing-words';
 
 export interface FieldProblem {
   field: string;
@@ -203,16 +204,7 @@ export function fieldMessage(code: string): string {
   }
 }
 
-/** The one set of words for a suspended workspace: the bar, a refused change and the session check use it (M11-16). */
-export const suspendedWords = (): string =>
-  t(
-    'api.problem.suspended',
-    'This workspace is suspended. You can read and export your data; changes are turned off. Ask your platform operator to reactivate it.',
-  );
-
-/** The one set of words for maintenance: the bar and a refused change (503 tenant_maintenance) use it (M11-16). */
-export const maintenanceWords = (): string =>
-  t('api.problem.maintenance', 'Maintenance in progress. You can read; changes are paused until it ends.');
+export { maintenanceWords, suspendedWords };
 
 /** The one sentence for 412 (someone else saved first), everywhere it is shown: forms, the Archive message, form-pattern. */
 export const CONFLICT = (): string =>

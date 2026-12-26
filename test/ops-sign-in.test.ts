@@ -144,6 +144,31 @@ describe('first and later sign-in', () => {
     const ok = await b.call('POST', '/auth/totp/verify', { code: codeAt(secret, now()) });
     expect(ok.status).toBe(200);
     expect((await b.me()).body.role).toBe('support');
+    // a wrong step-up code: refused, and like the wrong sign-in code it is in the activity log
+    clock.advance(STEP);
+    expect((await b.call('POST', '/auth/step-up', { code: wrongCode(secret, now()) })).status).toBe(400);
+    const refused = (await actions(ok.body.operatorId)).filter((a) => a.result === 'refused');
+    expect(refused).toEqual([
+      { action: 'session.sign_in', result: 'refused', result_code: 'totp_invalid' },
+      { action: 'session.step_up', result: 'refused', result_code: 'totp_invalid' },
+    ]);
+  });
+
+  it('starting the enrolment again voids the earlier secret; only the newest can be confirmed', async () => {
+    const email = 'enrol.twice@ops.example.invalid';
+    await makeOperator(t.db, keys, { email, role: 'owner', at: now() });
+    const b = browser();
+    await b.start();
+    await b.codeRequest(email);
+    await b.codeVerify(email, codeOf(email));
+    const first = secretOf((await b.call('POST', '/auth/totp/enrol/start')).body);
+    const second = secretOf((await b.call('POST', '/auth/totp/enrol/start')).body);
+    expect((await b.call('POST', '/auth/totp/enrol/confirm', { code: codeAt(first, now()) })).status).toBe(
+      400,
+    );
+    expect((await b.call('POST', '/auth/totp/enrol/confirm', { code: codeAt(second, now()) })).status).toBe(
+      200,
+    );
   });
 
   it('a pre-auth cookie makes at most one session, and a code is accepted once', async () => {
@@ -296,15 +321,28 @@ describe('session isolation both ways', () => {
     const { res } = await firstSignIn(b, email, codeOf, now);
     expect(res.status).toBe(200);
     const opsCookie = b.cookieHeader() as string;
-    // the ops session on a CRM route (on either address): the same 401 as no session
-    for (const host of [OPS_HOST, '127.0.0.1']) {
+    // the ops session on a CRM route of the CRM address: the same 401 as no session
+    const crmAddr = await api.server.app.inject({
+      method: 'GET',
+      url: '/v1/locations',
+      headers: { host: '127.0.0.1', cookie: opsCookie },
+    });
+    expect(crmAddr.statusCode).toBe(401);
+    expect(JSON.parse(crmAddr.body).code).toBe('unauthenticated');
+    // on the ops address /v1 does not exist at all (defence in depth): the plain unknown-route 404
+    const unknown = await api.server.app.inject({
+      method: 'GET',
+      url: '/no/such/route',
+      headers: { host: OPS_HOST },
+    });
+    for (const url of ['/v1/locations', '/v1/auth/session', '/v1']) {
       const r = await api.server.app.inject({
         method: 'GET',
-        url: '/v1/locations',
-        headers: { host, cookie: opsCookie },
+        url,
+        headers: { host: OPS_HOST, cookie: opsCookie },
       });
-      expect(r.statusCode).toBe(401);
-      expect(JSON.parse(r.body).code).toBe('unauthenticated');
+      expect(r.statusCode, url).toBe(404);
+      expect(r.body).toBe(unknown.body);
     }
     // a CRM session on an ops route
     const tenant = await makeTenant(t.db, 'Ops Isolation');
@@ -360,14 +398,45 @@ describe('brute force and CSRF', () => {
     expect(sixth.status).toBe(429);
     expect(sixth.body).toMatchObject({ code: 'rate_limited', retryAfterSeconds: expect.any(Number) });
     expect(sixth.headers['retry-after']).toBeDefined();
-    // the same internet address, other addresses: 15 more, then refused
-    for (let i = 0; i < 14; i++)
+    // the same internet address, other addresses: 15 more (the refused one was not counted), then refused
+    for (let i = 0; i < 15; i++)
       expect((await b.codeRequest(`limit.${i}.x@ops.example.invalid`)).status).toBe(202);
     expect((await b.codeRequest('limit.last@ops.example.invalid')).status).toBe(429);
     // another internet address is not affected
     const other = browser('203.0.113.51');
     await other.start();
     expect((await other.codeRequest('limit.last@ops.example.invalid')).status).toBe(202);
+    clock.advance(15 * 60_000 + 1_000);
+  });
+
+  it('another internet address is not locked out by one that hit the address limit; blocked requests keep the newest code', async () => {
+    const email = 'pair.limit@ops.example.invalid';
+    await makeOperator(t.db, keys, { email, role: 'owner', at: now() });
+    const a = browser('203.0.113.90');
+    await a.start();
+    for (let i = 0; i < 5; i++) expect((await a.codeRequest(email)).status).toBe(202);
+    const newest = codeOf(email);
+    for (let i = 0; i < 3; i++) expect((await a.codeRequest(email)).status).toBe(429);
+    expect(codeOf(email)).toBe(newest); // no new code was made while blocked
+    const elsewhere = browser('203.0.113.91');
+    await elsewhere.start();
+    expect((await elsewhere.codeRequest(email)).status).toBe(202);
+    expect(codeOf(email)).not.toBe(newest);
+    // the newest code works from the other address
+    expect((await elsewhere.codeVerify(email, codeOf(email))).status).toBe(200);
+    clock.advance(15 * 60_000 + 1_000);
+  });
+
+  it('the address ceiling: 50 requests in 15 minutes from many internet addresses, then refused everywhere', async () => {
+    const email = 'ceiling.limit@ops.example.invalid';
+    for (let ip = 0; ip < 10; ip++) {
+      const b = browser(`198.18.0.${ip + 1}`);
+      await b.start();
+      for (let i = 0; i < 5; i++) expect((await b.codeRequest(email)).status, `${ip}/${i}`).toBe(202);
+    }
+    const late = browser('198.18.0.99');
+    await late.start();
+    expect((await late.codeRequest(email)).status).toBe(429);
     clock.advance(15 * 60_000 + 1_000);
   });
 

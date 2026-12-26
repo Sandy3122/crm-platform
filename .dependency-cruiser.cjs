@@ -99,6 +99,19 @@ module.exports = {
       to: { path: '^apps/web/', pathNot: '^apps/web/src/(components/(ui|patterns)|lib)/' },
     },
     {
+      name: 'ops-never-reaches-web-internals',
+      severity: 'error',
+      comment:
+        'The same line through indirect imports: nothing the console imports from the UI kit may lead on to the ' +
+        "staff UI's API client, screens or routes (M17-05 review), so they never end up in the console's bundle.",
+      from: { path: '^apps/ops/src/' },
+      to: {
+        path: '^apps/web/',
+        pathNot: '^apps/web/src/(components/(ui|patterns)|lib)/',
+        reachable: true,
+      },
+    },
+    {
       name: 'backend-never-imports-ui',
       severity: 'error',
       from: { path: '^src/' },

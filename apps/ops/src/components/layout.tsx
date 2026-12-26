@@ -12,12 +12,14 @@ import { menuFor, type OpsRole } from '@ops/nav/menu';
 import { menuWords } from '@ops/nav/menu-words';
 import { boot } from '@ops/session/boot';
 import { session } from '@ops/session/store';
-import { LogOut, Monitor, Moon, Sun } from 'lucide-react';
+import { LogOut, Monitor, Moon, Settings2, Sun } from 'lucide-react';
 import { useState, useSyncExternalStore } from 'react';
+import { Dialog } from 'react-aria-components';
 import { Navigate, NavLink, Outlet } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { SegmentedControl, SegmentedItem } from '@/components/ui/segmented-control';
 import { getStoredTheme, setTheme, subscribeTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -143,7 +145,19 @@ function Sidebar({ role }: { role: OpsRole }) {
           {t('ops.signOut', 'Sign out')}
         </Button>
       </div>
-      <div className="flex justify-end md:hidden">
+      <div className="flex justify-end gap-1 md:hidden">
+        {/* at phone width the display choices sit behind one button, next to Sign out */}
+        <PopoverTrigger>
+          <Button variant="ghost" size="sm">
+            <Icon icon={Settings2} name="Settings2" className="size-4" />
+            {t('ops.display.button', 'Display')}
+          </Button>
+          <Popover placement="bottom end" className="w-56 p-3">
+            <Dialog aria-label={t('ops.display.title', 'Display')} className="outline-none">
+              <DisplayChoices />
+            </Dialog>
+          </Popover>
+        </PopoverTrigger>
         <Button variant="ghost" size="sm" onPress={signOut} isDisabled={busy}>
           <Icon icon={LogOut} name="LogOut" className="size-4 rtl:-scale-x-100" />
           {t('ops.signOut', 'Sign out')}
@@ -186,8 +200,21 @@ export function Layout() {
   if (!me) return <Navigate to="/sign-in" replace />;
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
+      {/* Shown only while it has keyboard focus: the first stop on every page, past the menu (WCAG 2.4.1), as in the
+          staff UI's app shell. */}
+      {/* biome-ignore lint/a11y/useValidAnchor: a skip link is a real in-page link; the handler only keeps "#main" out of the address bar and away from the router */}
+      <a
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+        className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:start-2 focus-visible:top-2 focus-visible:z-50 focus-visible:rounded-[var(--radius-control)] focus-visible:bg-[var(--color-surface)] focus-visible:px-3 focus-visible:py-2 focus-visible:text-[length:var(--text-sm)] focus-visible:font-medium focus-visible:text-[color:var(--color-ink)] focus-visible:shadow-[var(--shadow-float)]"
+      >
+        {t('ops.skipToContent', 'Skip to content')}
+      </a>
       <Sidebar role={me.role} />
-      <main className="min-w-0 flex-1 p-6">
+      <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-6 outline-none">
         <Outlet />
       </main>
       <IdleWatch />

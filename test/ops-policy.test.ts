@@ -74,15 +74,32 @@ afterAll(async () => {
 });
 
 describe('every ops route is in the policy table and in api/ops-openapi.yaml', () => {
-  it('each route declares a known action or is a sign-in route, and the contract lists exactly these routes', async () => {
-    await api.server.app.ready();
-    const routes = api.server.opsRoutes;
-    expect(routes.length).toBeGreaterThanOrEqual(9);
-    const missing = routes.filter((r) =>
-      r.action === null ? !r.signIn : !Object.hasOwn(OPS_ACTIONS, r.action),
-    );
-    expect(missing).toEqual([]);
-    expect(routes.filter((r) => r.action !== null && r.signIn)).toEqual([]);
+  // the ONLY routes without the permission point, pinned here as well as in the router
+  const PUBLIC = [
+    'GET /ops/v1/auth/start',
+    'POST /ops/v1/auth/code-request',
+    'POST /ops/v1/auth/code-verify',
+    'POST /ops/v1/auth/totp/enrol/start',
+    'POST /ops/v1/auth/totp/enrol/confirm',
+    'POST /ops/v1/auth/totp/verify',
+    'POST /ops/v1/auth/sign-out',
+  ].sort();
+
+  it('every route went through the permission point except the pinned public ones, and the contract lists exactly these', async () => {
+    for (const h of [api, probeApi]) {
+      await h.server.app.ready();
+      const routes = h.server.opsRoutes;
+      expect(routes.length).toBeGreaterThanOrEqual(9);
+      // the marker is set only inside router.route(): a route registered any other way has none and fails here
+      expect(
+        routes
+          .filter((r) => !r.policy)
+          .map((r) => `${r.method} ${r.url}`)
+          .sort(),
+      ).toEqual(PUBLIC);
+      const unknown = routes.filter((r) => r.policy && !(r.action && Object.hasOwn(OPS_ACTIONS, r.action)));
+      expect(unknown).toEqual([]);
+    }
 
     // biome-ignore lint/suspicious/noExplicitAny: loose YAML
     const doc = yaml.load(readFileSync('api/ops-openapi.yaml', 'utf8')) as any;
@@ -91,23 +108,29 @@ describe('every ops route is in the policy table and in api/ops-openapi.yaml', (
         Object.entries(ops).map(([method, op]) => ({
           key: `${method.toUpperCase()} /ops/v1${path.replace(/\{(\w+)\}/g, ':$1')}`,
           action: (op['x-ops-action'] as string | undefined) ?? null,
-          signIn: op['x-ops-sign-in'] === true,
+          policy: op['x-ops-public'] !== true,
         })),
       )
       .sort((a, b) => a.key.localeCompare(b.key));
-    const inCode = routes
-      .map((r) => ({ key: `${r.method} ${r.url}`, action: r.action, signIn: r.signIn }))
+    const inCode = api.server.opsRoutes
+      .map((r) => ({ key: `${r.method} ${r.url}`, action: r.action, policy: r.policy }))
       .sort((a, b) => a.key.localeCompare(b.key));
     expect(inCode).toEqual(inContract);
   });
 
-  it('a route added with an action the table lacks is refused when it is registered', async () => {
+  it('a route with an action the table lacks, or a public route outside the pinned list, is refused when registered', async () => {
     const bad: OpsRoutes = (r) => r.route('GET', '/bad', 'not.in_table', {}, async () => ({}));
     const h = await startApi(t.db, clock, {
       ops: { host: OPS_HOST, identityKeys: keys, mailer, routes: [bad] },
     }).catch((e: Error) => e);
     expect(h).toBeInstanceOf(Error);
     expect(String(h)).toMatch(/not in the policy table/);
+    const sneaky: OpsRoutes = (r) => r.publicRoute('GET', '/businesses', {}, async () => ({}));
+    const h2 = await startApi(t.db, clock, {
+      ops: { host: OPS_HOST, identityKeys: keys, mailer, routes: [sneaky] },
+    }).catch((e: Error) => e);
+    expect(h2).toBeInstanceOf(Error);
+    expect(String(h2)).toMatch(/not one of the pinned public ops routes/);
   });
 });
 
@@ -244,6 +267,8 @@ describe('a sensitive action over HTTP', () => {
       ).rows,
     ).toEqual([{ result_code: 'role_forbidden' }]);
     expect((await browser(probeApi).call('POST', path, { reason: 'x' }, { csrf: 'x' })).status).toBe(401);
+    // no session and a body the schema refuses: still 401 (the session is checked before the body)
+    expect((await browser(probeApi).call('POST', path, { nothing: true }, { csrf: 'x' })).status).toBe(401);
     const tenant = await makeTenant(t.db, 'Ops Policy CRM');
     const crm = await makeSession(t.db, tenant.tenantId, tenant.adminMembershipId as string, now());
     const r = await probeApi.server.app.inject({

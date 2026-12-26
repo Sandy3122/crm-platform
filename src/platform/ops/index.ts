@@ -29,6 +29,7 @@ export {
   operatorByEmail,
   operatorEmailHash,
   recordOperatorAction,
+  resetOperatorFactorBreakGlass,
   sealOperatorEmail,
 } from './operators.ts';
 export {

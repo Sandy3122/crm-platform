@@ -44,7 +44,13 @@ import {
   type WebAuthnSite,
 } from '../security/webauthn.ts';
 import { existingTenantIds } from '../tenancy/index.ts';
-import { endIdentitySessions, LIMIT_WINDOW_MS, LIMITS, secondFactorAttemptKey } from './index.ts';
+import {
+  endIdentitySessions,
+  isPlatformOperator,
+  LIMIT_WINDOW_MS,
+  LIMITS,
+  secondFactorAttemptKey,
+} from './index.ts';
 
 /** How recent a verification must be for a step-up action (the approval gate). Fixed on purpose (PADR-091). */
 export const SECOND_FACTOR_FRESH_MINUTES = 10;
@@ -820,9 +826,6 @@ export async function resetSecondFactor(
 ): Promise<ResetResult> {
   const { targetIdentityId: target, operatorIdentityId: operator, now } = input;
   const allowed = input.operatorIssuers ?? operatorIssuers();
-  // M10-14: refused first, so an unset setting is named instead of looking like a wrong operator id
-  if (allowed.length === 0)
-    throw new SecondFactorResetRefused('CRM_OPERATOR_ISSUERS is not set: nobody is a platform operator here');
   if (!isUuid(target)) throw new SecondFactorResetRefused('--target must be an identity uuid');
   if (!isUuid(operator)) throw new SecondFactorResetRefused('--operator must be an identity uuid');
   if (!TICKET.test(input.ticketCode))
@@ -839,9 +842,13 @@ export async function resetSecondFactor(
       .select(['id', 'issuer'])
       .where('id', 'in', [target, operator])
       .execute();
-    const op = people.find((p) => p.id === operator);
-    if (!op || !allowed.includes(op.issuer))
-      throw new SecondFactorResetRefused('the operator is not a platform operator');
+    // an https-listed issuer, or an active console operator (crm-ops, M17-03, PADR-102 point 12)
+    if (!(await isPlatformOperator(tx, operator, allowed)))
+      throw new SecondFactorResetRefused(
+        allowed.length === 0
+          ? 'CRM_OPERATOR_ISSUERS is not set and the operator is not an active console operator'
+          : 'the operator is not a platform operator',
+      );
     if (!people.some((p) => p.id === target)) throw new SecondFactorResetRefused('no such target identity');
     const r = await tx
       .updateTable('iam.identity_credential')
