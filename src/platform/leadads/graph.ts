@@ -502,13 +502,15 @@ export function graphLeadAdsFromSecret(
   secrets: SecretStore,
   secretRef: string,
   rest: Omit<GraphOptions, 'token'>,
+  /** the business of the Page: its token must carry that business's tag (M15) */
+  tenantId?: string,
 ): LeadAdsChannel {
   return createGraphLeadAds({
     ...rest,
     token: async () => {
       let token: string;
       try {
-        token = await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0]);
+        token = await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0], tenantId);
       } catch (e) {
         if (e instanceof SecretError) throw e;
         throw new SecretError('invalid');

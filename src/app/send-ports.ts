@@ -342,6 +342,7 @@ export function channelForPort(clock: Clock, secrets: SecretStore | undefined, g
       c.secret_ref,
       { accountId: c.provider_account_id, channelId: c.provider_channel_id },
       { clock, ...(gallaboxBaseUrl ? { baseUrl: gallaboxBaseUrl } : {}) },
+      tx.tenantId,
     );
   };
 }

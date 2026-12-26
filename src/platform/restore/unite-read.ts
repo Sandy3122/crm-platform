@@ -140,7 +140,7 @@ export interface UniteReadDeps {
   db: Database;
   clock: Clock;
   registry: WorkRegistry;
-  readerFor(conn: UniteConnectionRef): UniteReader;
+  readerFor(conn: UniteConnectionRef, tenantId?: string): UniteReader;
   applier: SyncApplier;
   /** the erasure fingerprint keys; without them an erased person cannot be recognised, so nothing is read */
   keys: FingerprintKeys | undefined;
@@ -420,7 +420,7 @@ async function readLocation(
     snapshot = await readComplete(
       { inTenant: (fn) => db.withTenant(tenantId, fn), signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
       deps,
-      deps.readerFor(conn),
+      deps.readerFor(conn, tenantId),
       conn.id,
       b.clinic_id,
       run.range.from,

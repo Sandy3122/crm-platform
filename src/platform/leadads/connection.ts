@@ -89,7 +89,7 @@ export interface PageDeps {
   /** the work registry: a connect queues the hourly sweep and the form-question read */
   readonly registry: WorkRegistry;
   /** a channel for a stored Page token, from its secret reference (the Graph client reads the secret) */
-  openChannel(secretRef: string): LeadAdsChannel;
+  openChannel(secretRef: string, tenantId?: string): LeadAdsChannel;
   /** an operations alert (event code and ids only); the tenant is passed for the log line */
   alert?(e: PageAlertEvent, tenantId?: string): void;
 }
@@ -131,8 +131,8 @@ const isUniqueViolation = (e: unknown): boolean => (e as { code?: string } | nul
 const isDataError = (e: unknown): boolean => /^2[23]/.test((e as { code?: string } | null)?.code ?? '');
 type Ref = Parameters<SecretStore['remove']>[0];
 
-const dropSecret = (deps: Pick<PageDeps, 'secrets'>, ref: string): Promise<void> =>
-  deps.secrets.remove(ref as Ref).catch(() => undefined);
+const dropSecret = (deps: Pick<PageDeps, 'secrets'>, ref: string, tenantId: string): Promise<void> =>
+  deps.secrets.remove(ref as Ref, tenantId).catch(() => undefined);
 
 /** The live connection (active or paused) of this tenant that holds this secret reference, if any. */
 export async function connectionHolding(
@@ -161,7 +161,7 @@ async function dropUnlessHeld(deps: PageDeps, tenantId: string, ref: string): Pr
     (id) => id !== undefined,
     () => true,
   );
-  if (!held) await dropSecret(deps, ref);
+  if (!held) await dropSecret(deps, ref, tenantId);
 }
 
 /** A failure from Meta (or from reading the token) as one fixed code; nothing of the error is kept. */
@@ -358,7 +358,7 @@ export async function connectMetaPage(
   // 2. the token must read this Page's leads; nothing is claimed yet
   let channel: LeadAdsChannel;
   try {
-    channel = deps.openChannel(secretRef);
+    channel = deps.openChannel(secretRef, tenantId);
     await checkAccess(channel, req.pageId);
   } catch (e) {
     return fail(fromMeta(e));
@@ -493,7 +493,7 @@ export async function finishMetaPageConnect(
   goOn(await deps.db.withTenant(tenantId, (tx) => connectStandingIn(tx, opts.claim?.stillClaimedIn)));
   const stored = await loadLive(deps.db, tenantId, connectionId);
   if (!stored) throw new MetaPageError('not_found');
-  const channel = deps.openChannel(stored.secretRef);
+  const channel = deps.openChannel(stored.secretRef, tenantId);
   try {
     const subscribed = await channel.pageSubscribed(stored.pageId).catch(() => false);
     if (!subscribed) await channel.subscribePage(stored.pageId);
@@ -543,7 +543,7 @@ export async function reconnectMetaPage(
   const stored = await loadLive(deps.db, tenantId, connectionId);
   if (!stored) return fail(new MetaPageError('not_found'));
   try {
-    const channel = deps.openChannel(secretRef);
+    const channel = deps.openChannel(secretRef, tenantId);
     await checkAccess(channel, stored.pageId);
     // asked before Meta is told, and again in the transaction that saves the token
     await deps.db.withTenant(tenantId, async (tx) => {
@@ -584,7 +584,7 @@ export async function reconnectMetaPage(
     await dropUnlessHeld(deps, tenantId, secretRef);
     throw e;
   }
-  if (replaced !== secretRef) await dropSecret(deps, replaced);
+  if (replaced !== secretRef) await dropSecret(deps, replaced, tenantId);
   // a reconnect also repairs a Page whose sweep chain ended (it is scheduled unless one is waiting or running); a clinic closed
   // since the save gets no new work
   await deps.db
@@ -635,7 +635,7 @@ export async function removeMetaPage(
   if (!stored) throw new MetaPageError('not_found');
   let confirmed: boolean;
   try {
-    await deps.openChannel(stored.secretRef).unsubscribePage(stored.pageId);
+    await deps.openChannel(stored.secretRef, tenantId).unsubscribePage(stored.pageId);
     confirmed = true;
   } catch {
     confirmed = false;
@@ -652,7 +652,7 @@ export async function removeMetaPage(
   // the sweep ends: its waiting item is dropped now (crm_connector has no rights on the work queue: a tenant
   // transaction). If this fails the item drops itself on its next run, since the route is disconnected.
   await deps.db.withTenant(tenantId, (tx) => endSweep(tx, deps.clock, stored.routeId)).catch(() => undefined);
-  await dropSecret(deps, stored.secretRef);
+  await dropSecret(deps, stored.secretRef, tenantId);
   if (!confirmed) deps.alert?.({ event: 'leadads.unsubscribe_unconfirmed', connectionId }, tenantId);
   return viewOrNotFound(deps.db, tenantId, connectionId);
 }
@@ -724,7 +724,7 @@ export async function recordPageReadFailure(tx: TenantTx, routeId: string, error
  */
 export function createPageResolver(deps: {
   db: Database;
-  openChannel(secretRef: string): LeadAdsChannel;
+  openChannel(secretRef: string, tenantId?: string): LeadAdsChannel;
 }): LeadAdsResolver {
   return async ({ tenantId, routeId, pageExternalId }) => {
     if (!isUuid(routeId) || typeof pageExternalId !== 'string' || !PAGE_ID.test(pageExternalId))
@@ -743,7 +743,7 @@ export function createPageResolver(deps: {
     });
     if (!row || row.page_id !== pageExternalId || row.external_id !== pageExternalId)
       throw new LeadAdsError('auth_failed');
-    return deps.openChannel(row.secret_ref);
+    return deps.openChannel(row.secret_ref, tenantId);
   };
 }
 
@@ -812,7 +812,7 @@ export async function tenantHasActivePage(tx: TenantTx): Promise<boolean> {
  */
 export function createTenantAdChannel(deps: {
   db: Database;
-  openChannel(secretRef: string): LeadAdsChannel;
+  openChannel(secretRef: string, tenantId?: string): LeadAdsChannel;
 }): (tenantId: string) => Promise<LeadAdsChannel | null> {
   return async (tenantId) => {
     if (!isUuid(tenantId)) return null;
@@ -830,6 +830,6 @@ export function createTenantAdChannel(deps: {
         .limit(1)
         .executeTakeFirst();
     });
-    return row ? deps.openChannel(row.secret_ref) : null;
+    return row ? deps.openChannel(row.secret_ref, tenantId) : null;
   };
 }

@@ -277,6 +277,8 @@ export interface UniteHttpConfig {
   baseUrl: string;
   credentialRef: SecretRef;
   secrets: SecretStore;
+  /** the business of the connection: its secret must carry that business's tag (M15) */
+  tenantId?: string;
   /** injected: tests give a local fake, production gives the global fetch */
   fetch: typeof fetch;
   clock: Clock;
@@ -304,7 +306,7 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
 
   async function credentials(): Promise<{ app_id: string; app_key: string; initial_token?: string }> {
     // the ONLY reveal of a Unite credential (test/secrets-boundary.test.ts)
-    const raw = await cfg.secrets.reveal(cfg.credentialRef);
+    const raw = await cfg.secrets.reveal(cfg.credentialRef, cfg.tenantId);
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);

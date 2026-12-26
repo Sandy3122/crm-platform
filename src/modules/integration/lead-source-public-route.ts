@@ -216,7 +216,7 @@ export function registerPublicLeadSourceRoutes(app: FastifyInstance, deps: Publi
           let proven = false;
           if (claim.kind === 'secret') {
             if (!cache) return storeDown(gate.sourceId);
-            const result = await checkProof(cache, gate.keys, claim, undefined, now);
+            const result = await checkProof(cache, gate.keys, claim, undefined, now, tenantId);
             if (result === 'store_down') return storeDown(gate.sourceId);
             if (result === 'wrong') {
               await mark(tenantId, gate.sourceId, 'wrong_secret');
@@ -243,7 +243,7 @@ export function registerPublicLeadSourceRoutes(app: FastifyInstance, deps: Publi
         const { gate, tenantId } = r;
         if (!r.proven) {
           if (!cache) return storeDown(gate.sourceId);
-          const result = await checkProof(cache, gate.keys, r.claim, body, clock.now());
+          const result = await checkProof(cache, gate.keys, r.claim, body, clock.now(), tenantId);
           if (result === 'store_down') return storeDown(gate.sourceId);
           if (result === 'wrong') {
             await mark(tenantId, gate.sourceId, 'wrong_secret');

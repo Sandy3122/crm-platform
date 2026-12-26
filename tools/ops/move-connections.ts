@@ -26,11 +26,12 @@
 // The ids are those of the OLD clinic's connections; every step prints them. Keys are never printed or logged.
 // Prints ids, counts, codes, times and template names only. Runbook: docs/runbooks/restore-tenant.md, section 2c.
 // Exit codes: 0 done (or dry run); 2 refused; 3 not complete, run it again; 1 failed.
+
 import { parseArgs } from 'node:util';
 import { connectUnite, moveConnectionDeps, type UniteKeys } from '../../src/app/restore-connections.ts';
+import { filesFromConfig, secretDeploymentRefusal, secretStoreFromConfig } from '../../src/app/stores.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
-import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
 import { confirmGap, connectTarget } from '../../src/platform/restore/connect-target.ts';
@@ -42,7 +43,6 @@ import {
   prepareKeys,
   releaseConnections,
 } from '../../src/platform/restore/release-connections.ts';
-import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import { OutsideRefused } from '../../src/platform/tenancy/outside.ts';
 import { leadLines, openBeforeLine } from './lead-lines.ts';
 import { loadOpsConfig } from './ops-config.ts';
@@ -276,6 +276,16 @@ const incomplete = (message: string) => {
 
 const config = loadOpsConfig();
 const db = new Database(config.db);
+
+// M15: the secrets in use must carry this deployment's id (src/app/secret-store-check.ts)
+{
+  const refusal = await secretDeploymentRefusal(config, db, createLogger({ clock: systemClock }));
+  if (refusal) {
+    console.error(`Refused (deployment_id_mismatch). ${refusal} Nothing was changed.`);
+    await db.close();
+    process.exit(2);
+  }
+}
 try {
   const actor = {
     from: args.from,
@@ -290,9 +300,7 @@ try {
     clock: systemClock,
     logger: createLogger({ clock: systemClock }),
     config,
-    secrets: config.devSecrets
-      ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-      : undefined,
+    secrets: secretStoreFromConfig(config),
     files,
   });
 

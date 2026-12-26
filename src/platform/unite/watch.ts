@@ -40,7 +40,7 @@ export interface WatchAlerts {
 
 export interface WatchDeps {
   clock: Clock;
-  apiFor(conn: UniteConnectionRef): UniteApi;
+  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi;
   alerts?: WatchAlerts;
   pacerGapMs?: number;
 }
@@ -289,7 +289,7 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
         };
         let api: UniteApi;
         try {
-          api = deps.apiFor(ref);
+          api = deps.apiFor(ref, tenantId);
         } catch (e) {
           if (e instanceof UniteNotConfigured) return next();
           throw e;
