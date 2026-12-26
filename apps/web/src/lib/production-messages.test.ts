@@ -7,8 +7,13 @@ import { tmpdir } from 'node:os';
 import { posix } from 'node:path';
 import { setupI18n } from '@lingui/core';
 import { compileMessage } from '@lingui/message-utils/compileMessage';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
+  CODES_FILE,
+  COMPUTED_IDS,
+  checkCodeTable,
+  codeOf,
   compile,
   compileCatalogue,
   compilerHook,
@@ -16,7 +21,12 @@ import {
   describeProblems,
   duplicates,
   HOOK_FILE,
+  KEEP_LONG_IDS,
+  localHelpers,
   NOT_A_MESSAGE,
+  planIds,
+  pureHelpers,
+  readCodeTable,
   scanApp,
   scanFile,
   sourceFiles,
@@ -26,6 +36,7 @@ import {
 
 const SRC = posix.resolve(import.meta.dirname.replaceAll('\\', '/'), '..');
 const app = scanApp(SRC);
+const TABLE = readCodeTable(SRC);
 
 /** The development way: the full compiler, the message as written. */
 function development(locale: string) {
@@ -91,7 +102,10 @@ function valueSets(message: string): Record<string, unknown>[] {
  * Runs a transform over every file of the app, reads every message BACK OUT OF THE WRITTEN CODE, and compares each with the
  * development app reading the source text, through a production i18n, in `en` and `ar`. Returns what differs.
  */
-function differences(write: (file: string, code: string) => string): string[] {
+function differences(
+  write: (file: string, code: string) => string,
+  ids?: ReadonlyMap<string, string>,
+): string[] {
   const dev = { en: development('en'), ar: development('ar') };
   const prod = { en: production('en'), ar: production('ar') };
   const bad: string[] = [];
@@ -107,7 +121,8 @@ function differences(write: (file: string, code: string) => string): string[] {
     before.forEach((s, i) => {
       const w = after[i];
       if (!w) return;
-      if (w.id !== s.id) bad.push(`ID ${file}:${s.line} ${s.id} became ${w.id}`);
+      if (w.id !== (s.id === null ? null : (ids?.get(s.id) ?? s.id)))
+        bad.push(`ID ${file}:${s.line} ${s.id} became ${w.id}`);
       const written = w.compiled ?? w.message;
       for (const locale of ['en', 'ar'] as const) {
         for (const values of valueSets(s.message)) {
@@ -140,21 +155,27 @@ describe('the scan of the source', () => {
 });
 
 describe('every message reads in the code the step writes as in development, en and ar', () => {
-  it('the real transform: no difference', () => {
+  it('the real transform, with the short ids: no difference', () => {
+    const ids = planIds(app.sites, app.strings, undefined, undefined, TABLE).map;
+    const bad = differences((file, code) => transformFile(file, code, undefined, ids), ids);
+    expect(bad.slice(0, 5)).toEqual([]);
+  }, 30_000);
+
+  it('the real transform, long ids: no difference', () => {
     const bad = differences((file, code) => transformFile(file, code));
     expect(bad.slice(0, 5)).toEqual([]);
-  });
+  }, 30_000);
 
   it('a transform that writes nothing turns it red', () => {
     const bad = differences((_file, code) => code);
     expect(bad.length).toBeGreaterThan(100);
     expect(bad[0]).toMatch(/^DIFF /);
-  });
+  }, 30_000);
 
   it('a transform that loses a message turns it red', () => {
     const bad = differences((file, code) => transformFile(file, code).replace(/t\(/, 'u('));
     expect(bad.some((b) => b.startsWith('COUNT'))).toBe(true);
-  });
+  }, 30_000);
 
   it('compiles only what needs it, and keeps the lines of the source', () => {
     expect(compile('Open')).toBe('Open');
@@ -341,7 +362,8 @@ describe('the step on a small app of its own', () => {
     const dir = mkdtempSync(posix.join(tmpdir().replaceAll('\\', '/'), 'messages-'));
     const files: Record<string, string> = {
       'src/lib/i18n.ts': 'export const i18n = {};\n',
-      'src/main.tsx': "import { t } from '@/records/t';\nexport const a = t('a.b', '{n} left', { n: 1 });\n",
+      'src/main.tsx':
+        "import { t } from '@/records/t';\nexport const a = t('a.b', '{n} left', { n: 1 });\nexport const c = t('c.d', 'Hello');\n",
       'src/locales/ar/messages.ts': "export const messages = { 'a.b': 'بقي {n}', 'c.d': 'مرحبا' };\n",
       ...extra,
     };
@@ -350,7 +372,7 @@ describe('the step on a small app of its own', () => {
       writeFileSync(posix.join(dir, name), code);
     }
     const src = posix.join(dir, 'src');
-    const step = createMessageStep(src);
+    const step = createMessageStep(src, { 'a.b': '0', 'c.d': '1' });
     const started = step.start();
     const ids = Object.keys(files).map((name) => posix.join(dir, name));
     for (const id of ids) {
@@ -456,7 +478,236 @@ describe('a translated catalogue is compiled in the build, or the build stops', 
 
   it('the plugin step runs it on the catalogue files', () => {
     const step = createMessageStep(SRC);
-    const out = step.transform(file, `${SRC}/locales/ar/messages.ts`);
-    expect(out?.code).toContain('"calendar.days":[');
+    const site = app.sites.find((x) => x.id !== null && /\{count, plural/.test(x.message));
+    const id = site?.id ?? '';
+    const own = `export const messages = ${JSON.stringify({ [id]: arabic })};`;
+    const started = step.start();
+    expect(started.problems).toEqual([]);
+    const out = step.transform(own, `${SRC}/locales/ar/messages.ts`);
+    expect(out?.code).toContain(`"${started.plan.map.get(id)}":[`);
+    expect(started.plan.map.get(id)).not.toBe(id);
+  });
+});
+
+describe('short ids (M16-18): the built app reads as the development app, in every language, and shows no id', () => {
+  const step = createMessageStep(SRC);
+  const started = step.start();
+  const plan = started.plan;
+  const lookups = app.sites.filter((s) => s.id !== null && s.lookup && plan.map.get(s.id) !== s.id);
+
+  it('the plan has no problem, and most ids are shortened', () => {
+    expect(started.problems).toEqual([]);
+    expect(plan.problems).toEqual([]);
+    expect(lookups.length).toBeGreaterThan(4000);
+    for (const [id, final] of plan.map) {
+      if (plan.kept.has(id)) expect(final).toBe(id);
+      else {
+        // a code is the place of the id's line in the file of codes, in base 36
+        expect(final).toBe(TABLE[id]);
+        expect(final).toMatch(/^[0-9a-z]{1,4}$/);
+      }
+    }
+    expect([...plan.map].filter(([id, final]) => id !== final).length).toBeGreaterThan(4000);
+    // the same id gives the same code whatever order the ids come in (a catalogue is never renamed by hand)
+    const again = planIds(
+      [...app.sites].reverse(),
+      [...app.strings].reverse(),
+      undefined,
+      undefined,
+      TABLE,
+    ).map;
+    expect([...again].sort()).toEqual([...plan.map].sort());
+    expect(new Set([...plan.map.values()]).size).toBe(plan.map.size);
+  });
+
+  it('an id that is read as a key (a { id, message } object) or computed stays long', () => {
+    const objects = app.sites.filter((s) => s.id !== null && !s.lookup);
+    expect(objects.length).toBeGreaterThan(50);
+    for (const s of objects) expect(plan.map.get(s.id ?? '')).toBe(s.id);
+    for (const ids of Object.values(COMPUTED_IDS)) for (const id of ids) expect(plan.map.get(id)).toBe(id);
+    expect(KEEP_LONG_IDS.every((id) => plan.map.get(id) === id)).toBe(true);
+  });
+
+  it('every message of the app, with a catalogue of made-up translations, reads as in development: en, ar and hi', () => {
+    // made-up texts for a few real ids: a plain one, one with a count, a { id, message } one that stays long
+    const plain = lookups.find((s) => !/[{]/.test(s.message))?.id ?? '';
+    const counted = lookups.find((s) => /\{count, plural/.test(s.message))?.id ?? '';
+    const kept = app.sites.find((s) => s.id !== null && !s.lookup && !/[{]/.test(s.message))?.id ?? '';
+    const made: Record<string, Record<string, string>> = {
+      ar: {
+        [plain]: 'نص تجريبي',
+        [counted]:
+          '{count, plural, zero {# صفر} one {واحد} two {اثنان} few {# قليل} many {# كثير} other {# آخر}}',
+        [kept]: 'كلمة تجريبية',
+      },
+      hi: {
+        [plain]: 'परीक्षण पाठ',
+        [counted]: '{count, plural, one {# एक} other {# अनेक}}',
+        [kept]: 'परीक्षण शब्द',
+      },
+    };
+    expect([plain, counted, kept].every((id) => id.length > 0)).toBe(true);
+    const catalogues = Object.fromEntries(
+      Object.entries(made).map(([locale, c]) => {
+        const code = `export const messages = ${JSON.stringify(c)};`;
+        const out = step.transform(code, `${SRC}/locales/${locale}/messages.ts`);
+        return [
+          locale,
+          {
+            source: c,
+            built: new Function(
+              `${(out?.code ?? code).replace('export const', 'const')}; return messages;`,
+            )(),
+          },
+        ];
+      }),
+    ) as Record<string, { source: Record<string, string>; built: Record<string, unknown> }>;
+    // the built catalogue is keyed by the codes, never by a long id that has one
+    for (const { built } of Object.values(catalogues)) {
+      expect(Object.keys(built)).toContain(plan.map.get(plain));
+      expect(Object.keys(built)).not.toContain(plain);
+      expect(Object.keys(built)).toContain(kept);
+    }
+    const everyId = new Set([...plan.map.keys(), ...plan.map.values()]);
+    const dev = Object.fromEntries(
+      ['en', 'ar', 'hi'].map((l) => {
+        const i = setupI18n({ locale: l, messages: { [l]: (catalogues[l]?.source ?? {}) as never } });
+        i.setMessagesCompiler(compileMessage);
+        return [l, i];
+      }),
+    );
+    const prod = Object.fromEntries(
+      ['en', 'ar', 'hi'].map((l) => [l, production(l, catalogues[l]?.built ?? {})]),
+    );
+    const bad: string[] = [];
+    let translated = 0;
+    for (const abs of sourceFiles(SRC)) {
+      const file = posix.relative(SRC, abs);
+      const code = readFileSync(abs, 'utf8');
+      const before = scanFile(file, code).sites;
+      const after = scanFile(file, step.transform(code, abs)?.code ?? code).sites;
+      before.forEach((s, i) => {
+        const w = after[i];
+        if (!w || s.id === null) return;
+        for (const locale of ['en', 'ar', 'hi'] as const) {
+          for (const values of valueSets(s.message)) {
+            const a = dev[locale]?._(s.id, values, { message: s.message });
+            const b = prod[locale]?._(w.id ?? 'x', values, { message: (w.compiled ?? w.message) as never });
+            if (a !== b)
+              bad.push(`DIFF ${file}:${s.line} ${locale} ${JSON.stringify(values)} dev=${a} built=${b}`);
+            // an id on the screen is the fault, unless the text itself is that word ("is", "no" are also codes)
+            const english = dev.en?._(s.id, values, { message: s.message });
+            if (b !== undefined && everyId.has(b) && b !== english && !(s.id in (made[locale] ?? {}))) {
+              bad.push(`ID SHOWN ${file}:${s.line} ${locale}: ${b}`);
+            }
+            if (locale !== 'en' && s.id in (made[locale] ?? {})) translated++;
+          }
+        }
+      });
+    }
+    expect(bad.slice(0, 5)).toEqual([]);
+    expect(translated).toBeGreaterThan(10);
+  }, 60_000);
+
+  const two = [
+    { file: 'a.ts', line: 1, id: 'a.one', lookup: true, message: 'One', messageRange: [0, 0] },
+    { file: 'a.ts', line: 2, id: 'a.two', lookup: true, message: 'Two', messageRange: [0, 0] },
+  ] as never;
+
+  it('two ids with one code stop the build, naming both', () => {
+    const out = planIds(two, [], [], {}, { 'a.one': '0', 'a.two': '0' });
+    expect(
+      out.problems.some((p) => /"a\.one" and "a\.two" would both be "0"|"a\.two" and "a\.one"/.test(p.text)),
+    ).toBe(true);
+  });
+
+  it('an id that has no code yet stops the build and names the way out', () => {
+    const out = planIds(two, [], [], {}, { 'a.one': '0' });
+    expect(out.missing).toEqual(['a.two']);
+    expect(out.problems[0]?.text).toMatch(/1 ids have no code yet \(a\.two\).*update-message-codes\.ts/);
+    expect(planIds(two, [], [], {}, { 'a.one': '0', 'a.two': '1' }).problems).toEqual([]);
+    // the real app: no id lacks a code (add a message, run `node apps/web/build/update-message-codes.ts`)
+    expect(planIds(app.sites, app.strings, undefined, undefined, TABLE).missing).toEqual([]);
+  });
+
+  it('a code file that was edited stops the build: a removed, moved or changed line', () => {
+    expect(checkCodeTable({ a: '0', b: '1', c: '2' })).toEqual([]);
+    expect(checkCodeTable(TABLE)).toEqual([]);
+    expect(checkCodeTable({ a: '0', c: '2' })[0]).toMatch(
+      /"c" is line 2 and has the code "2", it must have "1".*append-only/,
+    ); // b removed
+    expect(checkCodeTable({ b: '1', a: '0' }).length).toBeGreaterThan(0); // moved
+    expect(checkCodeTable({ a: '0', b: 'x' })[0]).toMatch(/"b"/); // changed
+    expect(codeOf(0)).toBe('0');
+    expect(codeOf(36)).toBe('10');
+    // the file of the app is read and checked when the build starts
+    const step = createMessageStep(SRC, { ...TABLE, extra: 'zz' });
+    expect(step.start().problems.map((p) => p.file)).toContain(CODES_FILE);
+  });
+
+  it('an id the build cannot see stops it, unless every id it can take is listed', () => {
+    const sites = [
+      {
+        file: 'a.ts',
+        line: 7,
+        id: null,
+        computed: '`x.y.${n}`',
+        lookup: true,
+        message: 'M',
+        messageRange: [0, 0],
+      },
+    ] as never;
+    expect(planIds(sites, [], [], {}, {}).problems[0]?.text).toMatch(/`x\.y\.\$\{n\}`.*COMPUTED_IDS/);
+    const listed = planIds(sites, [], [], { '`x.y.${n}`': ['x.y.a', 'x.y.b'] });
+    expect(listed.problems).toEqual([]);
+    expect([listed.map.get('x.y.a'), listed.map.get('x.y.b')]).toEqual(['x.y.a', 'x.y.b']);
+  });
+
+  it('an id that is also a plain string somewhere stays long, and so does one listed by hand', () => {
+    const sites = [
+      { file: 'a.ts', line: 1, id: 'a.one', lookup: true, message: 'One', messageRange: [0, 0] },
+      { file: 'a.ts', line: 2, id: 'a.two', lookup: true, message: 'Two', messageRange: [0, 0] },
+      { file: 'a.ts', line: 3, id: 'a.three', lookup: true, message: 'Three', messageRange: [0, 0] },
+    ] as never;
+    const out = planIds(sites, [{ text: 'a.one', line: 9, file: 'b.ts' }], ['a.two'], {}, { 'a.three': '0' });
+    expect(out.problems).toEqual([]);
+    expect(out.map.get('a.one')).toBe('a.one');
+    expect(out.map.get('a.two')).toBe('a.two');
+    expect(out.map.get('a.three')).toBe('0');
+  });
+
+  it('a catalogue id that no message of the code has stops the build', () => {
+    const map = new Map([['a.one', '2k']]);
+    expect(() =>
+      compileCatalogue(
+        'locales/ar/messages.ts',
+        'export const messages = { "a.one": "x", "a.old": "y" };',
+        map,
+      ),
+    ).toThrow(/a\.old.*no message of the code/);
+    const out = compileCatalogue('locales/ar/messages.ts', 'export const messages = { "a.one": "x" };', map);
+    expect(out).toContain('"2k":"x"');
+  });
+
+  it('a long id that is still in the built files stops the build', () => {
+    const s = createMessageStep(SRC);
+    const first =
+      s.start().sites.find((x) => x.id !== null && x.lookup && s.start().plan.map.get(x.id) !== x.id)?.id ??
+      '';
+    expect(s.verifyBundle([{ name: 'a.js', code: 'x("zzzz.nothing"); y("Hello")' }])).toEqual([]);
+    expect(s.verifyBundle([{ name: 'a.js', code: `x("${first}")` }])[0]).toMatch(/still in a\.js/);
+  });
+
+  it('a local function that only looks a text up is told from one that keeps the id', () => {
+    const code = [
+      "import { i18n } from '@lingui/core';",
+      'const t = (id: string, message: string) => i18n._(id, undefined, { message });',
+      'const u = (id: string, message: string) => t(id, message);',
+      'const m = (id: string, message: string) => ({ id, message });',
+      'const k = (id: string, message: string) => { keep(id); return i18n._(id, undefined, { message }); };',
+    ].join('\n');
+    const sf = ts.createSourceFile('x.ts', code, ts.ScriptTarget.Latest, true);
+    const helpers = localHelpers(sf, 'x.ts');
+    expect([...pureHelpers(sf, 'x.ts', helpers)].sort()).toEqual(['t', 'u']);
   });
 });

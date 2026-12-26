@@ -290,9 +290,9 @@ const createTaskSteps = (definition: Json): { params?: Json }[] => {
   return all.filter((x) => x.action === 'create_task') as { params?: Json }[];
 };
 
-describe('examples (criterion: four starting examples, each can be saved and published once its gaps are filled)', () => {
-  const KEYS = ['facebook_lead', 'google_lead', 'lead_without_source', 'repeated_lead'];
-  it('the four examples: each saves as a draft, publish refuses exactly at its gaps, passes once they are filled; none holds a record id; the list is the same for every business; it needs workflows.view', async () => {
+describe('examples (criterion: the starting examples, each can be saved and published once its gaps are filled)', () => {
+  const KEYS = ['answer_new_lead', 'facebook_lead', 'google_lead', 'lead_without_source', 'repeated_lead'];
+  it('the five examples: each saves as a draft, publish refuses exactly at its gaps, passes once they are filled; none holds a record id; the list is the same for every business; it needs workflows.view', async () => {
     const w = await world(lab, 'examples');
     const other = await world(lab, 'examples-other');
     const cookie = await session(w, ['workflows.view']);
@@ -343,7 +343,8 @@ describe('examples (criterion: four starting examples, each can be saved and pub
       throw new Error(`the example leaves a gap this test cannot fill: ${field}`);
     };
     let withGaps = 0;
-    for (const e of examples) {
+    // "answer a new lead" cannot be saved before its template and language are picked: workflow-contact-message.test.ts (F4)
+    for (const e of examples.filter((x) => x.key !== 'answer_new_lead')) {
       const draft = await w.draft(w.admin, e.definition as unknown as WorkflowDefinition, {
         trigger: e.trigger_event,
       });

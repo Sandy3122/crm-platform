@@ -53,6 +53,10 @@ export async function sendAdResultAgain(c: AdResultCtx, id: string): Promise<{ c
       finished_at: null,
       lease_until: null,
       next_attempt_at: now,
+      // M16-14b part 2: a fresh start, so the first body of this new round is built from the rule as it is now
+      value_sent: null,
+      currency_sent: null,
+      last_attempt_at: null,
     })
     .where('id', '=', id)
     .execute();

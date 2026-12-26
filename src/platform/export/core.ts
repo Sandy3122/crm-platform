@@ -86,8 +86,10 @@ export const EXPORT_FORMAT = 'crm-tenant-export';
  * 16 (M16-08f F2a): new column only, how a lead's request came in (an older export's leads load without it: no automatic answer).
  * 17 (M16-08d B6): new columns only: the click names a Lead ever held (an older export's leads load without the mark: the age
  *    rule decides "no click id"), and the automation of an admin Task (an older export's Tasks load without it).
+ * 18 (M16-16): a new table, the campaign costs a business typed (an older export
+ *    loads without them: the report shows a dash for the cost).
  */
-export const EXPORT_FORMAT_VERSION = 17;
+export const EXPORT_FORMAT_VERSION = 18;
 /** what a restore reads (every format so far); it reports the entity types an older export does not hold */
 export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = Array.from(
   { length: EXPORT_FORMAT_VERSION },

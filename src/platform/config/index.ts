@@ -105,6 +105,11 @@ export interface Config {
    */
   googleOAuth?: { clientId: string; clientSecret: () => string } | undefined;
   /**
+   * M16-14c: CRM_GOOGLE_ADS_LISTS=on once Google has approved the wider `adwords` access for our project ("Pick from a list"). Off
+   * (absent): nothing of the lists shows and typing the numbers works as before. Any other value is refused at start.
+   */
+  googleAdsLists?: boolean | undefined;
+  /**
    * M11-10 (PADR-030, 058): the one files helper (src/platform/files). FILES_ROOT is the absolute folder of the local-disk
    * adapter (development and tests); FILES_ENCRYPTION_KEY the 32-byte AES-256-GCM key (base64) that encrypts every stored
    * file. Both together or neither. No default anywhere: absent = no files helper (an export cannot be written).
@@ -642,6 +647,12 @@ function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
 /** Google's web client ids end in this domain (Cloud Console, "Clients" page). */
 export const GOOGLE_CLIENT_ID = /^[0-9A-Za-z][0-9A-Za-z._-]{0,199}\.apps\.googleusercontent\.com$/;
 
+function googleAdsLists(value: string | undefined): boolean {
+  if (value === undefined || value === '') return false;
+  if (value !== 'on') throw new Error('CRM_GOOGLE_ADS_LISTS must be `on` or left out');
+  return true;
+}
+
 function googleOAuthClient(env: NodeJS.ProcessEnv): Config['googleOAuth'] {
   const clientId = env.CRM_GOOGLE_OAUTH_CLIENT_ID || undefined;
   const secret = env.CRM_GOOGLE_OAUTH_CLIENT_SECRET || undefined;
@@ -875,6 +886,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     meta: metaApp(env),
     googleOAuth: googleOAuthClient(env),
+    googleAdsLists: googleAdsLists(env.CRM_GOOGLE_ADS_LISTS),
     files: filesStore(env),
     signup: signupSettings(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },

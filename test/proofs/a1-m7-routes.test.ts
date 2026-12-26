@@ -484,6 +484,9 @@ const ELSEWHERE: { path: string; file: string }[] = [
   // scheduling, not reporting: M2 added it and proof A1's M2 coverage list holds its byte-for-byte cases
   { path: '/v1/reports/overbooking', file: 'test/proofs/a1-m2-coverage.test.ts' },
   { path: '/v1/reports/funnel/cells', file: 'test/reports-drilldown-api.test.ts' },
+  // M16-16: typed ad cost: read, write and removal of another business's field or row are omitted or 404
+  { path: '/v1/reports/campaigns/costs', file: 'test/campaign-costs.test.ts' },
+  { path: '/v1/reports/campaigns/costs/:id', file: 'test/campaign-costs.test.ts' },
 ];
 
 const get = (cookie: string, path: string, query?: string) =>

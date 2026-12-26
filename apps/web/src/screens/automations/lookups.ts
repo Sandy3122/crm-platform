@@ -34,6 +34,8 @@ export interface CatalogueFull extends CatalogueIn {
 export interface Lookups {
   /** the record type the automation starts from (`inquiry`, `booking`, ...) or undefined while unknown */
   entity: string | undefined;
+  /** the event that starts the automation (`inquiry.created`, ...): the kind a new message starts with depends on it */
+  trigger?: string | undefined;
   catalogue: CatalogueFull | undefined;
   conditionFields: readonly ConditionFieldIn[];
   /** the fields a step may set */

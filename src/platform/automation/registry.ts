@@ -205,6 +205,13 @@ export interface ActionPublisher {
    * record field). Given by the publish for a whole definition; absent when one row is checked alone.
    */
   waitBeforeMs?: number;
+  /**
+   * M16-08f (box 643): the earlier steps of the SAME action in this definition that can run within a known time of this
+   * one: in the same Setup, or in another Setup that can fit the same record (Setups start together: the next one starts
+   * at the first pause of the one before). `gapMs` is how far apart the two are; a step after a wait for an event, or
+   * counted from another date, is not listed (its time is not known). Given by `placedWarnings` only.
+   */
+  earlier?: readonly { rowId: string; params: Readonly<Record<string, string>>; gapMs: number }[];
 }
 
 /** One value of a record a "set a field" step may copy (M16-08c part 2): never a value, only where to find one. */

@@ -128,7 +128,12 @@ test.describe('stages', () => {
 
   test('retire runs at once, sends {retired:true}, and a refusal is said under the button', async ({ page }) => {
     const api = stagesApi([refuse(422, 'stage_initial_cannot_retire', 'The first stage cannot be retired')]);
-    await mockApi(page, { '/v1/inquiry-stages': api, '/v1/inquiry-stages/:id': api });
+    // no automation uses the stage, so no question is asked first
+    await mockApi(page, {
+      '/v1/inquiry-stages': api,
+      '/v1/inquiry-stages/:id': api,
+      '/v1/workflow-uses': json({ used: false, automations: [] }),
+    });
     await page.goto(STAGES);
     await page.getByRole('button', { name: 'Retire Test new' }).click();
     await expect(page.getByRole('alert').filter({ hasText: /./ }).first()).toBeVisible();

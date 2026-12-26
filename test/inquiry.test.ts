@@ -996,6 +996,12 @@ describe('isolation', () => {
         sql`insert into inquiry.url_value_map (id, url_name, field_id, option_id, match, pattern, position)
             values (${uuidv7()}, 'utm_content', ${interest.id}, 'implants', 'exact', ${`implants-${tag}`}, 0)`,
       );
+      // M16-16: a typed ad cost, so inquiry.campaign_cost holds a row in each tenant
+      await q(
+        tenant,
+        sql`insert into inquiry.campaign_cost (field_id, option_id, month, currency, amount_minor)
+            values (${interest.id}, 'implants', ${'2026-12-01'}, 'AED', 100)`,
+      );
       await run(tenant, (c) => setReferrer(c, i.id, { referrerId: r.id }));
       const contactedId = await stage(tenant, 'contacted');
       await run(tenant, (c) => moveStage(c, i.id, { stageId: contactedId }));
@@ -1051,6 +1057,7 @@ describe('isolation', () => {
         'stage_change',
         'referrer_change',
         'attendee_link',
+        'campaign_cost',
         'inactivity_preview',
         'inactivity_preview_item',
         'inactivity_change',

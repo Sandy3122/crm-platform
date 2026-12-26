@@ -16,7 +16,7 @@
 // reach a provider (no secret store, base URL or Meta app) a tenant that still HAS such a connection is refused
 // `outside_failed`, so a connection is never silently left behind; one with none passes. Routing entries the removals
 // leave (and any other) go with the tenant's tables, so a later notification for that Page or number is parked.
-import { endEveryAdConnection } from '../modules/adresult/index.ts';
+import { type ConnectionRun, endEveryAdConnection, finishGooglePicks } from '../modules/adresult/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { isUuid } from '../platform/ids.ts';
@@ -179,17 +179,26 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
     {
       system: AD_RESULT_CONNECTIONS,
       async run(tenantId) {
-        const named = await db.withTenant(tenantId, (tx) =>
-          tx.db
+        const named = await db.withTenant(tenantId, async (tx) => [
+          ...(await tx.db
             .selectFrom('adresult.connection')
             .select('id')
             .where('secret_ref', 'is not', null)
             .limit(1)
-            .execute(),
-        );
+            .execute()),
+          // M16-14c: a Google pick in progress names a refresh token too
+          ...(await tx.db
+            .selectFrom('adresult.google_sign_in')
+            .select('id')
+            .where('secret_ref', 'is not', null)
+            .limit(1)
+            .execute()),
+        ]);
         if (named.length === 0) return 0;
         if (!secrets) throw new Unreachable(AD_RESULT_CONNECTIONS);
-        return endEveryAdConnection({ run: (fn) => db.withTenant(tenantId, fn), secrets, clock });
+        const run: ConnectionRun = (fn) => db.withTenant(tenantId, fn);
+        const picks = await finishGooglePicks({ run, secrets, clock }, { all: true });
+        return picks + (await endEveryAdConnection({ run, secrets, clock }));
       },
     },
     {

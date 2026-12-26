@@ -87,8 +87,10 @@ describe('writes', () => {
   // the preview of "also fill older leads" (M16-03b) stores nothing, like the bulk preview;
   // a tap on a website's WhatsApp button is a browser beacon, and its code is stored once (whatsapp-tap-route.test.ts)
   const WITHOUT_KEY =
-    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$|ad-results\/connections\/google\/sign-in$)/;
+    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$|ad-results\/connections\/google\/sign-in$)|^PUT \/v1\/ad-results\/connections\/google\/account$|^DELETE \/v1\/ad-results\/connections\/google\/pick$/;
   // M16-14a: `POST /v1/ad-results/connections/google/sign-in` is a sign-in step: its state is single-use, and a stored answer would keep the state for a day
+  // M16-14c: saving the picked Google account repeats into a newer version (412) and cancelling a pick twice changes nothing; a stored
+  // answer would hold account names for a day (test/ad-google-lists.test.ts)
   // M16-08e: `POST /v1/workflows/{id}/try` has no key on purpose: a try changes nothing, like a preview (db-read-only.test.ts)
 
   it('every write that is not a search, a sign-in step, a website form, an incoming webhook or a WhatsApp tap declares Idempotency-Key', () => {
@@ -121,6 +123,8 @@ describe('writes', () => {
       // M16-14a: the version is optional on the first Google sign-in (none shown) and judged after the Google client check; its 428, 412 and
       // first-sign-in cases are in test/ad-google-sign-in.test.ts
       'POST /v1/ad-results/connections/google/sign-in',
+      // M16-14c: here the Google lists are off, so the route is unknown (404); its 428 and 412 are in test/ad-google-lists.test.ts
+      'PUT /v1/ad-results/connections/google/account',
     ];
     const versioned = writes.filter((x) => takes(x, 'if-match') && !ELSEWHERE.includes(x.name));
     for (const o of versioned)

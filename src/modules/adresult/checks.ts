@@ -149,6 +149,11 @@ export interface SendFacts {
   clickId: AdSendKey;
   sendPhoneHash: boolean;
   sendEmailHash: boolean;
+  /**
+   * M16-14b part 2 (decision 2): the value of the row's first attempt; a repeat carries exactly it, whatever the rule says now.
+   * null: the first attempt went without a value, so a repeat goes without one too. Absent: not tried yet (or sent again by a person).
+   */
+  sent?: { value: number; currency: string } | null | undefined;
 }
 
 export type SendCheck =
