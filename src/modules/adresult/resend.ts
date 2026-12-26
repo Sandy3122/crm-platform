@@ -50,6 +50,9 @@ export async function sendAdResultAgain(c: AdResultCtx, id: string): Promise<{ c
       state: 'waiting',
       reason: null,
       provider_code: null,
+      // a refused row is one the platform cannot have counted: no try counts against the repeat rule, so it really goes again.
+      // The first attempt's time stays (the table's guard): a request without an answer is then repeated at most as before.
+      attempts: 0,
       finished_at: null,
       lease_until: null,
       next_attempt_at: now,

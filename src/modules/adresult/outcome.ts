@@ -35,7 +35,7 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import { setAdConnectionHealth, turnAdConnection } from './connections.ts';
 import { queueAdResultConnectionNotice } from './notice.ts';
-import { lockAdResultSettingRow } from './settings.ts';
+import { type AdResultSetting, lockAdResultSettingRow } from './settings.ts';
 import { type AdResultTurn, noAnswerAgainAt } from './turn.ts';
 
 export interface OutcomeCtx {
@@ -150,7 +150,7 @@ export async function recordAdResultAnswer(
   const n =
     turn.kind === 'send'
       ? await recordSend(tx, c, turn, answer, slowDown, random, current)
-      : await recordCheck(tx, c, turn, answer, slowDown, random);
+      : await recordCheck(tx, c, turn, answer, slowDown, random, setting);
   // only a block of the connection that sends now ends the other open rows (never those meant for its successor)
   if (blocked) await endChannelBlocked(tx, now, turn);
   return paused ? { recorded: n, told, paused: true } : { recorded: n, told };
@@ -192,6 +192,9 @@ async function recordSend(
         sql`state = ${turn.mode === 'test' ? 'tested' : 'accepted'}, reason = null, ${ended}, ${sent}, ${FIRST}`,
       );
     case 'taken': {
+      // Google answers the question only for the account that sent (as at the swap itself)
+      if (!current && (await accountSwapped(tx, turn)))
+        return run(sql`state = 'unknown', reason = 'no_answer', ${ended}, ${sent}, ${FIRST}`);
       const next = nextCheckAt({ takenAt: now, asked: 0 }, random) ?? now;
       return run(
         sql`state = 'checking', request_id = ${answer.requestId}, lease_until = null, next_attempt_at = ${next},
@@ -244,6 +247,7 @@ async function recordCheck(
   answer: AdResultAnswer,
   slowDown: SlowDown,
   random: () => number,
+  setting: AdResultSetting,
 ): Promise<boolean> {
   const { now } = c;
   const fence = sql`id = ${turn.resultId} and state = 'checking' and turn = ${turn.turn}`;
@@ -263,7 +267,7 @@ async function recordCheck(
     return run(sql`state = 'unknown', reason = 'no_answer', ${ended}`);
   switch (answer.kind) {
     case 'accepted':
-      return run(sql`state = ${turn.mode === 'test' ? 'tested' : 'accepted'}, reason = null, ${ended}`);
+      return run(sql`state = ${sentAsTest(turn, setting) ? 'tested' : 'accepted'}, reason = null, ${ended}`);
     case 'taken':
     case 'no_answer':
     case 'daily_limit': // the questions are not paused by the daily limit: asked again at their time
@@ -293,6 +297,29 @@ async function recordCheck(
       return run(sql`next_attempt_at = ${until}`);
     }
   }
+}
+
+/**
+ * The mode the checked request was SENT in: the business may have switched between live and test since. A request older than
+ * the mode that holds now was sent in the other one.
+ */
+function sentAsTest(turn: AdResultTurn, s: AdResultSetting): boolean {
+  const since = turn.mode === 'test' ? s.testSince : s.liveSince;
+  const inThisMode = since === null || (turn.takenAt ?? since) >= since;
+  return turn.mode === 'test' ? inThisMode : !inThisMode;
+}
+
+/** A Google request that left through another account than the one that asks now (a swap during the call). */
+async function accountSwapped(tx: TenantTx, turn: AdResultTurn): Promise<boolean> {
+  if (turn.platform !== 'google') return false;
+  const r = await sql<{ swapped: boolean }>`
+    select not exists (
+             select 1 from adresult.connection o
+               join adresult.connection a
+                 on a.platform = o.platform and a.purpose = o.purpose and a.status = 'active'
+                and a.account_id = o.account_id and a.login_account_id is not distinct from o.login_account_id
+              where o.id = ${turn.connectionId}) as swapped`.execute(tx.db);
+  return r.rows[0]?.swapped === true;
 }
 
 /** When this turn's request left (T2 wrote it). */
