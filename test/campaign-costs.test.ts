@@ -352,13 +352,13 @@ describe('one amount per field, option, month and currency; removal with If-Matc
     const row = { option_id: b.opt.autumn, currency: 'AED', amount_minor: 50_000 };
     const [first] = await set(c, b, NOV, [row]);
     expect(first.version).toBe(1);
-    const [second] = await set(c, b, NOV, [{ ...row, amount_minor: 65_000 }]);
+    const [second] = await set(c, b, NOV, [{ ...row, amount_minor: 65_000, version: 1 }]);
     expect({ id: second.id, version: second.version, amount: second.amount_minor }).toEqual({
       id: first.id,
       version: 2,
       amount: 65_000,
     });
-    const [same] = await set(c, b, NOV, [{ ...row, amount_minor: 65_000 }]);
+    const [same] = await set(c, b, NOV, [{ ...row, amount_minor: 65_000, version: 2 }]);
     expect(same.version).toBe(2);
     await problem(
       await put(c, { field_id: b.field.id, month: NOV, rows: [row, { ...row, amount_minor: 1 }] }),
@@ -377,7 +377,7 @@ describe('one amount per field, option, month and currency; removal with If-Matc
     const b = await business();
     const c = await owner(b);
     const [row] = await set(c, b, NOV, [{ option_id: b.opt.spring, currency: 'INR', amount_minor: 700_000 }]);
-    await set(c, b, NOV, [{ option_id: b.opt.spring, currency: 'INR', amount_minor: 710_000 }]);
+    await set(c, b, NOV, [{ option_id: b.opt.spring, currency: 'INR', amount_minor: 710_000, version: 1 }]);
     await problem(await del(c, row.id), 'precondition_required');
     await problem(await del(c, row.id, '"1"'), 'precondition_failed');
     expect(await tableRows(b.tenant.tenantId)).toHaveLength(1);
@@ -387,6 +387,64 @@ describe('one amount per field, option, month and currency; removal with If-Matc
     expect((await auditOf(b.tenant.tenantId, 'inquiry.campaign_cost_removed')).map((a) => a.data)).toEqual([
       { field_id: b.field.id, month: NOV, currency: 'INR', amount_minor: 710_000 },
     ]);
+  });
+
+  it('a second person never overwrites typed money unseen: no version on a row that is there is 428, an old one 412, and nothing of the PUT is kept', async () => {
+    const b = await business();
+    const c = await owner(b);
+    const [row] = await set(c, b, NOV, [{ option_id: b.opt.spring, currency: 'AED', amount_minor: 10_000 }]);
+    // the other person changed it meanwhile: version 2 now
+    await set(c, b, NOV, [{ option_id: b.opt.spring, currency: 'AED', amount_minor: 12_000, version: 1 }]);
+    const before = await tableRows(b.tenant.tenantId);
+    const fresh = { option_id: b.opt.summer, currency: 'AED', amount_minor: 7_000 };
+    for (const [version, code] of [
+      [undefined, 'precondition_required'],
+      [null, 'precondition_required'],
+      [1, 'precondition_failed'],
+    ] as const)
+      await problem(
+        await put(c, {
+          field_id: b.field.id,
+          month: NOV,
+          // a new row first: it is not kept when the second one is refused
+          rows: [
+            fresh,
+            {
+              option_id: b.opt.spring,
+              currency: 'AED',
+              amount_minor: 99_000,
+              ...(version === undefined ? {} : { version }),
+            },
+          ],
+        }),
+        code,
+      );
+    expect(await tableRows(b.tenant.tenantId)).toEqual(before);
+    expect(before.map((r) => r.amount_minor)).toEqual(['12000']);
+    expect(row.version).toBe(1);
+  });
+
+  it('a PUT that meets a DELETE of the same row at the same moment inserts it again, never a 500', async () => {
+    const b = await business();
+    const c = await owner(b);
+    const [row] = await set(c, b, NOV, [{ option_id: b.opt.autumn, currency: 'INR', amount_minor: 40_000 }]);
+    const racer = await t.raw('postgres');
+    await racer.query('begin');
+    await racer.query('delete from inquiry.campaign_cost where id = $1', [row.id]);
+    // the PUT waits on the removal that is not committed yet, then finds the row gone
+    const pending = put(c, {
+      field_id: b.field.id,
+      month: NOV,
+      rows: [{ option_id: b.opt.autumn, currency: 'INR', amount_minor: 45_000, version: row.version }],
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    await racer.query('commit');
+    const res = await pending;
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data.map((r: Json) => [r.amount_minor, r.version])).toEqual([[45_000, 1]]);
+    expect((await tableRows(b.tenant.tenantId)).map((r) => r.amount_minor)).toEqual(['45000']);
+    await racer.end();
   });
 
   it('an option the field does not have is 404 and writes nothing', async () => {

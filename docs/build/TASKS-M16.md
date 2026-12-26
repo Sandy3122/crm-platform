@@ -928,6 +928,8 @@ a later, separate yes. Outline `.local/m16-plans/m16-16-outline.md` (approved 20
 Problem code):** table `inquiry.campaign_cost` (one amount per option of the report's grouping field, whole month and currency, in whole minor units,
 never converted; standard row level security). `GET /v1/reports/campaigns/costs` (`reports.view` at every Location), `PUT` (one month's rows) and
 `DELETE .../{id}` with `If-Match` (`tracking.manage`); audit `inquiry.campaign_cost_set` and `_removed` with the field id, month, currency and amount only.
+A PUT row carries the `version` it read: another one is 412, none on a row that is there is 428, all rows or none; a row removed meanwhile (also by a DELETE at
+the same moment) is inserted again, never a 500. Runbook `restore-tenant.md`: a cost deleted after the export comes back with a restore.
 The report's own answer is unchanged: the screen (PR 2) divides the cost by its counts and shows cost columns only when the report covers all Locations.
 What happens when the field changes (owner's point, 2026-12-26): no typed amount is ever deleted by it. A retired option keeps its amounts
 (`option_retired: true`); a field the report no longer offers (its URL mappings removed) keeps them too (`field_offered: false`): they can be read and
