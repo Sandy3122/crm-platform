@@ -2,12 +2,11 @@
 // `notice.read`, `notice.write`). Every route goes through router.route: the session, CSRF on writes and the one permission
 // point run first. Making, changing and ending a notice write one activity-log row each in the same platform transaction
 // (src/platform/notices through runPlatformAction); the list, one notice and the audience count are reads (no row).
-// A notice that asks for the admins' e-mail is armed in every business right after it is saved (best effort: the worker's
-// hourly sweep arms it too), so the e-mail goes once per business whichever comes first.
+// A notice that asks for the admins' e-mail is armed by the worker's hourly sweep, once per business (the claim row).
 import {
   type AudienceInput,
-  armNoticeMailsEverywhere,
   audienceCount,
+  businessNames,
   createNotice,
   editNotice,
   endNotice,
@@ -16,17 +15,10 @@ import {
   NOTICE_AUDIENCES,
   type NoticeInput,
   NoticeRefused,
-  type OpsNotice,
   TEXT_MAX,
   TITLE_MAX,
 } from '../../notices/index.ts';
-import type { WorkRegistry } from '../../work/index.ts';
 import { type OpsContext, OpsProblem, type OpsRouter, type OpsRoutes } from './router.ts';
-
-export interface OpsNoticeDeps {
-  /** the work registry the admins' e-mail is queued through; absent: the worker's hourly sweep queues it */
-  registry?: WorkRegistry | undefined;
-}
 
 const idParams = {
   type: 'object',
@@ -97,30 +89,12 @@ function refusal(e: unknown): never {
   throw e;
 }
 
-export function opsNoticeRoutes(deps: OpsNoticeDeps = {}): OpsRoutes {
+// The admins' e-mail is queued by the worker's hourly sweep (`armNoticeMails` per business), never in a save request: a
+// save never walks every business. A notice's e-mail therefore goes out within about an hour of its start.
+export function opsNoticeRoutes(): OpsRoutes {
   return (router: OpsRouter) => {
-    const { db, clock, log } = router.deps;
+    const { db, clock } = router.deps;
     const writeDeps = (ctx: OpsContext) => ({ db, clock, actor: ctx.actor, reasonCode: ctx.reason });
-
-    /** after a save: queue the admins' e-mail where the notice already runs (never fails the answer) */
-    const codeOf = (e: unknown): string => {
-      const c = (e as { code?: unknown } | null)?.code;
-      return typeof c === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(c) ? c.toLowerCase() : 'unknown';
-    };
-    const arm = async (n: OpsNotice) => {
-      if (!deps.registry || !n.emailAdmins || n.state !== 'live') return;
-      try {
-        await armNoticeMailsEverywhere(db, deps.registry, clock, (businessId, e) =>
-          log.warn('notice.mail_arm_failed', {
-            ref_type: 'tenant',
-            ref_id: businessId,
-            error_code: codeOf(e),
-          }),
-        );
-      } catch (e) {
-        log.warn('notice.mail_arm_failed', { error_code: codeOf(e) });
-      }
-    };
 
     router.route<never>('GET', '/notices', 'notice.read', {}, async (_req, reply) =>
       reply.send({ items: await listNotices(db, clock.now()) }),
@@ -134,7 +108,8 @@ export function opsNoticeRoutes(deps: OpsNoticeDeps = {}): OpsRoutes {
       async (req, reply) => {
         const notice = await getNotice(db, noticeIdOf(req.params), clock.now());
         if (!notice) throw new OpsProblem('not_found');
-        return reply.send({ notice });
+        // the chosen businesses' names, for the edit form (businesses' names only, never their customers)
+        return reply.send({ notice, businessNames: await businessNames(db, notice.businessIds) });
       },
     );
 
@@ -163,7 +138,6 @@ export function opsNoticeRoutes(deps: OpsNoticeDeps = {}): OpsRoutes {
       { schema: { body: noticeBody } },
       async (req, reply, ctx) => {
         const notice = await createNotice(writeDeps(ctx), inputOf(req.body)).catch(refusal);
-        await arm(notice);
         return reply.code(201).send({ notice });
       },
     );
@@ -178,7 +152,6 @@ export function opsNoticeRoutes(deps: OpsNoticeDeps = {}): OpsRoutes {
           refusal,
         );
         if (!notice) throw new OpsProblem('not_found');
-        await arm(notice);
         return reply.send({ notice });
       },
     );

@@ -1129,7 +1129,7 @@ components:
               code: { type: string, pattern: '^[0-9]{6}$' }
   responses:
     OneNotice:
-      description: The notice.
+      description: "The notice. The read of one notice also names its chosen businesses (`businessNames`); a business that is gone or cannot be read is left out."
       content:
         application/json:
           schema:
@@ -1138,6 +1138,16 @@ components:
             additionalProperties: false
             properties:
               notice: { $ref: '#/components/schemas/Notice' }
+              businessNames:
+                type: array
+                maxItems: 500
+                items:
+                  type: object
+                  required: [id, name]
+                  additionalProperties: false
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
     TestBusiness:
       description: The test business (`made` false when it was already finished).
       content:

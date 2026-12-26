@@ -943,7 +943,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description The notice. */
+        /** @description The notice. The read of one notice also names its chosen businesses (`businessNames`); a business that is gone or cannot be read is left out. */
         OneNotice: {
             headers: {
                 [name: string]: unknown;
@@ -951,6 +951,11 @@ export interface components {
             content: {
                 "application/json": {
                     notice: components["schemas"]["Notice"];
+                    businessNames?: {
+                        /** Format: uuid */
+                        id: string;
+                        name: string;
+                    }[];
                 };
             };
         };

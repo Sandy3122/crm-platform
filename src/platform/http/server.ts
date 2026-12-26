@@ -507,7 +507,7 @@ export function buildServer(deps: {
             production: deps.ops.billing?.production ?? isProductionEnv(),
           }),
           // M17-22: notices to businesses (owner and support)
-          opsNoticeRoutes({ registry: deps.registry }),
+          opsNoticeRoutes(),
           ...(deps.ops.routes ?? []),
         ],
       )
