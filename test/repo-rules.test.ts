@@ -105,4 +105,15 @@ describe('logging repository rules', () => {
         refused,
       ).toBe(true);
   });
+
+  it('a checked provisioning write (the one nested transaction) opens only in the bundle write and the db helper', () => {
+    const text = 'await db.withProvisionerChecked(tenantId, key, check, write);';
+    for (const allowed of ['src/platform/db/index.ts', 'src/platform/tenancy/billing.ts'])
+      expect(checkFiles([{ path: allowed, text }]), allowed).toEqual([]);
+    for (const refused of ['src/platform/billing/admin.ts', 'src/platform/tenancy/billing-helpers.ts'])
+      expect(
+        checkFiles([{ path: refused, text }]).some((p) => p.includes('[provisioner-checked-only-in-billing]')),
+        refused,
+      ).toBe(true);
+  });
 });

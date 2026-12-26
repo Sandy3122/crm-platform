@@ -33,6 +33,9 @@ tags:
     description: The signed-in operator's own session.
   - name: Businesses
     description: The businesses we run (M17-06, M17-07); platform data and counts only.
+  - name: Money
+    description: >
+      Manual billing, payment links, automatic renewal and the payment providers (M17-11 to M17-13). No card data, ever.
 paths:
   /auth/start:
     get:
@@ -494,6 +497,426 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}/billing:
+    get:
+      operationId: opsGetBusinessBilling
+      tags: [Money]
+      summary: One business's bundles and invoices, payment links, automatic renewal, provider and open payment matters
+      description: >
+        Owner and billing (support is 403). Every bundle (current, replaced and void) with its invoice record, the newest
+        first; payment links; the automatic renewal (the live one, else the last; null when never on); the provider for the
+        business's billing currency (null before any invoice) and whether it is switched on; open payment matters of the
+        decision-due list. Codes, ids, dates and amounts in integer minor units only. A read: no activity-log row.
+      x-ops-action: billing.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The business billing.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessBilling' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/billing/bundles:
+    post:
+      operationId: opsRecordBundle
+      tags: [Money]
+      summary: Record a bundle (3, 6 or 12 months) and issue its invoice, or a correction; `confirm` false is the dry run
+      description: >
+        The same function as `tools/ops/record-bundle.ts` (recordBundle): the same checks and refusals, one invoice number
+        sequence that is never reused, corrections as a new entry (`replacesBundleId`; nothing is updated or deleted). Values
+        are checked by that function: 422 `validation_failed` with errors[0].code `bad_term`, `bad_start`, `bad_amount` or
+        `bad_currency`; 409 `conflict` with `unknown_bundle`, `already_replaced` or `overlapping_bundle`; 404 for a business
+        that is leaving or gone (`unknown_tenant`). `confirm: false` writes nothing and is logged as a `preview` row; 201
+        when written (an `attempted` row first, then the result). The ticket is optional: without one, the business's audit
+        row carries this request's correlation id.
+      x-ops-action: bundle.record
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [termMonths, startsOn, amountMinor, currency, paid, confirm, reason]
+              additionalProperties: false
+              properties:
+                termMonths: { type: integer, description: '3, 6 or 12.' }
+                startsOn: { type: string, maxLength: 10, description: 'yyyy-mm-dd, the first day of the bundle.' }
+                amountMinor: { type: integer, description: 'Integer minor units, as agreed.' }
+                currency: { type: string, maxLength: 3, description: 'ISO 4217.' }
+                paid: { type: boolean, description: 'The payment was received.' }
+                replacesBundleId: { type: string, format: uuid, description: 'A correction: the bundle this entry replaces.' }
+                confirm: { type: boolean, description: 'false: the dry run.' }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: 'The dry run: what would be written.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordBundleResult' }
+        '201':
+          description: Written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordBundleResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/billing/payments:
+    post:
+      operationId: opsRecordPayment
+      tags: [Money]
+      summary: Record the payment of a bundle recorded unpaid; `confirm` false is the dry run
+      description: >
+        The same function as `tools/ops/record-bundle.ts pay` (recordBundlePayment): one payment row and one audit row, the
+        invoice is not issued again. 409 `conflict` with `unknown_bundle`, `already_replaced` or `already_paid`.
+      x-ops-action: payment.record
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bundleId, confirm, reason]
+              additionalProperties: false
+              properties:
+                bundleId: { type: string, format: uuid }
+                confirm: { type: boolean }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: The dry run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPaymentResult' }
+        '201':
+          description: Written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPaymentResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/billing/provider:
+    post:
+      operationId: opsSetBusinessProvider
+      tags: [Money]
+      summary: Choose the payment provider of one business (default by currency, rupees Razorpay, else Stripe)
+      x-ops-action: provider.business_set
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, reason]
+              additionalProperties: false
+              properties:
+                provider: { type: string, enum: [razorpay, stripe] }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: Changed.
+          content:
+            application/json:
+              schema: { type: object, required: [provider], additionalProperties: false, properties: { provider: { type: string, enum: [razorpay, stripe] } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/billing/links:
+    post:
+      operationId: opsRequestPaymentLink
+      tags: [Money]
+      summary: Send a payment link for a bundle recorded unpaid
+      description: >
+        Writes our link row and queues the provider call (202, state `requested`; the hosted page appears on the link when
+        the provider answers). 409 `conflict` with `provider_off` (the provider is switched off: no link can be made;
+        manual billing still works), `unknown_bundle`, `already_paid`, `already_replaced`, `nothing_to_pay` or `link_open`.
+      x-ops-action: payment_link.create
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bundleId, reason]
+              additionalProperties: false
+              properties:
+                bundleId: { type: string, format: uuid }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '202':
+          description: The link is being made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestedLink' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}/billing/renewal:
+    post:
+      operationId: opsStartRenewal
+      tags: [Money]
+      summary: Switch automatic renewal on for a business
+      description: >
+        409 `conflict` with `provider_off` or `renewal_on`; 422 with `bad_term`, `bad_amount` or `bad_currency`. The
+        business agrees on the provider's page; each successful charge records the next bundle and invoice; a failed charge
+        never changes the business's state (it goes on the decision-due list).
+      x-ops-action: renewal.start
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [termMonths, amountMinor, currency, reason]
+              additionalProperties: false
+              properties:
+                termMonths: { type: integer }
+                amountMinor: { type: integer }
+                currency: { type: string, maxLength: 3 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '202':
+          description: Being set up.
+          content:
+            application/json:
+              schema: { type: object, required: [subscriptionId, provider, state], additionalProperties: false, properties: { subscriptionId: { type: string, format: uuid }, provider: { type: string, enum: [razorpay, stripe] }, state: { type: string, const: requested } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}/billing/renewal/stop:
+    post:
+      operationId: opsStopRenewal
+      tags: [Money]
+      summary: Switch automatic renewal off (no further charge)
+      description: 409 `conflict` with `renewal_off` when none is on. Works with the provider switched off.
+      x-ops-action: renewal.stop
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '202':
+          description: Being stopped.
+          content:
+            application/json:
+              schema: { type: object, required: [subscriptionId, state], additionalProperties: false, properties: { subscriptionId: { type: string, format: uuid }, state: { type: string, const: cancel_requested } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /billing/invoices:
+    get:
+      operationId: opsListInvoices
+      tags: [Money]
+      summary: The invoice records of every business, the newest number first
+      description: >
+        Each business read in its own transaction; one that cannot be read is counted in `unreadable`. `complete` is false
+        when more businesses exist than one call walks. Business names in the answer only, never in an address.
+      x-ops-action: billing.read
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 10000 } }
+        - { name: pageSize, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: One page of invoices.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoicePage' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /billing/attention:
+    get:
+      operationId: opsListPaymentAttention
+      tags: [Money]
+      summary: Open payment matters of the decision-due list (failed charge, wrong amount, paid twice...), the oldest first
+      x-ops-action: decision_due.read
+      responses:
+        '200':
+          description: Open payment matters.
+          content:
+            application/json:
+              schema: { type: object, required: [items], additionalProperties: false, properties: { items: { type: array, items: { $ref: '#/components/schemas/PaymentAttention' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /billing/attention/{attentionId}/clear:
+    post:
+      operationId: opsClearPaymentAttention
+      tags: [Money]
+      summary: Mark a payment matter dealt with (cleared with the reason code, never deleted)
+      x-ops-action: payment_attention.clear
+      parameters:
+        - { name: attentionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '204':
+          description: Cleared.
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/payments:
+    get:
+      operationId: opsGetPaymentProviders
+      tags: [Money]
+      summary: Razorpay and Stripe, on or off, test or live, keys entered or not (never a key)
+      x-ops-action: billing.read
+      responses:
+        '200':
+          description: The providers.
+          content:
+            application/json:
+              schema: { type: object, required: [providers, production], additionalProperties: false, properties: { providers: { type: array, items: { $ref: '#/components/schemas/ProviderSetting' } }, production: { type: boolean, description: 'This deployment refuses test-mode keys.' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/payments/{provider}/keys:
+    post:
+      operationId: opsStoreProviderKeys
+      tags: [Money]
+      summary: Enter a provider's API keys and callback secret (into the secret store, never shown again)
+      description: >
+        Owner, with the authenticator code within 10 minutes. Razorpay takes `keyId` and `keySecret`, Stripe `secretKey`;
+        both a `hookSecret`. 422 with `bad_keys` or `mode_mismatch` (the key's test or live prefix must match `mode`); 409
+        with `test_keys_in_production`. The answer is the setting only: no key is ever returned or logged.
+      x-ops-action: provider.keys_set
+      parameters:
+        - $ref: '#/components/parameters/Provider'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, hookSecret, reason]
+              additionalProperties: false
+              properties:
+                mode: { type: string, enum: [test, live] }
+                keyId: { type: string, maxLength: 64 }
+                keySecret: { type: string, maxLength: 256 }
+                secretKey: { type: string, maxLength: 260 }
+                hookSecret: { type: string, maxLength: 256 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderSetting' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /platform/payments/{provider}/enabled:
+    post:
+      operationId: opsSetProviderEnabled
+      tags: [Money]
+      summary: Switch a provider on or off
+      description: >
+        Owner, with the authenticator code within 10 minutes. On needs both keys (409 `keys_missing`) and, in production,
+        live mode (409 `test_mode_in_production`). Off always works; manual billing works either way.
+      x-ops-action: provider.enable
+      parameters:
+        - $ref: '#/components/parameters/Provider'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, reason]
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: Switched.
+          content:
+            application/json:
+              schema: { allOf: [ { $ref: '#/components/schemas/ProviderSetting' } ], type: object, required: [changed], properties: { changed: { type: boolean } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     opsSession:
@@ -513,6 +936,11 @@ components:
       required: true
       description: The business id (never its name).
       schema: { type: string, format: uuid }
+    Provider:
+      name: provider
+      in: path
+      required: true
+      schema: { type: string, enum: [razorpay, stripe] }
     Csrf:
       name: X-Ops-CSRF
       in: header
@@ -672,6 +1100,163 @@ components:
         operatorRole: { type: string, enum: [owner, support, billing] }
         reasonCode: { type: [string, 'null'] }
         ticket: { type: [string, 'null'] }
+    ProviderName:
+      type: string
+      enum: [razorpay, stripe]
+    PanelBundle:
+      type: object
+      required: [id, termMonths, startsOn, endsOn, paymentState, replacedBy, replaces, recordedAt, invoice]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        termMonths: { type: integer, enum: [3, 6, 12] }
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date, description: The first day not covered. }
+        paymentState: { type: string, enum: [recorded_paid, recorded_unpaid, void] }
+        replacedBy: { type: [string, 'null'], format: uuid }
+        replaces: { type: [string, 'null'], format: uuid }
+        recordedAt: { type: string, format: date-time }
+        invoice:
+          oneOf:
+            - type: object
+              required: [number, amountMinor, currency, state]
+              additionalProperties: false
+              properties:
+                number: { type: integer, minimum: 1 }
+                amountMinor: { type: integer, minimum: 0 }
+                currency: { type: string }
+                state: { type: string, enum: [issued, void] }
+            - type: 'null'
+    PaymentLink:
+      type: object
+      required: [id, bundleId, provider, state, url, amountMinor, currency, failureCode, createdAt, paidAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        bundleId: { type: string, format: uuid }
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        state: { type: string, enum: [requested, open, paid, mismatch, failed, cancelled] }
+        url: { type: [string, 'null'] }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        failureCode: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        paidAt: { type: [string, 'null'], format: date-time }
+    AutoRenewal:
+      type: object
+      required: [id, provider, state, termMonths, amountMinor, currency, url, failureCode, lastChargedAt, cancelledAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        state: { type: string, enum: [requested, awaiting_customer, active, past_due, cancel_requested, cancelled, failed] }
+        termMonths: { type: integer }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        url: { type: [string, 'null'] }
+        failureCode: { type: [string, 'null'] }
+        lastChargedAt: { type: [string, 'null'], format: date-time }
+        cancelledAt: { type: [string, 'null'], format: date-time }
+    PaymentAttention:
+      type: object
+      required: [id, businessId, reason, provider, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        businessName: { type: [string, 'null'], description: The list across businesses only. }
+        reason: { type: string, description: 'charge_failed, amount_mismatch, paid_twice, charge_after_cancel, unmatched_payment, mode_mismatch, ...' }
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        createdAt: { type: string, format: date-time }
+    BusinessBilling:
+      type: object
+      required: [businessId, state, currency, bundles, links, renewal, attention, provider]
+      additionalProperties: false
+      properties:
+        businessId: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        currency: { type: [string, 'null'] }
+        bundles: { type: array, items: { $ref: '#/components/schemas/PanelBundle' } }
+        links: { type: array, items: { $ref: '#/components/schemas/PaymentLink' } }
+        renewal:
+          oneOf:
+            - $ref: '#/components/schemas/AutoRenewal'
+            - type: 'null'
+        attention: { type: array, items: { $ref: '#/components/schemas/PaymentAttention' } }
+        provider:
+          oneOf:
+            - type: object
+              required: [name, chosen, enabled]
+              additionalProperties: false
+              properties:
+                name: { $ref: '#/components/schemas/ProviderName' }
+                chosen: { type: boolean, description: An owner chose it (else by currency). }
+                enabled: { type: boolean }
+            - type: 'null'
+    RecordBundleResult:
+      type: object
+      required: [applied, termMonths, startsOn, endsOn, paymentState]
+      additionalProperties: false
+      properties:
+        applied: { type: boolean }
+        termMonths: { type: integer, enum: [3, 6, 12] }
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date }
+        paymentState: { type: string, enum: [recorded_paid, recorded_unpaid] }
+        bundleId: { type: string, format: uuid }
+        invoiceNumber: { type: integer, minimum: 1 }
+    RecordPaymentResult:
+      type: object
+      required: [applied, bundleId]
+      additionalProperties: false
+      properties:
+        applied: { type: boolean }
+        bundleId: { type: string, format: uuid }
+    RequestedLink:
+      type: object
+      required: [linkId, provider, state]
+      additionalProperties: false
+      properties:
+        linkId: { type: string, format: uuid }
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        state: { type: string, const: requested }
+    InvoicePage:
+      type: object
+      required: [items, total, unreadable, complete, page, pageSize]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [businessId, businessName, number, periodStart, periodEnd, amountMinor, currency, state, issuedAt, paid]
+            additionalProperties: false
+            properties:
+              businessId: { type: string, format: uuid }
+              businessName: { type: string }
+              number: { type: integer, minimum: 1 }
+              periodStart: { type: string, format: date }
+              periodEnd: { type: string, format: date }
+              amountMinor: { type: integer }
+              currency: { type: string }
+              state: { type: string, enum: [issued, void] }
+              issuedAt: { type: string, format: date-time }
+              paid: { type: boolean }
+        total: { type: integer, minimum: 0 }
+        unreadable: { type: integer, minimum: 0 }
+        complete: { type: boolean }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+    ProviderSetting:
+      type: object
+      required: [provider, enabled, mode, keysEntered, changedAt]
+      additionalProperties: false
+      properties:
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        enabled: { type: boolean }
+        mode: { type: string, enum: [test, live] }
+        keysEntered: { type: boolean, description: Both references are set (never a key). }
+        changedAt: { type: [string, 'null'], format: date-time }
     Me:
       type: object
       required: [operatorId, role, sessionExpiresAt, idleExpiresAt, stepUpValidUntil, csrfToken]

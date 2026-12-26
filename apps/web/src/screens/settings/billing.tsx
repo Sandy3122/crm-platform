@@ -1,8 +1,8 @@
 // Settings > Workspace > Billing (M11-16). API: GET /v1/billing (`billing.view`). It answers three plain questions for
 // an administrator: which bundle is my workspace on, how long does it run, and what has been invoiced. Nothing here
-// changes anything and nothing here takes a payment: the platform operator records every bundle, renewal and
-// payment (the manual adapter), so the page has no card field and no pay button. When time is short it says who to
-// ask.
+// changes anything by hand: the platform operator records every bundle, renewal and payment. A person holding
+// `billing.pay` also sees "Pay online" (M17-14, billing-online.tsx): a due bundle is paid on the provider's own page and
+// automatic renewal is turned on or off there; no card field ever appears here. When time is short it says who to ask.
 //
 // Designed states: loading (a skeleton shaped like the bundle card and the invoice table), error with a retry, not
 // permitted (403), nothing set up yet (the operator has recorded no bundle), invoices but no bundle, a bundle that
@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils';
 import { RecordList } from '@/records/record-states';
 import { t } from '@/records/t';
 import { type Billing, type BillingBundle, useBilling } from './billing-data';
+import { PayOnline } from './billing-online';
 import { bundlePhase, invoiceIsVoid, lastDay, needsRenewal, paymentTone, todayUtc } from './billing-rules';
 import {
   amountWord,
@@ -161,7 +162,7 @@ function InvoiceSection({ invoices }: { invoices: Billing['invoices'] }) {
       title={t('billing.invoices.title', 'Invoices')}
       description={t(
         'billing.invoices.description',
-        'Recorded by your platform operator. Payment is arranged with them, not on this page.',
+        'Recorded by your platform operator, including what you pay online.',
       )}
     >
       {invoices.length === 0 ? (
@@ -227,6 +228,7 @@ function Body({ billing, readAt }: { billing: Billing; readAt: number }) {
           </p>
         </RecordSection>
       )}
+      <PayOnline current={billing.bundle} next={billing.next_bundle} invoices={billing.invoices} />
       <InvoiceSection invoices={billing.invoices} />
       <p className={QUIET}>
         {t('billing.asOf', 'Read at {time}', { time: formatDateTime(new Date(readAt).toISOString(), zone) })}

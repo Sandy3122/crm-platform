@@ -27,12 +27,24 @@ import { useTitle } from '@ops/lib/use-title';
 import { canOpen } from '@ops/nav/menu';
 import { session } from '@ops/session/store';
 import { Building2 } from 'lucide-react';
-import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type FormEvent,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+
+// M17-11: the billing panel, loaded only for owner and billing (the console's bundle stays small)
+const BusinessBillingPanel = lazy(() => import('@ops/pages/business-billing'));
 
 type Load =
   | { kind: 'loading' }
@@ -292,6 +304,18 @@ export function BusinessPage() {
 
       {can.resendInvite && (b.state === 'provisioning' || b.state === 'active') ? (
         <ResendInvite businessId={b.id} onSent={refreshActions} />
+      ) : null}
+
+      {canOpen(me?.role, 'money') ? (
+        <Suspense
+          fallback={
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t('ops.money.loading', 'Loading…')}
+            </p>
+          }
+        >
+          <BusinessBillingPanel businessId={b.id} />
+        </Suspense>
       ) : null}
 
       <Panel title={t('ops.business.recent', 'Recent actions by our team')}>

@@ -5,7 +5,7 @@
 // The invoice number is taken from the one platform-wide sequence inside this transaction, so it is never reused.
 // A later payment of an unpaid bundle is its own row (platform.tenant_bundle_payment): no new invoice, no update.
 import { type AuditValue, audit } from '../audit/index.ts';
-import { type Database, sql } from '../db/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 
 export interface BundleWrite {
@@ -20,8 +20,6 @@ export interface BundleWrite {
   now: Date;
   /** an operator handle (a short code), never a name or an e-mail address */
   recordedBy: string;
-  /** a correction: the bundle and the invoice it replaces (read before, as the tenant) */
-  replaces?: { bundleId: string; invoiceId: string | null } | undefined;
   audit: { action: string; correlationId: string; data: Record<string, AuditValue | AuditValue[]> };
 }
 
@@ -31,9 +29,24 @@ export interface BundleWritten {
   invoiceNumber: number;
 }
 
-/** Writes one bundle, its invoice record and ONE audit row, in one transaction. */
-export async function writeBundle(db: Database, tenantId: string, w: BundleWrite): Promise<BundleWritten> {
-  return db.withProvisioner(tenantId, async (tx) => {
+/** What the check found: for a correction, the bundle and the invoice it replaces (read as the tenant). */
+export interface BundleChecked {
+  replaces?: { bundleId: string; invoiceId: string | null } | undefined;
+}
+
+/**
+ * Writes one bundle, its invoice record and ONE audit row, in one transaction: the ONE path every bundle takes (the panel,
+ * tools/ops/record-bundle.ts, corrections and the online renewal all arrive here through recordBundle). The business's
+ * bundle lock is taken first, then `check` (the overlap and correction checks, as the tenant) runs while it is held, then
+ * the rows are written; so two writers of the same business, in any process, cannot both pass the check (M17-11 review).
+ */
+export async function writeBundle(
+  db: Database,
+  tenantId: string,
+  w: BundleWrite,
+  check: (read: TenantTx) => Promise<BundleChecked>,
+): Promise<BundleWritten> {
+  return db.withProvisionerChecked(tenantId, `tenant_bundle:${tenantId}`, check, async (tx, checked) => {
     const bundleId = uuidv7();
     const invoiceId = uuidv7();
     const seq = await sql<{ n: string }>`select nextval('platform.invoice_number_seq')::text as n`.execute(
@@ -50,7 +63,7 @@ export async function writeBundle(db: Database, tenantId: string, w: BundleWrite
         starts_on: w.startsOn,
         ends_on: w.endsOn,
         payment_state: w.paid ? 'recorded_paid' : 'recorded_unpaid',
-        replaces_id: w.replaces?.bundleId ?? null,
+        replaces_id: checked.replaces?.bundleId ?? null,
         recorded_at: w.now,
         recorded_by: w.recordedBy,
       })
@@ -67,7 +80,7 @@ export async function writeBundle(db: Database, tenantId: string, w: BundleWrite
         currency: w.currency,
         state: 'issued',
         issued_at: w.now,
-        replaces_id: w.replaces?.invoiceId ?? null,
+        replaces_id: checked.replaces?.invoiceId ?? null,
       })
       .execute();
     await audit(tx, {
