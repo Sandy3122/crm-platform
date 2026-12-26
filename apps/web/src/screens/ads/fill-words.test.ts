@@ -19,7 +19,12 @@ describe('fill words', () => {
   });
   it('says what will not change: set values, the source, held leads, messages', () => {
     const lines = willNot().join(' ');
-    for (const part of ['never changed', 'source', 'on hold', 'No message is sent'])
+    for (const part of [
+      'already has a value is never changed',
+      'source',
+      'retention hold',
+      'No message is sent',
+    ])
       expect(lines).toContain(part);
   });
   it('keeps a field that is gone as a count, never as a code or an id', () => {
@@ -29,7 +34,7 @@ describe('fill words', () => {
   it('names the right in plain words, and tells a stale count apart', () => {
     expect(notOfferedWords()).toContain('every location');
     expect(startRefusal(new ApiError({ status: 409, code: 'preview_stale' }))).toContain('Count again');
-    expect(startRefusal(new ApiError({ status: 403, code: 'forbidden' }))).toBe(notOfferedWords());
+    expect(startRefusal(new ApiError({ status: 403, code: 'forbidden' }))).toBeNull();
     expect(startRefusal(new ApiError({ status: 500, code: 'x' }))).toBeNull();
   });
   it('shows the running state on the button', () => {

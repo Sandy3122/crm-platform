@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   chosenName,
+  earlierStop,
   fieldCounts,
   fillEnd,
   isRefusal,
@@ -89,5 +90,14 @@ describe('waiting values', () => {
     expect(chosenName(names, 'utm_term')).toBe('utm_term');
     expect(chosenName(names, 'ref')).toBe('utm_campaign');
     expect(chosenName([], 'x')).toBe('');
+  });
+});
+
+describe('earlierStop', () => {
+  it('tells a stop from before the screen opened, and nothing for idle or a run seen here', () => {
+    expect(earlierStop({ state: 'stopped', reason: 'settings_changed' }, false)).toBe('changed');
+    expect(earlierStop({ state: 'stopped', reason: 'failed' }, false)).toBe('failed');
+    expect(earlierStop({ state: 'idle', reason: null }, false)).toBeNull();
+    expect(earlierStop({ state: 'stopped', reason: 'failed' }, true)).toBeNull();
   });
 });

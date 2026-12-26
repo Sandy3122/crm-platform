@@ -84,13 +84,14 @@ test('fill: the count first, what will and will not change, then running, then d
   await page.getByRole('button', { name: 'Fill older leads' }).click();
   const ask = dialog(page, 'Fill older leads');
   await expect(ask).toContainText('340 leads would get values.');
+  await expect(ask.getByRole('status')).toContainText('340 leads would get values.');
   await expect(ask).toContainText('1,200 leads were checked.');
   await expect(ask).toContainText(/Product.*: 300/);
   await expect(ask).toContainText(/Campaign group.*: 40/);
   for (const line of [
     'Only empty fields are filled.',
     'A field that someone emptied by hand is filled again.',
-    'A value that a person set is never changed.',
+    'A field that already has a value is never changed.',
     'Source rules work for new leads only.',
     'No message is sent and no automation starts.',
   ])
@@ -113,7 +114,7 @@ test('fill: the count first, what will and will not change, then running, then d
   expect(fillPost(f)).toHaveLength(1);
 });
 
-test('fill: nothing to fill, and a check that stopped early says the real number is higher', async ({ browser }) => {
+test('fill: nothing to fill, and a check that stopped early says the real number may be higher', async ({ browser }) => {
   const w = meaningWorld();
   const f = fillWorld({ preview: preview({ would_fill: 0, fields: [], leads_scanned: 90 }) });
   const page = await visitFill(browser, w, f);
@@ -125,7 +126,7 @@ test('fill: nothing to fill, and a check that stopped early says the real number
   f.preview = preview({ complete: false, would_fill: 2400 });
   await page.getByRole('button', { name: 'Fill older leads' }).click();
   await expect(ask).toContainText('At least 2,400 leads would get values.');
-  await expect(ask).toContainText('the real number is higher');
+  await expect(ask).toContainText('the real number may be higher');
 });
 
 test('fill: a person without the right on every location is told why; any other failure can be tried again', async ({ browser }) => {
@@ -193,4 +194,50 @@ test('a fill that is already running shows on the button and in the dialog, with
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.locator('[data-kind="waiting"]')).toHaveCount(1);
   await expect(page.getByText(/There are more values than shown/)).toBeVisible();
+});
+
+const giveFirstMeaning = async (page: Page) => {
+  await page.getByRole('tab', { name: 'Waiting for a meaning' }).click();
+  await page.locator('[data-kind="waiting"]').first().getByRole('button', { name: /^Give a meaning to/ }).click();
+  const sheet = page.getByRole('dialog');
+  await pick(page, sheet, /Set this field/, 'Product');
+  await pick(page, sheet, /To this option/, 'Implants');
+  await sheet.getByRole('button', { name: 'Add meaning' }).click();
+  await expect(page.getByText('Saved.', { exact: true }).first()).toBeVisible();
+};
+
+test('after a save the fill is offered only when some lead would get a value, and never again after a refusal', async ({ browser }) => {
+  const w = meaningWorld({ ads: names() });
+  const f = fillWorld({ preview: preview({ would_fill: 0, fields: [] }), unmapped: { utm_source: unmapped('utm_source', [['newsletter', 4]]) } });
+  const page = await visitFill(browser, w, f);
+  const counts = () => f.sent.filter((s) => s.path === '/v1/tracking/fill/preview').length;
+  // nothing would change: counted quietly, no dialog
+  await giveFirstMeaning(page);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(counts()).toBe(1);
+  // refused: no dialog, and the page does not ask again
+  f.refuse.preview = refuse(403, 'forbidden', 'Forbidden');
+  await giveFirstMeaning(page);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(counts()).toBe(2);
+  await giveFirstMeaning(page);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(counts()).toBe(2);
+  // the button stays for everybody, and says why when it is not allowed
+  f.preview = counted();
+  await page.getByRole('button', { name: 'Fill older leads' }).click();
+  await expect(dialog(page, 'Fill older leads')).toContainText('340 leads would get values.');
+});
+
+test('a fill that stopped while the window was closed is told by the button and above the new count', async ({ browser }) => {
+  const w = meaningWorld();
+  const f = fillWorld({ preview: counted(), states: [fillState({ state: 'stopped', reason: 'settings_changed', started_at: '2030-03-10T08:00:00.000Z' })] });
+  const page = await visitFill(browser, w, f);
+  await expect(page.getByText(/The last fill stopped\. Open/)).toBeVisible();
+  await page.getByRole('button', { name: 'Fill older leads' }).click();
+  const ask = dialog(page, 'Fill older leads');
+  await expect(ask).toContainText('The last fill stopped because someone changed a meaning');
+  await expect(ask).toContainText('340 leads would get values.');
+  await expectNoSeriousViolations(page);
+  await shot(page, 'fill-earlier-stop');
 });
