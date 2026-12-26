@@ -51,6 +51,7 @@ test.describe('operator sign-in', () => {
       'Money',
       'Our team',
       'Platform',
+      'System health',
       'Activity log',
     ]);
     await expect(menu.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
@@ -104,7 +105,7 @@ test.describe('operator sign-in', () => {
     await page.getByRole('button', { name: 'Sign in' }).click();
 
     const menu = page.getByRole('navigation', { name: 'Console' });
-    await expect(menu.getByRole('link')).toHaveText(['Home', 'Businesses', 'People']);
+    await expect(menu.getByRole('link')).toHaveText(['Home', 'Businesses', 'People', 'System health']);
     // a typed address of a page the role does not have: the no-permission state, not the page
     await page.goto('/money');
     await expect(page.locator('[data-state="not-permitted"]')).toBeVisible();
