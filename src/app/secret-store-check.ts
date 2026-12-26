@@ -2,9 +2,10 @@
 // with their own code (never not_found), but nothing would work: so the API, the worker and the operations commands look at the
 // start, as src/app/erasure-key-check.ts does: references in use, businesses in a fixed order (by id) and references in a fixed
 // order, at most SECRET_CHECK_REFS looked at within SECRET_CHECK_TIMEOUT_MS. For each the tag `crm:deployment` is read (never the
-// value). It goes on past removed, unreadable and odd ones until one of ours is found, REFUSE_AT others are found, or a limit.
+// value). It goes on past removed, unreadable, odd and other ones until one of ours is found or a limit is reached.
 //  * One of ours anywhere: start (others seen before it: alarm `secrets.deployment_mixed`, a damaged or moved-in secret).
-//  * REFUSE only when the check finished, at least REFUSE_AT were found and none is ours, naming the setting. The files carry the
+//  * REFUSE only when the check finished (all references in use up to SECRET_CHECK_REFS), at least REFUSE_AT others were found
+//    and none is ours, naming the setting. The files carry the
 //    same id in their names (src/platform/files/s3.ts), so this covers them too.
 //  * Fewer than REFUSE_AT others and none of ours, or cut off by the time limit with others seen: start and alarm
 //    (`secrets.deployment_unconfirmed`, with the count). Starting is safe: a secret of another deployment answers its own code
@@ -52,7 +53,7 @@ export async function secretStoreStartCheck(
   const log = baseLog.with({ tenantId: 'platform', correlationId: uuidv7() });
   const want = o.refs ?? SECRET_CHECK_REFS;
   const seen = { ours: 0, others: 0, looked: 0, stopped: false, done: false };
-  const settled = () => seen.ours > 0 || seen.others >= REFUSE_AT;
+  const settled = () => seen.ours > 0; // only one of ours ends the look early; others are counted to the end
   const run = async () => {
     const tenants = [...(await runnableTenantIds(db))].sort();
     for (const tenantId of tenants) {
