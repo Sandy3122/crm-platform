@@ -17,11 +17,12 @@ import { parseArgs } from 'node:util';
 import { ProvisioningIncomplete, ProvisioningRefused } from '../../src/app/provision.ts';
 import { createSandbox, sandboxState } from '../../src/app/sandbox.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { type Config, loadConfig } from '../../src/platform/config/index.ts';
+import type { Config } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { normalizeEmail } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { isPartnerCode, sandboxTenantId } from '../../src/platform/tenancy/sandbox-id.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: npm run ops:create-sandbox -- --operator <handle> --ticket <OPS-1234> --partner <code> [--number <1-999>] --country <AE|IN> [--yes]   (the partner e-mail address on stdin)';
@@ -64,7 +65,7 @@ const number = Number(args.number);
 
 let config: Config;
 try {
-  config = loadConfig();
+  config = loadOpsConfig();
 } catch (e) {
   fail((e as Error).message); // names the setting, never its value
 }

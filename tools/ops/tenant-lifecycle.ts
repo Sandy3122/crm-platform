@@ -31,7 +31,6 @@ import { lifecycleImpactPorts, registerLifecycleNotices } from '../../src/app/li
 import { buildToolRuntime, setupsNotStartedLines } from '../../src/app/tool-runtime.ts';
 import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { leadFates, openUntilAtOpening } from '../../src/platform/restore/leads-left.ts';
@@ -54,6 +53,7 @@ import {
 import { lastMoveInto } from '../../src/platform/tenancy/moved-out.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
 import { openBeforeLine } from './lead-lines.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: node tools/ops/tenant-lifecycle.ts (suspend | reactivate | extend --days <n> | start-maintenance | end-maintenance [--accept-left-behind <connection id> ...] [--accept-entries-left-behind] [--accept-not-on-unite <location id> ...]) --tenant <uuid> --reason <code> --operator <handle> --ticket <ref> [--confirm]\n' +
@@ -140,7 +140,7 @@ if (phoneCommand) {
 }
 
 // the database settings come only from the environment it is given (the API's), never from a local file
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 const clock = systemClock;
 // the engine of this tool: an opening may start the later Setup of an automation (src/app/tool-runtime.ts)
 const tenantId = args.tenant as string;

@@ -361,6 +361,17 @@ export class ErasureKeyMissing extends Error {
     this.lastErasedAt = lastErasedAt;
   }
 }
+/**
+ * An erasure refused because no erasure key is configured (M12-20-F2). The answer is 500 `internal_error` with the detail
+ * `fingerprint_key_missing` (the server's setting is missing; the caller can do nothing about it), and the API logs that reason
+ * code. Production does not start without the key, so it is seen only where the key was left out on purpose.
+ */
+export class ErasureRefusedWithoutKey extends ProblemError {
+  constructor() {
+    super('internal_error', { detail: 'fingerprint_key_missing' });
+    this.message = 'no fingerprint key configured; erasure refused';
+  }
+}
 /** The latest erasure in the caller's tenant that left a fingerprint; undefined when there is none. */
 async function lastErasedAt(tx: TenantTx): Promise<Date | undefined> {
   const r = await sql<{ at: Date | null }>`
@@ -486,9 +497,18 @@ export const keyCheckValue = (ledgerId: string): string => `key-check:${ledgerId
 export async function fingerprintKeysFit(
   tx: TenantTx,
   keys: FingerprintKeys | undefined,
+  o: { latestPerKey?: number } = {},
 ): Promise<'none' | 'fit' | 'missing' | 'wrong'> {
-  const r = await sql<{ ledger_id: string; key_version: number; key_owner: string | null }>`
-    select distinct ledger_id, key_version, key_owner from platform.erasure_fingerprint`.execute(tx.db);
+  // `latestPerKey` (the hourly check of the worker, M12-20-F2 review M3): only the newest erasures of each key version and key
+  // owner, so the work stays bounded; a key that does not fit fails on any of them. A restore checks every erasure.
+  const r = o.latestPerKey
+    ? await sql<{ ledger_id: string; key_version: number; key_owner: string | null }>`
+        select ledger_id, key_version, key_owner from (
+          select d.*, row_number() over (partition by key_version, key_owner order by ledger_id desc) as n
+            from (select distinct ledger_id, key_version, key_owner from platform.erasure_fingerprint) d) x
+         where n <= ${o.latestPerKey}`.execute(tx.db)
+    : await sql<{ ledger_id: string; key_version: number; key_owner: string | null }>`
+        select distinct ledger_id, key_version, key_owner from platform.erasure_fingerprint`.execute(tx.db);
   if (r.rows.length === 0) return 'none';
   if (!keys || r.rows.some((x) => !keys.versions.includes(x.key_version))) return 'missing';
   const checks = r.rows.map((x) => ({
@@ -509,6 +529,13 @@ export async function fingerprintKeysFit(
                           and f.key_owner is not distinct from c.owner
                           and f.fingerprint = decode(c.print, 'hex'))`.execute(tx.db);
   return unproven.rows[0]?.n === 0 ? 'fit' : 'wrong';
+}
+
+/** The key versions the erasures of the caller's tenant were written with (M12-20-F2: a dropped version is named at start). */
+export async function erasureKeyVersionsUsed(tx: TenantTx): Promise<number[]> {
+  const r = await sql<{ v: number }>`
+    select distinct key_version as v from platform.erasure_fingerprint order by 1`.execute(tx.db);
+  return r.rows.map((x) => x.v);
 }
 
 async function addFingerprints(
@@ -672,7 +699,7 @@ export async function recordErasure(
     value,
   }));
   for (const value of new Set(i.emails ?? [])) values.push({ kind: 'email', value });
-  if (values.length > 0 && !keys) throw new Error('no fingerprint key configured; erasure refused');
+  if (values.length > 0 && !keys) throw new ErasureRefusedWithoutKey();
 
   await lockSubject(c.tx, i.entityType, i.recordId);
   if (await activeHold(c.tx, i.entityType, i.recordId)) throw new ProblemError('record_held');

@@ -13,11 +13,11 @@
 import { parseArgs } from 'node:util';
 import { clearEarlierErased } from '../../src/app/message-erasure.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { runnableTenantIds } from '../../src/platform/tenancy/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: node tools/ops/clear-erased-messages.ts --operator <handle> --ticket <ticket ref> [--yes]';
@@ -47,7 +47,7 @@ const { operator, ticket } = args;
 if (!operator || !CODE.test(operator)) fail('--operator is required: a short code, not your name');
 if (!ticket || !CODE.test(ticket)) fail('--ticket is required: a short code');
 
-const config = loadConfig();
+const config = loadOpsConfig();
 if (!config.retention.fingerprintRootKey)
   fail('no erasure fingerprint key is configured: erased people cannot be recognised');
 
