@@ -161,6 +161,7 @@ import { registerWorkflowMessaging } from './workflow-messaging.ts';
 import { registerWorkflowPeople } from './workflow-people.ts';
 import { registerWorkflowTags } from './workflow-tags.ts';
 import { registerWorkflowTriggers } from './workflow-triggers.ts';
+import { inquiryTryPort } from './workflow-try.ts';
 import { registerWorkflowVisits } from './workflow-visits.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
@@ -405,6 +406,8 @@ export function composeRuntime(
   registerWorkflowVisits(automation);
   // the workflow `fact` condition (M16-08b): what a lead's facts say; the worker the same
   registerWorkflowFacts(automation);
+  // M16-08e: who may try a lead automation with which lead ("try it"); the API only, the worker never tries
+  automation.registerRecordTry(inquiryTryPort());
   // M16-08b: which Contacts a run is about, for the erasure check before every condition; the worker the same
   registerWorkflowPeople(automation);
   // A4 (g): every external action names a registered work kind of pool a, or the process does not start
@@ -601,6 +604,8 @@ export function composeApi(deps: {
     clock,
     registry,
     automation,
+    // M16-08e: "try it" spends from the server's one rate limiter
+    limiter: server.limiter,
     ...(config.identity ? { identityKeys: config.identity } : {}),
   });
   // the notification types and their cutover controls (M6-12): protected system workflows, changed only here

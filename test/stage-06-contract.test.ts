@@ -87,7 +87,8 @@ describe('writes', () => {
   // the preview of "also fill older leads" (M16-03b) stores nothing, like the bulk preview;
   // a tap on a website's WhatsApp button is a browser beacon, and its code is stored once (whatsapp-tap-route.test.ts)
   const WITHOUT_KEY =
-    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$)/;
+    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$)/;
+  // M16-08e: `POST /v1/workflows/{id}/try` has no key on purpose: a try changes nothing, like a preview (db-read-only.test.ts)
 
   it('every write that is not a search, a sign-in step, a website form, an incoming webhook or a WhatsApp tap declares Idempotency-Key', () => {
     const bare = writes.filter((o) => !takes(o, 'idempotency-key')).map((o) => o.name);

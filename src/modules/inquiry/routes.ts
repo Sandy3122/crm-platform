@@ -46,7 +46,6 @@ import {
   createInquiry,
   createReferrer,
   ensureInquirySetup,
-  getInquiry,
   type InquiryCtx,
   type InquiryRecord,
   linkAttendee,
@@ -67,6 +66,7 @@ import {
   inactivityConfig,
   previewInactivity,
 } from './inactivity.ts';
+import { leadForViewer } from './lead-access.ts';
 import { liveAnswer, liveReadTimeout, NOT_MODIFIED, startLiveRead, stoppedAs503 } from './live-read.ts';
 import {
   createLostReason,
@@ -416,9 +416,11 @@ export function registerInquiryRoutes(
   async function visible(p: PipelineContext, req: FastifyRequest, id: string): Promise<InquiryRecord> {
     const grants = await p.access.grants();
     if (!grants.hasAny('inquiries.view')) throw new ProblemError('forbidden');
-    const rec = await getInquiry(p.tx, id);
-    if (!rec || !grants.has('inquiries.view', rec.locationId)) throw new ProblemError('not_found');
-    if (await activeHold(p.tx, 'contact', rec.contactId)) {
+    // the one rule for who sees a Lead (lead-access.ts, shared with "try it")
+    const seen = await leadForViewer(p.tx, grants, id);
+    if (!seen) throw new ProblemError('not_found');
+    const { rec } = seen;
+    if (seen.held) {
       const contact = await getContact(p.tx, rec.contactId);
       if (!grants.has('retention_hold.view', contact?.locationId ?? undefined))
         throw new ProblemError('not_found');

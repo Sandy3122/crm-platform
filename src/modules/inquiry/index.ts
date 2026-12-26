@@ -118,6 +118,7 @@ export {
   inactivitySweepKind,
   registerInquiryKinds,
 } from './inactivity-kinds.ts';
+export { leadForViewer } from './lead-access.ts';
 // M16-08c part 2: the values of a lead a "set a field" step may copy (`{{lead....}}`)
 export {
   LEAD_PATH_MAX,

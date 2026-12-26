@@ -4,6 +4,7 @@
 // business events (never restore, migration, import or parameter_change), and that there is NO export action
 // and NO HTTP action.
 import type { TenantTx } from '../db/index.ts';
+import type { Grants } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import type { ContactTagPort, RecordFactsPort, RecordPeoplePort, VisitPort } from './conditions.ts';
 
@@ -195,6 +196,28 @@ export interface RecordPathsPort {
   paths: (tx: TenantTx, viewer: ActionPublisher['access']) => Promise<readonly RecordPath[]>;
 }
 
+/** What one reader may see of one record beyond the record itself, for "try it" (M16-08e). */
+export interface RecordSight {
+  /** may see the tags of the record's Contact (the tags route's rule) */
+  contactTags: boolean;
+  /** may see the Contact's bookings in every Location (the `visit` condition reads them all) */
+  visits: boolean;
+}
+
+/**
+ * A module's answer to "may this reader try an automation with this record" (M16-08e, try.ts), registered by the composition
+ * root in the API, because the platform may not import a module. Null: the record is not seen (404). Left out for a record
+ * type, no automation that starts from it can be tried.
+ */
+export interface RecordTryPort {
+  entityType: string;
+  sight: (
+    tx: TenantTx,
+    viewer: { grants: Grants; principal: { kind: 'membership' | 'service_client'; id: string } },
+    id: string,
+  ) => Promise<RecordSight | null>;
+}
+
 /**
  * The guards the ENGINE itself implements, which every step may name without a module registering anything. They
  * live here, beside the registered ones, because two places that list guards drift apart: `validateDefinition`
@@ -278,6 +301,7 @@ export class AutomationRegistry {
   readonly #facts = new Map<string, RecordFactsPort>();
   #people: RecordPeoplePort | undefined;
   readonly #paths = new Map<string, RecordPathsPort>();
+  readonly #tries = new Map<string, RecordTryPort>();
 
   /**
    * The Contact module's answer to "does this person carry tag X" (PADR-086 point 7), for the `contact_tag` condition.
@@ -347,6 +371,18 @@ export class AutomationRegistry {
 
   recordPaths(entityType: string): RecordPathsPort | undefined {
     return this.#paths.get(entityType);
+  }
+
+  /** M16-08e: who may try an automation with a record of this type ("try it"); one port per record type, API only. */
+  registerRecordTry(port: RecordTryPort): this {
+    if (this.#tries.has(port.entityType))
+      throw new Error(`the try of "${port.entityType}" is already registered`);
+    this.#tries.set(port.entityType, port);
+    return this;
+  }
+
+  recordTry(entityType: string): RecordTryPort | undefined {
+    return this.#tries.get(entityType);
   }
 
   recordFacts(entityType: string): RecordFactsPort | undefined {

@@ -641,9 +641,16 @@ export async function hiddenConditionIds(
   definition: unknown,
   /** catalogues already built, by record type, so several definitions cost one catalogue each */
   catalogues: Map<string, FieldCatalogue> = new Map(),
+  /**
+   * M16-08e ("try it"): an archived field or fact the viewer holds the right of is not hidden. A condition on it answers
+   * `blocked` before any value is read, as a run does. One that was never there stays hidden, so a try never confirms a name.
+   */
+  opts: { archivedReadable?: boolean } = {},
 ): Promise<Set<string>> {
   const hidden = new Set<string>();
   const grants = await access.grants();
+  const readable = (catalogue: FieldCatalogue, ref: string): boolean =>
+    opts.archivedReadable ? catalogue.permits(grants, ref) : catalogue.canRead(grants, ref);
   for (const raw of allStepsOf(definition)) {
     const c = raw as Partial<ConditionStep> & { fact?: unknown; field?: unknown };
     const act = raw as { type?: unknown; id?: unknown; action?: unknown; params?: { field?: unknown } };
@@ -667,7 +674,7 @@ export async function hiddenConditionIds(
         );
         catalogues.set(entity, catalogue);
       }
-      if (!catalogue.canRead(grants, field)) hidden.add(act.id);
+      if (!readable(catalogue, field)) hidden.add(act.id);
       continue;
     }
     if (c.type !== 'condition' || typeof c.id !== 'string') continue;
@@ -696,7 +703,7 @@ export async function hiddenConditionIds(
       );
       catalogues.set(entity, catalogue);
     }
-    if (!catalogue.canRead(grants, ref)) hidden.add(c.id);
+    if (!readable(catalogue, ref)) hidden.add(c.id);
   }
   return hidden;
 }

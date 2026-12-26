@@ -10,6 +10,7 @@ import { Kysely, PostgresDialect, sql, type Transaction } from 'kysely';
 import pg from 'pg';
 import type { Config, DbRoleConfig } from '../config/index.ts';
 import { isUuid } from '../ids.ts';
+import { insideSavepoint } from './savepoint.ts';
 import type { DB } from './schema.ts';
 
 export type { Insertable, RawBuilder, Selectable, Updateable } from 'kysely';
@@ -81,6 +82,27 @@ export function isRetryableConflict(e: unknown): boolean {
 }
 
 const openTransaction = new AsyncLocalStorage<true>();
+
+/** `readOnlyFromHere` was called inside `withSavepoint`, where a rollback of the savepoint would lift it again. */
+export class ReadOnlyInsideSavepointError extends Error {
+  constructor() {
+    super('read-only must start in the transaction itself, not inside a savepoint');
+  }
+}
+
+/**
+ * From here to the end of this transaction nothing can be written (M16-08e, "try it"). PostgreSQL then refuses every
+ * INSERT, UPDATE, DELETE, MERGE, nextval, row lock, NOTIFY and DDL (SQLSTATE 25006), so a write fails loudly and the whole
+ * transaction rolls back. It cannot be undone: once a query has run, PostgreSQL refuses to go back to read-write (25001),
+ * also through `set_config`. The one way it could be lifted is a rollback of a savepoint it was set inside, so it is
+ * refused there. Called after sign-in, which may stamp the session's "last seen" time in the same transaction.
+ */
+export async function readOnlyFromHere(tx: { db: Tx }): Promise<void> {
+  if (insideSavepoint()) throw new ReadOnlyInsideSavepointError();
+  const r = await sql<{ mode: string }>`
+    select pg_catalog.set_config('transaction_read_only', 'on', true) as mode`.execute(tx.db);
+  if (r.rows[0]?.mode !== 'on') throw new Error('transaction_not_read_only');
+}
 
 /**
  * No just-in-time compilation for the dispatcher (M12-24). It runs short queries over the whole work queue, every second and
