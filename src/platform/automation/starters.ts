@@ -10,9 +10,11 @@
 // T10(b), the one-off campaign to a saved view, is out by PADR-064 (no campaign feature). That leaves eight.
 //
 // Reduced forms, and why each one is reduced (claude/14:252 names the gaps; none of these changes a decision):
-//  * T1 and T2 are about an Inquiry, and `send_message` only knows how to write to a visit's attendees today. So the
-//    first reply and the chase are a Task and a notice to staff, not a message. The business-hours condition is a
-//    booking condition for the same reason (publish-check.ts), so T1 carries none.
+//  * T1 and T2 are about an Inquiry. When they were seeded `send_message` wrote only to a visit's attendees, so the first
+//    reply and the chase are a Task and a notice to staff, not a message. Since M16-08f a lead automation may send the
+//    answer itself (the example "Answer a new lead", src/modules/inquiry/workflow-examples.ts); these drafts stay as they
+//    are, so a business that already has them is not changed. The business-hours condition is a booking condition
+//    (publish-check.ts), so T1 carries none.
 //  * Assignment is left out of T1: `assign` names a role by id, and a brand-new tenant has no role but its admin's.
 //    The clinic adds the step when it has a front-desk role, which is also when it knows who should get the enquiry.
 //  * `booking.starts_at` is the only anchor, so "24 hours after the visit ENDS" is seeded as 24 hours after it

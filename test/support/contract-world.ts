@@ -456,6 +456,14 @@ async function fill(
     pattern: 'spring',
     position: 0,
   });
+  // M16-16: one typed campaign cost of the clinic (a record the delete route names)
+  const campaignCost = await insert('inquiry.campaign_cost', {
+    field_id: choiceField,
+    option_id: 'synthetic_option',
+    month: '2026-11-01',
+    currency: 'AED',
+    amount_minor: 125000,
+  });
   const sourceRule = await insert('inquiry.source_rule', {
     url_name: 'synthetic_theme',
     match: 'starts_with',
@@ -738,6 +746,7 @@ async function fill(
       ['/v1/tracking/url-values/', { name: 'synthetic_theme' }],
       ['/v1/tracking/value-maps/', { id: valueMap }],
       ['/v1/tracking/source-rules/', { id: sourceRule }],
+      ['/v1/reports/campaigns/costs/', { id: campaignCost }],
       ['/v1/tasks/', { id: task }],
       ['/v1/conversations/', { id: conversation }],
       ['/v1/deals/', { id: deal }],

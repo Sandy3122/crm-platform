@@ -6,6 +6,7 @@ export {
   DATAMANAGER_HOST,
   GOOGLE_EVENT_SOURCE,
   GOOGLE_IN_FLIGHT,
+  GOOGLE_IN_FLIGHT_WAIT_MS,
   GOOGLE_LIMITS,
   GOOGLE_MATCH_KEYS,
   GOOGLE_PER_MINUTE,
@@ -18,6 +19,20 @@ export {
   googleIngestBody,
 } from './google.ts';
 export {
+  createGoogleAdsRead,
+  createSimulatedGoogleAdsRead,
+  GOOGLE_ADS_API_VERSION,
+  GOOGLE_ADS_HOST,
+  GOOGLE_ADS_QUERIES,
+  type GoogleAdsClient,
+  type GoogleAdsQueryName,
+  type GoogleAdsRead,
+  type GoogleAdsReadAnswer,
+  type GoogleAdsReadSeams,
+  type GoogleConversionAction,
+  type GoogleConversionOwner,
+} from './google-ads-read.ts';
+export {
   classifyGoogleError,
   GOOGLE_INTERNAL_WAIT_MS,
   GOOGLE_TOO_NEW_WAIT_MS,
@@ -28,7 +43,9 @@ export {
   googleRetryAt,
   googleStatusAnswer,
 } from './google-errors.ts';
+export { GOOGLE_EVENTS_PER_DAY, GoogleShareRate } from './google-share.ts';
 export {
+  ADWORDS_SCOPE,
   Concealed,
   createGoogleOAuthClient,
   DATAMANAGER_SCOPE,
@@ -54,6 +71,7 @@ export {
 } from './meta.ts';
 export { classifyMetaError, type MetaErrorClass, metaAnswerOf, metaRetryAt } from './meta-errors.ts';
 export {
+  type AdSendRate,
   afterNoAnswer,
   BUSY_FIRST_MS,
   BUSY_MAX_MS,

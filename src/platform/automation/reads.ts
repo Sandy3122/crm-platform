@@ -859,3 +859,30 @@ export async function workflowUses(
     };
   });
 }
+
+/**
+ * M16-08f F5: the published automations (on, not paused) that start from `triggerEvent` and have a step of the action
+ * `actionKind` in any Setup, by id. Read through `setupsOf` (the one definition reader), for the "may message twice" warning:
+ * the caller decides who may see the ids. No name, no value.
+ */
+export async function liveWorkflowsWithAction(
+  tx: TenantTx,
+  triggerEvent: string,
+  actionKind: string,
+): Promise<string[]> {
+  const rows = await tx.db
+    .selectFrom('platform.workflow')
+    .select(['id', 'definition'])
+    .where('status', '=', 'active')
+    .where('trigger_event', '=', triggerEvent)
+    .where('system_type', 'is', null)
+    .orderBy('id')
+    .execute();
+  return rows
+    .filter((r) =>
+      allStepsOf<{ type?: unknown; action?: unknown }>(r.definition).some(
+        (s) => s.type === 'action' && s.action === actionKind,
+      ),
+    )
+    .map((r) => r.id);
+}

@@ -119,12 +119,15 @@ export interface ActionDef {
     | boolean
     | ((params: Readonly<Record<string, string>>, record?: { entityType: string }) => boolean);
   /**
-   * M16-08f: how long after it became due a step of this action is still worth running, by the run's record type
-   * (a message about a lead: 24 hours). Past it the step is `expired` on the run and the run goes on to its next step,
+   * M16-08f: how long after it became due a step of this action is still worth running, by the run's record type and the
+   * step itself (a message about a lead: 24 hours). Past it the step is `expired` on the run and the run goes on to its next step,
    * so resuming a paused automation never sends an old message. It only shortens the run's own deadline. Absent or
    * undefined for a record type: the run's deadline and the step's own `dropAfterMs` apply, as before.
    */
-  stepDropAfterMs?: (entityType: string) => number | undefined;
+  stepDropAfterMs?: (
+    entityType: string,
+    step: { params: Readonly<Record<string, string>>; dropAfterMs?: number | undefined },
+  ) => number | undefined;
   /**
    * The record types of the trigger this action can serve (`booking`, `contact` ...). A workflow whose trigger is about
    * another record type is refused at publish, instead of publishing fine and failing on every run. Absent: any.

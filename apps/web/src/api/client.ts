@@ -33,6 +33,8 @@ const NO_KEY = new Set([
   '/v1/memberships/invites',
   '/v1/search',
   '/v1/search/held',
+  // a try reads and writes nothing (M16-08e): like a search it takes no key, so a 429 is simply asked again
+  '/v1/workflows/{id}/try',
 ]);
 /** Here a 401 means "wrong code", "link not valid" or "not signed in yet", not "the session ended". */
 const SIGN_IN = new Set([

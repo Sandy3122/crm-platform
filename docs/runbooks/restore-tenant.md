@@ -232,6 +232,7 @@ Without `--confirm` it checks everything and prints how many records it would lo
   - These lines come from the audit log. If that was lost too, no line can come: open the three settings with the clinic and look.
   - A business setting whose value is outside the limits of today is not loaded and is listed. Look at the value that counts now.
   After a move the IP list of the old clinic counts from the first sign-in on. Saved views do not move: each person makes them again.
+- **Campaign costs** (M16-16): like every row of the export, a cost the business deleted after the export comes back, while an amount typed again since stays as it is now; tell the clinic to remove again what should stay gone.
 - **Emergency access and operator access** are `history, kept in the export and never loaded`. Nobody gets an old access back. Ask for a new one.
 - `contact_merge_requests held for an administrator`: a newer proposal about the same contact is open here and stays. Decide it, then run the same command again.
 - The **website form during a move**: from the moment the move closes the old clinic until the new clinic is opened, the form takes nothing. The visitor

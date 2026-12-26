@@ -672,7 +672,7 @@ retire dialogs (screen), which use `workflow-uses`.
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
-Status: in progress (Claude Code; part 1, the server of "try it", built 2026-12-26 on branch `m16-08e-try-it`; the server of run history per Setup and of the examples built 2026-12-26 with M16-08d B6; open: the try panel and the run-history and example screens) · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
+Status: in progress (Claude Code; part 1, the server of "try it", built 2026-12-26 on branch `m16-08e-try-it`; the server of run history per Setup and of the examples built 2026-12-26 with M16-08d B6; part 2, the try panel of the builder, built 2026-12-26 and reviewed; open: the run-history and example screens) · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
 Steps: (1) "Try with a lead": which Setups match and which condition failed, only for a lead the person may see; (2) run history per Setup; (3) four examples, off: Google lead, Facebook lead, lead without
 source, repeated lead.
 - [ ] A try changes nothing, sends nothing and leaves no run.
@@ -688,9 +688,10 @@ condition on a field the person may not read (the run-history rule), on the tags
 (a visit condition reads the Contact's bookings in every Location) answers `not_shown`, and so does its Setup. The answer holds the builder's Setup and condition ids, positions and codes, never a value or a title, and
 lists what a try cannot tell (`messages_checked_when_it_runs`, `changes_by_earlier_setups`, `already_running`, `step_guards`); a start filter is `not_judged`. Leads only: another start is 400
 `trigger_event` `not_supported`. Tests (test-writer): `test/db-read-only.test.ts`, `test/workflow-try-api.test.ts`. Reviewed 2026-12-26 by isolation-auditor (two rounds; the tags rule repaired in the second): safe to merge.
+Part 2 built 2026-12-26 (screen only, no migration, no new package): the panel "Try it with a lead" in the builder, loaded as its own chunk (`try-panel.tsx`). A person finds a lead by the name of its Contact (the shared search hook, `entity: inquiry`; no phone), presses one button and reads, at each Setup and each condition, "fits", "does not fit" or "not shown to you", and which condition stopped it. It sends the unsaved work of the page (`definition`); what is missing is said at its rows first and nothing is asked. It says that nothing is sent or changed and lists the four things a try cannot tell. A start that is not a lead gets a sentence instead of the button. 404, 403, 429, a refusal of the unsaved work and a lost connection each have words; the result is dropped as soon as the page changes. The lead's name stays in the panel's state (not in the address, the title or storage). Tests: `try-notes.test.ts` (unit), `tests/settings-automation-try.spec.ts` (4 browser tests). Open for the server: `POST /v1/workflows/{id}/try` is not in `READ_ONLY_POSTS` (`src/platform/http/auth.ts`), so in maintenance and suspension a try is refused like a write; add it if a try should work then.
 
 ## M16-08f Messages in lead automations
-Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2a done 2026-12-26 (migration 000096); F2b built 2026-12-26 (no migration; tests and review pending); F3 to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
+Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2a done 2026-12-26 (migration 000096); F2b built 2026-12-26 (no migration; tests and review pending); F4 and F5 built 2026-12-26 (no migration; review pending); F3 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
 
 Found on 2026-12-25: `send_message` was for bookings only "until M16-08", and no task held it. Plan checked by plan-approver.
 
@@ -704,6 +705,8 @@ Rules:
 F2a built 2026-12-26 (migration 000096, export format 16): `inquiry.first_touch.request_channel` (`website`, `webhook`, `meta_form`) says how the person's own request came in. Lead intake writes it once; a lead typed by staff, sent through the public API or made earlier has none, so it never gets an answer without a marketing yes. An incoming webhook can map the time the person sent the form ("submitted at": Unix seconds or milliseconds, a date, or a date and time with its zone). A mapped time that is missing or cannot be read: the lead is made as always, dated at the arrival, without a request channel. No path mapped: a warning (`submitted_at_not_mapped`), never a block. Tests: `test/inquiry-request-channel.test.ts`, `inquiry-request-channel-api.test.ts`. Follow-ups for F3: show on the source when times could not be read; say that a website form is dated by its arrival.
 
 F2b built 2026-12-26 (no migration; `05f` §47 addition of 2026-12-26; owner list item 149): `send_message` serves leads too. To the lead's Contact as it is now, on its first usable phone, from the lead's Location only, with `first_name` (an unknown name becomes "there") and `location_name` only. An answer needs the start "new lead", a request channel, provenance `captured` and less than 24 hours since the earlier of the request and the lead's creation (`answer_not_allowed`: no Task; `answer_too_late`: a Task), and is never sent more than 24 hours after the request. Publish refuses an answer on another start or after 24 hours of waits, visit fields, recipients and buttons for a lead; the builder gets the warning `first_name_may_be_unknown`. The count by number is exact (a lock per business and number). Lead messages count against the plan and are not sent while suspended. A refusal skips the step and the Setup goes on; an answer that cannot go makes one Task on the lead (a STOP or a full day: one per automation, person and day; the hourly count and a missing marketing yes: none). A message step about a lead runs at most 24 hours after it became due (`expired`, staff read "It was too late to do this"; the Setup goes on), so a resumed automation sends no old chase; the same 24 hours hold for a booking message step (`05f` §47 point F: no "your visit is in 2 days" hours before the visit, no review request a week late). An open merge proposal holds a queued message of any record type (never dropped); a failed or unknown lead message makes a Task that names the lead; `contact_not_erased` reads leads; a restore or a move ends waiting lead runs with a message ahead (reason `restored`, counted per automation on the operator's list). Release: workers first, no old worker left (runbook B8). Tests: `test/workflow-lead-message.test.ts`.
+
+F4 and F5 built 2026-12-26 (no migration, no contract change; `05f` §47 amendment line of 2026-12-26; owner list item 150). F4: a fifth example, "Answer a new lead" (`answer_new_lead`): start "new lead", one Setup, a transactional `send_message`; the copy opens unsaved until the template and language are picked (`needs`), then saves and publishes; when the answer cannot go, the action already makes staff one Task. F5: `send_message` serves contacts, by the same code as leads (`recordSend`): marketing only (publish refuses an answer, `answer_not_allowed`, and recipients, buttons and visit fields, `field_not_for_contact`), to the Contact itself on its first usable phone, from its own Location; a Contact without one is sent from the business's only Location when it has exactly one, and skipped (`no_location`) when it has two or more (owner, 2026-12-26). The same strict rule of the send path (STOP on any number, one an hour per automation and number, 10 a day per number); a Contact merged away or erased stops the run, one held by an erasure or a merge waits (the contact module's no-wait lock); the 24-hour step window and the restore ending waiting runs with a message ahead hold for contacts too. A setup fault the business can fix (no connection, a template missing, not approved or of the other category) gives one Task per automation and day; a missing yes, a STOP or a full count gives none. The builder warns `may_message_twice` (never a block) when a "new contact" and a "new lead" automation both message; the other automation is named only to a person with `workflows.view`. Tests: `test/workflow-contact-message.test.ts` (the restore part is not in it).
 
 Parts: F1 the limit by number and STOP; F2 the action for leads (F2a how the request came in, F2b the action); F3 the screen; F4 the example "Answer a new lead"; F5 contacts, marketing only. F2 is never merged before F1.
 
@@ -731,9 +734,12 @@ Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 Status: todo · Depends on: M16-01a to M16-09 (with M16-08a1 to 08e) · Migration: no
 Steps: one end-to-end test: link with UTM values, second page, form, lead, mapping, automation with two Setups, report, erasure; the same through the webhook and the WhatsApp button;
 independent review. A checkpoint, not a release (decision 10); the browser gate runs once, in M16-15.
-- [ ] The three paths pass end to end, and a link without UTM values too.
+- [x] The three paths pass end to end, and a link without UTM values too. (`test/m16-part-a-end-to-end.test.ts`, 7 tests, on the real composed API and the real worker kinds)
 - [ ] Proofs A1, A4 and A10 are run again on the changed code.
 - [ ] No high or medium finding is open.
+Test built 2026-12-26 (Claude Code; branch `m16-10-exit-part-a`): website (two pages, form), webhook and WhatsApp tap, each with UTM values and a click id, and a link without any. Found on the way: a lead made from a WhatsApp chat got its
+mapped field only from "fill older leads", and an automation on "new lead" runs before the chat is linked, so it sees no URL values; the test uses "stage changed". Proofs and review still open.
+Repaired 2026-12-26 (no migration, no contract change): when a link fills the lead's visit, its mapped fields are written at once, in the link's transaction, by the same rule and writer as lead intake and "fill older leads" (`mappedFields` through `resolveVisit`, `fillEmptyFields`): only empty fields, only fields an integration may write, origin `parameter_change` (a feed entry and an audit row; no "field changed" event, so no automation, exactly as at the fill of older leads); no "new lead" event; a second link changes nothing. Source rules are NOT applied on link: they set the first source, which is written once at creation (PADR-014, 018, 101; `inquiry.first_touch` has no update grant); applying them later is an owner decision. Tests: `test/chat-fill-mapping.test.ts`; the WhatsApp part of the end-to-end test no longer runs "fill older leads".
 Reviewers: proof-runner, independent-reviewer.
 
 ## M16-17 Texts in the finished web app (repair)
@@ -886,7 +892,7 @@ Isolation cases: the sign-in belongs to the business that started it; another te
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
 ## M16-14b Send results to Google by click id
-Status: in progress · part 1 (the adapter alone: exact requests, first answers, status questions, value 0, pace; nothing calls it yet) done 2026-12-26; part 2 (account lookup and access token cache per business, wiring, value frozen at the first attempt, share of the day per business, Swap ends `checking` rows) is to do after M16-14a part 2 · Depends on: M16-14a · Migration: no · Decisions: PADR-049, 101; decisions `.local/m16-plans/m16-14b-decisions.md`
+Status: in progress · part 1 (the adapter alone: exact requests, first answers, status questions, value 0, pace; nothing calls it yet) done 2026-12-26; part 2 (account lookup per business, access tokens in memory, value frozen at the first attempt, a fair share per business, a full cap in flight waits, wiring; `test/ad-google-connected.test.ts`) built 2026-12-26, joins with M16-14a part 2 (the worker line and the Swap that ends `checking` rows are there) · Depends on: M16-14a · Migration: no · Decisions: PADR-049, 101; decisions `.local/m16-plans/m16-14b-decisions.md`
 Steps: (1) the exact fields of the table; (2) keep `request_id`, ask for the result after 30 minutes and up to 24 hours; (3) "test" uses validate-only; (4) value 0 for a wrong event; (5) simulator.
 Part 1 (branch `m16-14b-google-adapter`): `src/platform/adresults/google.ts` (fixed host `datamanager.googleapis.com`, one event per request, token handed in and sent in the Authorization header only, `GooglePace`: 250 a minute for sending and 250 for status questions apart, at most 10 in flight, per process) and `google-errors.ts` (reason first, then status; codes only). The port has a new check answer `not_known` (a duplicate transaction id, or the status is gone): the row ends `unknown` (`no_answer`), never accepted or refused; the simulator and the contract know it. Tests: `test/ad-google-adapter.test.ts` on the fake `test/support/google-ads-fake.ts`, and the shared contract over the adapter (`answersLater`: a live send is `taken`, the result comes from the status question). The adapter says `daily_limit` with scope `app` for every per-day limit (Google documents only per-project limits; see the item on scope `account` below), so the contract's `account` case is skipped for Google.
 - [ ] The request holds exactly the fields of the table: no phone or e-mail unless the business switched it on, and then only hashed.
@@ -899,9 +905,17 @@ Isolation cases: one business per request; the token of one business is never us
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-14c Google: pick the account and conversion actions from lists
-Status: todo · Depends on: M16-14b, Google's wider access · Migration: no · Decisions: PADR-041, 101
+Status: in progress (backend built in worktree m16-14c, not committed) · Depends on: M16-14b, Google's wider access · Migration: one expand migration, 000099 "99 when joined" (`secret_ref` and `pick_ended_at` on adresult.google_sign_in, a guard trigger, the column grant) · Decisions: PADR-041, 101
 Typing the numbers stays possible for every business. If Google has not given the access when the rest of M16 is done, this task moves to a follow-up and does not hold the release.
 Steps: (1) read Google's facts on the `adwords` access again; (2) ask for it only when the business presses "Pick from a list"; (3) read account names and conversion actions, nothing else; (4) simulator.
+Built (option B, owner's words "Sign in, then pick from lists"): config `CRM_GOOGLE_ADS_LISTS=on` switches it on (off: the routes 404, no `Ad-Result-Lists` header,
+`wider` refused). Sign-in with `wider: true` and no numbers; the return keeps the refresh token on the sign-in row for 30 minutes (reserve, then store); GET
+`.../google/accounts`, GET `.../google/accounts/{id}/conversion-actions`, PUT `.../google/account` (saves the conversion OWNER, 12b-1 order), DELETE `.../google/pick`.
+The pick's token goes at a new sign-in, cancel, the save, the connection removed, its work item `ad_results.google_pick_end` (runs in maintenance, suspended
+and offboarding), the hourly clean-up and the offboarding; a restore makes older picks unusable. Limit: in memory per API copy, 2,500 a day shared, 20% per
+business, a warning near the end, 429 with Retry-After; Google's day is taken as UTC midnight (not proven). Files: src/modules/adresult/google-pick.ts,
+google-list-routes.ts, google-lists-quota.ts, src/platform/adresults/google-ads-read.ts, src/app/google-lists.ts. Tests: test/ad-google-lists.test.ts.
+When joined: SUPPORTED_SCHEMA moves to {min: 99, latest: 99} (src/platform/db/schema-version.ts), the schema number in current.sql stays 99.
 - [ ] A business that says no to the wider access can still type its numbers and send.
 - [ ] No request changes anything in the business's Google Ads account.
 Isolation cases: the lists of one business are never shown to another.
@@ -919,6 +933,25 @@ Reviewers: proof-runner, independent-reviewer.
 ## Optional, separate yes: M16-16 Ad cost
 Read cost per campaign and show cost per qualified lead. Needs Meta `ads_read` with App Review and Google's wider `adwords` access. Recommended: later, and first as a
 monthly amount the business types in.
+
+**Optional part, included (owner, 2026-12-26: nothing is left out).** The simple version is built now: the business TYPES what a campaign cost per
+month; nothing is read from Meta or Google (no `ads_read`, no wider `adwords` access, no App Review for it). Reading the cost from the platforms stays
+a later, separate yes. Outline `.local/m16-plans/m16-16-outline.md` (approved 2026-12-26 with all its choices).
+
+**PR 1, the server, built 2026-12-26 (migration 000098; export format 18; no new
+Problem code):** table `inquiry.campaign_cost` (one amount per option of the report's grouping field, whole month and currency, in whole minor units,
+never converted; standard row level security). `GET /v1/reports/campaigns/costs` (`reports.view` at every Location), `PUT` (one month's rows) and
+`DELETE .../{id}` with `If-Match` (`tracking.manage`); audit `inquiry.campaign_cost_set` and `_removed` with the field id, month, currency and amount only.
+A PUT row carries the `version` it read: another one is 412, none on a row that is there is 428, all rows or none; a row removed meanwhile (also by a DELETE at
+the same moment) is inserted again, never a 500. Runbook `restore-tenant.md`: a cost deleted after the export comes back with a restore.
+The report's own answer is unchanged: the screen (PR 2) divides the cost by its counts and shows cost columns only when the report covers all Locations.
+What happens when the field changes (owner's point, 2026-12-26): no typed amount is ever deleted by it. A retired option keeps its amounts
+(`option_retired: true`); a field the report no longer offers (its URL mappings removed) keeps them too (`field_offered: false`): they can be read and
+removed, and take no new amount. Custom fields have no merge of options, and options are never removed or reused. A purged field, or one that now
+has a field permission, reads as `omitted` like an unknown field; its rows stay in the table and in the export and show again if the field is offered
+again. A restore keeps an amount typed again after the export (the row with the same key is left out and counted); a move clears who typed it.
+Tests: `test/campaign-costs.test.ts`, `test/campaign-costs-restore.test.ts`, `test/proofs/a1-m16-campaign-cost.test.ts`.
+Still to do: PR 2, the screen (test 8 of the outline and its browser tests); the reviews (isolation-auditor, migration-reviewer) and `db:commit`.
 
 ## Left out, and why
 

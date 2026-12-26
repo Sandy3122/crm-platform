@@ -4165,11 +4165,27 @@ Recorded under the same instruction, the recommended option taken; owner-decisio
   operator's list gives the number per automation. **A message step about a lead runs at most 24 hours after it became
   due**: past that it is `expired` on the run (staff read "It was too late to do this"), no Task, and the Setup goes on, so
   resuming a paused automation never sends an old chase.
-- **F. The same 24 hours hold for a message step about a booking:** more than 24 hours past its due time (a paused automation
+- **F. The same 24 hours hold for a transactional message step about a booking (a reminder, a confirmation) that has no
+  window of its own** (`drop_after`): more than 24 hours past its due time (a paused automation
   resumed, a long worker stop) it is `expired`, no Task, and the run goes on; a reminder before a visit still ends at the
-  visit's start, and no booking message goes out after the visit started (as before). PADR-088 is otherwise unchanged.
+  visit's start, and no booking message goes out after the visit started (as before). PADR-088 is otherwise unchanged. A marketing message about a booking (a review
+  request, a check-in after the visit) keeps the business's own window and, as in M6-10, is held and not lost while the
+  allowance is used up.
 
 Also built with F2, inside points 5 to 7 as written: the run of a lead whose answer is refused by the action's own checks goes on (an author's explicit `consent` or `template_usable` guard that fails still stops the Setup there, as for a booking, and makes the Task); the guard `contact_not_erased` now passes for a live lead (before, every lead failed it);
 an answer refused for a STOP or a full day makes one Task per automation, person and day; a lead message refused by the
 hourly count or for a missing marketing yes makes none; an unknown first name is filled with "there" (English; Arabic has
 its own word; other languages fall back to English).
+
+### Amendment line (2026-12-26, M16-08f part F5: messages about a customer)
+Point 5's "one about a customer later, marketing only" is built: an automation about a customer (a Contact) may send a
+marketing message with a recorded yes, under the same strict rule (STOP on any number, one an hour per automation and number,
+10 a day per number), filled from the first name and the Location name only; never an answer. It goes from the customer's own
+Location. **A customer without a Location gets no message only when the business has more than one Location** (skipped,
+`no_location`, never another Location's number); **with exactly one, that one is used**: the sender and the quiet hours are
+then clear, and a small business must not lose messages for a missing field (owner, 2026-12-26). A customer merged away before
+the step stops the run; a step more than 24 hours late is skipped; a restore or a move ends waiting customer runs with a message
+ahead, as for a lead. No Task for a missing yes, a STOP or a full count; one Task per automation and day when the business's own
+setup refuses the message (no connection, a template missing, not approved or of the other category). The builder warns
+(`may_message_twice`, never a block) when a "new customer" and a "new lead" automation both send a message, since one new lead
+starts both; it names the other automation only to a person who may see automations. Owner-decision list item 150.

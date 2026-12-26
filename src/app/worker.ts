@@ -5,6 +5,7 @@ import {
   cleanUpAdConnections,
   ensureAdResultRuleNotices,
   ensureAdResultSenders,
+  finishGooglePicks,
   noneAcceptedCheck,
 } from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
@@ -104,11 +105,12 @@ import {
   webhookKeySweepAlert,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
-import { adResultOps, metaAdSenders, registerAdResults } from './ad-results.ts';
+import { adResultOps, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
+import { workerAdSenders } from './google-ad-senders.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
@@ -290,7 +292,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     appOrigin: passkeySite(config.webauthn, config.production).origin,
   });
   // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same).
-  // M16-12a: the sender runs here; outside production against the simulator only. M16-13a part 2: in production the Meta adapter,
+  // M16-12a: the sender runs here; outside production against the simulator only. M16-13a/14b part 2: in production Meta and Google,
   // one per business (no secret store: no sender, results wait); never outside production.
   registerAdResults(runtime, {
     clock,
@@ -299,9 +301,12 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
     simulator: config.adResultsSimulator,
-    senders: config.production && secrets ? { meta: metaAdSenders({ db, secrets, clock }) } : undefined,
+    // M16-14b part 2: Google when `googleSendingOn` (production, a secret store, the sign-in client): the same condition the page
+    // asks for "sending available" (compose.ts)
+    senders: workerAdSenders({ config, db, secrets, clock }),
     stopped: config.adResultsStopped,
     ops: adResultOps(rootLogger, new MetricsRegistry()),
+    secrets,
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
@@ -672,6 +677,8 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       // M16 C0: the tokens of ad connections that are not used (a connection removed, swapped or never finished): secret first
       try {
         await cleanUpAdConnections({ run: (fn) => db.withTenant(t.id, fn), clock, secrets });
+        // M16-14c: a Google pick past its 30 minutes that its own work item missed (secret first, then the row)
+        if (secrets) await finishGooglePicks({ run: (fn) => db.withTenant(t.id, fn), clock, secrets });
       } catch (e) {
         baseLog
           .with({ tenantId: t.id, correlationId })

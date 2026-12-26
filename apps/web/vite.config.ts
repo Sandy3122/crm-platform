@@ -58,6 +58,8 @@ export default defineConfig({
         target: process.env.CRM_API_ORIGIN ?? 'http://localhost:3000',
         changeOrigin: true,
       },
+      // Google's return after "Sign in with Google" is a route of the API outside /v1
+      '/oauth': { target: process.env.CRM_API_ORIGIN ?? 'http://localhost:3000', changeOrigin: true },
     },
   },
   build: {

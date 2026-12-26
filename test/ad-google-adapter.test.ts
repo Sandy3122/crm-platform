@@ -502,7 +502,7 @@ describe('5. the pace of the process', () => {
   });
 
   it('at most the cap in flight: the next one is busy without a request; a place comes back when an answer ends', async () => {
-    const pace = new GooglePace({ inFlight: 2 });
+    const pace = new GooglePace({ inFlight: 2, waitMs: 0 });
     const r = rig({ pace });
     r.fake.will({ kind: 'hang' }, { kind: 'hang' });
     const a = r.send(r.message('gclid', { eventId: 'ev_google_fly_1_000000000' }));
@@ -517,6 +517,21 @@ describe('5. the pace of the process', () => {
     await Promise.all([a, b]);
     expect(pace.inFlight()).toBe(0);
     expect((await r.send(r.message('gclid', { eventId: 'ev_google_fly_3_000000000' }))).kind).toBe('taken');
+  });
+});
+
+describe('5b. a full cap in flight waits (M16-14b part 2)', () => {
+  it('the next request waits for a place instead of answering busy, and goes when an answer ends', async () => {
+    const pace = new GooglePace({ inFlight: 1, waitMs: 5_000 });
+    const r = rig({ pace });
+    r.fake.will({ kind: 'hang' });
+    const a = r.send(r.message('gclid', { eventId: 'ev_google_wait_1_00000000' }));
+    await vi.waitFor(() => expect(r.fake.hanging()).toBe(1));
+    const b = r.send(r.message('gclid', { eventId: 'ev_google_wait_2_00000000' }));
+    r.fake.release();
+    expect((await a).kind).toBe('taken');
+    expect((await b).kind, 'no busy: it waited for the place').toBe('taken');
+    expect(pace.inFlight()).toBe(0);
   });
 });
 

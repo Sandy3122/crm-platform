@@ -14,14 +14,16 @@
 //    stand at their Setup and row. A warning never stops a save or a publish.
 //  * The page never writes a typed value, a title or a path anywhere but into the request to the API.
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, etagOf } from '@/api/client';
 import { ApiError, problemMessage } from '@/api/errors';
+import type { components } from '@/api/schema.gen';
 import { useSession } from '@/api/session';
 import { useAnnouncer } from '@/components/patterns/announcer';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 import { useLeaveGuard } from '@/lib/use-leave-guard';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
@@ -83,6 +85,8 @@ import { statusLine } from './run-words';
 import { type AddConditionKind, type AddStepKind, type SetupOps, SetupPanel } from './setup-panel';
 import { SetupTabs, type TabInfo } from './setup-tabs';
 import { anchorOptions } from './step-card';
+import { triedNotes, withTried } from './try-notes';
+import type { TriedState } from './try-panel';
 import type { SummaryNames } from './words';
 import {
   announce,
@@ -94,6 +98,11 @@ import {
   rowPhrase,
   setupsHelp,
 } from './words';
+
+// the panel of "Try it" is its own chunk: it is read only when a builder is opened, and a person who never tries never pays for it
+const TryPanel = lazy(() => import('./try-panel.tsx'));
+
+type TryInput = components['schemas']['WorkflowTryInput'];
 
 const MANY = 4;
 const CHECK_AFTER_MS = 1200;
@@ -162,6 +171,8 @@ export function BuilderPage(props: BuilderPageProps) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [lastTouched, setLastTouched] = useState<string | null>(null);
   const [removed, setRemoved] = useState<Removed | null>(null);
+  // the answer of the last try (M16-08e), with the automation as it was then; it is only shown while the page is still that
+  const [tried, setTried] = useState<TriedState | null>(null);
   const { announce: say, region } = useAnnouncer();
   const mistakesRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
@@ -216,6 +227,13 @@ export function BuilderPage(props: BuilderPageProps) {
     }),
     [lookups],
   );
+
+  // what the last try found, while the page is still the one it was asked about
+  const triedHere = useMemo(
+    () => (tried && tried.json === json ? triedNotes(tried.answer, doc, names) : null),
+    [tried, json, doc, names],
+  );
+  const shownNotes = useMemo(() => withTried(notes, triedHere), [notes, triedHere]);
 
   /* ---- the server's check, a moment after typing stops ---- */
   const latest = useRef({ json, body });
@@ -733,6 +751,30 @@ export function BuilderPage(props: BuilderPageProps) {
           readOnly={readOnly}
           onChange={(next) => change(() => next)}
         />
+        <Suspense fallback={<Skeleton aria-hidden="true" className="h-24 w-full" />}>
+          <TryPanel
+            workflowId={workflow.id}
+            leads={(lookups.entity ?? props.trigger.split('.')[0]) === 'inquiry'}
+            setups={doc.setups.map((s) => ({ id: s.id, title: s.title }))}
+            json={json}
+            definition={() => writeDefinition(doc) as TryInput['definition']}
+            beforeTry={attempt}
+            onRefused={async () => {
+              const result = await runCheck();
+              const marked = (result?.errors.length ?? 0) > 0;
+              if (result && marked) {
+                say(announce.mistakes(result.errors.length));
+                focusLater('[data-mistakes] h2');
+              }
+              return marked;
+            }}
+            tried={tried}
+            notes={triedHere}
+            announce={say}
+            onTried={setTried}
+            onShow={(setupId) => goTo({ setupId, rowId: null })}
+          />
+        </Suspense>
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{setupsHelp()}</p>
         <EntryProvider attempts={attempts} rowIds={rowIds} onChange={setBadEntries}>
           <SetupTabs
@@ -753,7 +795,7 @@ export function BuilderPage(props: BuilderPageProps) {
                   doc={doc}
                   lookups={lookups}
                   names={names}
-                  notes={notes}
+                  notes={shownNotes}
                   readOnly={readOnly}
                   ops={opsFor(id)}
                   isOpen={isOpen}

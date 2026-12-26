@@ -1957,7 +1957,9 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       const windowMs = automation
         .actions()
         .filter((a) => a.kind === step.action)
-        .map((a) => a.stepDropAfterMs?.(run.entity_type))
+        .map((a) =>
+          a.stepDropAfterMs?.(run.entity_type, { params: step.params ?? {}, dropAfterMs: step.dropAfterMs }),
+        )
         .filter((ms): ms is number => ms !== undefined);
       if (windowMs.length > 0 && now.getTime() >= dueAt.getTime() + Math.min(...windowMs)) {
         await recordStep(tx, run.id, step.id, 'expired');
