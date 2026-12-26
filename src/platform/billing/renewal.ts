@@ -140,6 +140,11 @@ export interface DecisionDue {
   endedOn: string | null;
   /** M11-08 (PADR-031): the suspension's decision day (today or earlier); null when not listed for a suspension */
   decisionDueOn: string | null;
+  /**
+   * M17-12/13 (PADR-097 amendment 1 point 8): the oldest open payment matter (a failed automatic charge, an amount that did
+   * not match, a payment twice...); null when none. It never changes the tenant's state.
+   */
+  paymentIssue: string | null;
 }
 
 /**
@@ -155,6 +160,18 @@ export async function listDecisionDue(db: Database, clock: Clock): Promise<Decis
   const log = createLogger({ clock });
   const out: DecisionDue[] = [];
   let failed = 0;
+  // M17-12/13: open payment matters, read once (platform table, codes and ids only), oldest first
+  const issues = new Map<string, string>();
+  for (const r of await db.withPlatform((tx) =>
+    tx.db
+      .selectFrom('platform.payment_attention')
+      .select(['business_id', 'reason'])
+      .where('cleared_at', 'is', null)
+      .orderBy('created_at')
+      .orderBy('id')
+      .execute(),
+  ))
+    if (!issues.has(r.business_id)) issues.set(r.business_id, r.reason);
   // each tenant on its own: one that cannot be read is logged (its id and an error code) and the rest are still listed
   for (const tenantId of await runnableTenantIds(db)) {
     try {
@@ -171,12 +188,14 @@ export async function listDecisionDue(db: Database, clock: Clock): Promise<Decis
           own?.state === 'suspended' && own.due !== null && own.due <= today ? own.due : null;
         return { bundle, suspension };
       });
-      if (due.bundle || due.suspension)
+      const paymentIssue = issues.get(tenantId) ?? null;
+      if (due.bundle || due.suspension || paymentIssue)
         out.push({
           tenantId,
           bundleId: due.bundle?.bundleId ?? null,
           endedOn: due.bundle?.endedOn ?? null,
           decisionDueOn: due.suspension,
+          paymentIssue,
         });
     } catch (e) {
       failed++;
