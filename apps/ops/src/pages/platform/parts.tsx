@@ -209,15 +209,24 @@ export function useLoad<T>(fn: () => Promise<T>, deps: readonly unknown[] = []):
   return [state, useCallback(() => setRound((r) => r + 1), [])];
 }
 
-/** The reason and ticket of one sensitive action: its fields, and `check()` that answers the body part or null. */
-export function useReasonFields(ticketRequired = false) {
+/**
+ * The reason and ticket of one sensitive action: its fields, and `check()` that answers the body part or null. Put `formRef` on
+ * the form: a failed check (or `refuse()` from the form's own checks) focuses its first invalid field.
+ */
+export function useReasonFields<T extends HTMLElement = HTMLFormElement>(ticketRequired = false) {
   const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
   const [problems, setProblems] = useState<ReasonProblems>({});
+  // the form's own fields (a business id, an address) call `refuse` too, so the focus goes to the first invalid one
+  const { ref: formRef, refuse } = useFocusInvalid<T>();
   const check = (): { reason: string; ticket?: string } | null => {
     const p = checkReason({ reason, ticket }, ticketRequired);
     setProblems(p);
-    return Object.keys(p).length > 0 ? null : reasonBody({ reason, ticket });
+    if (Object.keys(p).length > 0) {
+      refuse();
+      return null;
+    }
+    return reasonBody({ reason, ticket });
   };
   const fields = (name: string) => (
     <ReasonFields
@@ -230,7 +239,7 @@ export function useReasonFields(ticketRequired = false) {
       ticketRequired={ticketRequired}
     />
   );
-  return { reason, ticket, check, fields };
+  return { reason, ticket, check, fields, formRef, refuse };
 }
 
 /** A date and time in the reader's language and time zone, with the zone named (the stored value is UTC). */
@@ -269,14 +278,38 @@ const FOCUS_RING =
  * keyboard or screen reader user lands on the result or the error. After the next frame, so a closing dialog's own focus return
  * comes first.
  */
-export function useFocusOn<T extends HTMLElement>(key: unknown): RefObject<T | null> {
+export function useFocusOn<T extends HTMLElement>(
+  key: unknown,
+  /** what to focus inside the element instead of the element itself (nothing found: the element) */
+  pick?: (el: T) => HTMLElement | null,
+): RefObject<T | null> {
   const ref = useRef<T>(null);
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
   useEffect(() => {
-    if (key === undefined || key === null || key === false) return;
-    const id = requestAnimationFrame(() => ref.current?.focus());
+    if (key === undefined || key === null || key === false || key === 0) return;
+    const id = requestAnimationFrame(() => {
+      const el = ref.current;
+      if (!el) return;
+      (pickRef.current?.(el) ?? el).focus();
+    });
     return () => cancelAnimationFrame(id);
   }, [key]);
   return ref;
+}
+
+/** The first field of a form that shows an error: an invalid input, or the button of an invalid select. */
+const firstInvalid = (el: HTMLElement): HTMLElement | null =>
+  el.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid] button');
+
+/**
+ * A form that was sent with errors moves the focus to its first invalid field: put `ref` on the form and call `refuse()`
+ * whenever its checks fail.
+ */
+export function useFocusInvalid<T extends HTMLElement = HTMLFormElement>() {
+  const [round, setRound] = useState(0);
+  const ref = useFocusOn<T>(round, firstInvalid);
+  return { ref, refuse: useCallback(() => setRound((r) => r + 1), []) };
 }
 
 /** A table that may scroll sideways: a named region the keyboard can reach and scroll (WCAG 2.1.1). */

@@ -36,6 +36,7 @@ import {
   Result,
   ScrollRegion,
   Section,
+  useFocusInvalid,
   useFocusOn,
   useLoad,
   When,
@@ -93,6 +94,7 @@ function SignupLimit({ data, onSaved }: { data: PlatformSettings; onSaved: () =>
   const [problems, setProblems] = useState<ReasonProblems & { value?: boolean }>({});
   const [result, setResult] = useState<{ tone: 'ok' | 'problem'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const invalid = useFocusInvalid();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -100,7 +102,10 @@ function SignupLimit({ data, onSaved }: { data: PlatformSettings; onSaved: () =>
     const n = parseSignupLimit(value);
     const p = { ...checkReason({ reason, ticket }, false), ...(n === null ? { value: true } : {}) };
     setProblems(p);
-    if (Object.keys(p).length > 0 || n === null) return;
+    if (Object.keys(p).length > 0 || n === null) {
+      invalid.refuse();
+      return;
+    }
     setBusy(true);
     setResult(null);
     try {
@@ -135,7 +140,7 @@ function SignupLimit({ data, onSaved }: { data: PlatformSettings; onSaved: () =>
               value: current.deploymentValue,
             })}
       </p>
-      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+      <form ref={invalid.ref} className="flex flex-col gap-4" onSubmit={submit} noValidate>
         <FormField
           name="signup-limit"
           label={t('ops.platform.signup.label', 'Sign-ups per day')}
@@ -284,13 +289,17 @@ function KeyDialog({
   const [problems, setProblems] = useState<ReasonProblems & { value?: boolean }>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const invalid = useFocusInvalid();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     const p = { ...checkReason({ reason, ticket }, false), ...(isKeyValue(value) ? {} : { value: true }) };
     setProblems(p);
-    if (Object.keys(p).length > 0) return;
+    if (Object.keys(p).length > 0) {
+      invalid.refuse();
+      return;
+    }
     setBusy(true);
     setFailure(null);
     try {
@@ -312,7 +321,7 @@ function KeyDialog({
 
   return (
     <DialogContent isOpen onOpenChange={(o) => (o || busy ? undefined : onClose())} isDismissable={!busy}>
-      <form onSubmit={submit} noValidate>
+      <form ref={invalid.ref} onSubmit={submit} noValidate>
         <DialogHeader>
           <DialogTitle>{keyLabel(k.name)}</DialogTitle>
           <DialogDescription>
@@ -400,12 +409,14 @@ function Switches() {
   const [change, setChange] = useState<{ platform: 'meta' | 'google'; mode: 'stop' | 'resume' } | null>(null);
   const [busy, setBusy] = useState(false);
   const foundRef = useFocusOn<HTMLUListElement>(found);
+  const invalid = useFocusInvalid();
 
   const look = async (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
     if (!isBusinessId(id)) {
       setIdError(true);
+      invalid.refuse();
       return;
     }
     setBusy(true);
@@ -433,7 +444,7 @@ function Switches() {
         'Sending ad results back to Meta and Google, for one business. Every other feature is on for every business; the business chooses in its own settings.',
       )}
     >
-      <form className="flex flex-wrap items-end gap-3" onSubmit={look} noValidate>
+      <form ref={invalid.ref} className="flex flex-wrap items-end gap-3" onSubmit={look} noValidate>
         <FormField
           name="switch-business"
           label={t('ops.platform.businessId', 'Business id')}
@@ -531,12 +542,16 @@ function SwitchDialog({
   const [problems, setProblems] = useState<ReasonProblems>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const invalid = useFocusInvalid();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     const p = checkReason({ reason, ticket }, false);
     setProblems(p);
-    if (Object.keys(p).length > 0) return;
+    if (Object.keys(p).length > 0) {
+      invalid.refuse();
+      return;
+    }
     setBusy(true);
     setFailure(null);
     try {
@@ -562,7 +577,7 @@ function SwitchDialog({
       isDismissable={!busy}
       role="alertdialog"
     >
-      <form onSubmit={submit} noValidate>
+      <form ref={invalid.ref} onSubmit={submit} noValidate>
         <DialogHeader>
           <DialogTitle>
             {mode === 'stop'

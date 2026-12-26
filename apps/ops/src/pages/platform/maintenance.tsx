@@ -343,7 +343,10 @@ function JobCard({ job }: { job: Job }) {
     const needsId = job.scope === 'required' || (job.scope === 'optional' && id.trim() !== '');
     const badId = needsId && !isBusinessId(id);
     setIdInvalid(badId);
-    if (!body || badId) return;
+    if (!body || badId) {
+      why.refuse();
+      return;
+    }
     setBusy(true);
     try {
       const r = (await job.call(mode, needsId ? id.trim() : null, body, {
@@ -364,6 +367,7 @@ function JobCard({ job }: { job: Job }) {
   return (
     <Tool title={job.title} description={job.description}>
       <form
+        ref={why.formRef}
         className="flex flex-col gap-4"
         noValidate
         onSubmit={(e: FormEvent) => {
@@ -477,7 +481,7 @@ function Confirm({
 }
 
 function AdResultsStop() {
-  const why = useReasonFields();
+  const why = useReasonFields<HTMLDivElement>();
   const [which, setWhich] = useState<'meta' | 'google'>('meta');
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState<{ tone: 'ok' | 'problem'; lines: string[] } | null>(null);
@@ -544,20 +548,22 @@ function AdResultsStop() {
         'Stops (or resumes) sending ad results to one platform for every business, for example during an incident at Meta or Google. One business at a time is on the Settings page.',
       )}
     >
-      <RadioGroup
-        value={which}
-        onChange={(v) => setWhich(v === 'google' ? 'google' : 'meta')}
-        orientation="horizontal"
-        aria-labelledby="ad-stop-platform"
-        className="flex-row flex-wrap gap-4"
-      >
-        <span id="ad-stop-platform" className="w-full text-[length:var(--text-sm)] font-medium">
-          {t('ops.platform.adStop.platform', 'Platform')}
-        </span>
-        <Radio value="meta">Meta</Radio>
-        <Radio value="google">Google</Radio>
-      </RadioGroup>
-      {why.fields('ad-stop')}
+      <div ref={why.formRef} className="flex flex-col gap-4">
+        <RadioGroup
+          value={which}
+          onChange={(v) => setWhich(v === 'google' ? 'google' : 'meta')}
+          orientation="horizontal"
+          aria-labelledby="ad-stop-platform"
+          className="flex-row flex-wrap gap-4"
+        >
+          <span id="ad-stop-platform" className="w-full text-[length:var(--text-sm)] font-medium">
+            {t('ops.platform.adStop.platform', 'Platform')}
+          </span>
+          <Radio value="meta">Meta</Radio>
+          <Radio value="google">Google</Radio>
+        </RadioGroup>
+        {why.fields('ad-stop')}
+      </div>
       {out && (
         <Result tone={out.tone} focusKey={out}>
           <Lines lines={out.lines} />
@@ -627,7 +633,10 @@ function LeadCheck() {
     const body = why.check();
     const bad = !isBusinessId(id);
     setIdInvalid(bad);
-    if (!body || bad) return;
+    if (!body || bad) {
+      why.refuse();
+      return;
+    }
     setBusy(true);
     try {
       const r = await platform.leadCheck(id.trim(), body);
@@ -662,7 +671,7 @@ function LeadCheck() {
         'After a business was moved, lists the leads that came in while it moved and did not arrive by themselves. Reads only.',
       )}
     >
-      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+      <form ref={why.formRef} className="flex flex-col gap-4" onSubmit={submit} noValidate>
         <BusinessIdField
           name="leads-business"
           value={id}
@@ -707,7 +716,10 @@ function PartnerKey() {
     }
     const body = why.check();
     setTextError(jwk === null);
-    if (!body || !jwk) return;
+    if (!body || !jwk) {
+      why.refuse();
+      return;
+    }
     setBusy(true);
     try {
       const r = await platform.partnerKeyCheck(jwk, body);
@@ -749,7 +761,7 @@ function PartnerKey() {
         "Checks a partner's public key with the same check the client registration uses. Registering the partner stays the business administrator's step.",
       )}
     >
-      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+      <form ref={why.formRef} className="flex flex-col gap-4" onSubmit={submit} noValidate>
         <FormField
           name="partner-key"
           label={t('ops.platform.partner.label', 'Public key (JWK)')}
