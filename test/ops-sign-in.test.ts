@@ -335,7 +335,13 @@ describe('session isolation both ways', () => {
       url: '/no/such/route',
       headers: { host: OPS_HOST },
     });
-    for (const url of ['/v1/locations', '/v1/auth/session', '/v1']) {
+    for (const url of [
+      '/v1/locations',
+      '/v1/auth/session',
+      '/v1',
+      '/%761/locations',
+      '/%76%31/auth/session',
+    ]) {
       const r = await api.server.app.inject({
         method: 'GET',
         url,
@@ -440,6 +446,36 @@ describe('brute force and CSRF', () => {
     clock.advance(15 * 60_000 + 1_000);
   });
 
+  it('a browser the operator signed in from is not held by the address ceiling (the known-device cookie)', async () => {
+    const email = 'known.device@ops.example.invalid';
+    await makeOperator(t.db, keys, { email, role: 'owner', at: now() });
+    const mine = browser('198.19.0.200');
+    const { res } = await firstSignIn(mine, email, codeOf, now);
+    expect(
+      res.setCookies.some((c) =>
+        /^__Host-crm_ops_known=k1\.[^;]+; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000$/.test(
+          c,
+        ),
+      ),
+    ).toBe(true);
+    expect(mine.jar.has('__Host-crm_ops_known')).toBe(true);
+    for (let ip = 0; ip < 10; ip++) {
+      const b = browser(`198.19.0.${ip + 1}`);
+      await b.start();
+      for (let i = 0; i < 5; i++) await b.codeRequest(email);
+    }
+    const stranger = browser('198.19.0.150');
+    await stranger.start();
+    expect((await stranger.codeRequest(email)).status).toBe(429);
+    // the operator's own browser, now from yet another internet address: still served
+    const travelling = browser('198.19.0.151');
+    travelling.jar.set('__Host-crm_ops_known', mine.jar.get('__Host-crm_ops_known') as string);
+    await travelling.start();
+    expect((await travelling.codeRequest(email)).status).toBe(202);
+    expect((await travelling.codeVerify(email, codeOf(email))).status).toBe(200);
+    clock.advance(15 * 60_000 + 1_000);
+  });
+
   it('wrong e-mail codes: 10 per address, then even the right code is refused; 30 per internet address', async () => {
     const email = 'guess.code@ops.example.invalid';
     await makeOperator(t.db, keys, { email, role: 'owner', at: now() });
@@ -460,7 +496,7 @@ describe('brute force and CSRF', () => {
 
   it('wrong authenticator codes: 10 per operator, then even the right one is refused; 30 per internet address', async () => {
     const email = 'guess.totp@ops.example.invalid';
-    await makeOperator(t.db, keys, { email, role: 'owner', at: now() });
+    const { operatorId: guessed } = await makeOperator(t.db, keys, { email, role: 'owner', at: now() });
     const { secret } = await firstSignIn(browser(), email, codeOf, now);
     clock.advance(STEP);
     const b = browser('203.0.113.70');
@@ -473,6 +509,9 @@ describe('brute force and CSRF', () => {
       );
     const blocked = await b.call('POST', '/auth/totp/verify', { code: codeAt(secret, now()) });
     expect(blocked).toMatchObject({ status: 429, body: { code: 'rate_limited' } });
+    for (let i = 0; i < 3; i++) await b.call('POST', '/auth/totp/verify', { code: codeAt(secret, now()) });
+    // retries while blocked: one rate_limited row in the window, not one per try
+    expect((await actions(guessed)).filter((a) => a.result_code === 'rate_limited')).toHaveLength(1);
     clock.advance(15 * 60_000 + 1_000);
 
     // per internet address: three operators' wrong codes from one address add up to 30; a fourth operator's RIGHT code

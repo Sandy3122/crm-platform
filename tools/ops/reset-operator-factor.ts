@@ -13,11 +13,13 @@
 // reason or ticket, no identity keys, an unknown flag, no plain address. Exit 4: FAILED (rolled back).
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
+import { configuredMailer } from '../../src/app/mailer.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import type { Config } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { normalizeEmail } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
+import type { Mailer } from '../../src/platform/mail/index.ts';
 import { resetOperatorFactorBreakGlass } from '../../src/platform/ops/index.ts';
 import { loadOpsConfig } from './ops-config.ts';
 
@@ -52,9 +54,12 @@ if (!args.reason || !/^[a-z][a-z0-9_]{0,63}$/.test(args.reason))
 if (!args.ticket || !/^[A-Z]{2,10}-[0-9]{1,10}$/.test(args.ticket))
   fail('--ticket is required and must look like OPS-1234');
 
+// the notice goes through the same sender as the API's (PADR-094); a bad mail setting is refused before anything changes
 let config: Config;
+let mailer: Mailer;
 try {
   config = loadOpsConfig();
+  mailer = configuredMailer(config);
 } catch (e) {
   fail((e as Error).message); // names the setting, never its value
 }
@@ -109,6 +114,21 @@ try {
     );
     console.log(`Activity log: operator.factor_reset_break_glass, correlation id ${correlationId}`);
     console.log('At the next sign-in the operator sets up a new authenticator app.');
+    // after the commit: the existing "authenticator reset" notice to the operator's own address (never printed)
+    let sent = false;
+    if (r.notify) {
+      try {
+        await mailer.sendSecondFactorChanged({ to: r.notify, change: 'reset_by_operator' });
+        sent = true;
+      } catch {
+        // reported below without the address
+      }
+    }
+    console.log(
+      sent
+        ? 'Notice e-mailed to the operator.'
+        : 'No notice was e-mailed (no sender or no address): tell them on the ticket.',
+    );
   }
 } catch (e) {
   console.error(`FAILED: nothing was changed (cause ${causeCode(e)}).`);

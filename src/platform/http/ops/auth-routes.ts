@@ -11,7 +11,10 @@ import {
   csrfFor,
   csrfMatches,
   endOperatorSession,
+  knownDeviceCookie,
   type NewOperatorSession,
+  OPS_KNOWN_COOKIE,
+  OPS_KNOWN_TTL_MS,
   OPS_PRE_COOKIE,
   OPS_PRE_TTL_MS,
   OPS_SESSION_COOKIE,
@@ -91,6 +94,11 @@ function signedIn(deps: OpsDeps, reply: FastifyReply, session: NewOperatorSessio
     .header('set-cookie', [
       opsCookie(OPS_SESSION_COOKIE, session.cookie, OPS_SESSION_OVERALL_MS),
       clearedOpsCookie(OPS_PRE_COOKIE),
+      opsCookie(
+        OPS_KNOWN_COOKIE,
+        knownDeviceCookie(deps.keys.identity, session.principal.operatorId, deps.clock.now()),
+        OPS_KNOWN_TTL_MS,
+      ),
     ])
     .send(operatorMe(session.principal, session.csrfToken, deps.clock.now()));
 }
@@ -136,7 +144,11 @@ export function opsAuthRoutes(router: OpsRouter): void {
     async (req, reply) => {
       let r: Awaited<ReturnType<typeof requestOperatorCode>>;
       try {
-        r = await requestOperatorCode(signIn, { email: req.body.email, source: req.ip });
+        r = await requestOperatorCode(signIn, {
+          email: req.body.email,
+          source: req.ip,
+          known: readCookie(req, OPS_KNOWN_COOKIE),
+        });
       } catch (e) {
         if (e instanceof InvalidEmail)
           throw new OpsProblem('validation_failed', { errors: [{ field: 'email', code: 'format' }] });
@@ -167,6 +179,7 @@ export function opsAuthRoutes(router: OpsRouter): void {
         email: req.body.email,
         code: req.body.code,
         source: req.ip,
+        known: readCookie(req, OPS_KNOWN_COOKIE),
       });
       if (r.status === 'rate_limited')
         throw new OpsProblem('rate_limited', { retryAfterSeconds: r.retryAfterSeconds });
