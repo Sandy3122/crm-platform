@@ -143,6 +143,27 @@ export interface DecisionDue {
 }
 
 /**
+ * Why one tenant is decision-due (M17-06: the operator console reads it per business; listDecisionDue below lists them):
+ * the bundle that ended with no renewal, and the suspension's decision day when it has come. Inside that tenant's own
+ * transaction; ids, a state and dates only.
+ */
+export async function decisionDueOf(
+  tx: TenantTx,
+  tenantId: string,
+  now: Date,
+): Promise<{ bundle: { bundleId: string; endedOn: string } | null; suspension: string | null }> {
+  const today = dayOf(now);
+  const bundle = await decisionDueIn(tx, now);
+  // the tenant's own row (row level security shows it only its own): ids, the state and a date
+  const own = (
+    await sql<{ state: string; due: string | null }>`
+      select state, decision_due_on::text as due from platform.tenant where id = ${tenantId}`.execute(tx.db)
+  ).rows[0];
+  const suspension = own?.state === 'suspended' && own.due !== null && own.due <= today ? own.due : null;
+  return { bundle, suspension };
+}
+
+/**
  * The operator's decision-due list: every runnable tenant (active or suspended) whose last bundle ended with no later
  * bundle recorded (a missing renewal or payment), and (M11-08) every suspended tenant whose decision day
  * (`platform.tenant.decision_due_on`, suspension + 30 days, moved by an extension) is today or earlier. A tenant with no
@@ -151,26 +172,13 @@ export interface DecisionDue {
  */
 export async function listDecisionDue(db: Database, clock: Clock): Promise<DecisionDue[]> {
   const now = clock.now();
-  const today = dayOf(now);
   const log = createLogger({ clock });
   const out: DecisionDue[] = [];
   let failed = 0;
   // each tenant on its own: one that cannot be read is logged (its id and an error code) and the rest are still listed
   for (const tenantId of await runnableTenantIds(db)) {
     try {
-      const due = await db.withTenant(tenantId, async (tx) => {
-        const bundle = await decisionDueIn(tx, now);
-        // the tenant's own row (row level security shows it only its own): ids, the state and a date
-        const own = (
-          await sql<{ state: string; due: string | null }>`
-            select state, decision_due_on::text as due from platform.tenant where id = ${tenantId}`.execute(
-            tx.db,
-          )
-        ).rows[0];
-        const suspension =
-          own?.state === 'suspended' && own.due !== null && own.due <= today ? own.due : null;
-        return { bundle, suspension };
-      });
+      const due = await db.withTenant(tenantId, (tx) => decisionDueOf(tx, tenantId, now));
       if (due.bundle || due.suspension)
         out.push({
           tenantId,

@@ -34,8 +34,10 @@ export const OPS_ACTIONS = {
   'session.sign_out': { roles: ALL },
   // businesses (M17-06, M17-07)
   'business.read': { roles: ALL },
-  'business.create': { roles: OWNER_SUPPORT, reason: true },
-  'business.create_sandbox': { roles: OWNER_SUPPORT, reason: true },
+  // M17-07: a ticket too, as the commands ask (the shared functions store it in the new business's audit log)
+  'business.create': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'business.create_sandbox': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'business.invite_resend': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'business.connections': { roles: OWNER_SUPPORT, reason: true },
   // plans, state, close, restore, move (M17-08 to M17-10)
   'plan.set': { roles: OWNER, reason: true },

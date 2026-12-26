@@ -7,6 +7,7 @@ export {
   OpsLogUnavailable,
   recordOpsRefusal,
   runBusinessAction,
+  runBusinessSteps,
   runPlatformAction,
 } from './activity.ts';
 export {
