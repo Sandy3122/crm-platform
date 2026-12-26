@@ -395,12 +395,18 @@ describe('the e-mail to admins', () => {
       emailAdmins: true,
       title: 'New feature',
     });
+    // a save queues nothing itself: the worker's hourly sweep does
+    await drain();
+    expect(noticeMailsTo().slice(before)).toEqual([]);
+    await armNoticeMailsEverywhere(t.db, registry, clock, () => {
+      throw new Error('arm failed');
+    });
     await drain();
     const sent = noticeMailsTo().slice(before);
     expect(sent).toEqual([C_ADMIN]);
     const mail = mailer.adminNotices.filter((m) => m.kind === 'platform_notice').at(-1);
     expect(mail?.facts).toMatchObject({ title: 'New feature', link: 'https://app.example.invalid/' });
-    // the hourly sweep and a second arm find the claim: nothing more is sent
+    // the next sweep finds the claim: nothing more is sent
     await armNoticeMailsEverywhere(t.db, registry, clock, () => {
       throw new Error('arm failed');
     });

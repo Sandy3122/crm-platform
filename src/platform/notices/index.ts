@@ -425,6 +425,41 @@ export async function audienceCount(
   return { businesses, unreadable };
 }
 
+/**
+ * The names of a notice's chosen businesses, for the console's edit form: each read inside that business's own tenant
+ * transaction (row level security), four at a time. A business that is gone or cannot be read is left out (the form then
+ * shows its id only). Names of businesses only; nothing about their customers.
+ */
+export async function businessNames(
+  db: Database,
+  ids: readonly string[],
+): Promise<{ id: string; name: string }[]> {
+  const out: { id: string; name: string }[] = [];
+  const wanted = ids.filter(isUuid);
+  for (let i = 0; i < wanted.length; i += PARALLEL) {
+    await Promise.all(
+      wanted.slice(i, i + PARALLEL).map(async (id) => {
+        try {
+          const r = await db.withTenant(
+            id,
+            async (tx) =>
+              (
+                await sql<{ name: string }>`select name from platform.tenant where id = ${id}::uuid`.execute(
+                  tx.db,
+                )
+              ).rows[0],
+          );
+          if (r) out.push({ id, name: r.name });
+        } catch {
+          // left out: the form shows the id
+        }
+      }),
+    );
+  }
+  const order = new Map(wanted.map((id, at) => [id, at]));
+  return out.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+}
+
 // ---- the CRM ------------------------------------------------------------------------------------------------------------
 
 /**
@@ -601,6 +636,8 @@ export function noticeMailKind(deps: NoticeMailDeps): WorkKind {
           n &&
           facts &&
           n.ended_at === null &&
+          // running now: a notice moved to start later after its mail was queued is skipped (a change is not sent again)
+          new Date(n.starts_at).getTime() <= now.getTime() &&
           new Date(n.ends_at).getTime() > now.getTime() &&
           matches(
             {
