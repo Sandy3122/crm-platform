@@ -307,7 +307,7 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
                     <TableCell className="whitespace-nowrap">
                       <span dir="ltr">{e.ticket ?? '—'}</span>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="whitespace-nowrap">
                       <ResultBadge result={e.result} code={e.resultCode} />
                     </TableCell>
                   </TableRow>

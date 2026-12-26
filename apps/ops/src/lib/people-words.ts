@@ -27,6 +27,7 @@ export const ACTIVITY_ACTIONS = [
   'operator.factor_reset_break_glass',
   'operator.second_factor_enrolled',
   'activity.export',
+  'activity.read',
   'session.sign_in',
   'session.signed_in',
   'session.signed_out',
