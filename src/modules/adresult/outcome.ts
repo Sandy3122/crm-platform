@@ -9,6 +9,11 @@
 //    the row can still open again for a real result later (results.ts `putAdResult` opens only rows without a first attempt).
 //  * `refused` only when no earlier request of this row may have reached the platform; otherwise the refusal does not prove the
 //    platform did not count the row: `unknown` / `platform_refused`, with the code.
+//  * M16-12a part 2b: `daily_limit` (the platform certainly did not count it): the attempt is given back, `first_attempt_at` is not
+//    written, the row is due at the next midnight in Los Angeles, and this process pauses sending to the platform until then.
+//  * Every writer of `slow_until` keeps the later time (`greatest`): an answer of the platform never shortens an operations stop (a
+//    marker of 100 or 200 years, tools/ops/ad-results-stop.ts). The same holds for any later "try again" that clears the pace: it may
+//    clear only a time less than 50 years ahead, never a marker.
 //  * A request without an answer follows the repeat rule (`afterNoAnswer`, counted from the first attempt): Google again with the
 //    same id; Meta again until 47 hours; a WhatsApp ad lead never (`unknown` / `no_answer` at once).
 import {
@@ -16,7 +21,9 @@ import {
   busySlowdown,
   CHECK_AFTER_MS,
   CHECK_SPREAD,
+  type DailyPause,
   nextCheckAt,
+  nextPacificMidnight,
   SEND_GAP_MS,
   safeRefusalCode,
 } from '../../platform/adresults/index.ts';
@@ -34,6 +41,8 @@ export interface OutcomeCtx {
   registry: WorkRegistry;
   correlationId: string;
   random?: (() => number) | undefined;
+  /** M16-12a part 2b: this process's daily pause, set by a `daily_limit` answer */
+  pause?: DailyPause | undefined;
 }
 
 export interface Recorded {
@@ -92,11 +101,10 @@ export async function recordAdResultAnswer(
   const slowDown = async (retryAt: Date | null): Promise<Date> => {
     if (!current) return new Date(Math.max(retryAt?.getTime() ?? 0, now.getTime()));
     const s = busySlowdown({ now, retryAt, lastSlowMs: lastSlowMs(setting.slowUntil, setting.nextSendAt) });
-    await tx.db
-      .updateTable('adresult.setting')
-      .set({ slow_until: s.slowUntil })
-      .where('platform', '=', turn.platform)
-      .execute();
+    // never shorter than what is set (an operations stop is a far-future marker)
+    await sql`
+      update adresult.setting set slow_until = greatest(slow_until, ${s.slowUntil}::timestamptz)
+       where platform = ${turn.platform}`.execute(tx.db);
     return s.slowUntil;
   };
   // the platform side first (true whatever happened to the row)
@@ -117,6 +125,10 @@ export async function recordAdResultAnswer(
     case 'blocked':
       blocked = await health('blocked');
       if (blocked) await tell('ad_results_blocked');
+      break;
+    case 'daily_limit':
+      // the quota is the platform's for the whole app: every business of this process waits until midnight in Los Angeles
+      if (turn.kind === 'send') c.pause?.set(turn.platform, nextPacificMidnight(now));
       break;
     default:
       break;
@@ -193,6 +205,13 @@ async function recordSend(
       const state = turn.attemptsBefore > 0 ? 'unknown' : 'not_sent';
       return run(sql`state = ${state}, reason = 'platform_blocked', ${ended}, ${FIRST}`);
     }
+    case 'daily_limit':
+      // certainly not counted: the attempt is given back and the row waits for the platform's new day
+      return run(
+        sql`state = 'waiting', lease_until = null, ${GIVE_BACK},
+            last_attempt_at = case when first_attempt_at is null then null else last_attempt_at end,
+            next_attempt_at = ${nextPacificMidnight(now)}`,
+      );
     case 'busy': {
       const until = await slowDown(answer.retryAt);
       if (answer.taken === 'maybe') return noAnswer();
@@ -227,6 +246,7 @@ async function recordCheck(
       return run(sql`state = ${turn.mode === 'test' ? 'tested' : 'accepted'}, reason = null, ${ended}`);
     case 'taken':
     case 'no_answer':
+    case 'daily_limit': // the questions are not paused by the daily limit: asked again at their time
       return askAgain();
     case 'later':
       // the platform did not keep it: sent again at its time, with the same event id

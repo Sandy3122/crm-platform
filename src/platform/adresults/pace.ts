@@ -188,3 +188,61 @@ export class ProcessRate {
     this.#sent.get(platform)?.pop();
   }
 }
+
+// ---- M16-12a part 2b: the daily limit of a platform (Google's quota of conversions a day) ------------------------------------
+
+const PACIFIC = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles',
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
+/** The wall clock in Los Angeles at `t`, read as if it were UTC (so the difference to `t` is the offset there). */
+function pacificWall(t: number): { y: number; m: number; d: number; asUtc: number } {
+  const p = Object.fromEntries(PACIFIC.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  const y = Number(p.year);
+  const m = Number(p.month);
+  const d = Number(p.day);
+  return { y, m, d, asUtc: Date.UTC(y, m - 1, d, Number(p.hour), Number(p.minute), Number(p.second)) };
+}
+
+/**
+ * The next midnight in Los Angeles after `now` (strictly later: at midnight itself, the one a day later). From the time zone
+ * database through Intl, never a fixed offset, so both clock changes of a year come out right (a day of 23 or 25 hours). The caller
+ * passes the platform clock's `now`.
+ */
+export function nextPacificMidnight(now: Date): Date {
+  const t = Math.floor(now.getTime() / 1000) * 1000;
+  const today = pacificWall(t);
+  // midnight of the next day there, as a wall time, then moved by the offset in force at that moment (read twice: the offset can
+  // differ between the guess and the answer on the day of a change)
+  const wall = Date.UTC(today.y, today.m - 1, today.d + 1, 0, 0, 0);
+  let at = wall - (pacificWall(wall).asUtc - wall);
+  at = wall - (pacificWall(at).asUtc - at);
+  return new Date(at);
+}
+
+/**
+ * The daily limit of each platform for THIS process (one per sender kind): after a `daily_limit` answer nothing more is sent to that
+ * platform, for any business, until the time set here. In memory: another process learns it from its own first answer (at most one
+ * wasted request each). It holds sending only; questions about results the platform already took go on.
+ */
+export class DailyPause {
+  readonly #until = new Map<AdPlatform, number>();
+
+  /** Pauses a platform until `until`; a later time already set is kept. */
+  set(platform: AdPlatform, until: Date): void {
+    this.#until.set(platform, Math.max(this.#until.get(platform) ?? 0, until.getTime()));
+  }
+
+  /** When the pause of this platform ends, or null when it is not paused at `now`. */
+  until(platform: AdPlatform, now: Date): Date | null {
+    const at = this.#until.get(platform);
+    return at !== undefined && at > now.getTime() ? new Date(at) : null;
+  }
+}
