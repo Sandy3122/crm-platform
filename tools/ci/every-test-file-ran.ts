@@ -10,6 +10,9 @@ if (!dir || !Number.isInteger(count) || count < 1)
 // the same patterns as vitest.config.ts; reading them there keeps the two from drifting apart
 const patterns = /include: \[([^\]]+)\]/.exec(readFileSync('vitest.config.ts', 'utf8'))?.[1];
 const include = [...(patterns ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1] as string);
+// a pattern written in another way must stop the gate, not be left out in silence
+if ((patterns ?? '').replace(/'[^']+'/g, '').replace(/[\s,]/g, '') !== '')
+  throw new Error('vitest.config.ts: write every include pattern in single quotes');
 const expected = globSync(include).filter((f) => !f.includes('node_modules'));
 if (expected.length === 0)
   throw new Error('no test file found: the patterns of vitest.config.ts were not read');
