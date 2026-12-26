@@ -5,8 +5,10 @@
 // travels only in a POST body: never in the URL, never in the log, never in an answer; actions name the person by id.
 import { resetSecondFactor, SecondFactorResetRefused } from '../../identity/second-factor.ts';
 import {
+  type BusinessFailed,
   findStaffUser,
   isStaffUser,
+  lookupWaitSeconds,
   noticeSecondFactorReset,
   type OpsActionMeta,
   runAcrossBusinesses,
@@ -89,6 +91,17 @@ export function opsPeopleRoutes(router: OpsRouter): void {
     now: clock.now(),
     correlationId: ctx.actor.correlationId ?? '',
   });
+  // one business not reached during an action: its id and an error code in the one logger (the action answers 503 and
+  // can be run again); never the person or an address
+  const businessFailed =
+    (action: string): BusinessFailed =>
+    (businessId, errorCode) =>
+      deps.log.warn('ops.staff_business_failed', {
+        ref_type: 'business',
+        ref_id: businessId,
+        error_code: errorCode,
+        reason_code: action,
+      });
   const viewOf = async (identityId: string) => {
     const view = await staffUserView(db, identityId, clock.now());
     if (!view) throw new OpsProblem('not_found');
@@ -112,6 +125,9 @@ export function opsPeopleRoutes(router: OpsRouter): void {
     async (req, reply, ctx) => {
       const view = await runAcrossBusinesses(db, clock, ctx.actor, meta(ctx, 'staff.read'), () =>
         guarded(async () => {
+          // a small per-operator limit (logged as refused rate_limited); counted before the address is even looked at
+          const wait = await lookupWaitSeconds(db, ctx.actor.operatorId, clock.now());
+          if (wait !== null) throw new OpsProblem('rate_limited', { retryAfterSeconds: wait });
           const id = await findStaffUser(db, deps.keys.identity, req.body.email);
           if (!id) throw new OpsProblem('not_found');
           return viewOf(id);
@@ -162,17 +178,28 @@ export function opsPeopleRoutes(router: OpsRouter): void {
       correlationId: i.correlationId,
       // an active console operator (crm-ops) is accepted by isPlatformOperator itself (M17-03)
     });
-    if (result.failedTenantIds.length > 0) throw new StaffActionIncomplete(result.failedTenantIds);
+    if (result.failedTenantIds.length > 0) {
+      for (const id of result.failedTenantIds) businessFailed('staff.second_factor_reset')(id, 'unknown');
+      throw new StaffActionIncomplete(result.failedTenantIds);
+    }
     // no address or no sender: the person is told on the ticket, as with the command (nothing about it is logged)
     await noticeSecondFactorReset(db, deps.keys.identity, deps.mailer, result);
   });
   action('sign-out-everywhere', 'staff.sign_out_everywhere', async (ctx, identityId) => {
-    await signOutStaffEverywhere(db, input(ctx, identityId));
+    await signOutStaffEverywhere(db, input(ctx, identityId), businessFailed('staff.sign_out_everywhere'));
   });
   action('sign-in-block', 'staff.sign_in_block', async (ctx, identityId) => {
-    await setStaffSignInBlocked(db, { ...input(ctx, identityId), blocked: true });
+    await setStaffSignInBlocked(
+      db,
+      { ...input(ctx, identityId), blocked: true },
+      businessFailed('staff.sign_in_block'),
+    );
   });
   action('sign-in-unblock', 'staff.sign_in_unblock', async (ctx, identityId) => {
-    await setStaffSignInBlocked(db, { ...input(ctx, identityId), blocked: false });
+    await setStaffSignInBlocked(
+      db,
+      { ...input(ctx, identityId), blocked: false },
+      businessFailed('staff.sign_in_unblock'),
+    );
   });
 }

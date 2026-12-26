@@ -7,8 +7,9 @@
 // The address is looked up as the sign-in does (normalised, keyed hash of iam.identity_email): never stored, logged or
 // answered by anything here. The view holds ids, the business's name and state, the Membership's state and role names only.
 // A person is reached in every business through `withTenant` (row level security, no BYPASSRLS), the same way the
-// second-factor reset does: the businesses are iam.identity_tenant's links and every business not deleted (a business's
-// first admin made by createTenant has no link row).
+// second-factor reset does, but only in the person's own businesses: their iam.identity_tenant links (an invite writes
+// one, and since M17-15 provisioning writes one for the first admin), kept to businesses that are not deleted. No business
+// the person has no link to is opened.
 import { audit } from '../audit/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import {
@@ -76,6 +77,35 @@ export async function findStaffUser(db: Database, keys: IdentityKeys, raw: unkno
   return identityIdByEmail(db, keys, email);
 }
 
+/** How many staff lookups one operator may make in a window (PADR-102 point 8: a lookup is not a way to browse). */
+export const LOOKUP_LIMIT = { count: 30, windowMinutes: 10 } as const;
+
+/**
+ * The seconds an operator must wait before another staff lookup, or null when one is allowed now. Counted from our own
+ * activity log (every lookup writes an 'attempted' row first, this one included), so every API copy sees the same count
+ * and nothing new is stored.
+ */
+export async function lookupWaitSeconds(db: Database, operatorId: string, now: Date): Promise<number | null> {
+  const since = new Date(now.getTime() - LOOKUP_LIMIT.windowMinutes * 60_000);
+  const rows = await db.withPlatform(({ db: tx }) =>
+    tx
+      .selectFrom('platform.operator_action')
+      .select('at')
+      .where('operator_id', '=', operatorId)
+      .where('action', '=', 'staff.read')
+      .where('result', '=', 'attempted')
+      .where('at', '>', since)
+      .orderBy('at', 'desc')
+      .limit(LOOKUP_LIMIT.count + 1)
+      .execute(),
+  );
+  if (rows.length <= LOOKUP_LIMIT.count) return null;
+  // the oldest lookup inside the window leaves it at: its time + the window
+  const oldest = rows[LOOKUP_LIMIT.count - 1] ?? rows[rows.length - 1];
+  const freeAt = new Date(oldest?.at ?? now).getTime() + LOOKUP_LIMIT.windowMinutes * 60_000;
+  return Math.max(1, Math.ceil((freeAt - now.getTime()) / 1000));
+}
+
 export interface StaffBusiness {
   businessId: string;
   businessName: string;
@@ -113,9 +143,19 @@ async function staffIdentity(
   });
 }
 
+/** The person's linked businesses that are not deleted (a deleted business is never opened). */
 async function businessesToTry(db: Database, links: readonly string[]): Promise<string[]> {
-  return [...new Set([...links, ...(await existingTenantIds(db))])].sort();
+  if (links.length === 0) return [];
+  const existing = new Set(await existingTenantIds(db));
+  return [...new Set(links)].filter((id) => existing.has(id)).sort();
 }
+
+/** One business could not be reached during an action: its id and a code only (the route logs it). */
+export type BusinessFailed = (businessId: string, errorCode: string) => void;
+const errorCodeOf = (e: unknown): string => {
+  const code = (e as { code?: unknown })?.code;
+  return typeof code === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(code) ? code.toLowerCase() : 'unknown';
+};
 
 /** The person's staff Membership in this business (any state), or undefined. */
 const staffMembership = (tx: TenantTx, identityId: string) =>
@@ -200,6 +240,7 @@ async function inEveryBusiness(
   links: readonly string[],
   action: StaffAuditAction,
   endSessions: boolean,
+  onFailed?: BusinessFailed,
 ): Promise<{ businesses: number; sessionsEnded: number }> {
   const failed: string[] = [];
   let businesses = 0;
@@ -229,8 +270,9 @@ async function inEveryBusiness(
       if (ended === null) continue;
       businesses++;
       sessionsEnded += ended;
-    } catch {
+    } catch (e) {
       failed.push(tenantId);
+      onFailed?.(tenantId, errorCodeOf(e));
     }
   }
   if (failed.length > 0) throw new StaffActionIncomplete(failed);
@@ -241,10 +283,11 @@ async function inEveryBusiness(
 export async function signOutStaffEverywhere(
   db: Database,
   input: StaffActionInput,
+  onFailed?: BusinessFailed,
 ): Promise<{ businesses: number; sessionsEnded: number }> {
   const who = await staffIdentity(db, input.identityId);
   if (!who) throw new StaffRefused('not_found');
-  return inEveryBusiness(db, input, who.links, 'auth.sessions_ended_by_operator', true);
+  return inEveryBusiness(db, input, who.links, 'auth.sessions_ended_by_operator', true, onFailed);
 }
 
 /**
@@ -255,6 +298,7 @@ export async function signOutStaffEverywhere(
 export async function setStaffSignInBlocked(
   db: Database,
   input: StaffActionInput & { blocked: boolean },
+  onFailed?: BusinessFailed,
 ): Promise<{ businesses: number; sessionsEnded: number }> {
   const who = await staffIdentity(db, input.identityId);
   if (!who) throw new StaffRefused('not_found');
@@ -272,6 +316,7 @@ export async function setStaffSignInBlocked(
     who.links,
     input.blocked ? 'auth.sign_in_blocked_by_operator' : 'auth.sign_in_unblocked_by_operator',
     input.blocked,
+    onFailed,
   );
 }
 

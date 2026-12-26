@@ -107,6 +107,12 @@ export async function provisionTenant(
         .insertInto('iam.membership')
         .values({ id: adminMembershipId, identity_id: identityId })
         .execute();
+      // M17-15: the first admin's sign-in link, as an invite writes one (ensureIdentity), so the operator console's People
+      // finds them through the links alone (iam.identity_tenant is only an index; the Membership decides)
+      await tx
+        .insertInto('iam.identity_tenant')
+        .values({ identity_id: identityId, sign_in_tenant: tenantId })
+        .execute();
     }
 
     // Active only when every step above succeeded (PADR-021); same transaction, so all or nothing.
