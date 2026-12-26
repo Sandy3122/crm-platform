@@ -12,6 +12,7 @@ import type {
   LoginCodeMail,
   Mailer,
   OperatorSignInMail,
+  OpsDecisionDueMail,
   SecondFactorChangedMail,
 } from '../platform/mail/index.ts';
 
@@ -44,5 +45,7 @@ export function createDevFileMailer(file: string): Mailer {
     sendOperatorCode: ({ to, code }: LoginCodeMail) => write(to, `to: ${to}\noperator code: ${code}\n`),
     sendOperatorSignIn: ({ to, at }: OperatorSignInMail) =>
       write(to, `to: ${to}\noperator sign-in: ${at.toISOString()}\n`),
+    sendOpsDecisionDue: ({ to, businesses, link }: OpsDecisionDueMail) =>
+      write(to, `to: ${to}\nneeds a decision: ${businesses}\nlink: ${link}\n`),
   };
 }

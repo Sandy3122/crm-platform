@@ -11,6 +11,7 @@ import type {
   LoginCodeMail,
   Mailer,
   OperatorSignInMail,
+  OpsDecisionDueMail,
   SecondFactorChangedMail,
 } from '../../src/platform/mail/index.ts';
 import { csrfOf, grantPermissions } from './api.ts';
@@ -52,6 +53,10 @@ export class OutboxMailer implements Mailer {
   }
   async sendOperatorSignIn(mail: OperatorSignInMail): Promise<void> {
     this.operatorSignIns.push(mail);
+  }
+  readonly opsDecisionDue: OpsDecisionDueMail[] = [];
+  async sendOpsDecisionDue(mail: OpsDecisionDueMail): Promise<void> {
+    this.opsDecisionDue.push(mail);
   }
   /** the newest operator console code sent to an address */
   operatorCodeFor(to: string): string {
