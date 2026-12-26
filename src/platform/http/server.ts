@@ -31,6 +31,7 @@ import type { BearerVerifier } from './identity.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
 import { opsBillingRoutes } from './ops/billing-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
+import { type OpsHealthDeps, opsHealthRoutes } from './ops/health-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
@@ -205,6 +206,8 @@ export function buildServer(deps: {
      * deployment's production flag (absent: the environment's), passed to every provider key and switch call
      */
     billing?: { secrets?: SecretStore; production: boolean };
+    /** M17-19: system health; `sources` are the modules' own counts (absent: the platform's numbers only) */
+    health?: OpsHealthDeps;
   };
 }): ApiServer {
   const { db, config, log } = deps;
@@ -502,6 +505,7 @@ export function buildServer(deps: {
             registry: deps.registry,
             production: deps.ops.billing?.production ?? isProductionEnv(),
           }),
+          opsHealthRoutes(deps.ops.health),
           ...(deps.ops.routes ?? []),
         ],
       )
