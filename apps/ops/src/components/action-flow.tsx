@@ -11,7 +11,7 @@ import { actionFieldWord, actionProblemWords, actionReasons, type ReasonKind } f
 import { checkWhy } from '@ops/lib/business-actions';
 import { byField } from '@ops/lib/business-form';
 import { t } from '@ops/lib/t';
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -125,12 +125,35 @@ export function ResultNote({ children, tone = 'done' }: { children: ReactNode; t
   );
 }
 
+/**
+ * Focus back on the button that opened a flow when the flow is cancelled (not after it is done: then the result takes the
+ * focus). Give each opener `id={openerId(key)}`; call `cancelled(key)` in the flow's Cancel before closing it.
+ */
+export function useOpenerFocus() {
+  const prefix = useId();
+  const pending = useRef<string | null>(null);
+  const [seq, setSeq] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: seq is the trigger (the flow has closed)
+  useEffect(() => {
+    if (pending.current === null) return;
+    document.getElementById(`${prefix}-${pending.current}`)?.focus();
+    pending.current = null;
+  }, [seq]);
+  return {
+    openerId: (key: string) => `${prefix}-${key}`,
+    cancelled: (key: string) => {
+      pending.current = key;
+      setSeq((n) => n + 1);
+    },
+  };
+}
+
 /** Ids a refusal named, in a short list (ids only: never a name). */
 export function IdList({ ids }: { ids: readonly string[] }) {
   if (ids.length === 0) return null;
   return (
     <ul
-      className="flex flex-col gap-0.5 font-mono text-[length:var(--text-xs,0.75rem)] text-[var(--color-ink)]"
+      className="flex flex-col gap-0.5 font-mono text-[length:var(--text-xs)] text-[var(--color-ink)]"
       dir="ltr"
     >
       {ids.slice(0, 20).map((id) => (

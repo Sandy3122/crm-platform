@@ -1,6 +1,6 @@
 // Business -> State (M17-09, owner). The commands the lifecycle matrix allows from the business's state, each with its impact
 // preview (counts only), a reason and a ticket: the functions of tools/ops/tenant-lifecycle.ts, same checks and refusals.
-// A person decides: nothing changes by itself on the decision day (PADR-098). The clinic phone a suspension needs is set
+// A person decides: nothing changes by itself on the decision day (PADR-098). The business phone a suspension needs is set
 // here too (the number is never shown back or logged).
 
 import {
@@ -11,13 +11,13 @@ import {
   type StatePreview,
 } from '@ops/api/business-actions';
 import type { BusinessFacts } from '@ops/api/businesses';
-import { ActionFlow, ActionPanel, IdList, ResultNote } from '@ops/components/action-flow';
+import { ActionFlow, ActionPanel, IdList, ResultNote, useOpenerFocus } from '@ops/components/action-flow';
 import { actionFieldWord, phaseWord } from '@ops/lib/action-words';
 import { acceptanceFor, allowedCommands, checkDays, checkPhone } from '@ops/lib/business-actions';
 import { dateTimeWord, dateWord, stateWord } from '@ops/lib/business-words';
 import { commandHelp, commandWord } from '@ops/lib/step-words';
 import { t } from '@ops/lib/t';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -138,6 +138,12 @@ function CommandFlow({
   const [days, setDays] = useState('30');
   const [accepted, setAccepted] = useState<StateExtra>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const acceptedNote = useRef<HTMLParagraphElement>(null);
+  const acceptedCount = Object.keys(accepted).length;
+  // after "I know about these" the note that says so takes the focus; Preview follows it
+  useEffect(() => {
+    if (acceptedCount > 0) acceptedNote.current?.focus();
+  }, [acceptedCount]);
   const extra = (): StateExtra => ({ ...accepted, ...(command === 'extend' ? { days: Number(days) } : {}) });
   return (
     <div className="flex flex-col gap-3 rounded-[var(--radius-control)] border border-[var(--color-line)] p-3">
@@ -163,7 +169,7 @@ function CommandFlow({
             return (
               <div>
                 <Button variant="outline" size="sm" onPress={onNeedPhone}>
-                  {t('ops.state.setPhone', 'Set the clinic phone')}
+                  {t('ops.state.setPhone', 'Set the business phone')}
                 </Button>
               </div>
             );
@@ -192,8 +198,12 @@ function CommandFlow({
             </FormField>
           </div>
         ) : null}
-        {Object.keys(accepted).length > 0 ? (
-          <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+        {acceptedCount > 0 ? (
+          <p
+            ref={acceptedNote}
+            tabIndex={-1}
+            className="text-[length:var(--text-sm)] text-[var(--color-muted)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+          >
             {t(
               'ops.state.accepted',
               'You accepted what the last refusal named. It is sent with this change.',
@@ -210,10 +220,20 @@ function ClinicPhone({ businessId, onCancel }: { businessId: string; onCancel: (
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState<{ seq: number; set: boolean } | null>(null);
   const clean = phone.replace(/[\s-]/g, '');
+  const heading = useRef<HTMLHeadingElement>(null);
+  // the form takes the focus when it opens
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
   return (
     <div className="flex flex-col gap-3 rounded-[var(--radius-control)] border border-[var(--color-line)] p-3">
-      <h3 id="clinic-phone" className="font-medium">
-        {t('ops.state.phone.title', 'Clinic phone')}
+      <h3
+        id="clinic-phone"
+        ref={heading}
+        tabIndex={-1}
+        className="font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+      >
+        {t('ops.state.phone.title', 'Business phone')}
       </h3>
       <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
         {t(
@@ -224,8 +244,8 @@ function ClinicPhone({ businessId, onCancel }: { businessId: string; onCancel: (
       {saved ? (
         <ResultNote key={saved.seq}>
           {saved.set
-            ? t('ops.state.phone.saved', 'Clinic phone saved.')
-            : t('ops.state.phone.cleared', 'Clinic phone cleared.')}
+            ? t('ops.state.phone.saved', 'Business phone saved.')
+            : t('ops.state.phone.cleared', 'Business phone cleared.')}
         </ResultNote>
       ) : null}
       <ActionFlow
@@ -241,8 +261,8 @@ function ClinicPhone({ businessId, onCancel }: { businessId: string; onCancel: (
         }}
         confirmLabel={
           clean === ''
-            ? t('ops.state.phone.clear', 'Clear clinic phone')
-            : t('ops.state.phone.save', 'Save clinic phone')
+            ? t('ops.state.phone.clear', 'Clear business phone')
+            : t('ops.state.phone.save', 'Save business phone')
         }
         onCancel={onCancel}
       >
@@ -268,6 +288,7 @@ export function StatePanel({ business, onChanged }: { business: BusinessFacts; o
   const [command, setCommand] = useState<StateCommand | null>(null);
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [result, setResult] = useState<{ seq: number; r: StateChanged } | null>(null);
+  const opener = useOpenerFocus();
   const commands = allowedCommands(business.state, business.mode);
   const phase = business.mode === 'maintenance' ? phaseWord('maintenance') : stateWord(business.state);
 
@@ -304,6 +325,7 @@ export function StatePanel({ business, onChanged }: { business: BusinessFacts; o
           {commands.map((c) => (
             <Button
               key={c}
+              id={opener.openerId(c)}
               variant="outline"
               onPress={() => {
                 setResult(null);
@@ -314,8 +336,8 @@ export function StatePanel({ business, onChanged }: { business: BusinessFacts; o
             </Button>
           ))}
           {!phoneOpen ? (
-            <Button variant="ghost" onPress={() => setPhoneOpen(true)}>
-              {t('ops.state.setPhone', 'Set the clinic phone')}
+            <Button id={opener.openerId('phone')} variant="ghost" onPress={() => setPhoneOpen(true)}>
+              {t('ops.state.setPhone', 'Set the business phone')}
             </Button>
           ) : null}
         </div>
@@ -324,7 +346,10 @@ export function StatePanel({ business, onChanged }: { business: BusinessFacts; o
           key={command}
           businessId={business.id}
           command={command}
-          onCancel={() => setCommand(null)}
+          onCancel={() => {
+            opener.cancelled(command);
+            setCommand(null);
+          }}
           onNeedPhone={() => setPhoneOpen(true)}
           onDone={(r) => {
             setCommand(null);
@@ -334,7 +359,15 @@ export function StatePanel({ business, onChanged }: { business: BusinessFacts; o
         />
       )}
 
-      {phoneOpen ? <ClinicPhone businessId={business.id} onCancel={() => setPhoneOpen(false)} /> : null}
+      {phoneOpen ? (
+        <ClinicPhone
+          businessId={business.id}
+          onCancel={() => {
+            opener.cancelled('phone');
+            setPhoneOpen(false);
+          }}
+        />
+      ) : null}
     </ActionPanel>
   );
 }

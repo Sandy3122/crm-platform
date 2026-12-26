@@ -10,12 +10,12 @@ import {
   type PlanSet,
   plans,
 } from '@ops/api/business-actions';
-import { ActionFlow, ActionPanel, ResultNote } from '@ops/components/action-flow';
+import { ActionFlow, ActionPanel, ResultNote, useOpenerFocus } from '@ops/components/action-flow';
 import { LabelledSelect } from '@ops/components/business-form-parts';
 import { actionFieldWord, limitWord } from '@ops/lib/action-words';
 import { checkOverrides } from '@ops/lib/business-actions';
 import { dateWord, planWord } from '@ops/lib/business-words';
-import { t } from '@ops/lib/t';
+import { isolate, t } from '@ops/lib/t';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { FormField } from '@/components/patterns/form-pattern';
@@ -100,6 +100,7 @@ export function PlanPanel({
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [result, setResult] = useState<{ seq: number; set: PlanSet } | null>(null);
+  const opener = useOpenerFocus();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is Try again and the reload after a change
   useEffect(() => {
@@ -156,7 +157,7 @@ export function PlanPanel({
     <>
       <p>
         {t('ops.plan.preview.lead', 'The business would have {plan} with these limits.', {
-          plan: planWord(r.planCode),
+          plan: isolate(planWord(r.planCode)),
         })}
       </p>
       <LimitsTable
@@ -178,16 +179,18 @@ export function PlanPanel({
       lead={
         plan.effectiveFrom
           ? t('ops.plan.lead', '{plan}, since {date}.', {
-              plan: planWord(plan.planCode),
-              date: dateWord(plan.effectiveFrom),
+              plan: isolate(planWord(plan.planCode)),
+              date: isolate(dateWord(plan.effectiveFrom)),
             })
-          : t('ops.plan.leadDefault', '{plan}, the starting plan.', { plan: planWord(plan.planCode) })
+          : t('ops.plan.leadDefault', '{plan}, the starting plan.', {
+              plan: isolate(planWord(plan.planCode)),
+            })
       }
     >
       {result ? (
         <ResultNote key={result.seq}>
           {t('ops.plan.done', 'Plan saved. The business now has {plan}.', {
-            plan: planWord(result.set.planCode),
+            plan: isolate(planWord(result.set.planCode)),
           })}
         </ResultNote>
       ) : null}
@@ -204,7 +207,7 @@ export function PlanPanel({
 
       {canChange && !open ? (
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="outline" onPress={startEdit}>
+          <Button id={opener.openerId('change')} variant="outline" onPress={startEdit}>
             {t('ops.plan.change', 'Change plan or overrides')}
           </Button>
           {canEditPlans ? (
@@ -237,7 +240,10 @@ export function PlanPanel({
             onChanged();
           }}
           confirmLabel={t('ops.plan.save', 'Save plan')}
-          onCancel={() => setOpen(false)}
+          onCancel={() => {
+            opener.cancelled('change');
+            setOpen(false);
+          }}
         >
           <div className="max-w-sm" data-field="planCode">
             <LabelledSelect
