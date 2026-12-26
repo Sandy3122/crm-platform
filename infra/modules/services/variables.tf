@@ -40,14 +40,14 @@ variable "image_digests" {
   }
 }
 
-variable "bootstrap_image_digest" {
-  description = "The ops image of the bootstrap task. Name it, so that a normal deployment (a new image_digests.ops) leaves the bootstrap task definition alone; change it by hand before a bootstrap. null: image_digests.ops."
+variable "operator_image_digest" {
+  description = "The ops image of the tasks a person starts (ops, bootstrap). Name it, so that a normal deployment (a new image_digests.ops, used by migrate) leaves those two alone; change it by hand before operator work on a new release. null: image_digests.ops."
   type        = string
   default     = null
 
   validation {
-    condition     = var.bootstrap_image_digest == null || can(regex("^sha256:[0-9a-f]{64}$", var.bootstrap_image_digest))
-    error_message = "bootstrap_image_digest must be sha256: and 64 hexadecimal digits."
+    condition     = var.operator_image_digest == null || can(regex("^sha256:[0-9a-f]{64}$", var.operator_image_digest))
+    error_message = "operator_image_digest must be sha256: and 64 hexadecimal digits."
   }
 }
 
@@ -121,7 +121,7 @@ variable "target_group_arns" {
 
 variable "log_group_names" {
   description = "From the observability module."
-  type        = object({ api = string, web = string, worker = string, ops = string })
+  type        = object({ api = string, web = string, worker = string, ops = string, migrate = string })
 }
 
 # --- what the program needs to know ---
