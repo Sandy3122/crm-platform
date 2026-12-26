@@ -222,7 +222,7 @@ export function entryReasonWords(reason: string | null, system?: string): string
     case 'repeat_with_other_content':
       return t(
         'incoming.reason.repeat',
-        'The same id came again with other content. It is kept for you to decide: try again to use it, or dismiss it.',
+        'The same id came again, with other content or more than 24 hours later. It is kept for you to decide: try again to use it, or dismiss it.',
       );
     case 'route_disconnected':
       return system === 'meta_leadgen'

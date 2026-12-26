@@ -34,7 +34,15 @@ import {
   valuesOfRule,
   WHATSAPP_EVENTS,
 } from './results-rules';
-import { channelName, eventHelp, eventName, fieldWords, platformName } from './results-words';
+import {
+  channelName,
+  eventHelp,
+  eventName,
+  fieldWords,
+  platformName,
+  whatsappEventsWhy,
+  whatsappKeptEvent,
+} from './results-words';
 
 type Create = components['schemas']['AdResultRuleCreate'];
 type Change = components['schemas']['AdResultRuleChange'];
@@ -180,6 +188,7 @@ export function RuleForm({
           </span>
           <RadioGroup
             aria-labelledby={groupId}
+            aria-describedby={values.channel === 'whatsapp' ? `${groupId}-why` : undefined}
             value={values.channel}
             onChange={(v) => {
               const channel = v as RuleValues['channel'];
@@ -196,6 +205,12 @@ export function RuleForm({
             <Radio value="main">{channelName('main')}</Radio>
             <Radio value="whatsapp">{channelName('whatsapp')}</Radio>
           </RadioGroup>
+          {values.channel === 'whatsapp' ? (
+            <p id={`${groupId}-why`} className={QUIET} data-hint="whatsapp-events">
+              {whatsappEventsWhy()}
+              {WHATSAPP_EVENTS.includes(values.event) ? '' : ` ${whatsappKeptEvent(values.event)}`}
+            </p>
+          ) : null}
         </div>
       ) : null}
       <FormField

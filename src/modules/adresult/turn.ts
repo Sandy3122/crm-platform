@@ -41,7 +41,7 @@ import {
   PLATFORM_ID_KIND_OF,
   STAND_IN_HASHES,
 } from './message.ts';
-import { lockAdResultSettingRow } from './settings.ts';
+import { endCheckingResults, lockAdResultSettingRow } from './settings.ts';
 import { AD_CHANNELS, type AdChannel, type AdMode, type AdPlatform } from './types.ts';
 
 /** A message whose target, time or value does not fit waits this long; operations are told each time (it ends too_old at the latest). */
@@ -236,6 +236,8 @@ export async function takeAdResultTurn(
   const setting = await lockAdResultSettingRow(tx, now, platform);
   if (!(await tenantOpenIn(tx)).open) return { kind: 'stop' };
   await endLeaseExpired(tx, now, platform, deps.sender, deps.random);
+  // switched off: nothing is asked any more (also an answer "taken" that arrived after the switch)
+  if (setting.mode === 'off') await endCheckingResults(tx, now, platform);
   // M16-12a part 2b: stopped by operations for this process: no new row taken, no attempt used (expired leases are closed above)
   if (deps.stopped?.includes(platform)) return { kind: 'stop' };
   const paused = deps.pause?.until(platform, now) ?? null;
@@ -310,9 +312,11 @@ export async function takeAdResultTurn(
     };
   }
 
-  // a row tried before whose repeat window is over (it waited longer than planned: a slow-down, a lost access) never goes again
+  // a row tried before whose repeat window is over (it waited longer than planned: a slow-down, a lost access) never goes again.
+  // No attempt counted (never tried, or refused and pressed "Send again"): nothing can count twice, it goes
   if (
     via &&
+    row.attempts > 0 &&
     row.first_attempt_at &&
     afterNoAnswer({ repeat: via.repeat, firstAttemptAt: new Date(row.first_attempt_at), now }) === 'unknown'
   ) {
@@ -454,7 +458,7 @@ export async function nextAdResultTurnAt(
                    else greatest(min(next_attempt_at), ${pausedUntil}::timestamptz) end from adresult.ad_result
         where platform = ${platform} and channel = any(${open}::text[]) and state = 'waiting'),
       (select min(next_attempt_at) from adresult.ad_result
-        where platform = ${platform} and channel = any(${open}::text[]) and state = 'checking' and ${mode !== 'off'}),
+        where platform = ${platform} and channel = any(${open}::text[]) and state = 'checking'),
       (select min(lease_until) from adresult.ad_result where platform = ${platform} and state = 'sending')) as at`.execute(
     tx.db,
   );

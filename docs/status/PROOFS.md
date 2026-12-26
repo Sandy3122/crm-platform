@@ -458,7 +458,7 @@ stay PARTIAL as in their rows. The exception to A8, criterion 3 (M12-06a), is op
 | API against `release/M11` | No breaking change outside `api/oasdiff-ignore.txt`: 11 of 11 lines, 2026-12-24 | oasdiff v1.46.0, settings of `ci.yml`, `971e2468`; `api/` is the same in `1ed400fd` and in `main` `2a941e7d` |
 | Browser run | Green, 4 of 4 parts, 2026-12-24 | GitHub 51497058135 on `0dbc5d93`; `apps/web`, the package files and the CI file unchanged since, compared with `2a941e7d`. That run as a whole is red, because its secret scan stopped at two false alarms on old branches (`M12-CLOSE.md`, section 2). The last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag. |
 
-### M16 (in progress, 2026-12-26): A1 rows of the new tables, and what is not run yet
+### M16 (not closed, 2026-12-26): A1 rows of the new tables, the re-runs and the browser run
 
 Run on `m16-collect-4` at `1b504809` (`main` `c1ac9d49` plus group 4 of M16), schema 99, PostgreSQL 18, port 54332, `--maxWorkers=1`, one run.
 No label changes: A1 stays PARTIAL (its coverage is closed per milestone at the exit, here M16-10 and M16-15). Nothing here is a PASS of a
@@ -466,6 +466,8 @@ whole proof.
 
 | Check | Result | Evidence |
 |---|---|---|
-| A1, the new M16 tables and routes (visit, tracking, lead source, chat click, ad sharing, ad connection, ad result, campaign cost) | 8 files, 113 tests, all passed, 2026-12-26 | `test/proofs/a1-m16-visit.test.ts`, `a1-m16-tracking.test.ts`, `a1-m16-lead-source.test.ts`, `a1-m16-chat-click.test.ts`, `a1-m16-ad-sharing.test.ts`, `a1-m16-ad-connection.test.ts`, `a1-m16-ad-result.test.ts`, `a1-m16-campaign-cost.test.ts` (the last one is in group 4, not in `main` yet) |
+| A1, the new M16 tables and routes (visit, tracking, lead source, chat click, ad sharing, ad connection, ad result, campaign cost) | 8 files, 113 tests, all passed, 2026-12-26 | `test/proofs/a1-m16-visit.test.ts`, `a1-m16-tracking.test.ts`, `a1-m16-lead-source.test.ts`, `a1-m16-chat-click.test.ts`, `a1-m16-ad-sharing.test.ts`, `a1-m16-ad-connection.test.ts`, `a1-m16-ad-result.test.ts`, `a1-m16-campaign-cost.test.ts` (all in `main` since #356) |
 | A late booking message (`05f` §47 addition, point F) | 3 of 3 passed, 2026-12-26 | `test/workflow-send-message.test.ts` "M16-08f send_message: a reminder resumed late is dropped…": 30 hours late not sent, 2 hours late sent once, a review-like marketing message with its own window of three days sent 30 hours late |
-| A1, A4 and A10 again on the changed code (M16-10), A1, A3 and A10 again (M16-15), the browser gate, the privacy scan | NOT RUN | M16-10 and M16-15 in `docs/build/TASKS-M16.md` |
+| A1, A3, A4, A10, A11 again on the changed code (M16-10, M16-15) | Passed, 2026-12-26 | GitHub run 51924137151, head of #356 (`9a107eeb`): the four proof shards, the privacy test and the release gates green. The browser jobs were skipped |
+| Full browser run | All four browser shards and the report passed, 2026-12-26; the run as a whole is red | GitHub run 51925985360 on `main` `734ac6fe`. Its secret scan stopped at three made-up values in `test/google-oauth-client.test.ts` (#358, open) |
+| The Meta paths end to end with planted click and visitor ids | 11 of 11 on the developer's machine, 2026-12-26; not yet on GitHub | `test/ad-meta-paths-end-to-end.test.ts` (commit `1dd5bf96`), run with `ad-google-end-to-end` (6) and `m16-part-a-end-to-end` (7): 24 of 24. The release-gate privacy scan does not look for click or visitor ids; these tests do |

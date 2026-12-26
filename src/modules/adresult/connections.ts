@@ -659,10 +659,6 @@ export async function removeAdConnection(
   if (cur.status === 'active') {
     const channel = channelOf(cur.purpose);
     ends = mode === 'off' ? cur.purpose !== 'test' : purposeOf(cur.platform, channel, mode) === cur.purpose;
-    if (ends && channel === 'main' && mode !== 'off') {
-      await setAdResultMode(c, cur.platform, 'off');
-      mode = 'off';
-    }
   }
   let resultsEnded = 0;
   if (ends) {
@@ -676,6 +672,11 @@ export async function removeAdConnection(
          and state in ('waiting', 'sending', 'checking')
       returning id`.execute(c.tx.db);
     resultsEnded = r.rows.length;
+    // after the rows: switching off would end the checked ones itself and they would not be counted here
+    if (channelOf(cur.purpose) === 'main' && mode !== 'off') {
+      await setAdResultMode(c, cur.platform, 'off');
+      mode = 'off';
+    }
   }
   await audit(c.tx, {
     ...c.actor,

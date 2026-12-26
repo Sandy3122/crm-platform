@@ -22,6 +22,33 @@ import { forbidden, refuse } from './support/synthetic';
 const TOKEN = 'synthetic-token-0001';
 const SECOND_FACTOR = /second factor verified in the last 10 minutes/;
 const LINK = 'Open the second factor page in a new tab';
+// The notes the server may send for a platform and for a rule (`src/modules/adresult/warnings.ts`), except the ones the page words
+// itself while a mode is live or test (`connection_not_working`, `no_connection_*`: the Mode test below).
+const PLATFORM_WARNINGS = [
+  'health_categories',
+  'google_hash_medical',
+  'meta_website_leads',
+  'meta_test_without_test_connection',
+  'whatsapp_double_count',
+  'whatsapp_no_test',
+  'silent_limits',
+  'google_sign_in_not_available',
+  'no_rule',
+  'whatsapp_after_restore',
+  'sending_not_available',
+  'new_dataset',
+  'token_not_checked',
+  'test_dataset_is_live',
+] as const;
+const RULE_WARNINGS = [
+  'stage_retired',
+  'value_field_gone',
+  'purchase_without_value',
+  'target_looks_personal',
+  'target_looks_contact',
+  'later_stage_shorter_wait',
+  'whatsapp_event_not_named',
+] as const;
 const connect = (page: Page, key: string) => page.locator(`[data-connect="${key}"]`);
 
 test('Connections: each state is a word and an icon, Google is not set up here, and no token is on the page', async ({ browser }) => {
@@ -43,6 +70,9 @@ test('Connections: each state is a word and an icon, Google is not set up here, 
   await expect(meta.locator('[data-connection="meta-results"] [data-connection-state="working"]')).toBeVisible();
   await expect(meta.locator('[data-connection="meta-test"] [data-connection-state="needs_token"]')).toBeVisible();
   await expect(meta.locator('[data-connection="meta-whatsapp"] [data-connection-state="blocked"]')).toBeVisible();
+  // a blocked dataset says by whom, that sending has stopped, and offers no other dataset or name to get round it
+  await expect(meta.locator('[data-connection="meta-whatsapp"] [data-connection-say]')).toContainText('Blocked by Meta. Sending has stopped.');
+  await expect(meta.locator('[data-connection="meta-whatsapp"] [data-connection-say]')).toContainText('We do not offer another dataset or name to get round it.');
   // this system cannot send yet: said plainly
   await expect(meta.locator('[data-hint="cannot-send"]')).toContainText('Nothing is sent yet.');
   await expect(page.locator('[data-hint="google-not-set-up"]')).toBeVisible();
@@ -134,12 +164,16 @@ test('Replace token carries the version and a 412 keeps the number; Remove asks 
 
 test('What is sent: a radio only chooses and Save mode saves; Go live asks first and needs the second factor; a mode that sends nothing is warned; leaving Live asks first', async ({ browser }) => {
   const w = adWorld({
-    platforms: [platform('meta', { version: 4, warnings: ['no_rule'] }), platform('google')],
+    platforms: [platform('meta', { version: 4, warnings: [...PLATFORM_WARNINGS] }), platform('google')],
     rules: [rule(1)],
   });
   const page = await visitAds(browser, PAGE.results, w);
-  // a note is shown and stops nothing
-  await expect(page.getByRole('list', { name: 'Notes about Meta' })).toBeVisible();
+  // every note of the platform table is shown, as a sentence with an icon, and stops nothing (the buttons below stay in use)
+  const notes = page.getByRole('list', { name: 'Notes about Meta' });
+  await expect(notes).toBeVisible();
+  for (const code of PLATFORM_WARNINGS) await expect(notes.locator(`[data-note="${code}"]`)).toBeVisible();
+  await expect(notes.locator('[data-note]')).toHaveCount(PLATFORM_WARNINGS.length);
+  await expect(notes).not.toContainText('cannot word yet');
   const modes = page.getByRole('radiogroup', { name: 'Mode' });
   const save = page.locator('[data-save-mode]');
   await expect(save).toBeDisabled();
@@ -258,6 +292,8 @@ test('Rules: an add checks first and sends the whole rule; a name that looks per
   await pickRadio(sheet, 'WhatsApp ads');
   await sheet.getByRole('button', { name: /When this happens/ }).click();
   await expect(page.getByRole('option')).toHaveCount(2);
+  // and the sheet says why the others are not there
+  await expect(sheet.locator('[data-hint="whatsapp-events"]')).toContainText('A booked visit, an attended visit and a win are not offered here.');
   await page.keyboard.press('Escape');
   await pickRadio(sheet, 'Forms, website and the rest');
   await sheet.getByRole('button', { name: /When this happens/ }).click();
@@ -291,10 +327,14 @@ test('Rules: a change sends only what changed with the version; Remove asks firs
     rules: [
       rule(1, { channel: 'whatsapp', event: 'won', target: 'Purchase', warnings: ['whatsapp_event_not_named'] }),
       rule(2, { in_force: false, warnings: ['stage_retired'] }),
+      rule(3, { warnings: [...RULE_WARNINGS] }),
     ],
   });
   const page = await visitAds(browser, PAGE.results, w);
   await expect(page.locator(`[data-rule="${ruleId(2)}"] [data-note="stage_retired"]`)).toBeVisible();
+  // every note of a rule is shown at its row, in words
+  for (const code of RULE_WARNINGS) await expect(page.locator(`[data-rule="${ruleId(3)}"] [data-note="${code}"]`)).toBeVisible();
+  await expect(page.locator(`[data-rule="${ruleId(3)}"] [data-notes]`)).not.toContainText('cannot word yet');
   await page.locator(`[data-edit-rule="${ruleId(1)}"]`).click();
   const sheet = page.getByRole('dialog');
   await sheet.getByLabel(/Send this event name to Meta/).fill('ConvertedLead');

@@ -3,7 +3,7 @@
 // Going live stores the moment; nothing that happened before it is sent. Test mode stores its own moment. A restore or a move
 // switches every platform off and clears both moments (export-sources.ts).
 import { audit } from '../../platform/audit/index.ts';
-import type { TenantTx } from '../../platform/db/index.ts';
+import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { locationExists } from './location.ts';
@@ -168,6 +168,17 @@ const checkVersion = (cur: AdResultSetting, expected: number | undefined) => {
 };
 
 /**
+ * Results the platform took and was still checking, when it is switched off: nobody asks any more, and they may have been
+ * counted, so they end `unknown` / `switched_off`, as at Disconnect.
+ */
+export async function endCheckingResults(tx: TenantTx, now: Date, platform: AdPlatform): Promise<void> {
+  await sql`
+    update adresult.ad_result
+       set state = 'unknown', reason = 'switched_off', finished_at = ${now}, lease_until = null, next_attempt_at = null
+     where platform = ${platform} and state = 'checking'`.execute(tx.db);
+}
+
+/**
  * Off, test or live. Live stores the moment it went live (only new events from now on); test stores its own moment; off clears
  * both. The same mode again changes nothing (the moment stays).
  */
@@ -201,6 +212,7 @@ export async function setAdResultMode(
     entityType: 'ad_result_setting',
     data: { platform, mode, version: r.version },
   });
+  if (mode === 'off') await endCheckingResults(c.tx, now, platform);
   // M16-12b: rows may be waiting already (switched off and on again, a test after live): the sender looks now, not in the hourly check
   if (mode !== 'off') await c.wake?.(c.tx, platform, now);
   return toSetting(r as SettingRow);

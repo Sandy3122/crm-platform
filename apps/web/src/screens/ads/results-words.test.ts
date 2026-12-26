@@ -9,6 +9,7 @@ import {
   sendAgainWords,
   stateName,
   warningWords,
+  whatsappEventsWhy,
 } from './results-words';
 
 describe('codes the screen does not know', () => {
@@ -53,5 +54,48 @@ describe('what the server will send later (13a part 2)', () => {
         expect(p.link.href).toMatch(
           /^https:\/\/(www\.facebook\.com\/business\/help|developers\.facebook\.com\/)/,
         );
+  });
+});
+
+describe('every note of the server table has its own words (M16-12b)', () => {
+  // `AD_RESULT_WARNINGS` of `src/modules/adresult/warnings.ts`, and the three that only a rule has (`rules.ts`)
+  const SERVER = [
+    'health_categories',
+    'google_hash_medical',
+    'meta_website_leads',
+    'meta_test_without_test_connection',
+    'whatsapp_double_count',
+    'whatsapp_no_test',
+    'silent_limits',
+    'no_connection_main',
+    'no_connection_whatsapp',
+    'connection_not_working',
+    'google_sign_in_not_available',
+    'no_rule',
+    'whatsapp_after_restore',
+    'sending_not_available',
+    'new_dataset',
+    'token_not_checked',
+    'test_dataset_is_live',
+    'target_looks_personal',
+    'target_looks_contact',
+    'later_stage_shorter_wait',
+    'whatsapp_event_not_named',
+    'stage_retired',
+    'value_field_gone',
+    'purchase_without_value',
+  ];
+  it('is known, worded, and never the bare code', () => {
+    const neutral = warningWords('brand_new_warning');
+    for (const code of SERVER) {
+      expect(isKnownWarning(code), code).toBe(true);
+      expect(warningWords(code), code).not.toBe(neutral);
+      expect(warningWords(code), code).not.toContain(code);
+    }
+  });
+
+  it('says why a visit, an attended visit and a win are not offered for WhatsApp ads', () => {
+    expect(whatsappEventsWhy()).toContain('only when one is received and when one reaches a stage');
+    expect(whatsappEventsWhy()).toContain('not offered here');
   });
 });

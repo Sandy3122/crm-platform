@@ -175,12 +175,22 @@ test.describe('custom fields', () => {
 
   test('Edit a choice field: retire one choice and add another in one save', async ({ page }) => {
     const api = listApi();
-    await mockApi(page, { '/v1/custom-field-definitions': api, '/v1/custom-field-definitions/:id': api });
+    await mockApi(page, {
+      '/v1/custom-field-definitions': api,
+      '/v1/custom-field-definitions/:id': api,
+      '/v1/workflow-uses': json({
+        used: true,
+        automations: [{ id: id('stage', 90), name: 'Welcome new leads', status: 'active', in: ['published'], where: ['condition'] }],
+      }),
+    });
     await page.goto(PAGE);
     await page.getByRole('button', { name: 'Edit Test field 2' }).click();
     const sheet = page.getByRole('dialog', { name: 'Edit field' });
     await expect(sheet.getByText('Old')).toHaveCount(0); // a retired choice is not offered again
     await sheet.getByText('Blue', { exact: true }).click();
+    // a choice that a running automation names: the sheet says which one, and the save still goes on (a warning, never a block)
+    await expect(sheet).toContainText('Automations use this');
+    await expect(sheet).toContainText('Welcome new leads: a condition, in the running version');
     await sheet.getByLabel('Add choices').fill('Green');
     await sheet.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Field updated')).toBeVisible();

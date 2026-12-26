@@ -303,6 +303,8 @@ export const BUILDER_CATALOGUE = {
   triggers: [
     ...CATALOGUE.triggers,
     { name: 'inquiry_changed', module: 'inquiries', event_type: 'inquiry.field_changed', entity_type: 'inquiry' },
+    { name: 'contact_created', module: 'contacts', event_type: 'contact.created', entity_type: 'contact' },
+    { name: 'task_created', module: 'tasks', event_type: 'task.created', entity_type: 'task' },
   ],
   actions: [
     ...CATALOGUE.actions,
@@ -311,7 +313,7 @@ export const BUILDER_CATALOGUE = {
       module: 'inquiries',
       kind: 'assign',
       permissions: ['inquiries.manage'],
-      entity_types: ['inquiry'],
+      entity_types: ['inquiry', 'task'],
     },
     {
       name: 'inquiries.change_field',
@@ -347,6 +349,14 @@ export const CONDITION_FIELDS = {
       type: 'text',
       label: 'City',
       operators: ['eq', 'in'],
+      options_from: null,
+    },
+    {
+      id: 'inquiry.utm_source',
+      entity_type: 'inquiry',
+      type: 'text',
+      label: 'Source',
+      operators: ['eq'],
       options_from: null,
     },
     {

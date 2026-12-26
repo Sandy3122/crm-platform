@@ -592,6 +592,74 @@ describe('the record type limits conditions and actions', () => {
     expect(conditionFieldsFor(fields, undefined)).toEqual([]);
   });
 
+  it('builds for a contact and for a task as for a lead: only the parts that fit them are offered, and what is built is complete', () => {
+    const wide: CatalogueIn = {
+      triggers: [
+        { event_type: 'contact.created', entity_type: 'contact' },
+        { event_type: 'task.created', entity_type: 'task' },
+      ],
+      actions: [
+        { kind: 'change_field', entity_types: ['inquiry'] },
+        { kind: 'send_message', entity_types: ['booking', 'inquiry', 'contact'] },
+        { kind: 'create_task', entity_types: ['contact', 'inquiry', 'booking'] },
+        { kind: 'tag_or_list', entity_types: ['contact', 'inquiry', 'booking'] },
+        { kind: 'assign', entity_types: ['inquiry', 'task'] },
+      ],
+    };
+    const own: ConditionFieldIn[] = [
+      {
+        id: 'contact.city',
+        entity_type: 'contact',
+        type: 'text',
+        label: 'City',
+        operators: ['eq'],
+        options_from: null,
+      },
+      {
+        id: 'task.status',
+        entity_type: 'task',
+        type: 'text',
+        label: 'Status',
+        operators: ['eq'],
+        options_from: null,
+      },
+      ...fields,
+    ];
+    expect(entityOfTrigger(wide, 'contact.created')).toBe('contact');
+    expect(entityOfTrigger(wide, 'task.created')).toBe('task');
+    expect(actionsFor(wide.actions, 'contact').map((a) => a.kind)).toEqual([
+      'send_message',
+      'create_task',
+      'tag_or_list',
+    ]);
+    expect(actionsFor(wide.actions, 'task').map((a) => a.kind)).toEqual(['assign']);
+    // a contact has tags and visits but no opening hours; a task has fields and facts only
+    expect(conditionKindsFor('contact')).toEqual(['field', 'fact', 'contact_tag', 'visit']);
+    expect(conditionKindsFor('task')).toEqual(['field', 'fact']);
+    expect(conditionFieldsFor(own, 'contact').map((f) => f.id)).toEqual(['contact.city']);
+    expect(conditionFieldsFor(own, 'task').map((f) => f.id)).toEqual(['task.status']);
+    // a contact automation built with the same functions: a tag step and a task step; complete, and it fits the contact
+    let doc = newDocument();
+    const tag = {
+      ...newAction(doc, 'tag_or_list', { random: () => 'aaaaaaaaaaaa' }),
+      params: { op: 'add_tag', tag_id: STAGE },
+    };
+    doc = addRow(doc, 'setup_1', 'steps', tag, ENV);
+    const task = newAction(doc, 'create_task', { random: () => 'bbbbbbbbbbbb' });
+    doc = addRow(doc, 'setup_1', 'steps', task, ENV);
+    expect(misfitProblems(doc, 'contact', wide, own)).toEqual([]);
+    expect(incompleteProblems(doc)).toEqual([]);
+    // and a lead-only step on a task start is marked, not dropped
+    const lead = addRow(
+      newDocument(),
+      'setup_1',
+      'steps',
+      newAction(newDocument(), 'change_field', { random: () => 'cccccccccccc' }),
+      ENV,
+    );
+    expect(misfitProblems(lead, 'task', wide, own).map((p) => p.code)).toEqual(['not_for_this_record']);
+  });
+
   it('marks what no longer fits when the start changes to another record type', () => {
     const doc = read({
       setups: [
@@ -623,6 +691,81 @@ describe('the record type limits conditions and actions', () => {
       'zap:action_unknown',
     ]);
     expect(misfitProblems(doc, undefined, catalogue, fields)).toEqual([]);
+  });
+});
+
+describe('the example of two Setups, built from nothing', () => {
+  it('is built with the screen functions, written, opened again and written again with nothing lost', () => {
+    const fact = (id: string, value: string) => ({
+      id,
+      type: 'condition',
+      kind: 'fact',
+      fact: 'inquiry.utm_source',
+      op: 'eq',
+      value,
+    });
+    let doc = newDocument();
+    // Setup 1 "Google implants": source is google, then a field is set; Setup 2 "Facebook": source is facebook, then a task
+    const c1 = newFieldCondition(
+      doc,
+      {
+        id: 'inquiry.utm_source',
+        entity_type: 'inquiry',
+        type: 'text',
+        label: 'Source',
+        operators: ['eq'],
+        options_from: null,
+      },
+      { random: () => 'cccccccccc01' },
+    );
+    doc = addRow(doc, 'setup_1', 'conditions', setConditionValue(c1, 'google'), ENV);
+    doc = renameSetup(doc, 'setup_1', 'Google implants', ENV);
+    const set = setParam(
+      setParam(
+        setParam(newAction(doc, 'change_field', { random: () => 'ssssssssss01' }), 'field', FIELD),
+        'from',
+        'value',
+      ),
+      'value',
+      'Implants',
+    );
+    doc = addRow(doc, 'setup_1', 'steps', set, ENV);
+    doc = addSetup(doc, sequence('bbbbbbbbbbbb'), 'Facebook');
+    const second = doc.setups[1]?.id ?? '';
+    const c2 = newFieldCondition(
+      doc,
+      {
+        id: 'inquiry.utm_source',
+        entity_type: 'inquiry',
+        type: 'text',
+        label: 'Source',
+        operators: ['eq'],
+        options_from: null,
+      },
+      { random: () => 'cccccccccc02' },
+    );
+    doc = addRow(doc, second, 'conditions', setConditionValue(c2, 'facebook'), ENV);
+    doc = addRow(doc, second, 'steps', newAction(doc, 'create_task', { random: () => 'ssssssssss02' }), ENV);
+    expect(incompleteProblems(doc)).toEqual([]);
+    expect(limitReason(doc, DEFAULT_LIMITS, { add: 'step', setupId: second })).toBeNull();
+    // saved: two Setups with their titles, conditions and steps
+    const saved = writeDefinition(doc);
+    const setups = saved.setups as {
+      id: string;
+      title: string;
+      mode: string;
+      conditions: unknown[];
+      steps: { action: string }[];
+    }[];
+    expect(setups.map((s) => [s.title, s.mode, s.conditions.length, s.steps.map((x) => x.action)])).toEqual([
+      ['Google implants', 'all', 1, ['change_field']],
+      ['Facebook', 'all', 1, ['create_task']],
+    ]);
+    expect(setups[0]?.conditions[0]).toMatchObject(fact('cond_cccccccccc01', 'google'));
+    // opened again: the same document writes the same definition, and the Setups keep their ids
+    const again = read(JSON.parse(JSON.stringify(saved)));
+    expect(again.setups.map((s) => s.id)).toEqual(['setup_1', second]);
+    expect(writeDefinition(again)).toEqual(saved);
   });
 });
 
