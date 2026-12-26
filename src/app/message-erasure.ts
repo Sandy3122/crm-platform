@@ -24,6 +24,7 @@ import { emptyReferralsOfThreads } from '../platform/inbound/referral-purge.ts';
 import { parseGallaboxTime } from '../platform/messaging/gallabox-inbound.ts';
 import { endSendsOfErased } from '../platform/messaging/send.ts';
 import {
+  ErasureRefusedWithoutKey,
   erasedAmong,
   erasedValueAt,
   type FingerprintKeys,
@@ -60,7 +61,7 @@ async function ownSenders(tx: TenantTx, contactIds: string[], ownPhones: string[
   return { keys: [...keys], providerIds: [...providerIds] };
 }
 
-/** `keys`: absent only without a fingerprint key (development); then a sender without a phone is not remembered. */
+/** `keys`: absent only without a fingerprint key (development); then the erasure of a sender without a phone is refused. */
 export function createMessageErasure(keys: FingerprintKeys | undefined): MessageErasurePort {
   return {
     usedByOthers: async (tx, e) => {
@@ -85,6 +86,9 @@ export function createMessageErasure(keys: FingerprintKeys | undefined): Message
     lock: async (tx, e) => lockSendersAlone(tx, (await ownSenders(tx, e.contactIds, e.ownPhones)).keys),
     clear: async (c: ContactCtx, e) => {
       const own = await ownSenders(c.tx, e.erasedIds, e.ownPhones);
+      // M12-20-F2: a sender known only by a WhatsApp user id is remembered only with the key; without it the person could
+      // write again and come back unseen, so the erasure is refused (and rolled back) as one with an own number is
+      if (!keys && own.providerIds.length > 0) throw new ErasureRefusedWithoutKey();
       // a number that became theirs between `lock` and the Contact's lock: never waited for here (a message being
       // processed holds its sender and may want this Contact), so the request is simply made again
       if (!(await tryLockSendersAlone(c.tx, own.keys)))
