@@ -635,11 +635,56 @@ Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 # Part F — Close
 
 ## M17-23 Security and isolation review
-Status: todo · Depends on: all above
+Status: built 2026-12-27 on `m17-23-security-review` (Claude Code), in review · Depends on: all above
 Steps: A1 proof extended to the new tables; tests that an ops session never reaches tenant data except through a look
 or approved support access; a pass over logs, URLs and storage for personal data; `isolation-auditor` and
 `independent-reviewer` on the whole milestone.
 - [ ] No open high or medium finding.
+
+Build part (evidence):
+- A1: all 19 tables of 000100-000106 were already in an A1 proof (operator, payments, platform, founder-look, notices). Added
+  `test/proofs/a1-m17-coverage.test.ts` (3): reads the committed M17 files, so a later table cannot slip by once committed
+  (`a1-pending-tables` only watches `current.sql`): each table named in an A1 proof (`:41`), the 2 tenant tables forced row
+  level security with exactly the standard policy, the 17 platform tables in `tools/checks/db-catalog.ts` with no policy
+  (`:54`), the 3 add-only logs without UPDATE/DELETE/TRUNCATE for crm_app (`:94`).
+- Ops session and business records: `test/proofs/m17-ops-no-tenant-data.test.ts` (4), on the composed API of the contract
+  world (demo data), routes from Fastify's own lists: owner, support and billing walk all 84 session routes of `/ops/v1`
+  (91 registered less the 7 pinned public sign-in routes) and no answer holds a customer name, contact point, message,
+  company or task text, or a staff address (`:123`; the marker check is shown to find them in the admin's own `/v1/contacts`);
+  allowed data is there: business name, People gives business ids and role names and never echoes the address, billing 403
+  (`:155`); the ops cookie on the CRM address gets exactly the status no cookie gets on every `/v1` route, over 150 of them
+  401 (`:181`); a look's hand-off session reads with the shared read-only template (which holds no customer-records
+  permission: `/v1/contacts` 403 even in a look, as 05f section 49 point 4 says), any write is 403 `operator_read_only`, and
+  the CRM session is 401 on `/ops/v1` (`:215`). The whole-API read-only sweep stays in `m17-operator-view-read-only.test.ts`.
+- Personal-data pass over `git diff main..HEAD` (355 files): logger calls carry codes, ids and counts only; terminal tools print
+  ids and counts, never the address they were given; ops URLs carry ids and codes (the business search text and the People
+  address stay in memory, never in the address bar); page titles are fixed words (`apps/ops/src/lib/use-title.ts`); the only
+  browser storage is the console's locale (`apps/ops/src/lib/i18n.ts`); no service worker in `apps/ops`, none changed in
+  `apps/web`; the hand-off code sits in the URL fragment and is cleared at once (`apps/web/src/pages/handoff.tsx`); audit and
+  activity rows hold codes and ids (the activity log's codes are also checked by the database, `a1-m17-operator.test.ts`).
+  No finding to fix.
+- Fixes from the whole-milestone isolation audit and the independent review (2026-12-27):
+  1. (medium) A role change, an authenticator reset and the break-glass reset now end the operator's open CRM views in the
+     same transaction (`src/platform/ops/operators.ts:302`, `:549`, `:625`), and the view checks read the operator's CURRENT
+     role (`VIEW_ROLES`, `src/platform/ops/handoff.ts:28`, held equal to the policy table by the test; used at exchange `:160` and per request `:307`).
+     `test/ops-view-ends-with-role.test.ts` (4: the roles equal the policy table; owner moved to support, look refused; a role changed without ending the views
+     still refused; a reset by another owner ends the views). The 3 behaviour tests fail without the change.
+  2. (low) Every `payment_link` / `payment_subscription` read and write inside a business transaction also names
+     `business_id = tx.tenantId` (`src/platform/billing/online-work.ts`, 20 places; `online.ts`, 4). payments-online,
+     billing, billing-pay, ops-billing green (75).
+  3. (low) Production refuses to start with both `CRM_OPERATOR_ISSUERS` and `CRM_OPS_HOST` (`src/platform/config/index.ts:806`):
+     with the console the hand-off is the only way an operator reaches `/v1`. Development and tests unchanged.
+     `test/ops-operator-powers.test.ts:109`. Follow-up for the owner (infra, M15): production's Terraform sets
+     `CRM_OPERATOR_ISSUERS`; remove it when `CRM_OPS_HOST` is added.
+  4. `test/ops-team.test.ts:333` asserted no PUT route at all; M17-08 added `PUT /plans/:code` on purpose. Narrowed to what it
+     proves: no PATCH or DELETE route, no PUT touching the activity log, the activity routes GET only.
+  5. (PADR-103) `withProvisionerChecked` waits for its check, the application-pool connection included, no longer than the
+     statement timeout: the write rolls back with `ProvisionerCheckTimeout` and nothing is written; a check that starts later
+     is dropped (`src/platform/db/index.ts:234`). `test/provisioner-check-bounded.test.ts:44` (application pool of 1 held:
+     refused within the timeout, no rows, no unhandled error, the next write works); without the change it hangs. Comments
+     name PADR-103 (`src/platform/db/index.ts:6`, `tools/checks/repo-rules.ts:103`).
+Tests run 2026-12-27 (docker lane): the A1 proofs a1-m17-* (41) and a1-pending-tables, a1-tenant-isolation (72), ops-policy, m17-operator-view-read-only, the new files above, ops-founder-look, ops-support-access, ops-team, ops-reset-operator-factor, operator-view-guards, ops-operator-powers, the production config tests, payments-online, billing, billing-pay, ops-billing, repo-rules: all green.
+Reviewers: isolation-auditor, independent-reviewer (the whole milestone).
 
 ## M17-24 Exit
 Status: todo · Depends on: M17-23
