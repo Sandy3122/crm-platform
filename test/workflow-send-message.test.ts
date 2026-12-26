@@ -1698,12 +1698,32 @@ describe('M16-08f send_message: a reminder resumed late is dropped, a reminder r
       { id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'], params: REMINDER },
     ],
   });
-  const resumeAt = async (late: number) => {
-    const w = await world(`late-${late}`);
+  // `05f` §47 F: a marketing message about a visit (a review request, a check-in) keeps the business's own window
+  const MARKETING_OWN_WINDOW = (): WorkflowDefinition => ({
+    steps: [
+      { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -2 * DAY },
+      {
+        id: 'send',
+        type: 'action',
+        action: 'send_message',
+        guards: ['booking_active'],
+        params: { template: 'spring_offer', language: 'en', category: 'marketing' },
+        dropAfterMs: 3 * DAY,
+      },
+    ],
+  });
+  const resumeAt = async (late: number, marketing = false) => {
+    const w = await world(
+      `late-${late}${marketing ? '-m' : ''}`,
+      marketing
+        ? { templates: [{ name: 'spring_offer', meta: 'MARKETING', platform: 'marketing' }] }
+        : undefined,
+    );
     const a = await person(w, 'Amal Test');
+    if (marketing) marketingConsent.add(a);
     const startsAt = new Date(clock.now().getTime() + 10 * DAY);
     startsAt.setUTCMinutes(0, 0, 0);
-    const wf = await publish(w, `wf-${++seq}`, EARLY());
+    const wf = await publish(w, `wf-${++seq}`, marketing ? MARKETING_OWN_WINDOW() : EARLY());
     const id = (wf as { id: string }).id;
     await book(w, [a], startsAt);
     await drain(poolB);
@@ -1730,6 +1750,13 @@ describe('M16-08f send_message: a reminder resumed late is dropped, a reminder r
     expect(await tasks(w)).toHaveLength(0);
     expect(await lines(w)).toContain('expired');
     expect((await runs(w)).map((r) => r.state)).toEqual(['completed']);
+  });
+
+  it('a marketing message about the visit with its own window of three days, resumed 30 hours late, is sent once (the reminder above is not)', async () => {
+    const w = await resumeAt(30 * HOUR, true);
+    expect(w.sim.controls.messages).toHaveLength(1);
+    expect(await lines(w)).not.toContain('expired');
+    expect(await tasks(w)).toHaveLength(0);
   });
 
   it('resumed 2 hours after it was due: the message is sent once', async () => {
