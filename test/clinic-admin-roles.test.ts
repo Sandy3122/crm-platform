@@ -30,6 +30,8 @@ declare global {
 }
 
 const catalogue = buildPermissionCatalogue();
+/** M16-12b: the third wave of Clinic admin's and Marketing's top-ups */
+const AD = ['ad_results.view', 'ad_results.manage'];
 const clock = new TestClock('2026-12-21T08:00:00Z');
 let t: TestDb;
 let api: ApiHarness;
@@ -278,7 +280,7 @@ describe('roles.assign is not roles.manage (PADR-096)', () => {
 });
 
 describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20)', () => {
-  /** a tenant shaped like one provisioned before M10-20: its Clinic admin lacks roles.assign, forms.submit and (M16-07) tracking.manage */
+  /** a tenant shaped like one provisioned before M10-20: its Clinic admin lacks roles.assign, forms.submit, (M16-07) tracking.manage and (M16-12b) the ad-result rights */
   async function oldShapeTenant(label: string) {
     const tenant = await makeTenant(t.db, `M10-20 old ${label} ${++seq}`);
     await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
@@ -288,8 +290,14 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
       tx.db
         .deleteFrom('iam.role_permission')
         .where('role_id', '=', clinicAdmin)
-        // the two M10-20 additions, the M16-07 one, plus a field-visibility tier the clinic itself switched off (M10-07 route)
-        .where('permission', 'in', ['roles.assign', 'forms.submit', 'tracking.manage', 'sensitive_data.view'])
+        // the two M10-20 additions, the M16-07 one, the M16-12b two, plus a field-visibility tier the clinic itself switched off (M10-07 route)
+        .where('permission', 'in', [
+          'roles.assign',
+          'forms.submit',
+          'tracking.manage',
+          ...AD,
+          'sensitive_data.view',
+        ])
         .execute(),
     );
     return { tenantId: tenant.tenantId, roles, clinicAdmin };
@@ -304,7 +312,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
         .execute(),
     );
 
-  it('dry run changes nothing; the real run adds exactly roles.assign, forms.submit and tracking.manage (never what the clinic took away), audited; a second run is a no-op; other roles and other tenants are untouched', async () => {
+  it('dry run changes nothing; the real run adds exactly roles.assign, forms.submit, tracking.manage and the two ad-result rights (never what the clinic took away), audited; a second run is a no-op; other roles and other tenants are untouched', async () => {
     const A = await oldShapeTenant('a');
     const B = await oldShapeTenant('b'); // not listed: must stay as it is
     const before = await permissionsOf(A.tenantId, A.clinicAdmin);
@@ -327,7 +335,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(dry[0]?.toppedUp).toEqual([
       {
         name: 'Clinic admin',
-        added: ['roles.assign', 'forms.submit', 'tracking.manage'],
+        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD],
         holders: 0,
         clients: 0,
       },
@@ -346,13 +354,13 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(run[0]?.toppedUp).toEqual([
       {
         name: 'Clinic admin',
-        added: ['roles.assign', 'forms.submit', 'tracking.manage'],
+        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD],
         holders: 0,
         clients: 0,
       },
     ]);
     const after = await permissionsOf(A.tenantId, A.clinicAdmin);
-    expect(after).toEqual([...before, 'forms.submit', 'roles.assign', 'tracking.manage'].sort());
+    expect(after).toEqual([...before, 'forms.submit', 'roles.assign', 'tracking.manage', ...AD].sort());
     expect(after).not.toContain('sensitive_data.view'); // what the clinic took away stays away
     expect(await others(A)).toEqual(othersBefore);
     expect(await permissionsOf(B.tenantId, B.clinicAdmin)).toEqual(bBefore);
@@ -462,7 +470,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
 // older one after the operator backfill.
 describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M16-07)', () => {
   /** a person per template role, each holding only that role tenant-wide; role name -> whether their grants allow tracking */
-  async function whoMayTrack(tenantId: string, roles: Map<string, string>) {
+  async function whoMayTrack(tenantId: string, roles: Map<string, string>, permission = 'tracking.manage') {
     const out: Record<string, boolean> = {};
     for (const tpl of ROLE_TEMPLATES) {
       const m = await addStaffMember(t.db, keys, {
@@ -485,7 +493,7 @@ describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M
           { kind: 'membership', id: m.membershipId },
           clock.now(),
         );
-        return grants.has('tracking.manage');
+        return grants.has(permission);
       });
     }
     return out;
@@ -509,7 +517,7 @@ describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M
       tx.db
         .deleteFrom('iam.role_permission')
         .where('role_id', 'in', [roles.get('Clinic admin') as string, roles.get('Marketing') as string])
-        .where('permission', '=', 'tracking.manage')
+        .where('permission', 'in', ['tracking.manage', ...AD])
         .execute(),
     );
     expect(await whoMayTrack(tenant.tenantId, roles)).toEqual(only([]));
@@ -520,10 +528,116 @@ describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M
       catalogue,
     });
     expect(run[0]?.toppedUp.map((u) => [u.name, u.added])).toEqual([
-      ['Clinic admin', ['tracking.manage']],
-      ['Marketing', ['tracking.manage']],
+      ['Clinic admin', ['tracking.manage', ...AD]],
+      ['Marketing', ['tracking.manage', ...AD]],
     ]);
     expect(await whoMayTrack(tenant.tenantId, roles)).toEqual(only(['Clinic admin', 'Marketing']));
+  });
+});
+
+// M16-12b (outline m16-12b1, section 7): ad_results.view and ad_results.manage belong to Marketing and Clinic admin (and the Tenant admin
+// by itself), and count for the whole business only. Proven in the grants a person's session is built from.
+describe('ad_results.view and ad_results.manage reach Marketing, Clinic admin and the Tenant admin, and nobody else (M16-12b)', () => {
+  /** a person per template role, each holding only that role tenant-wide; role name -> whether their grants hold the permission */
+  async function whoHolds(tenantId: string, roles: Map<string, string>, permission: string) {
+    const out: Record<string, boolean> = {};
+    for (const tpl of ROLE_TEMPLATES) {
+      const m = await addStaffMember(t.db, keys, { tenantId, email: `holder-${++seq}@example.invalid` });
+      out[tpl.name] = await t.db.withTenant(tenantId, async (tx) => {
+        await tx.db
+          .insertInto('iam.role_assignment')
+          .values({
+            role_id: roles.get(tpl.name) as string,
+            membership_id: m.membershipId,
+            scope_type: 'tenant',
+            location_id: null,
+          })
+          .execute();
+        return (await loadGrants(tx, catalogue, { kind: 'membership', id: m.membershipId }, clock.now())).has(
+          permission,
+        );
+      });
+    }
+    return out;
+  }
+  const only = (yes: string[]) =>
+    Object.fromEntries(ROLE_TEMPLATES.map((r) => [r.name, yes.includes(r.name)]));
+  const holds = async (tenantId: string, membershipId: string, permission: string, locationId?: string) =>
+    t.db.withTenant(tenantId, async (tx) =>
+      (await loadGrants(tx, catalogue, { kind: 'membership', id: membershipId }, clock.now())).has(
+        permission,
+        locationId,
+      ),
+    );
+
+  it('a new business: only a Marketing or Clinic admin person holds each of the two, and so does its Tenant admin; every other template role holds neither', async () => {
+    const tenant = await makeTenant(t.db, `M16-12b fresh ${++seq}`);
+    await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
+    const roles = await roleIds(tenant.tenantId);
+    for (const permission of AD)
+      expect(await whoHolds(tenant.tenantId, roles, permission), permission).toEqual(
+        only(['Clinic admin', 'Marketing']),
+      );
+    // the Tenant admin holds the whole catalogue by itself, the two rights included
+    await ensureTenantAdminRole(t.db, {
+      tenantId: tenant.tenantId,
+      membershipId: tenant.adminMembershipId as string,
+      catalogue,
+    });
+    for (const permission of AD)
+      expect(
+        await holds(tenant.tenantId, tenant.adminMembershipId as string, permission),
+        `Tenant admin ${permission}`,
+      ).toBe(true);
+    // the outline's list written out: Front desk, Call centre, Doctor, Manager and Partner program get neither
+    for (const name of ['Front desk', 'Call centre', 'Doctor', 'Manager', 'Partner program'])
+      for (const permission of AD)
+        expect(
+          ROLE_TEMPLATES.find((r) => r.name === name)?.permissions,
+          `${name} ${permission}`,
+        ).not.toContain(permission);
+  });
+
+  it('held for one Location only, a Marketing role does not give either right for the whole business', async () => {
+    const tenant = await makeTenant(t.db, `M16-12b location ${++seq}`);
+    await ensureRoleTemplates(t.db, { tenantId: tenant.tenantId, catalogue });
+    const roles = await roleIds(tenant.tenantId);
+    const m = await addStaffMember(t.db, keys, {
+      tenantId: tenant.tenantId,
+      email: `scoped-${++seq}@example.invalid`,
+    });
+    await t.db.withTenant(tenant.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_assignment')
+        .values({
+          role_id: roles.get('Marketing') as string,
+          membership_id: m.membershipId,
+          scope_type: 'location',
+          location_id: tenant.locationIds[0] as string,
+        })
+        .execute(),
+    );
+    for (const permission of AD) {
+      expect(await holds(tenant.tenantId, m.membershipId, permission), `${permission} anywhere`).toBe(false);
+    }
+    // the same role for the whole business gives both, so the case can fail
+    const whole = await addStaffMember(t.db, keys, {
+      tenantId: tenant.tenantId,
+      email: `whole-${++seq}@example.invalid`,
+    });
+    await t.db.withTenant(tenant.tenantId, (tx) =>
+      tx.db
+        .insertInto('iam.role_assignment')
+        .values({
+          role_id: roles.get('Marketing') as string,
+          membership_id: whole.membershipId,
+          scope_type: 'tenant',
+          location_id: null,
+        })
+        .execute(),
+    );
+    for (const permission of AD)
+      expect(await holds(tenant.tenantId, whole.membershipId, permission), permission).toBe(true);
   });
 });
 

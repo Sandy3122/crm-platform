@@ -46,9 +46,10 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { newSecretRef, SecretError, type SecretRef, type SecretStore } from '../../platform/secrets/index.ts';
-import { lockAdResultSettingRow, setAdResultMode } from './settings.ts';
+import { getAdResultSetting, lockAdResultSettingRow, setAdResultMode } from './settings.ts';
 import {
   type AdChannel,
+  type AdMode,
   type AdPlatform,
   type AdResultCtx,
   type AdResultWake,
@@ -189,6 +190,36 @@ export async function getAdConnection(tx: TenantTx, id: string): Promise<AdConne
   return r ? toConnection(r) : undefined;
 }
 
+/** The connection a channel of a platform sends over in a mode: the sender, the log and the warnings ask here. */
+export function purposeOf(
+  platform: AdPlatform,
+  channel: AdChannel,
+  mode: Exclude<AdMode, 'off'>,
+): AdConnectionPurpose {
+  if (channel === 'whatsapp') return 'whatsapp';
+  return platform === 'meta' && mode === 'test' ? 'test' : 'results';
+}
+
+/**
+ * M16-12b: the connection people see for a platform and purpose, the one a Swap replaces: the working one, or one that waits for
+ * its token to be entered again (`needs_token`). At most one (a swap removes both kinds).
+ */
+export async function currentAdConnection(
+  tx: TenantTx,
+  platform: AdPlatform,
+  purpose: AdConnectionPurpose,
+): Promise<AdConnection | undefined> {
+  const r = await tx.db
+    .selectFrom('adresult.connection')
+    .select(COLUMNS)
+    .where('platform', '=', platform)
+    .where('purpose', '=', purpose)
+    .where('status', 'in', ['active', 'needs_token'])
+    .orderBy('updated_at', 'desc')
+    .executeTakeFirst();
+  return r ? toConnection(r) : undefined;
+}
+
 /** The working connection of a platform and purpose, with the reference of its token, for the sender only. */
 export async function activeAdConnection(
   tx: TenantTx,
@@ -203,6 +234,17 @@ export async function activeAdConnection(
     .where('status', '=', 'active')
     .executeTakeFirst();
   return r?.secret_ref ? { connection: toConnection(r), secretRef: r.secret_ref as SecretRef } : undefined;
+}
+
+/**
+ * M16-12b: an id as people type it: spaces and dashes go (a Google customer id is shown as 123-456-7890), then the form of C0 (a
+ * Meta dataset or WhatsApp account 1 to 20 digits, a Google customer or login id exactly 10). A wrong one names the field, never
+ * the value.
+ */
+export function typedAdId(field: string, platform: AdPlatform, text: unknown): string {
+  const v = typeof text === 'string' ? text.replace(/[\s-]/g, '') : '';
+  if (!(platform === 'google' ? /^[0-9]{10}$/ : /^[0-9]{1,20}$/).test(v)) bad(field, 'invalid');
+  return v;
 }
 
 /**
@@ -290,6 +332,30 @@ export async function reserveAdConnection(
   return { id: r.id, secretRef };
 }
 
+/**
+ * M16-12b: after a Connect whose token was not kept, whether somebody else connected the same platform and purpose meanwhile:
+ * another row is being made, or the working connection is not the one the person saw (then their view is old, 412).
+ */
+export async function adConnectionMovedOn(
+  tx: TenantTx,
+  platform: AdPlatform,
+  purpose: AdConnectionPurpose,
+  ownId: string,
+  seen: Pick<AdConnection, 'id' | 'version'> | undefined,
+): Promise<boolean> {
+  const other = await tx.db
+    .selectFrom('adresult.connection')
+    .select('id')
+    .where('platform', '=', platform)
+    .where('purpose', '=', purpose)
+    .where('status', '=', 'pending')
+    .where('id', '!=', ownId)
+    .executeTakeFirst();
+  if (other) return true;
+  const now = await currentAdConnection(tx, platform, purpose);
+  return now?.id !== seen?.id || now?.version !== seen?.version;
+}
+
 /** Is the reserved row still being made, with this reference? */
 async function reservationStands(tx: TenantTx, id: string, ref: SecretRef): Promise<boolean> {
   return !!(await tx.db
@@ -357,16 +423,38 @@ export async function storeAdConnectionToken(
 /**
  * Step 3, the swap, in the caller's transaction: the old working connection and any `needs_token` one of the same platform and
  * purpose become `removed` (their references stay until their secrets are gone), and this one becomes `active` with health `ok`.
- * Refused (`conflict`-like `request_in_progress`) when the row is not being made any more.
+ * Refused with 412 and the field code `connection: connect_ended` when the row is not being made any more (the hourly clean-up or
+ * another Connect ended it): the person enters the token again.
  */
 export async function activateAdConnection(
   c: AdResultCtx,
   id: string,
+  o: { replaces?: { id: string; version: number } | null } = {},
 ): Promise<{ connection: AdConnection; replaced: string[] }> {
   if (!isUuid(id)) throw new ProblemError('not_found');
   const cur = await lockConnection(c, id);
   if (!cur) throw new ProblemError('not_found');
-  if (cur.status !== 'pending') throw new ProblemError('request_in_progress');
+  if (cur.status !== 'pending')
+    throw new ProblemError('precondition_failed', {
+      errors: [{ field: 'connection', code: 'connect_ended' }],
+    });
+  if (o.replaces !== undefined) {
+    // M16-12b: a Swap replaces exactly the connection the person saw, working or waiting for its token (412 when another was made
+    // or changed meanwhile); a first Connect (`null`) finds none
+    const active = await c.tx.db
+      .selectFrom('adresult.connection')
+      .select(['id', 'version'])
+      .where('platform', '=', cur.platform)
+      .where('purpose', '=', cur.purpose)
+      .where('status', 'in', ['active', 'needs_token'])
+      .forUpdate()
+      .executeTakeFirst();
+    const same =
+      o.replaces === null
+        ? active === undefined
+        : active !== undefined && active.id === o.replaces.id && active.version === o.replaces.version;
+    if (!same) throw new ProblemError('precondition_failed');
+  }
   const now = c.clock.now();
   const replaced = await c.tx.db
     .updateTable('adresult.connection')
@@ -374,8 +462,10 @@ export async function activateAdConnection(
     .where('platform', '=', cur.platform)
     .where('purpose', '=', cur.purpose)
     .where('status', 'in', ['active', 'needs_token'])
-    .returning('id')
+    .returning(['id', 'version'])
     .execute();
+  // M16-12b: the new connection's version is above the one it replaced, so its ETag never equals one a person read before
+  const above = Math.max(0, ...replaced.map((x) => x.version));
   const r = await c.tx.db
     .updateTable('adresult.connection')
     .set((eb) => ({
@@ -384,7 +474,7 @@ export async function activateAdConnection(
       health_code: null,
       health_changed_at: now,
       checked_at: now,
-      version: eb('version', '+', 1),
+      version: sql<number>`greatest(${eb.ref('version')} + 1, ${above + 1})`,
       updated_at: now,
     }))
     .where('id', '=', id)
@@ -409,7 +499,10 @@ export async function activateAdConnection(
 async function lockConnection(
   c: Pick<AdResultCtx, 'tx' | 'clock'>,
   id: string,
-): Promise<{ id: string; platform: AdPlatform; purpose: AdConnectionPurpose; status: string } | undefined> {
+): Promise<
+  | { id: string; platform: AdPlatform; purpose: AdConnectionPurpose; status: string; version: number }
+  | undefined
+> {
   const seen = await c.tx.db
     .selectFrom('adresult.connection')
     .select('platform')
@@ -419,7 +512,7 @@ async function lockConnection(
   await lockAdResultSettingRow(c.tx, c.clock.now(), seen.platform as AdPlatform);
   const cur = await c.tx.db
     .selectFrom('adresult.connection')
-    .select(['id', 'platform', 'purpose', 'status'])
+    .select(['id', 'platform', 'purpose', 'status', 'version'])
     .where('id', '=', id)
     .forUpdate()
     .executeTakeFirst();
@@ -451,37 +544,42 @@ const channelOf = (purpose: AdConnectionPurpose): AdChannel => (purpose === 'wha
 
 /**
  * Remove, in the caller's transaction: the row becomes `removed` (its reference stays until the secret is gone). Removing the
- * `results` connection switches the platform off; removing the `test` one does so while the platform is in test mode. The send
+ * connection the main way sends over in the platform's mode switches the platform off (`results`, or Meta's `test` one in test
+ * mode); removing Meta's `results` one in test mode leaves test mode on. Answers the mode after it. The send
  * rows that connection would send end, all `switched_off`: waiting ones never tried `not_sent`; waiting ones tried before, rows
  * being sent (their lease ends) and rows the platform still checks `unknown`. A request in the air at that moment can still arrive. Another business's connection answers like an unknown one.
  */
 export async function removeAdConnection(
   c: AdResultCtx,
   id: string,
-): Promise<{ removed: boolean; resultsEnded: number }> {
+  o: { expectedVersion?: number } = {},
+): Promise<{ removed: boolean; resultsEnded: number; mode: AdMode }> {
   if (!isUuid(id)) throw new ProblemError('not_found');
   const cur = await lockConnection(c, id);
   if (!cur) throw new ProblemError('not_found');
-  if (cur.status === 'removed') return { removed: false, resultsEnded: 0 };
+  // M16-12b: a connection somebody changed since it was read is not removed (412)
+  if (o.expectedVersion !== undefined && cur.version !== o.expectedVersion)
+    throw new ProblemError('precondition_failed');
+  if (cur.status === 'removed')
+    return { removed: false, resultsEnded: 0, mode: (await getAdResultSetting(c.tx, cur.platform)).mode };
   const now = c.clock.now();
   await c.tx.db
     .updateTable('adresult.connection')
     .set((eb) => ({ status: 'removed', version: eb('version', '+', 1), updated_at: now }))
     .where('id', '=', id)
     .execute();
-  // only a working connection sends: results -> the platform goes off; test -> off while in test mode; WhatsApp -> its own rows
+  // only a working connection sends, and only the one its way sends over in the mode now: the main way's -> the platform goes off
+  // (and its rows end); WhatsApp's -> its own rows end. With the platform off, the rows of `results` and `whatsapp` still end.
   let ends = false;
+  // the setting's row is locked since `lockConnection`: a mode changed at the same moment is seen here, or waits for this
+  let mode = (await getAdResultSetting(c.tx, cur.platform)).mode;
   if (cur.status === 'active') {
-    const mode = (
-      await c.tx.db
-        .selectFrom('adresult.setting')
-        .select('mode')
-        .where('platform', '=', cur.platform)
-        .executeTakeFirst()
-    )?.mode;
-    if (cur.purpose === 'results' || (cur.purpose === 'test' && mode === 'test'))
+    const channel = channelOf(cur.purpose);
+    ends = mode === 'off' ? cur.purpose !== 'test' : purposeOf(cur.platform, channel, mode) === cur.purpose;
+    if (ends && channel === 'main' && mode !== 'off') {
       await setAdResultMode(c, cur.platform, 'off');
-    ends = cur.purpose !== 'test' || mode === 'test';
+      mode = 'off';
+    }
   }
   let resultsEnded = 0;
   if (ends) {
@@ -503,14 +601,14 @@ export async function removeAdConnection(
     entityId: id,
     data: { platform: cur.platform, purpose: cur.purpose, results_ended: resultsEnded },
   });
-  return { removed: true, resultsEnded };
+  return { removed: true, resultsEnded, mode };
 }
 
 /** Remove, then delete its secret (or leave that to the hourly clean-up when the store fails now). */
 export async function disconnectAdPlatform(
   d: ConnectionDeps,
   id: string,
-): Promise<{ removed: boolean; resultsEnded: number }> {
+): Promise<{ removed: boolean; resultsEnded: number; mode: AdMode }> {
   const out = await d.run((tx) => removeAdConnection({ tx, clock: d.clock, actor: d.actor }, id));
   await forgetAdConnectionSecrets(d).catch(() => undefined);
   return out;
