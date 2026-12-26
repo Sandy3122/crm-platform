@@ -187,37 +187,38 @@ Both adapters are wired in **one** shared place for `main.ts`, `worker.ts` and t
 and nobody would notice. New settings for the bucket and the secret store; `FILES_ROOT` and `CRM_DEV_SECRETS_DIR` stay refused in production.
 
 ## M15-C1 Secret store adapter (AWS Secrets Manager)
-Status: in progress (worktree `dep-c`) · Depends on: nothing · Migration: no · Decisions: PADR-079 decision 10, PADR-055 D
+Status: done 2026-12-26, against a made-up AWS; not switched on anywhere (needs D4) · Depends on: nothing · Migration: no · Decisions: PADR-079 decision 10, PADR-055 D
 Steps: behind `SecretStore` (`src/platform/secrets/index.ts`): name = reference; the tenant is a tag in the same create call; `removeAllOf` reads every page and compares the whole tag (the rules in the port's comment).
-- [ ] Tested against a fake HTTP server: slow, hanging, throttled, half-failed pages, already gone.
-- [ ] A timeout is an error, never "not found"; one deadline per call.
-- [ ] API, worker and the three tools get the same store from one place.
+- [x] Tested against a fake HTTP server: slow, hanging, throttled, half-failed pages, already gone. (`test/secrets-aws.test.ts`)
+- [x] A timeout is an error, never "not found"; one deadline per call. (`test/secrets-aws.test.ts`)
+- [x] API, worker and the three tools get the same store from one place (`src/app/stores.ts`). (`test/aws-stores-config.test.ts`)
+- [x] Added by the rights audit: each secret carries the id of its deployment and its business; another one's secret answers its own code, never "not found". The start is refused when at least 3 secrets were found and none is ours. A secret no row names is deleted by a person only, with 7 days to undo. (`test/secrets-aws.test.ts`, `test/secret-orphans.test.ts`)
 Isolation cases: `removeAllOf` of one tenant never removes another tenant's secret, also with a tag that starts the same.
 Reviewers: isolation-auditor, independent-reviewer.
 Needs from the owner: nothing to build; Secrets Manager behaviour on immediate delete and on reusing a name is checked in the AWS docs first [CHECK].
 
 ## M15-C2 S3 files adapter
-Status: in progress (worktree `dep-c`) · Depends on: C3 before it is switched on · Migration: no · Decisions: PADR-055 D, PADR-058
+Status: done 2026-12-26, against a made-up AWS; not switched on anywhere (needs D4) · Depends on: C3 before it is switched on · Migration: no · Decisions: PADR-055 D, PADR-058
 Steps: behind `FilesAdapter` (`src/platform/files/adapter.ts`): multipart upload; "not found" is an own error; `removeTenant` removes every version and every unfinished upload.
-- [ ] The same contract tests run against the disk adapter and a fake S3.
-- [ ] A timeout is an error, never "not found"; large files limit the idle time, not the total time.
+- [x] The same contract tests run against the disk adapter and a fake S3. (`test/support/files-contract.ts`, `test/files-s3.test.ts`)
+- [x] A timeout is an error, never "not found"; large files limit the idle time, not the total time.
 Isolation cases: `removeTenant` of one tenant leaves every other tenant's files.
 Reviewers: isolation-auditor, independent-reviewer.
 Needs from the owner: nothing to build.
 
 ## M15-C3 Export files get an end date (M12-20-F4)
-Status: in progress (worktree `dep-c`) · Depends on: nothing · Migration: maybe · Decisions: PADR-058 C
+Status: done 2026-12-26 · Depends on: nothing · Migration: no · Decisions: PADR-058 C
 Steps: the files of an export go after a fixed number of days, at most the 35 days of the erasure lag; the export of a clinic that is being deleted stays until the deletion. **Must be in before C2 is switched on.**
-- [ ] An old export answers 404 (test).
-- [ ] A clinic being deleted keeps its export until the deletion.
+- [x] An old export answers 404. (`test/export-files-end.test.ts`)
+- [x] A clinic being deleted keeps its export until the deletion. (`test/export-files-end.test.ts`)
 Reviewers: isolation-auditor, independent-reviewer.
 Needs from the owner: nothing.
 
 ## M15-C4 Worker setting: which pools a process runs
-Status: in progress (worktree `m15-c4`) · Depends on: nothing · Migration: no · Decisions: PADR-049, PADR-055 A
+Status: done 2026-12-26, in `main` (#353) · Depends on: nothing · Migration: no · Decisions: PADR-049, PADR-055 A
 Steps: a setting names the pools one worker process runs; a wrong name stops the start. Unset in development: every pool, as today.
-- [ ] A worker with pool (b) only claims nothing of pool (a) (test on real PostgreSQL 18).
-- [ ] A wrong pool name stops the start and names the setting.
+- [x] A worker with pool (b) only claims nothing of pool (a). (`test/worker-pools.test.ts`)
+- [x] A wrong pool name stops the start and names the setting. (`test/worker-pools.test.ts`)
 Reviewers: independent-reviewer.
 Needs from the owner: nothing. One worker service per pool is due before real clinics, or the owner records a change to PADR-055 A.
 
