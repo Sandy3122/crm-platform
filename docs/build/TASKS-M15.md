@@ -164,9 +164,10 @@ Needs from the owner: yes to the `.github/` change; which scanner (recommended: 
 
 ## M15-B3 Deploy workflow
 Status: to do · Depends on: B1, D7 · Migration: no · Changes `.github/`: **owner's yes**
-Steps: GitHub OIDC, short-lived role, no stored AWS key. Order: push the image by digest, the migration as a one-off `ops` task, check the schema number, the worker, then the API. Started by hand, from a release tag,
+Steps: GitHub OIDC, short-lived role, no stored AWS key. Order: push the image by digest, the migration as the one-off `migrate` task, check the schema number (`migrate` does not print it), the worker, then the API. Started by hand, from a release tag,
 with a named approver in the protected GitHub environment. One deployment at a time (GitHub concurrency lock).
 - AWS trusts only this repository plus the protected GitHub environment; separate roles for "push image", "deploy" and "Terraform". The exact form of the OIDC `sub` claim: see D2 (the roles are in `infra/modules/github-roles`).
+  AWS accepts one file per role, each a reusable workflow (`on: workflow_call`): `release-push.yml`, `release-deploy.yml`, `infra-plan.yml`; never reached from `pull_request_target` or `workflow_run` (they run on `main`).
 - Required reviewers work because the repository is public. On Free, Pro or Team they are lost if it becomes private [GitHub]; then the approval needs another way.
 - [ ] A pull request cannot assume any of the roles (tried with the trust policy's own test, or by reading the claim) [needs AWS for the real proof].
 - [ ] The workflow refuses anything but a `release/*` tag.
@@ -175,7 +176,7 @@ with a named approver in the protected GitHub environment. One deployment at a t
 - [ ] The workflow refuses an image that carries the label `crm.try` (made by `tools/images/try.sh` with a stand-in certificate file), and an image whose `/etc/ssl/rds/global-bundle.pem` has another sha256
   than the one written in the `Dockerfile` (checked on the image it is about to push, by digest).
 Reviewers: independent-reviewer.
-Needs from the owner: yes to the `.github/` change; the protected `production` environment with the approver (owner list, item 11).
+Needs from the owner: yes to the `.github/` change; the two protected environments and the tag ruleset (owner list, items 11 and 12).
 
 ---
 
@@ -239,16 +240,18 @@ Reviewers: independent-reviewer.
 Needs from the owner: the monthly budget limit (owner list, item 1).
 
 ## M15-D2 Organization rules and OIDC roles
-Status: files written and tested with a mock provider 2026-12-26 (`infra/modules/organization`, `github-roles`); not applied, nothing ran on AWS · Depends on: D1 · Migration: no
+Status: files written and tested with a mock provider 2026-12-26 (`infra/modules/organization`, `github-roles`), changed after the independent review the same day; **not done**: nothing was applied, AWS has judged none of these rules · Depends on: D1 · Migration: no
 Steps: only the two Indian regions (exceptions for global services), CloudTrail, no leaving the organization, the OIDC roles of B3.
 - [ ] The region rule is tried in non-production first (`region_rule_on` starts with non-production only).
 - [x] The exceptions for global services are listed with their page: `infra/modules/organization/main.tf`, the part we need of the AWS example ([region deny](https://docs.aws.amazon.com/controltower/latest/controlreference/primary-region-deny-policy.html), read 2026-12-26).
-As built: CloudTrail for all accounts and regions in the main account; no leaving, no work as root, no access keys but the SMTP user's; the switch for backup copies between accounts. The rules do not bind the main account itself.
-Three GitHub roles (push, deploy, plan), each only for a job of this repository's number, in the protected environment, from a `release/*` tag (`plan`: `main`). This repository uses GitHub's `sub` form with numbers (asked GitHub 2026-12-26;
-[OIDC](https://docs.github.com/en/actions/reference/security/oidc)); AWS checks the claims `ref` and `environment` too ([condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html), read 2026-12-26).
-The deploy role applies new image digests through Terraform and nothing else; it can neither run the bootstrap task nor pass its roles.
+As built: CloudTrail for all accounts and regions in the main account; no leaving, no work as root, no access keys but those of the two named SMTP users, who can do nothing but send mail; in the backup account only the break-glass role removes copies, the lock or the key; the switch for backup copies between accounts. The rules do not bind the main account itself.
+Three GitHub roles (push, deploy, plan), each only for a job of this repository's number, in the protected environment, from a `release/*` tag (`plan`: `main`) and from its own workflow file. This repository uses GitHub's `sub` form with numbers (asked GitHub 2026-12-26;
+[OIDC](https://docs.github.com/en/actions/reference/security/oidc)); AWS checks the claims `ref`, `environment` and `job_workflow_ref` too ([condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html), read 2026-12-26).
+The deploy role applies new image digests through Terraform and nothing else; it runs `migrate` only, and can neither run `ops` or `bootstrap` nor pass their roles.
+- [ ] To be seen on AWS, unproven today: a pull request, another workflow file and another branch are refused each role; a deployment goes through with the deploy role's narrow rights (two AWS pages disagree on whether
+  `ecs:RegisterTaskDefinition` can be limited to named tasks; if not, it is refused); an administrator of the backup account cannot remove a copy, while AWS Backup still removes expired ones.
 Reviewers: independent-reviewer.
-Needs from the owner: the organization and the three accounts (items 2 to 4).
+Needs from the owner: the organization and the three accounts (items 2 to 4), items 11 to 13.
 
 ## M15-D3 Network
 Status: files written 2026-12-26 (`infra/modules/network`), nothing applied · Depends on: D1 · Migration: no
@@ -313,8 +316,9 @@ The identity-remover password goes to the ops task only. Read-only root for ever
 - [ ] The worker's stop time (`stopTimeout`) is at least `CRM_WORKER_STOP_GRACE_MS` (default 100 s) plus 10 s for the give-back; the Fargate maximum is 120 s [CHECK].
 - [ ] Secrets come from Secrets Manager at container start; after a change of a secret the service is restarted [CHECK: ECS reads them only at start].
 - [ ] The certificate test of runbook A0: without `NODE_EXTRA_CA_CERTS` `/readyz` says 503.
-As built: `services_enabled` = false first (cluster, roles, task definitions), then secrets, bootstrap, migration, then true. A second one-off task, `bootstrap`, is the only one with the RDS master user; it gets the identity-remover
-password too, because `tools/db/bootstrap.ts` sets it. A failed deployment goes back by itself; the order is worker, API, web. **Needs C1 and C2 in the image** (`CRM_SECRET_STORE`, `CRM_FILES_S3_BUCKET`): without them the API and the worker stop at the start on `FILES_ENCRYPTION_KEY`.
+As built: `services_enabled` = false first (cluster, roles, task definitions), then secrets, bootstrap, migration, then true. One-off tasks: `migrate` (fixed entry point, only the password of the table owner, `CRM_DB_OWNER_PASSWORD`; the one a deployment
+starts), `ops` (operator commands, no owner password) and `bootstrap` (the only one with the RDS master user; it also gets the owner's and the identity-remover's password, because it sets them). `ops` and `bootstrap` are started
+by a person only and use `operator_image_digest`, so a deployment does not touch them. A failed deployment goes back by itself; the order is worker, API, web. **Needs C1 and C2 in the image** (`CRM_SECRET_STORE`, `CRM_FILES_S3_BUCKET`): without them the API and the worker stop at the start on `FILES_ENCRYPTION_KEY`.
 [CHECK] answered, read 2026-12-26: ARM on Fargate is missing only in one zone of us-east-1, so it is there in Mumbai ([ARM](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html)); `stopTimeout` at most 120 s
 ([ContainerDefinition](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_ContainerDefinition.html)); ECS sends the image's own stop signal ([task lifecycle](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-lifecycle-explanation.html));
 secrets are read only at the start, a change needs new tasks (`secrets_revision`) ([secrets](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)); Fargate has no `tmpfs`
@@ -374,8 +378,10 @@ Needs from the owner: the backup account (item 3).
 | 8 | Look at the Fargate and RDS limits; ask for more if a new account is low [CHECK] | **Yes**, if a request is needed |
 | 9 | Name the operator address for `CRM_OPERATOR_ISSUERS` and the sender address | none |
 | 10 | Decide who keeps the keys and who gets the alarms | none |
-| 11 | Create the protected `production` environment in GitHub with the approver | none |
-| 12 | Approve each `terraform apply` and each deployment | our own speed |
+| 11 | Create the protected environments `nonproduction` and `production` in GitHub, each with the approver, open to `release/*` tags and `main` only | none |
+| 12 | Create a tag ruleset in GitHub for `release/*`: only named people create such a tag, nobody moves or deletes one | none |
+| 13 | Make the break-glass role in the backup account before the organization rules are applied: named people, MFA, only for emergencies and changes of the vault. The first apply of `envs/backup` runs as this role | none |
+| 14 | Approve each `terraform apply` and each deployment | our own speed |
 
 **Who keeps the keys:** two named people, not one. Values live in Secrets Manager; the operator makes them with a tool and never sends them by chat or e-mail. The keys for identity (two), second factor, erasure and files
 are **not** in a database backup, so keep a sealed offline copy. **Never change the erasure key later.** The backup account has its own key and sign-in, which production cannot use.

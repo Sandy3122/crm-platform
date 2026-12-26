@@ -34,6 +34,8 @@ test-results/
 *.tfstate
 *.tfstate.*
 *.tfplan
+*.plan
+plan.out
 *.tfvars
 *.tfvars.json
 !*.tfvars.example
