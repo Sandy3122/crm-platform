@@ -103,7 +103,7 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
-- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07, M9-09, M12-15 and M16-07): only
+- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07, M9-09, M12-15, M16-07 and M16-12b): only
   these actions ask first. The list is the set of screens that open `ConfirmDialog`; a new one is added here in the
   same change.
   - unlink a company, close a deal, cancel an activity;
@@ -148,6 +148,11 @@ motion. No entrance animations, parallax or decorative motion.
     without asking), "Keep my work and save over it" after another person saved the same automation (their changes are
     lost; the red button), and leaving the page with changes that are not saved ("Your changes are not saved.", Leave or
     Stay; Stay has the focus);
+  - ad results (M16-12b): remove a connection (the token is deleted, waiting results stop; the red button), remove a rule (nothing
+    new is sent for it; the red button), go live with a platform (only new results from then on are sent and a sent result cannot be
+    taken back; the plain button, with the notes of the platform in the dialog), and switch on a hashed phone number or e-mail (personal
+    data leaves the CRM as a one-way code; the plain button). Each of the last three and Connect ask for a second factor verified in the
+    last 10 minutes: the dialog says so and links to Second factor. Everything else on those pages saves at once;
   - the actions that start real messages to patients: "Switch on from this time" and "Cover these {bookings} too" in
     Automations > Standard messages (owner decision 2026-12-07), and "Publish and turn on" for an automation (it acts by
     itself from then on). The dialog says in plain words that the CRM will send messages, and from when or to how many
