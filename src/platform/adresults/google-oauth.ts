@@ -123,6 +123,8 @@ export interface GoogleRefreshSource {
   readonly secrets: SecretStore;
   /** The reference under which the caller stored the refresh token itself. */
   readonly secretRef: SecretRef;
+  /** the business of the connection: its token must carry that business's tag (M15) */
+  readonly tenantId?: string;
 }
 
 export interface GoogleCallOptions {
@@ -386,7 +388,7 @@ export function createGoogleOAuthClient(opts: GoogleOAuthOptions): GoogleOAuthCl
       if (o?.deadline && o.deadline.getTime() <= now()) return { kind: 'busy', retryAt: null };
       let refreshToken: string;
       try {
-        refreshToken = await source.secrets.reveal(source.secretRef);
+        refreshToken = await source.secrets.reveal(source.secretRef, source.tenantId);
       } catch (e) {
         // a row that names a deleted secret: reconnect, never a crash (plan section 10)
         if (e instanceof SecretError && e.code === 'not_found')

@@ -31,6 +31,7 @@
     "ops:tenant-lifecycle": "node tools/ops/tenant-lifecycle.ts",
     "ops:restore-tenant": "node tools/ops/restore-tenant.ts",
     "ops:move-connections": "node tools/ops/move-connections.ts",
+    "ops:secret-orphans": "node tools/ops/secret-orphans.ts",
     "ops:offboard-tenant": "node tools/ops/offboard-tenant.ts",
     "ops:create-operator-identity": "node tools/ops/create-operator-identity.ts",
     "ops:create-tenant": "node tools/ops/create-tenant.ts",
@@ -60,6 +61,8 @@
     "ci": "node tools/ci-local.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1197.0",
+    "@aws-sdk/client-secrets-manager": "3.1197.0",
     "@simplewebauthn/server": "14.2.0",
     "fastify": "5.12.7",
     "jose": "6.2.12",

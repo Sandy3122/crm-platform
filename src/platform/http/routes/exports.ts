@@ -11,6 +11,8 @@
 //  GET  /v1/exports/{id}/files/{name}   the decrypted file, read through the one files helper inside this request; the
 //                                       name must be one the manifest lists, and its SHA-256 must match it.
 //                                       manifest.json is served from the row's stored manifest. Never a link or a path.
+//                                       EXPORT_FILES_DAYS after the export finished its files are removed and this is 404
+//                                       (M12-20-F4), unless the tenant is being offboarded.
 // Without a files helper (production before the S3 adapter, M11-10) POST and the download answer 503
 // `database_unavailable` ("Service not ready"), the same answer as a missing secret store elsewhere.
 // Audited: export.requested and export.downloaded, ids and codes only.
@@ -21,6 +23,7 @@ import type { Clock } from '../../clock/index.ts';
 import {
   EXPORT_PERMISSION,
   EXPORT_PERMISSIONS,
+  exportFilesEnded,
   exportFolder,
   MANIFEST_NAME,
   readExport,
@@ -87,6 +90,8 @@ export function registerExportRoutes(
       // an unknown id, another tenant's id, an export not done and a name the manifest does not list: one 404
       if (record?.state !== 'done' || !record.manifest || !FILE_NAME.test(name))
         throw new ProblemError('not_found');
+      // M12-20-F4: after the end date of its files an export is the same 404 (its manifest too: it describes files that are gone)
+      if (await exportFilesEnded(p.tx, record, clock.now())) throw new ProblemError('not_found');
       const listed = record.manifest.files.find((f) => f.name === name);
       if (name !== MANIFEST_NAME && !listed) throw new ProblemError('not_found');
       let bytes: Buffer;

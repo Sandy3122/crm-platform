@@ -7,11 +7,11 @@ import { Database } from '../platform/db/index.ts';
 import { createEmailCodeProvider } from '../platform/identity/index.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
-import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { composeApi } from './compose.ts';
 import { erasureKeyStartCheck } from './erasure-key-check.ts';
 import { configuredMailer } from './mailer.ts';
 import { createSignupService, signupCapAlert, signupSettings } from './signup.ts';
+import { devSecretStoreInUse, secretDeploymentRefusal, secretStoreFromConfig } from './stores.ts';
 import { messagingConfigWarnings } from './template-ports.ts';
 
 const config = loadConfig();
@@ -56,12 +56,17 @@ const signup = config.identity
   : undefined;
 if (config.devMailFile) log.warn('app.dev_mail_enabled'); // so it is visible in the log that this is a dev process
 
-// Integration credentials (PADR-079 decision 10): the local-file store in development only (the config refuses it
-// elsewhere); without it adding a Unite connection answers 503. The AWS Secrets Manager store is a go-live item.
-const secrets = config.devSecrets
-  ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-  : undefined;
-if (secrets) log.warn('app.dev_secrets_enabled');
+// Integration credentials (PADR-079 decision 10): AWS Secrets Manager, or the local-file store in development only (the
+// config refuses it elsewhere), from the one shared place; without one adding a Unite connection answers 503.
+const secrets = secretStoreFromConfig(config);
+if (devSecretStoreInUse(config)) log.warn('app.dev_secrets_enabled');
+// M15: the secrets in use must carry this deployment's id (src/app/secret-store-check.ts); else nothing would be found
+const deploymentRefusal = await secretDeploymentRefusal(config, db, logger);
+if (deploymentRefusal) {
+  log.error('secrets.deployment_wrong', { reason_code: 'deployment_id_mismatch' });
+  await db.close().catch(() => undefined);
+  throw new Error(deploymentRefusal);
+}
 
 // WhatsApp needs the webhook address, the receiver and the secret store together: a half-set configuration is loud
 for (const code of messagingConfigWarnings({

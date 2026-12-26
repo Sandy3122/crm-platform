@@ -67,7 +67,12 @@ export interface ConnectDeps {
     channelId: string;
   }): MessagingChannel;
   /** A channel for a stored connection, from its secret reference (the provider client reads the secret). */
-  openChannel(secretRef: string, target: { accountId: string; channelId: string }): MessagingChannel;
+  openChannel(
+    secretRef: string,
+    target: { accountId: string; channelId: string },
+    /** the business: its key pair must carry that business's tag (M15); every caller in src gives it */
+    tenantId?: string,
+  ): MessagingChannel;
   /** An operations alert (event code and id only): a webhook of an undone connect or rotation that the provider still has. */
   alert?(e: ConnectionAlertEvent, tenantId: string): void;
 }
@@ -176,7 +181,9 @@ export async function connectGallaboxStored(
   opts: { claim?: ConnectClaim } = {},
 ): Promise<ConnectionView> {
   const removeSecret = () =>
-    deps.secrets.remove(req.secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
+    deps.secrets
+      .remove(req.secretRef as Parameters<SecretStore['remove']>[0], tenantId)
+      .catch(() => undefined);
   const ok =
     ID.test(req.accountId) &&
     ID.test(req.channelId) &&
@@ -189,7 +196,11 @@ export async function connectGallaboxStored(
   }
   let channel: MessagingChannel;
   try {
-    channel = deps.openChannel(req.secretRef, { accountId: req.accountId, channelId: req.channelId });
+    channel = deps.openChannel(
+      req.secretRef,
+      { accountId: req.accountId, channelId: req.channelId },
+      tenantId,
+    );
     if (!(await channel.health()).ok) throw new ConnectionError('keys_refused');
   } catch (e) {
     await removeSecret();
@@ -248,7 +259,9 @@ async function claimAndRegister(
       return { connectionId: row.id, routeId };
     });
   } catch (e) {
-    await deps.secrets.remove(secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
+    await deps.secrets
+      .remove(secretRef as Parameters<SecretStore['remove']>[0], tenantId)
+      .catch(() => undefined);
     if (isUniqueViolation(e)) throw new ConnectionError('channel_unavailable');
     // a value the database refuses (class 22 or 23): one fixed code, never the database's own message, which can quote a row
     if (/^2[23]/.test((e as { code?: string } | null)?.code ?? ''))
@@ -318,7 +331,9 @@ async function release(
         .execute();
     })
     .catch(() => undefined);
-  await deps.secrets.remove(secretRef as Parameters<SecretStore['remove']>[0]).catch(() => undefined);
+  await deps.secrets
+    .remove(secretRef as Parameters<SecretStore['remove']>[0], tenantId)
+    .catch(() => undefined);
 }
 
 /** Release the channel route of a connection (this tenant's own, by the tenant context), so the channel is free again. */
@@ -508,10 +523,14 @@ export async function rotateWebhookToken(
 ): Promise<void> {
   const stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, connectionId));
   if (!stored || stored.webhookId === null) throw new ConnectionError('not_found');
-  const channel = deps.openChannel(stored.secretRef, {
-    accountId: stored.accountId,
-    channelId: stored.channelId,
-  });
+  const channel = deps.openChannel(
+    stored.secretRef,
+    {
+      accountId: stored.accountId,
+      channelId: stored.channelId,
+    },
+    tenantId,
+  );
 
   const token = newWebhookToken();
   const digest = webhookTokenDigest(token);
@@ -631,7 +650,7 @@ export async function removeConnection(
   if (stored.webhookId !== null) {
     try {
       await deps
-        .openChannel(stored.secretRef, { accountId: stored.accountId, channelId: stored.channelId })
+        .openChannel(stored.secretRef, { accountId: stored.accountId, channelId: stored.channelId }, tenantId)
         .removeWebhook(stored.webhookId);
     } catch (e) {
       if ((e as { code?: string } | null)?.code !== 'not_found') throw new ConnectionError('provider_failed');
@@ -641,9 +660,10 @@ export async function removeConnection(
   // a connect recorded its webhook since the row was read: removed again, now with that webhook
   if (!marked) return removeConnection(deps, tenantId, connectionId);
   try {
-    await deps.secrets.remove(stored.secretRef as Parameters<SecretStore['remove']>[0]);
+    await deps.secrets.remove(stored.secretRef as Parameters<SecretStore['remove']>[0], tenantId);
   } catch (e) {
-    // already gone: what this step is for (a stopped run, or somebody removed it by hand)
+    // already gone: what this step is for (a stopped run, or somebody removed it by hand). Another deployment's or business's
+    // secret is not gone: thrown with its code (the row is already `removed`; the operator sees the code)
     if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
   }
 }

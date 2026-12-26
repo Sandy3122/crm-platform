@@ -59,19 +59,20 @@ export interface UniteKindOptions {
 /** The Unite client of a connection, from the secret store and the configured hosts; `UniteNotConfigured` without them. */
 export function uniteClients(
   o: Pick<UniteKindOptions, 'clock' | 'secrets' | 'hosts' | 'pacerGapMs' | 'fetch'>,
-): (conn: UniteConnectionRef) => UniteApi {
+): (conn: UniteConnectionRef, tenantId?: string) => UniteApi {
   // one client per connection and credential reference: it keeps its token between polls (a token lives 240 minutes)
   const clients = new Map<string, UniteApi>();
-  return (conn) => {
+  return (conn, tenantId) => {
     const baseUrl = conn.environment === 'sandbox' ? o.hosts?.sandboxUrl : o.hosts?.productionUrl;
     if (!o.secrets || !baseUrl) throw new UniteNotConfigured();
-    const key = `${conn.id}:${conn.credentialRef}:${baseUrl}`;
+    const key = `${tenantId ?? ''}:${conn.id}:${conn.credentialRef}:${baseUrl}`;
     let api = clients.get(key);
     if (!api) {
       api = createUniteHttpApi({
         baseUrl,
         credentialRef: conn.credentialRef as SecretRef,
         secrets: o.secrets,
+        ...(tenantId ? { tenantId } : {}),
         fetch: o.fetch ?? fetch,
         clock: o.clock,
         // the token must name the environment the connection claims (a sandbox connection only ever gets a TEST token)

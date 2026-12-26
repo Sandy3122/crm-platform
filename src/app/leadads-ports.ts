@@ -79,8 +79,8 @@ export function registerLeadAdsPagePorts(
   const graphVersion = d.meta?.graphVersion;
   const openChannel =
     secrets && appId !== undefined && graphVersion !== undefined
-      ? (secretRef: string): LeadAdsChannel =>
-          graphLeadAdsFromSecret(secrets, secretRef, { version: graphVersion, appId, clock })
+      ? (secretRef: string, tenantId: string): LeadAdsChannel =>
+          graphLeadAdsFromSecret(secrets, secretRef, { version: graphVersion, appId, clock }, tenantId)
       : undefined;
   // the request kind and its hourly sweep (the API enqueues them, the worker runs them)
   registerPageRequestKinds(registry, {

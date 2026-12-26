@@ -21,7 +21,7 @@ import { type ReceivedWebhookHeaders, verifyWebhook } from '../egress/signature.
 
 /** The one method of the store this needs (the store itself; declared here so this file does not import index.ts). */
 interface Revealing<R extends string> {
-  reveal(ref: R): Promise<string>;
+  reveal(ref: R, tenantId?: string): Promise<string>;
 }
 
 export const SECRET_CACHE_TTL_MS = 5 * 60_000;
@@ -68,8 +68,8 @@ export class SecretCheckCache<R extends string = string> {
   }
 
   /** Whether `given` equals the secret of one of the references. */
-  async secretMatches(refs: readonly R[], given: string): Promise<SecretCheck> {
-    const { values, down } = await this.#read(refs);
+  async secretMatches(refs: readonly R[], given: string, tenantId?: string): Promise<SecretCheck> {
+    const { values, down } = await this.#read(refs, tenantId);
     const want = digest(given);
     let match = false;
     for (const v of values) {
@@ -86,8 +86,9 @@ export class SecretCheckCache<R extends string = string> {
     headers: ReceivedWebhookHeaders,
     body: Uint8Array,
     now: Date,
+    tenantId?: string,
   ): Promise<SecretCheck> {
-    const { values, down } = await this.#read(refs);
+    const { values, down } = await this.#read(refs, tenantId);
     const ok = verifyWebhook(
       headers,
       body,
@@ -103,8 +104,11 @@ export class SecretCheckCache<R extends string = string> {
     return this.#values.size;
   }
 
-  async #read(refs: readonly R[]): Promise<{ values: (string | null)[]; down: boolean }> {
-    const read = await Promise.allSettled(refs.map((r) => this.#value(r)));
+  async #read(
+    refs: readonly R[],
+    tenantId: string | undefined,
+  ): Promise<{ values: (string | null)[]; down: boolean }> {
+    const read = await Promise.allSettled(refs.map((r) => this.#value(r, tenantId)));
     return {
       values: read.map((r) => (r.status === 'fulfilled' ? r.value : null)),
       down: read.some((r) => r.status === 'rejected'),
@@ -112,27 +116,29 @@ export class SecretCheckCache<R extends string = string> {
   }
 
   /** The value, or null when the store says the secret is gone; throws when the store did not answer. */
-  #value(ref: R): Promise<string | null> {
+  #value(ref: R, tenantId: string | undefined): Promise<string | null> {
     this.#sweep(this.#clock.now().getTime());
-    const kept = this.#values.get(ref);
+    // kept per business and reference: a value read for one business is never handed to another (M15)
+    const key = `${tenantId ?? ''}\u0000${ref}`;
+    const kept = this.#values.get(key);
     if (kept) return Promise.resolve(kept.value);
-    const running = this.#pending.get(ref);
+    const running = this.#pending.get(key);
     if (running) return running;
     const load = this.#store
-      .reveal(ref)
+      .reveal(ref, tenantId)
       .then(
         (value) => {
-          this.#keep(ref, value, this.#ttlMs);
+          this.#keep(key, value, this.#ttlMs);
           return value;
         },
         (e: unknown) => {
           if (!isNotFound(e)) throw e; // a store that did not answer is asked again next time
-          this.#keep(ref, null, SECRET_NOT_FOUND_TTL_MS);
+          this.#keep(key, null, SECRET_NOT_FOUND_TTL_MS);
           return null;
         },
       )
-      .finally(() => this.#pending.delete(ref));
-    this.#pending.set(ref, load);
+      .finally(() => this.#pending.delete(key));
+    this.#pending.set(key, load);
     return load;
   }
 

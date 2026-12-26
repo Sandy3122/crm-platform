@@ -1713,11 +1713,17 @@ describe('an erased person does not come back', () => {
     expect(await state(to)).toEqual({ [locationId]: 'not_done' });
 
     // connected as M12-02e will do it: under the connection id of the old tenant (one row per tenant), so the links fit
+    // as a real move does (src/app/restore-connections.ts): the new business holds its own copy under its own reference
+    const moved = await secrets.put(
+      to,
+      'unite_connection',
+      JSON.stringify({ app_id: 'test-app', app_key: 'test-key' }),
+    );
     await root.query(
       `insert into platform.unite_connection (tenant_id, id, name, environment, credential_ref, fallback_service_id)
-       select $1, c.id, c.name, c.environment, c.credential_ref, c.fallback_service_id
+       select $1, c.id, c.name, c.environment, $3, c.fallback_service_id
          from platform.unite_connection c where c.tenant_id = $2`,
-      [to, w.tenantId],
+      [to, w.tenantId, moved],
     );
     await root.query(
       `insert into platform.location_booking_connection
