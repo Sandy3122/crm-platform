@@ -9,10 +9,11 @@
 // Designed states: loading (skeleton), empty ("No automations yet"), not permitted (403), error with a retry, and a
 // banner on an automation the safety limit paused.
 import { Workflow as WorkflowIcon } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useSession } from '@/api/session';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { EmptyPlace } from '@/records/display';
 import { LoadMoreFooter } from '@/records/load-more-table';
@@ -20,9 +21,11 @@ import { RecordList } from '@/records/record-states';
 import { t } from '@/records/t';
 import { SettingsPage } from '../settings/frame';
 import { useFocusHeading } from '../settings/unite-detail';
-import { isWorkflowId, LIST_PATH, useWorkflows, type WorkflowSummary } from './data';
+import { isWorkflowId, LIST_PATH, useChoices, useWorkflows, type WorkflowSummary } from './data';
 import { WorkflowView } from './detail';
 import { statusLine, statusTone, statusWord, triggerWord } from './run-words';
+
+const ExamplePicker = lazy(() => import('./example-picker.tsx'));
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 
@@ -65,10 +68,7 @@ function WorkflowCard({ workflow }: { workflow: WorkflowSummary }) {
       {versionLine(workflow) ? <p className={QUIET}>{versionLine(workflow)}</p> : null}
       {workflow.system_type !== null ? (
         <p className={QUIET}>
-          {t(
-            'automations.card.system',
-            'This one is a standard message the platform owns. Change it on the Standard messages page.',
-          )}
+          {t('automations.card.system', 'A standard message. Change it on the Standard messages page.')}
         </p>
       ) : null}
       <div>
@@ -87,16 +87,31 @@ function WorkflowCard({ workflow }: { workflow: WorkflowSummary }) {
 
 function WorkflowList() {
   const list = useWorkflows();
+  // "New automation" is a dialog in a chunk of its own, read only when it is opened
+  const [starting, setStarting] = useState(false);
+  // the browser has no list of rights: the lists a builder reads need `workflows.manage`, so a person who gets them may make one
+  const mayMake = useChoices().isSuccess;
+  const newButton = mayMake ? (
+    <Button variant="outline" onPress={() => setStarting(true)}>
+      {t('automations.new', 'New automation')}
+    </Button>
+  ) : null;
   const stopped = list.rows.filter((w) => w.pause_reason === 'circuit_breaker');
   return (
     <SettingsPage
       title={t('automations.title', 'Automations')}
       description={t(
         'automations.description',
-        'What the system does by itself when something happens: it sends a message, opens work for staff, or puts a tag on someone. Each one is built from the parts the platform offers, so no automation can send a message you did not set up.',
+        'What the system does by itself when something happens: it sends a message, opens work for staff, or tags someone.',
       )}
       {...(list.status === 'success' && !list.hasNextPage ? { count: list.rows.length } : {})}
+      actions={newButton}
     >
+      {starting ? (
+        <Suspense fallback={null}>
+          <ExamplePicker onClose={() => setStarting(false)} />
+        </Suspense>
+      ) : null}
       {stopped.length > 0 ? (
         <div
           role="status"
@@ -124,10 +139,12 @@ function WorkflowList() {
             icon={WorkflowIcon}
             iconName="Workflow"
             title={t('automations.empty.title', 'No automations yet')}
-            description={t(
-              'automations.empty.description',
-              'A new workspace starts with a set of drafts you can read, change and turn on. If none is here, ask your administrator.',
-            )}
+            description={
+              mayMake
+                ? t('automations.empty.make', 'Make one from an example or from nothing.')
+                : t('automations.empty.description', 'None is set up yet. Ask your administrator.')
+            }
+            action={newButton}
           />
         }
       >
