@@ -189,6 +189,16 @@ export class ProcessRate {
   }
 }
 
+/**
+ * What the engine asks before a request (M16-14b part 2): `ProcessRate`, or `GoogleShareRate` (google-share.ts), which also keeps a
+ * fair share of Google's pace per business. `tenantId` is the business of the turn; a rate without shares ignores it.
+ */
+export interface AdSendRate {
+  take(platform: AdPlatform, now: Date, tenantId?: string): boolean;
+  freeAt(platform: AdPlatform, now: Date, tenantId?: string): Date;
+  giveBack(platform: AdPlatform, tenantId?: string): void;
+}
+
 // ---- M16-12a part 2b: the daily limit of a platform (Google's quota of conversions a day) ------------------------------------
 
 const PACIFIC = new Intl.DateTimeFormat('en-US', {
