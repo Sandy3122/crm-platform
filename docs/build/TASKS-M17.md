@@ -402,6 +402,8 @@ invoice issued as today. Test modes only in CI. No card data stored.
 - [ ] A forged or replayed callback records nothing.
 - [ ] The same payment event twice records one payment.
 - [ ] Providers off: no link can be made; manual billing still works.
+Note: server core built (branch m17-12-payments-core): adapters, callbacks, tables in current.sql, tests in
+`test/payments-online.test.ts`; ops routes, UI and db:commit still to come.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-13 Automatic renewal (optional per business)
@@ -411,6 +413,7 @@ successful charge records the next bundle and invoice; a failed charge e-mails t
 business on the decision-due list, never suspends; cancel from the panel or the business.
 - [ ] A failed charge never changes the business's state.
 - [ ] Cancelling stops the next charge.
+Note: server core built (branch m17-12-payments-core); the "cancel from the business" side comes with M17-14.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-14 Paying from inside the CRM

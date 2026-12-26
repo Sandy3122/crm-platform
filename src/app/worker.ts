@@ -192,6 +192,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     mailer: d.mailer,
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
+    // M17-12/13: the provider calls, the callbacks' recording and the failed-charge mail run here
+    online: { db, secrets },
   });
   // M11-08: the lifecycle notices (suspended, reactivated, maintenance started and ended), sent here
   registerLifecycleNotices(runtime.registry, {

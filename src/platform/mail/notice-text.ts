@@ -9,6 +9,7 @@ import type {
   AdResultNoticeKind,
   LifecycleNoticeFacts,
   LifecycleNoticeKind,
+  PaymentNoticeKind,
   RenewalNoticeFacts,
   RenewalNoticeKind,
   UsageNoticeFacts,
@@ -51,6 +52,14 @@ const LIFECYCLE: Record<LifecycleNoticeKind, (product: string) => { subject: str
   maintenance_ended: (p) => ({
     subject: `${p}: maintenance has ended`,
     body: 'Maintenance on your account has ended. Staff can work as usual.',
+  }),
+};
+
+// M17-13 (PADR-097 amendment 1 point 8): a failed automatic charge; says nothing changes by itself, never the amount or reason
+const PAYMENT: Record<PaymentNoticeKind, (product: string) => { subject: string; body: string }> = {
+  payment_failed: (p) => ({
+    subject: `${p}: an automatic payment did not go through`,
+    body: 'The automatic payment for your subscription did not go through. Nothing changes on your account by itself.\n\nWhat you can do: check the payment method with the payment provider, or contact support.',
   }),
 };
 
@@ -106,6 +115,7 @@ const AD_RESULT: Record<AdResultNoticeKind, (product: string) => { subject: stri
 };
 
 type NoticeContent =
+  | { kind: PaymentNoticeKind; facts: LifecycleNoticeFacts }
   | { kind: UsageNoticeKind; facts: UsageNoticeFacts }
   | { kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
   | { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
@@ -117,16 +127,20 @@ const isAdResult = (m: NoticeContent): m is { kind: AdResultNoticeKind; facts: A
   Object.hasOwn(AD_RESULT, m.kind);
 const isRenewal = (m: NoticeContent): m is { kind: RenewalNoticeKind; facts: RenewalNoticeFacts } =>
   Object.hasOwn(RENEWAL_DAYS, m.kind);
+const isPayment = (m: NoticeContent): m is { kind: PaymentNoticeKind; facts: LifecycleNoticeFacts } =>
+  Object.hasOwn(PAYMENT, m.kind);
 const isLifecycle = (m: NoticeContent): m is { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts } =>
   Object.hasOwn(LIFECYCLE, m.kind);
 
 export function adminNoticeText(product: string, mail: NoticeContent): { subject: string; text: string } {
-  if (isLifecycle(mail) || isWebhook(mail) || isAdResult(mail)) {
+  if (isLifecycle(mail) || isWebhook(mail) || isAdResult(mail) || isPayment(mail)) {
     const { subject, body } = isWebhook(mail)
       ? WEBHOOK[mail.kind](product)
       : isAdResult(mail)
         ? AD_RESULT[mail.kind](product)
-        : LIFECYCLE[mail.kind](product);
+        : isPayment(mail)
+          ? PAYMENT[mail.kind](product)
+          : LIFECYCLE[mail.kind](product);
     return { subject, text: `${body}\n\nSign in at\n${mail.facts.link}\n` };
   }
   if (isRenewal(mail)) {

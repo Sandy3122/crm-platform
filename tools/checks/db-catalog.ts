@@ -44,6 +44,18 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'server-side operator sessions (PADR-102, M17-02): the HMAC of the cookie secret, times and an end reason; no tenant',
   'platform.operator_action':
     'the add-only activity log of operator actions (PADR-102, M17-02): codes, ids and times only, never personal data',
+  'platform.payment_provider_setting':
+    'Razorpay and Stripe switches (PADR-097 amendment 1, M17-12): off by default, secret-store references only, no tenant',
+  'platform.business_payment_provider':
+    "an owner's choice of payment provider for one business (PADR-097 amendment 1, M17-12): a business id and a code",
+  'platform.payment_link':
+    'our row for each hosted payment link (PADR-097 amendment 1, M17-12): a callback finds the business here, never in the payload',
+  'platform.payment_subscription':
+    'our row for each automatic renewal (PADR-097 amendment 1, M17-13): provider ids, amount and state; no card data',
+  'platform.payment_provider_event':
+    'each signed provider callback once per provider event id (PADR-097 amendment 1, M17-12): ids and amount, never the payload',
+  'platform.payment_attention':
+    'payments that need a decision (PADR-097 point 6, M17-12/13): the decision-due list; never changes a business state',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).
@@ -304,6 +316,9 @@ const APPEND_ONLY = [
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
   'platform.tenant_offboarding_event', // M11-14: the record of each offboarding step, never rewritten
   'platform.operator_action', // M17-02 (PADR-102): the operator activity log; a trigger also refuses every role
+  // M17-12: the payment callback log; no table UPDATE or DELETE (its work item writes the outcome once through a column
+  // grant, and a trigger refuses every other change and every delete, whatever the role)
+  'platform.payment_provider_event',
 ];
 
 // Never rewritten (no UPDATE for crm_app) but deleted by a retention pruner, so DELETE is allowed (PADR-084).
