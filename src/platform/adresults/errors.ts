@@ -9,7 +9,8 @@ export type AdResultsErrorCode =
   | 'invalid_message' // the message breaks the closed type (unknown key, not exactly one platform id, a bad value)
   | 'not_supported' // the sender has no limits for this platform id kind, or no such operation
   | 'unusable' // no sender or no secret for this business and platform: our own fault (alert `ad_results_unusable`)
-  | 'refused_in_production'; // the simulator is development and test only
+  | 'refused_in_production' // the simulator and the adapters' test seams are development and test only
+  | 'refused_outside_production'; // an adapter's real host is production only (M16-13a part 2)
 
 export class AdResultsError extends Error {
   readonly code: AdResultsErrorCode;

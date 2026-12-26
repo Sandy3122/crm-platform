@@ -7,6 +7,7 @@ export {
   META_API_VERSION,
   META_GRAPH_HOST,
   META_LIMITS,
+  META_MATCH_KEYS,
   type MetaAccount,
   type MetaConnectionPurpose,
   type MetaSenderOptions,
