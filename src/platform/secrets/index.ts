@@ -118,6 +118,12 @@ export function isSecretRef(name: string): boolean {
   return REF.test(name);
 }
 
+/**
+ * M17-12 (PADR-097 amendment 1 point 3): the owner a platform-scope secret is stored under (the payment providers' keys). The
+ * nil uuid is never a business's id, so no business's removal, orphan report or reveal check can reach these secrets.
+ */
+export const PLATFORM_SECRET_OWNER = '00000000-0000-0000-0000-000000000000';
+
 // The rules below are shared with the AWS store (aws.ts) so every store refuses the same input the same way.
 export function checkValue(value: string): void {
   if (typeof value !== 'string' || value.length === 0 || value.length > 10_000)
