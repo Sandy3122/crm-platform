@@ -1,6 +1,7 @@
 // M15 security fix: crm_owner (owner of every table, can switch row level security off) gets its own password,
 // CRM_DB_OWNER_PASSWORD, so a process that knows the application's password cannot log in as the owner. Locally and in tests
-// CRM_DB_PASSWORD stands in; with NODE_ENV=production (the RDS bootstrap path) the bootstrap refuses one that is missing or equal.
+// CRM_DB_PASSWORD stands in; with NODE_ENV=production (the RDS bootstrap path) or for a database on another host the bootstrap
+// refuses one that is missing or equal.
 //
 // The shared test server keeps the nine real roles as every other test needs them: the real bootstrap code gives two stand-in
 // roles of this file the owner's and the application's passwords. Every password here is made at run time.
@@ -79,7 +80,18 @@ describe('the owner password', () => {
       ({ remover }) => ({ CRM_DB_OWNER_PASSWORD: remover }),
       /CRM_DB_OWNER_PASSWORD must differ/,
     ],
-  ])('a deployment refuses an owner password that is %s, naming no value', (_label, owner, names) => {
+    // NODE_ENV=development does not open another host with the shared password
+    [
+      'missing, under development, for a database on another host',
+      () => ({ NODE_ENV: 'development' }),
+      /CRM_DB_OWNER_PASSWORD must be set .*not on this machine/,
+    ],
+    [
+      'the application password, under development, for a database on another host',
+      ({ app }) => ({ NODE_ENV: 'development', CRM_DB_OWNER_PASSWORD: app }),
+      /CRM_DB_OWNER_PASSWORD must differ/,
+    ],
+  ])('a real database refuses an owner password that is %s, naming no value', (_label, owner, names) => {
     const app = made();
     const remover = made();
     const rootPassword = made();

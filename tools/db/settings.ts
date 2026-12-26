@@ -99,9 +99,15 @@ export function bootstrapSettings(
   if (database === shadowDatabase)
     throw new BootstrapRefused('CRM_DB_NAME and CRM_SHADOW_DB_NAME must differ');
 
-  // the owner can switch row level security off: a process that knows the application's password must not become it
-  const ownerPassword = checked('CRM_DB_OWNER_PASSWORD', production ? undefined : password);
-  if (production && (ownerPassword === password || ownerPassword === identityRemoverPassword))
+  // the owner can switch row level security off: a process that knows the application's password must not become it.
+  // Its own password in production and for every database that is not on this machine, even under NODE_ENV=development
+  const ownOwner = production || !isLocal(rootUrl, env);
+  if (ownOwner && !env.CRM_DB_OWNER_PASSWORD)
+    throw new BootstrapRefused(
+      'CRM_DB_OWNER_PASSWORD must be set in production and for a database that is not on this machine',
+    );
+  const ownerPassword = checked('CRM_DB_OWNER_PASSWORD', password);
+  if (ownOwner && (ownerPassword === password || ownerPassword === identityRemoverPassword))
     throw new BootstrapRefused(
       'CRM_DB_OWNER_PASSWORD must differ from CRM_DB_PASSWORD and CRM_DB_IDENTITY_REMOVER_PASSWORD',
     );
