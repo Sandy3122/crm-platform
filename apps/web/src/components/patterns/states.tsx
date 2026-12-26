@@ -322,7 +322,8 @@ export function OmittedFieldGuard<T>({
 /* Banner shell                                                        */
 /* ------------------------------------------------------------------ */
 
-export type Tone = 'warning' | 'danger' | 'info';
+/** `platform`: a message from the platform team (M17-22), neutral surface with the accent edge, never read as a warning. */
+export type Tone = 'warning' | 'danger' | 'info' | 'platform';
 
 export function Banner({
   tone,
@@ -336,7 +337,8 @@ export function Banner({
   tone: Tone;
   icon: ComponentType<LucideProps>;
   iconName: string;
-  role: 'status' | 'alert';
+  /** left out when the banner sits under a live region of its own (the platform notices) */
+  role?: 'status' | 'alert' | undefined;
   className?: string;
   children: ReactNode;
   state: string;
@@ -347,11 +349,14 @@ export function Banner({
     danger:
       'border-[var(--color-danger)] bg-[color-mix(in_srgb,var(--color-danger)_10%,var(--color-surface))]',
     info: 'border-[var(--color-info)] bg-[color-mix(in_srgb,var(--color-info)_10%,var(--color-surface))]',
+    platform:
+      'border-[var(--color-line)] border-s-4 border-s-[var(--color-accent)] bg-[var(--color-surface)]',
   }[tone];
   const iconClass = {
     warning: 'text-[var(--color-warning)]',
     danger: 'text-[var(--color-danger)]',
     info: 'text-[var(--color-info)]',
+    platform: 'text-[var(--color-accent)]',
   }[tone];
   return (
     <div
