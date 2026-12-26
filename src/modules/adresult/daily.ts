@@ -1,8 +1,10 @@
 // M16-12a part 2b: the notice "nothing was accepted for a day" (`ad_results_none_accepted`), from the worker's hourly ad-results block.
 // Per platform, only when all of these hold:
 //   * the mode is live (test mode never);
-//   * at least one result was first tried more than 24 hours ago and is not still `checking` (a result the platform is still
-//     checking is not an answer yet);
+//   * at least one result on the main way (the `results` connection's; WhatsApp ad leads have their own connection) was first tried
+//     more than 24 hours ago, after the platform went live (`live_since`; test results never count) and after the last accepted
+//     result (or none was ever accepted), and is not accepted, tested or still `checking` (a result the platform is still checking
+//     is not an answer yet): a business with few leads gets no notice for results that went through;
 //   * nothing was accepted in the last 24 hours (`last_accepted_at` older, or never);
 //   * the `results` connection is active and its health is ok (an expired or blocked connection has its own notice).
 // Once per dry spell: the key holds the connection and the minute of the last accepted result (0: never), so the hourly call may run
@@ -34,8 +36,12 @@ export async function noneAcceptedCheck(
                                   and c.status = 'active' and c.health = 'ok'
        where s.platform = ${platform} and s.mode = 'live'
          and (s.last_accepted_at is null or s.last_accepted_at < ${dayAgo})
+         and s.live_since is not null
          and exists (select 1 from adresult.ad_result a
-                      where a.platform = s.platform and a.first_attempt_at < ${dayAgo} and a.state <> 'checking')
+                      where a.platform = s.platform and a.channel = 'main'
+                        and a.first_attempt_at < ${dayAgo} and a.first_attempt_at >= s.live_since
+                        and (s.last_accepted_at is null or a.first_attempt_at > s.last_accepted_at)
+                        and a.state not in ('checking', 'accepted', 'tested'))
        limit 1`.execute(tx.db);
     const row = r.rows[0];
     if (!row) continue;
