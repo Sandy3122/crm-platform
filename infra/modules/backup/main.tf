@@ -13,6 +13,11 @@ locals {
 
   # The longest life of any copy: how long an erased person can remain in one (PADR-058 C).
   copy_retention_days = 35
+
+  # AWS Backup removes expired copies as this role. Only the service itself can take it on.
+  expiry_role_arn = local.is_source || var.break_glass_role_arn == null ? null : format(
+    "arn:aws:iam::%s:role/aws-service-role/backup.amazonaws.com/AWSServiceRoleForBackup", split(":", var.break_glass_role_arn)[4]
+  )
 }
 
 resource "aws_backup_vault" "this" {
@@ -34,8 +39,8 @@ resource "aws_backup_vault" "this" {
     }
 
     precondition {
-      condition     = local.is_source || length(var.source_account_ids) > 0
-      error_message = "side = vault needs source_account_ids."
+      condition     = local.is_source || (length(var.source_account_ids) > 0 && var.break_glass_role_arn != null && length(var.alarm_emails) > 0)
+      error_message = "side = vault needs source_account_ids, break_glass_role_arn and alarm_emails."
     }
   }
 }
@@ -49,6 +54,10 @@ resource "aws_db_instance_automated_backups_replication" "recovery" {
   source_db_instance_arn = var.database_instance_arn
   kms_key_id             = var.replica_kms_key_arn
   retention_period       = local.copy_retention_days
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # ---- source: the daily snapshot and its copy ----
@@ -221,6 +230,53 @@ data "aws_iam_policy_document" "vault" {
       identifiers = [for id in var.source_account_ids : "arn:aws:iam::${id}:root"]
     }
   }
+
+  # In governance mode an administrator could take the lock away. The policy of the vault is guarded too, or this statement could
+  # simply be removed first.
+  statement {
+    sid    = "OnlyBreakGlassWeakensTheVault"
+    effect = "Deny"
+    actions = [
+      "backup:DeleteBackupVault",
+      "backup:DeleteBackupVaultAccessPolicy",
+      "backup:DeleteBackupVaultLockConfiguration",
+      "backup:DisassociateRecoveryPoint",
+      "backup:PutBackupVaultAccessPolicy",
+      "backup:PutBackupVaultLockConfiguration",
+      "backup:UpdateRecoveryPointLifecycle",
+    ]
+    resources = ["*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "ArnNotEquals"
+      variable = "aws:PrincipalArn"
+      values   = compact([var.break_glass_role_arn])
+    }
+  }
+
+  # Without the exception for the service, copies could stay longer than 35 days (PADR-058 C).
+  statement {
+    sid       = "OnlyBreakGlassAndExpiryDeleteCopies"
+    effect    = "Deny"
+    actions   = ["backup:DeleteRecoveryPoint"]
+    resources = ["*"]
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    condition {
+      test     = "ArnNotEquals"
+      variable = "aws:PrincipalArn"
+      values   = compact([var.break_glass_role_arn, local.expiry_role_arn])
+    }
+  }
 }
 
 resource "aws_backup_vault_policy" "vault" {
@@ -228,4 +284,6 @@ resource "aws_backup_vault_policy" "vault" {
 
   backup_vault_name = aws_backup_vault.this.name
   policy            = data.aws_iam_policy_document.vault[0].json
+
+  depends_on = [aws_backup_vault_lock_configuration.governance] # the policy closes the lock settings
 }

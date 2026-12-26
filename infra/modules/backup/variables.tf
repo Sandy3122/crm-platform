@@ -96,3 +96,20 @@ variable "source_account_ids" {
     error_message = "An account number has 12 digits."
   }
 }
+
+variable "break_glass_role_arn" {
+  description = "The one role of the backup account that may delete copies early or change the lock and the policy of the vault."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.break_glass_role_arn == null || can(regex("^arn:aws:iam::[0-9]{12}:role/[^*?]+$", var.break_glass_role_arn))
+    error_message = "break_glass_role_arn must be the ARN of one role, without wildcards."
+  }
+}
+
+variable "alarm_emails" {
+  description = "Who is told when somebody touches the lock, the vault or its key. Each one confirms the mail of AWS once. From a git-ignored file, never written here."
+  type        = list(string)
+  default     = []
+}
