@@ -17,10 +17,13 @@ Do both steps, in this order:
    ```
 
    `--reason` is one of `incident`, `platform_request`, `abuse`, `other`. `--operator` is always required: your short operator
-   code (letters, digits and `_ . : -`, at most 64), never your name or e-mail address (an `@` is refused). For one business only,
+   code from the operators list (letters, digits and `_ . : -`, at most 64), never a person's name or e-mail address (an `@` is
+   refused). For one business only,
    add `--tenant <id>`. A business in maintenance is stopped too. Each business that changed gets one audit row
    `ad_result.ops_stopped` with platform, scope, reason and operator code. A turn already checked when the marker is written
-   reads it again right before its request and sends nothing (its attempt is given back).
+   reads it again right before its request and sends nothing (its attempt is given back): a stop written after a turn has begun
+   stops every send. Only a status question about a result the platform already took may still go out if it was already under
+   way; it sends nothing new.
 
 2. **The configuration value, then a restart of the workers**: set `CRM_AD_RESULTS_STOPPED=meta` (a comma-separated list, e.g.
    `meta,google`). It covers every business of a process from its start, also one that saves its ad results setting for the first
@@ -59,4 +62,6 @@ Nothing to do by hand for either.
 
 The administrators of a business get a Task and an e-mail when a live platform accepted none of its results for more than a day
 although results were sent after it went live and after the last accepted one, and the connection works (results that were
-accepted, tested or are still being checked do not count). Once per dry spell. The log of ad results shows what the platform answered.
+accepted, tested or are still being checked do not count). "After the last accepted one" means after the first try of the latest
+accepted result, so a late acceptance does not hide refusals tried before it. Once per dry spell. Only the main way counts (the
+`results` connection is the one checked): a Meta business that sends only WhatsApp ad leads never gets this notice. The log of ad results shows what the platform answered.

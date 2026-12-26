@@ -771,6 +771,7 @@ classes: expired, refused, blocked, busy; (5) the go-live check list: the busine
 - [ ] An event older than 7 days is `too_old` and never sent.
 - [ ] A blocked dataset shows "Blocked by Meta" and stops sending; the product offers no other name or dataset as a way around.
 - [ ] An ordinary retry is within 48 hours with the same id; after that the result ends with a reason.
+- [ ] If the Meta adapter answers `daily_limit`, the scope criteria of M16-14b (before scope `account`) are met first.
 Isolation cases: the token of one business is never used for another; another tenant's connection answers 404.
 Reviewers: migration-reviewer, isolation-auditor.
 
@@ -814,6 +815,8 @@ Steps: (1) the exact fields of the table; (2) keep `request_id`, ask for the res
 - [ ] "Accepted" is shown only after Google's result, not after its first answer.
 - [ ] A click older than 90 days is `too_old` (63 days when only a hashed phone or e-mail is sent); expired access loses no result that is still young enough.
 - [ ] Google's limits (checked 2026-12-26, https://developers.google.com/data-manager/api/devguides/limits): per Google Cloud project, so shared by all businesses, 100,000 mutate requests a day and 300 a minute. The adapter reads ErrorInfo `metadata.quota_limit` (`...PerDayPerProject` = the day: `daily_limit` with scope `app`, paused until midnight Pacific; `...PerMinutePerProject` = the minute: `busy`). Our pace is 20 a minute per business, so from about 15 busy businesses on we hit the 300 a minute: 14b needs a process-wide pace for Google or several events per request (up to 2,000).
+- [ ] Before any adapter answers `daily_limit` with scope `account` (Google answers `app`): the status questions of taken results go on during that business's pause (today they wait with its pace), and the business is told when it hits its own limit day after day (today such rows end `too_old` with no notice).
+- [ ] A daily share per business of the app's shared Google limit is decided and built: today one busy business can use up the 100,000 a day for every business.
 Isolation cases: one business per request; the token of one business is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 
