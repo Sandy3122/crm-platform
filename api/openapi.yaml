@@ -13294,6 +13294,64 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/connections/google/sign-in:
+    post:
+      operationId: startGoogleAdResultsSignIn
+      tags: [Integrations]
+      summary: Start a Google sign-in for the Google connection
+      description: >
+        Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a
+        second-factor verification within the last 10 minutes. The first sign-in sends no `If-Match`; another one while a Google
+        connection is shown (other account numbers, or Reconnect after its access expired) sends that connection's ETag (428
+        without, 412 when it changed meanwhile). `account_id` is the Google Ads customer number, `login_account_id` the manager
+        account it is reached through, if any: 10 digits each, spaces and dashes allowed. The answer is the address of Google's
+        sign-in page for the browser to open, and a short cookie (10 minutes) that the return needs; the address holds a
+        one-time state, so this route takes no Idempotency-Key and nothing of it is stored for a replay. Google sends the person
+        back to this system's return address, which ends at the connections page with `google=connected`, `cancelled` or
+        `failed`; only then is the connection made (or swapped), audited as `ad_result_connection.connected`. A sign-in not
+        used within 10 minutes ends by itself. 400 with errors[] `platform` / `not_available` when Google sign-in is not set up
+        on this system; 503 `database_unavailable` when no secret store is set up.
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          description: When a Google connection is shown, its ETag; none on the first sign-in.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id]
+              additionalProperties: false
+              properties:
+                account_id: { type: string, maxLength: 64, examples: ['123-456-7890'] }
+                login_account_id: { type: [string, 'null'], maxLength: 64 }
+      responses:
+        '200':
+          description: The address of Google's sign-in page.
+          headers:
+            Set-Cookie:
+              description: The sign-in's short cookie (HttpOnly, Secure, 10 minutes).
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [address]
+                additionalProperties: false
+                properties:
+                  address: { type: string, format: uri }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/ad-results/connections/{id}:
     delete:
       operationId: disconnectAdResults
@@ -13493,7 +13551,8 @@ components:
             cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test
             events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that
             connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the
-            same way, and not for a token that was only not checked).
+            same way, and not for a token that was only not checked), `google_sign_in_not_available` (Google: sign-in is not set up
+            on this system yet, so it cannot be connected).
           items: { type: string }
     AdResultPlatformChange:
       type: object

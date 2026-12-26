@@ -854,13 +854,14 @@ Reviewers: isolation-auditor, independent-reviewer.
 # Part D — Google results
 
 ## M16-14a Google sign-in
-Status: todo · Depends on: M16-12b · Migration: no (its table came with C0, 000093) · Decisions: PADR-041, 101
+Status: todo · Depends on: M16-12b · Migration: its table came with C0 (000093); two columns of part 2 go with 000097 · Decisions: PADR-041, 101
 Steps: (1) read Google's facts again; (2) sign-in with the `datamanager` scope only: state, PKCE, one-time code; the refresh token in the secret store; (3) account number and a conversion action per event; (4) status, reconnect, remove.
 - [ ] A forged, reused or other business's sign-in answer connects nothing.
 - [ ] No code or token is in an address we keep, a log or an API answer.
 - [ ] Expired or removed access shows "Reconnect".
 Part 1 built 2026-12-24 (branch `m16-14a1b-google-sign-in-client`): the client only (`src/platform/adresults/google-oauth.ts`: sign-in address with state and PKCE, exchange with a check of the granted scope, refresh), two optional platform settings and a local fake; `test/google-oauth-client.test.ts`, 15 tests. No request went to Google. No storage, no route, no screen, so no box is ticked.
 There is no revoke call on purpose: it would end the access of every business connected with the same Google person. Part 2 (after the connection storage) adds the return address, which also refuses a suspended, restoring or moving business, the state table, the cookie and the card.
+Part 2 built 2026-12-26 (branch `m16-14a-google-connection`, outline `m16-14a2`): `POST /v1/ad-results/connections/google/sign-in` and the return `GET /oauth/google/callback` (outside /v1; the same session check), `src/modules/adresult/google-sign-in.ts`, warning `google_sign_in_not_available`. The sign-in row keeps what its start saw (`seen_connection_id`, `seen_version`, two columns that go with migration 000097): the return replaces only that connection at that version, else it ends `failed` and the stored token goes at once. Every pass of the return takes the shared lifecycle lock first. Accepted (coordinator, 2026-12-26): the second factor is asked at the start only, not again at the return; the return is bound to the same session and lives 10 minutes.
 Isolation cases: the sign-in belongs to the business that started it; another tenant's connection answers 404.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 

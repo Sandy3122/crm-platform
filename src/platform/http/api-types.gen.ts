@@ -6533,6 +6533,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ad-results/connections/google/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a Google sign-in for the Google connection
+         * @description Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The first sign-in sends no `If-Match`; another one while a Google connection is shown (other account numbers, or Reconnect after its access expired) sends that connection's ETag (428 without, 412 when it changed meanwhile). `account_id` is the Google Ads customer number, `login_account_id` the manager account it is reached through, if any: 10 digits each, spaces and dashes allowed. The answer is the address of Google's sign-in page for the browser to open, and a short cookie (10 minutes) that the return needs; the address holds a one-time state, so this route takes no Idempotency-Key and nothing of it is stored for a replay. Google sends the person back to this system's return address, which ends at the connections page with `google=connected`, `cancelled` or `failed`; only then is the connection made (or swapped), audited as `ad_result_connection.connected`. A sign-in not used within 10 minutes ends by itself. 400 with errors[] `platform` / `not_available` when Google sign-in is not set up on this system; 503 `database_unavailable` when no secret store is set up.
+         */
+        post: operations["startGoogleAdResultsSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ad-results/connections/{id}": {
         parameters: {
             query?: never;
@@ -6640,7 +6660,7 @@ export interface components {
             connections: components["schemas"]["AdResultConnection"][];
             /** @description Whether this system can send to this platform at all yet. While false, results wait and end `too_old`. */
             sending_available: boolean;
-            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`, `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is), `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the same way, and not for a token that was only not checked). */
+            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`, `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is), `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the same way, and not for a token that was only not checked), `google_sign_in_not_available` (Google: sign-in is not set up on this system yet, so it cannot be connected). */
             warnings: string[];
         };
         AdResultPlatformChange: {
@@ -24580,6 +24600,52 @@ export interface operations {
             409: components["responses"]["Problem"];
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    startGoogleAdResultsSignIn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description When a Google connection is shown, its ETag; none on the first sign-in. */
+                "If-Match"?: string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example 123-456-7890 */
+                    account_id: string;
+                    login_account_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The address of Google's sign-in page. */
+            200: {
+                headers: {
+                    /** @description The sign-in's short cookie (HttpOnly, Secure, 10 minutes). */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uri */
+                        address: string;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
