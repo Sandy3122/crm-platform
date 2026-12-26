@@ -161,7 +161,9 @@ export async function previewPlanEdit(
 export async function savePlan(db: Database, preview: PlanEditPreview): Promise<{ created: boolean }> {
   if (preview.overridesOutside > 0) throw new PlanEditRefused('overrides_outside_bounds');
   return db.withProvisioner(uuidv7(), async (tx) => {
-    // under the lock set-plan also takes: count again, so an override set since the preview is not left outside
+    // under the lock set-plan also takes: count again, so an override set since the preview is not left outside. The
+    // count opens dispatcher and tenant transactions while this provisioner one is open: they come from other pools than
+    // the provisioner's (src/platform/db), so this cannot wait on itself; set-plan waits on the lock, not on a pool.
     await lockPlanCatalogue(tx);
     if (!preview.created) {
       const { overridesOutside } = await businessesOnPlan(db, preview.code, preview.bounds);
