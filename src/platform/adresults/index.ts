@@ -6,6 +6,7 @@ export {
   DATAMANAGER_HOST,
   GOOGLE_EVENT_SOURCE,
   GOOGLE_IN_FLIGHT,
+  GOOGLE_IN_FLIGHT_WAIT_MS,
   GOOGLE_LIMITS,
   GOOGLE_MATCH_KEYS,
   GOOGLE_PER_MINUTE,
@@ -28,6 +29,7 @@ export {
   googleRetryAt,
   googleStatusAnswer,
 } from './google-errors.ts';
+export { GOOGLE_EVENTS_PER_DAY, GoogleShareRate } from './google-share.ts';
 export {
   Concealed,
   createGoogleOAuthClient,
@@ -54,6 +56,7 @@ export {
 } from './meta.ts';
 export { classifyMetaError, type MetaErrorClass, metaAnswerOf, metaRetryAt } from './meta-errors.ts';
 export {
+  type AdSendRate,
   afterNoAnswer,
   BUSY_FIRST_MS,
   BUSY_MAX_MS,

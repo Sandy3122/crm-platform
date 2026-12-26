@@ -144,6 +144,7 @@ import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { feedRules } from './feed-rules.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
+import { googleSendingOn } from './google-ad-senders.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
@@ -697,15 +698,21 @@ export function composeApi(deps: {
   const production = deps.config.production === true && deps.secrets !== undefined;
   const simulated = deps.config.adResultsSimulator !== undefined;
   const adSender = production || simulated;
+  // M16-14a part 2: THE Google sign-in client (config `googleOAuth` and the public address); M16-14b part 2: "sending available"
+  // asks the same condition the worker uses (google-ad-senders.ts), so the page and the worker never differ
+  const googleOAuth = googleOAuthClientOf(config, clock);
   registerAdResultRoutes(server.app, server.pipeline, {
     clock,
     secrets: deps.secrets,
-    sendingAvailable: (platform) => simulated || (production && platform === 'meta'),
+    sendingAvailable: (platform) =>
+      simulated ||
+      (production && platform === 'meta') ||
+      (platform === 'google' && googleSendingOn({ production, secrets: deps.secrets, oauth: googleOAuth })),
     wake: adSender ? adResultWakeOf(() => registry, clock) : undefined,
     checkMetaToken: production ? (o) => checkMetaToken({ ...o, clock }) : undefined,
     // M16-14a part 2: Google sign-in only with the OAuth client AND the public address (the return address is registered at
     // Google exactly). Its token call reaches Google's real host from production only (google-oauth.ts)
-    google: googleOAuthClientOf(config, clock),
+    google: googleOAuth,
   });
   // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
   // contact-time windows; a connect's key pair only in the secret store, the webhook address from the public base URL
