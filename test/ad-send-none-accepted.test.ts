@@ -22,6 +22,7 @@ import {
   HOUR,
   MINUTE,
   mode,
+  poolOf,
   ready,
   rowOf,
   type SenderRig,
@@ -29,6 +30,7 @@ import {
   settle,
   simOf,
   tick,
+  until,
 } from './support/ad-sender.ts';
 import { createTestDb, type TestDb } from './support/db.ts';
 
@@ -174,16 +176,54 @@ describe('the notice', () => {
     expect(await items(x.w.tn.tenantId)).toHaveLength(0);
   });
 
-  it('an accepted result between the queueing and the sending withholds the mail (still true when sent)', async () => {
-    const { x, boss } = await dry('none-late');
+  /** only the senders run (pool c), until the row is accepted: the queued notice stays queued meanwhile */
+  const sendersOnly = async (rowId: string) => {
+    for (let i = 0; i < 20 && (await rowOf(r, rowId)).state !== 'accepted'; i++) {
+      await poolOf(r, 'c', `none-late-c-${i}`).runOnce();
+      clock.advance(5_000);
+    }
+    expect((await rowOf(r, rowId)).state, 'the fixture: accepted between the queueing and the sending').toBe(
+      'accepted',
+    );
+  };
+
+  it('a result really tried after the refusals and accepted between the queueing and the sending withholds the mail (still true when sent)', async () => {
+    const { x, boss, spares } = await dry('none-late');
     clock.advance(25 * HOUR);
     expect(await hourly(x.w)).toBe(1);
-    await root.query(
-      `update adresult.setting set last_accepted_at = $2 where tenant_id = $1 and platform = 'meta'`,
-      [x.w.tn.tenantId, clock.now()],
-    );
+    const spare = spares[0]?.rowId as string;
+    await root.query(`update adresult.ad_result set next_attempt_at = $2 where id = $1`, [
+      spare,
+      clock.now(),
+    ]);
+    await t.db.withTenant(x.w.tn.tenantId, (tx) => wakeAdResultSender(tx, r.reg, clock, 'meta', clock.now()));
+    await sendersOnly(spare);
     await settle(r);
-    expect(mailTo(boss), 'something was accepted since: not true any more').toHaveLength(0);
+    expect(mailTo(boss), 'something was accepted since the refusals: not true any more').toHaveLength(0);
+  });
+
+  it('an acceptance recorded late for a result tried BEFORE the refusals does not drop the queued mail', async () => {
+    const a = await ready(r, 'none-late-before', { kind: 'google' });
+    const b = await ready(r, 'none-late-before', { kind: 'google', like: a });
+    await root.query(`update adresult.ad_result set next_attempt_at = $2 where id = $1`, [
+      b.rowId,
+      new Date(clock.now().getTime() + 2 * MINUTE),
+    ]);
+    const boss = await admin(r, a.w, 'nonelatebefore');
+    const sim = simOf(r, a.w, 'google');
+    sim.controls.will({ kind: 'take' });
+    sim.controls.will({ kind: 'refuse', code: 'bad_value' });
+    await connect(r, a.w, 'google');
+    await settle(r);
+    expect((await rowOf(r, a.rowId)).state, 'the fixture: A taken first').toBe('checking');
+    await until(r, async () => (await rowOf(r, b.rowId)).state === 'refused', { stepMs: MINUTE, max: 30 });
+    clock.advance(26 * HOUR);
+    expect(await hourly(a.w), 'A is not an answer yet: B is refused and nothing was accepted').toBe(1);
+    // now A's acceptance is recorded, between the queueing and the sending
+    sim.controls.settleTaken();
+    await sendersOnly(a.rowId);
+    await settle(r);
+    expect(mailTo(boss), 'A was tried before the refusals: the refusals still stand').toHaveLength(1);
   });
 
   it('an expired or blocked connection has its own notice: this one is not sent for it', async () => {
@@ -263,5 +303,48 @@ describe('the notice is never untrue about a quiet or a new business', () => {
     await settle(r);
     expect(mailTo(boss)).toHaveLength(1);
     expect(await hourly(x.w), 'once per spell').toBe(0);
+  });
+
+  it('a late acceptance: A tried first and its acceptance is recorded later through a status question; B and C tried after A, were refused, more than 24 hours ago: the notice goes, once', async () => {
+    const a = await ready(r, 'none-late-accept', { kind: 'google' });
+    const later = [
+      await ready(r, 'none-late-accept', { kind: 'google', like: a }),
+      await ready(r, 'none-late-accept', { kind: 'google', like: a }),
+    ];
+    for (const b of later)
+      await root.query(`update adresult.ad_result set next_attempt_at = $2 where id = $1`, [
+        b.rowId,
+        new Date(clock.now().getTime() + 2 * MINUTE),
+      ]);
+    const boss = await admin(r, a.w, 'nonelateaccept');
+    const sim = simOf(r, a.w, 'google');
+    sim.controls.will({ kind: 'take' });
+    sim.controls.will({ kind: 'refuse', code: 'bad_value' });
+    sim.controls.will({ kind: 'refuse', code: 'bad_value' });
+    await connect(r, a.w, 'google');
+    await settle(r);
+    expect((await rowOf(r, a.rowId)).state, 'the fixture: A is taken, not answered').toBe('checking');
+    // B and C are tried after A's first attempt and refused
+    await until(
+      r,
+      async () => {
+        const states = await Promise.all(later.map(async (b) => (await rowOf(r, b.rowId)).state));
+        return states.every((x) => x === 'refused');
+      },
+      { stepMs: MINUTE, max: 30 },
+    );
+    for (const b of later) expect((await rowOf(r, b.rowId)).state, 'the fixture: refused').toBe('refused');
+    // more than a day later the platform answers A's question: accepted, recorded now
+    clock.advance(26 * HOUR);
+    sim.controls.settleTaken();
+    await settle(r);
+    expect((await rowOf(r, a.rowId)).state, 'the fixture: A accepted, recorded late').toBe('accepted');
+    expect(
+      await hourly(a.w),
+      'the tries of B and C came after the first attempt of the accepted result',
+    ).toBe(1);
+    await settle(r);
+    expect(mailTo(boss)).toHaveLength(1);
+    expect(await hourly(a.w), 'once per spell').toBe(0);
   });
 });
