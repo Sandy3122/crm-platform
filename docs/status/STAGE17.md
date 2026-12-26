@@ -826,6 +826,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 **M16-17 done 2026-12-25 (repair, present since M1):** the finished web app showed raw text codes instead of counts and names; the build now puts every text into its final form and stops when it cannot (the ids are not shortened any more; a text that is not a message is marked `/* not-a-message */`). At the milestone close `production-build.spec.ts` must run against the built app.
 **M16-07 part 1 done 2026-12-25:** the pages Ads, Websites and Ads, URL values; the form code asks which website the form is on, so the ad comes with the lead.
 **M16-07 part A3a done 2026-12-25:** the page Ads, Meaning of values: a business says what a URL value stands for (set a field to an option) and which source a website lead gets, in order. New route `GET /v1/tracking/fields`. Older leads and the count of values without a meaning are part A3b.
+**M16-07 part A3b built 2026-12-26 (branch `m16-a3b-older-leads-screen`, waits for review):** on the same page a business sees the values that no meaning matches yet, with how many leads each came with, and can give one a meaning in one step; it can also fill the empty fields of older leads: the count first, what will and will not change, then running and done. Links to the page from the lead's visit and the campaign report. Nothing new on the server.
 
 ## Environment notes
 
