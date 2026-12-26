@@ -12,6 +12,7 @@ import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import type { Mailer } from '../mail/index.ts';
+import { TENANT_ADMIN_ROLE } from '../policy/admin-role.ts';
 import {
   ensureIdentity,
   type IdentityKeys,
@@ -95,7 +96,7 @@ export function createInviteService(deps: InviteDeps): InviteService {
           .executeTakeFirstOrThrow();
         await audit(tx, {
           actorType: invitedBy ? 'membership' : 'operator',
-          actorId: invitedBy,
+          actorId: invitedBy ?? operator?.operator ?? null,
           action: 'membership.invited',
           entityType: 'membership',
           entityId: membershipId,
@@ -120,6 +121,40 @@ export function createInviteService(deps: InviteDeps): InviteService {
 }
 
 /** The tenant a link points at, or null for anything that is not an invite link (checked before any query). */
+/**
+ * The business's first admin, for the operator console's "send a new invite" (M17-07): the oldest active staff Membership
+ * holding the system "Tenant admin" role, and whether an invite of theirs was ever used (then their own team invites from
+ * here on). Read in the business's own tenant transaction. Ids only.
+ */
+export async function firstTenantAdmin(
+  db: Database,
+  tenantId: string,
+): Promise<{ membershipId: string; accepted: boolean } | null> {
+  return db.withTenant(tenantId, async (tx) => {
+    const row = await tx.db
+      .selectFrom('iam.role_assignment as a')
+      .innerJoin('iam.role as r', 'r.id', 'a.role_id')
+      .innerJoin('iam.membership as m', 'm.id', 'a.membership_id')
+      .select(['m.id'])
+      .where('r.name', '=', TENANT_ADMIN_ROLE)
+      .where('r.is_system', '=', true)
+      .where('m.status', '=', 'active')
+      .where('m.kind', '=', 'staff')
+      .orderBy('m.created_at')
+      .orderBy('m.id')
+      .limit(1)
+      .executeTakeFirst();
+    if (!row) return null;
+    const used = await tx.db
+      .selectFrom('iam.membership_invite')
+      .select('id')
+      .where('membership_id', '=', row.id)
+      .where('used_at', 'is not', null)
+      .executeTakeFirst();
+    return { membershipId: row.id, accepted: used !== undefined };
+  });
+}
+
 export function inviteTenant(token: string): string | null {
   const m = LINK.exec(token);
   return m?.[1] && isUuid(m[1]) ? m[1] : null;
