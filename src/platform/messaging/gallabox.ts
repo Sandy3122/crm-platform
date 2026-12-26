@@ -518,6 +518,8 @@ export function gallaboxChannelFromSecret(
   secretRef: string,
   target: { accountId: string; channelId: string },
   rest: Omit<GallaboxOptions, 'accountId' | 'channelId' | 'credentials'>,
+  /** the business of the connection: its key pair must carry that business's tag (M15) */
+  tenantId?: string,
 ): MessagingChannel {
   return createGallaboxChannel({
     ...rest,
@@ -525,7 +527,9 @@ export function gallaboxChannelFromSecret(
     credentials: async () => {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0]));
+        parsed = JSON.parse(
+          await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0], tenantId),
+        );
       } catch (e) {
         if (e instanceof SecretError) throw e;
         throw new SecretError('invalid');
@@ -541,9 +545,14 @@ export function gallaboxChannelFromSecret(
  * Whether the store says it has no such key pair. A store that fails or cannot be read is an error, never a "missing". The
  * value is not looked at or returned.
  */
-export async function gallaboxSecretMissing(secrets: SecretStore, secretRef: string): Promise<boolean> {
+export async function gallaboxSecretMissing(
+  secrets: SecretStore,
+  secretRef: string,
+  tenantId: string,
+): Promise<boolean> {
+  // another deployment's or business's secret is an error (its code), never "missing"
   try {
-    await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0]);
+    await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0], tenantId);
     return false;
   } catch (e) {
     if (e instanceof SecretError && e.code === 'not_found') return true;
@@ -559,10 +568,11 @@ export async function gallaboxSecretMissing(secrets: SecretStore, secretRef: str
 export async function gallaboxStoredDisplayPhone(
   secrets: SecretStore,
   secretRef: string,
+  tenantId?: string,
 ): Promise<string | undefined> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0]));
+    parsed = JSON.parse(await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0], tenantId));
   } catch {
     return undefined;
   }
