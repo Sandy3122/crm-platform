@@ -1,0 +1,237 @@
+// Our own operators (M17-02, PADR-102): the accounts of the operator console, kept in platform.operator, and the one way an
+// entry reaches the add-only activity log platform.operator_action. Platform-scoped: every statement runs through
+// `withPlatform` (crm_app without a tenant context); nothing here reads or writes a business's data.
+//
+// An operator is tied to a global identity (issuer crm-ops, subject = the operator id), so the authenticator code of M17-03
+// reuses iam.identity_credential and the founder look reuses the Membership machinery (PADR-023). The address is never
+// stored or logged in plain text: it is sealed under the identity encryption key with the operator id as additional data
+// (bytes copied into another row do not open) and found by an HMAC in its own domain, so it never collides with the
+// staff sign-in address of iam.identity_email (a founder may also be staff of a business).
+import type { Clock } from '../clock/index.ts';
+import { type Database, type PlatformTx, sql } from '../db/index.ts';
+import { mac } from '../identity/codes.ts';
+import { type IdentityKeys, normalizeEmail } from '../identity/index.ts';
+import { isUuid, uuidv7 } from '../ids.ts';
+import { open, seal } from '../security/seal.ts';
+
+export const OPERATOR_ISSUER = 'crm-ops';
+export const OPERATOR_ROLES = ['owner', 'support', 'billing'] as const;
+export type OperatorRole = (typeof OPERATOR_ROLES)[number];
+export const OPERATOR_ACTION_RESULTS = ['attempted', 'done', 'refused', 'failed', 'preview'] as const;
+export type OperatorActionResult = (typeof OPERATOR_ACTION_RESULTS)[number];
+
+// the shapes the table's CHECKs hold; checked here first so a bad value is refused with a clear message, not a 23514
+const ACTION = /^[a-z][a-z0-9_]{1,40}(\.[a-z][a-z0-9_]{1,40}){0,3}$/;
+const CODE = /^[a-z][a-z0-9_]{0,63}$/;
+const TICKET = /^[A-Z]{2,10}-[0-9]{1,10}$/;
+
+/** The lookup value of a normalised operator address (HMAC-SHA-256, label 'operator_email'). */
+export const operatorEmailHash = (keys: Pick<IdentityKeys, 'hmacKey'>, email: string): Buffer =>
+  mac(keys, 'operator_email', email);
+
+/** The stored form of an operator's address: sealed, bound to the operator's id. */
+export const sealOperatorEmail = (keys: IdentityKeys, operatorId: string, email: string): Buffer =>
+  seal(keys.encryptionKey, email, operatorId);
+
+/** Opens what `sealOperatorEmail` stored for this operator id; throws on any other id or key (never says why). */
+export const openOperatorEmail = (keys: IdentityKeys, operatorId: string, sealed: Uint8Array): string =>
+  open(keys.encryptionKey, sealed, operatorId).toString('utf8');
+
+export interface Operator {
+  id: string;
+  identityId: string;
+  role: OperatorRole;
+  state: 'active' | 'disabled';
+  createdAt: Date;
+  disabledAt: Date | null;
+}
+
+/** The operator with this address, active or disabled; undefined when there is none. The address is never logged. */
+export async function operatorByEmail(
+  db: Database,
+  keys: IdentityKeys,
+  rawEmail: string,
+): Promise<Operator | undefined> {
+  const hash = operatorEmailHash(keys, normalizeEmail(rawEmail));
+  const row = await db.withPlatform(({ db: tx }) =>
+    tx
+      .selectFrom('platform.operator')
+      .select(['id', 'identity_id', 'role', 'state', 'created_at', 'disabled_at'])
+      .where('email_hash', '=', hash)
+      .executeTakeFirst(),
+  );
+  return row
+    ? {
+        id: row.id,
+        identityId: row.identity_id,
+        role: row.role,
+        state: row.state,
+        createdAt: new Date(row.created_at),
+        disabledAt: row.disabled_at ? new Date(row.disabled_at) : null,
+      }
+    : undefined;
+}
+
+/** An activity-log entry with a value the rules refuse (nothing was stored). Names the field, never the value. */
+export class OperatorActionInputError extends Error {}
+
+export interface OperatorActionEntry {
+  operatorId: string;
+  /** the role the operator had when acting (kept even if the role changes later) */
+  operatorRole: OperatorRole;
+  /** a dotted lower-case code, e.g. `operator.first_owner_created` */
+  action: string;
+  businessId?: string | null;
+  reasonCode?: string | null;
+  ticket?: string | null;
+  result: OperatorActionResult;
+  resultCode?: string | null;
+  correlationId?: string | null;
+  /** the founder look's chosen length (60 to 480 minutes); only on that action */
+  durationMinutes?: number | null;
+}
+
+/**
+ * Adds one entry to the activity log inside the caller's platform transaction (so the entry and the change it records
+ * commit together). Codes, ids and the platform clock's time only: there is no field for free text. M17-04 builds the
+ * route-side helper on top of this.
+ */
+export async function recordOperatorAction(
+  tx: PlatformTx,
+  entry: OperatorActionEntry,
+  clock: Clock,
+): Promise<string> {
+  if (!isUuid(entry.operatorId)) throw new OperatorActionInputError('operator must be a uuid');
+  if (!(OPERATOR_ROLES as readonly string[]).includes(entry.operatorRole))
+    throw new OperatorActionInputError('role must be owner, support or billing');
+  if (!ACTION.test(entry.action))
+    throw new OperatorActionInputError('action must be a dotted lower-case code');
+  if (entry.businessId != null && !isUuid(entry.businessId))
+    throw new OperatorActionInputError('business must be a uuid');
+  if (entry.reasonCode != null && !CODE.test(entry.reasonCode))
+    throw new OperatorActionInputError('reason must be a short lower-case code');
+  if (entry.ticket != null && !TICKET.test(entry.ticket))
+    throw new OperatorActionInputError('ticket must look like OPS-1234');
+  if (!(OPERATOR_ACTION_RESULTS as readonly string[]).includes(entry.result))
+    throw new OperatorActionInputError('result must be attempted, done, refused, failed or preview');
+  if (entry.resultCode != null && !CODE.test(entry.resultCode))
+    throw new OperatorActionInputError('result code must be a short lower-case code');
+  if (entry.correlationId != null && !isUuid(entry.correlationId))
+    throw new OperatorActionInputError('correlation id must be a uuid');
+  if (
+    entry.durationMinutes != null &&
+    !(Number.isInteger(entry.durationMinutes) && entry.durationMinutes >= 60 && entry.durationMinutes <= 480)
+  )
+    throw new OperatorActionInputError('duration must be a whole number of minutes from 60 to 480');
+  const id = uuidv7();
+  await tx.db
+    .insertInto('platform.operator_action')
+    .values({
+      id,
+      at: clock.now(),
+      operator_id: entry.operatorId,
+      operator_role: entry.operatorRole,
+      action: entry.action,
+      business_id: entry.businessId ?? null,
+      reason_code: entry.reasonCode ?? null,
+      ticket: entry.ticket ?? null,
+      result: entry.result,
+      result_code: entry.resultCode ?? null,
+      correlation_id: entry.correlationId ?? null,
+      duration_minutes: entry.durationMinutes ?? null,
+    })
+    .execute();
+  return id;
+}
+
+/** The first owner was not made (nothing was stored). `code` is safe to print; the message never holds the address. */
+export class FirstOwnerRefused extends Error {
+  readonly code: 'owner_exists' | 'address_in_use' | 'bad_ticket';
+  constructor(code: 'owner_exists' | 'address_in_use' | 'bad_ticket') {
+    super(
+      {
+        owner_exists:
+          'an owner already exists: the first owner is made only once; later operators are invited from the panel',
+        address_in_use: 'this address already belongs to an operator',
+        bad_ticket: 'the ticket must look like OPS-1234',
+      }[code],
+    );
+    this.code = code;
+  }
+}
+
+export type FirstOwnerState = 'none' | 'owner_exists';
+
+/** Whether an owner exists (active or disabled): the bootstrap runs only while there is none. */
+export async function firstOwnerState(db: Database): Promise<FirstOwnerState> {
+  const row = await db.withPlatform(({ db: tx }) =>
+    tx.selectFrom('platform.operator').select('id').where('role', '=', 'owner').limit(1).executeTakeFirst(),
+  );
+  return row ? 'owner_exists' : 'none';
+}
+
+/**
+ * Makes the first owner: a crm-ops identity, the operator row (address sealed) and one activity-log entry, in one
+ * transaction. Refused, with nothing stored, once ANY owner exists (active or disabled): a disabled last owner is not a way
+ * back in for whoever can run this command. Two runs at once make one owner (a transaction-level advisory lock serialises
+ * them; the loser sees the winner's owner and is refused).
+ */
+export async function createFirstOwner(
+  db: Database,
+  keys: IdentityKeys,
+  input: { email: string; ticket?: string; correlationId?: string },
+  clock: Clock,
+): Promise<{ operatorId: string; identityId: string }> {
+  const email = normalizeEmail(input.email);
+  if (input.ticket !== undefined && !TICKET.test(input.ticket)) throw new FirstOwnerRefused('bad_ticket');
+  const hash = operatorEmailHash(keys, email);
+  return db.withPlatform(async (tx) => {
+    await sql`select pg_advisory_xact_lock(hashtextextended('ops:first-owner', 0))`.execute(tx.db);
+    const owner = await tx.db
+      .selectFrom('platform.operator')
+      .select('id')
+      .where('role', '=', 'owner')
+      .limit(1)
+      .executeTakeFirst();
+    if (owner) throw new FirstOwnerRefused('owner_exists');
+    const taken = await tx.db
+      .selectFrom('platform.operator')
+      .select('id')
+      .where('email_hash', '=', hash)
+      .executeTakeFirst();
+    if (taken) throw new FirstOwnerRefused('address_in_use');
+    const now = clock.now();
+    const operatorId = uuidv7();
+    const identityId = uuidv7();
+    await tx.db
+      .insertInto('iam.identity')
+      .values({ id: identityId, issuer: OPERATOR_ISSUER, subject: operatorId })
+      .execute();
+    await tx.db
+      .insertInto('platform.operator')
+      .values({
+        id: operatorId,
+        identity_id: identityId,
+        issuer: OPERATOR_ISSUER,
+        email_hash: hash,
+        email_ciphertext: sealOperatorEmail(keys, operatorId, email),
+        role: 'owner',
+        created_at: now,
+      })
+      .execute();
+    await recordOperatorAction(
+      tx,
+      {
+        operatorId,
+        operatorRole: 'owner',
+        action: 'operator.first_owner_created',
+        reasonCode: 'bootstrap',
+        ticket: input.ticket ?? null,
+        result: 'done',
+        correlationId: input.correlationId ?? null,
+      },
+      clock,
+    );
+    return { operatorId, identityId };
+  });
+}
