@@ -7,13 +7,13 @@ import { ActionDialog } from '@ops/components/action-dialog';
 import { PageStates } from '@ops/components/page-states';
 import { LabeledSelect } from '@ops/components/why-fields';
 import { isExactAddress, TEAM_REASONS } from '@ops/lib/people-rules';
-import { peopleProblemWords, roleLabel } from '@ops/lib/people-words';
+import { peopleProblemWords, roleLabel, whenUtc } from '@ops/lib/people-words';
 import { t } from '@ops/lib/t';
 import { useTitle } from '@ops/lib/use-title';
 import { canOpen, type OpsRole, ROLES } from '@ops/nav/menu';
 import { session } from '@ops/session/store';
 import { ShieldCheck } from 'lucide-react';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useAnnouncer } from '@/components/patterns/announcer';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
@@ -27,7 +27,12 @@ type Acting =
   | { kind: 'invite' }
   | { kind: 'role'; op: Operator }
   | { kind: 'reset'; op: Operator }
-  | { kind: 'disable'; op: Operator };
+  | { kind: 'disable'; op: Operator }
+  | { kind: 'resend'; op: Operator };
+
+const addressId = (op: Operator) => `operator-${op.operatorId}`;
+const inviteRanOut = (op: Operator) =>
+  op.state === 'invited' && op.inviteExpiresAt !== null && Date.parse(op.inviteExpiresAt) <= Date.now();
 
 export function TeamPage() {
   const me = useSyncExternalStore(session.subscribe, session.get);
@@ -51,7 +56,18 @@ export function TeamPage() {
 function TeamWork({ title, myId }: { title: string; myId: string }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [acting, setActing] = useState<Acting | null>(null);
+  // after an action whose button goes away (Disable), focus lands on that operator's address, not on the page
+  const [focusOn, setFocusOn] = useState<{ id: string; n: number } | null>(null);
+  const caption = useRef<HTMLTableCaptionElement>(null);
   const { announce, region } = useAnnouncer();
+
+  useEffect(() => {
+    if (!focusOn || acting) return;
+    const target = document.getElementById(focusOn.id);
+    if (target) target.focus();
+    else caption.current?.focus();
+  }, [focusOn, acting]);
+  const landOn = (op: Operator) => setFocusOn((f) => ({ id: addressId(op), n: (f?.n ?? 0) + 1 }));
 
   const refresh = useCallback(() => {
     setLoad({ kind: 'loading' });
@@ -100,9 +116,9 @@ function TeamWork({ title, myId }: { title: string; myId: string }) {
         />
       )}
       {load.kind === 'ready' && load.items.length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]">
           <Table>
-            <caption id="team-caption" className="sr-only">
+            <caption id="team-caption" ref={caption} tabIndex={-1} className="sr-only">
               {t('ops.team.caption', 'Operators of the console')}
             </caption>
             <TableHeader>
@@ -123,7 +139,12 @@ function TeamWork({ title, myId }: { title: string; myId: string }) {
                 return (
                   <TableRow key={op.operatorId}>
                     <TableCell>
-                      <span dir="ltr">
+                      <span
+                        id={addressId(op)}
+                        tabIndex={-1}
+                        dir="ltr"
+                        className="rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus)]"
+                      >
                         {op.email ?? t('ops.team.addressUnavailable', 'Address cannot be shown')}
                       </span>
                       {self && (
@@ -134,7 +155,16 @@ function TeamWork({ title, myId }: { title: string; myId: string }) {
                     </TableCell>
                     <TableCell>{roleLabel(op.role)}</TableCell>
                     <TableCell>
-                      <StateBadge state={op.state} />
+                      <div className="flex flex-col items-start gap-1">
+                        <StateBadge state={op.state} expired={inviteRanOut(op)} />
+                        {op.state === 'invited' && op.inviteExpiresAt && !inviteRanOut(op) && (
+                          <span className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+                            {t('ops.team.inviteUntil', 'Open until {when}', {
+                              when: whenUtc(op.inviteExpiresAt),
+                            })}
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>
                       {op.authenticatorSet
@@ -143,26 +173,47 @@ function TeamWork({ title, myId }: { title: string; myId: string }) {
                     </TableCell>
                     <TableCell>
                       {live && (
+                        // each button names its operator for a screen reader (the address beside it)
                         <div className="flex flex-wrap justify-end gap-2">
-                          <Button size="sm" variant="ghost" onPress={() => setActing({ kind: 'role', op })}>
+                          {op.state === 'invited' && op.email && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-describedby={addressId(op)}
+                              onPress={() => setActing({ kind: 'resend', op })}
+                            >
+                              {t('ops.team.action.resend', 'Resend invite')}
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-describedby={addressId(op)}
+                            onPress={() => setActing({ kind: 'role', op })}
+                          >
                             {t('ops.team.action.role', 'Change role')}
                           </Button>
                           {!self && op.authenticatorSet && (
                             <Button
                               size="sm"
                               variant="ghost"
+                              aria-describedby={addressId(op)}
                               onPress={() => setActing({ kind: 'reset', op })}
                             >
                               {t('ops.team.action.reset', 'Reset authenticator')}
                             </Button>
                           )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onPress={() => setActing({ kind: 'disable', op })}
-                          >
-                            {t('ops.team.action.disable', 'Disable')}
-                          </Button>
+                          {/* not on your own row: another owner disables you */}
+                          {!self && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-describedby={addressId(op)}
+                              onPress={() => setActing({ kind: 'disable', op })}
+                            >
+                              {t('ops.team.action.disable', 'Disable')}
+                            </Button>
+                          )}
                         </div>
                       )}
                     </TableCell>
@@ -227,9 +278,31 @@ function TeamWork({ title, myId }: { title: string; myId: string }) {
           ticket="none"
           onClose={() => setActing(null)}
           onConfirm={async ({ reason }) => {
-            replace(await team.disable(acting.op.operatorId, reason));
+            const next = await team.disable(acting.op.operatorId, reason);
+            replace(next);
             setActing(null);
+            landOn(next);
             announce(t('ops.team.disable.done', 'Operator disabled.'));
+          }}
+        />
+      )}
+      {acting?.kind === 'resend' && acting.op.email && (
+        <ActionDialog
+          title={t('ops.team.resend.title', 'Send the invite again?')}
+          description={t(
+            'ops.team.resend.description',
+            'We e-mail them the link again. The invite works for 7 days from now.',
+          )}
+          confirmLabel={t('ops.team.resend.confirm', 'Resend invite')}
+          reasons={TEAM_REASONS}
+          ticket="none"
+          onClose={() => setActing(null)}
+          onConfirm={async ({ reason }) => {
+            const next = await team.invite(acting.op.email ?? '', acting.op.role, reason);
+            replace(next);
+            setActing(null);
+            landOn(next);
+            announce(t('ops.team.resend.done', 'Invitation sent again.'));
           }}
         />
       )}
@@ -237,12 +310,16 @@ function TeamWork({ title, myId }: { title: string; myId: string }) {
   );
 }
 
-function StateBadge({ state }: { state: Operator['state'] }) {
+function StateBadge({ state, expired }: { state: Operator['state']; expired: boolean }) {
   switch (state) {
     case 'active':
       return <Badge variant="success">{t('ops.team.state.active', 'Active')}</Badge>;
     case 'invited':
-      return <Badge variant="warning">{t('ops.team.state.invited', 'Invited')}</Badge>;
+      return expired ? (
+        <Badge variant="danger">{t('ops.team.state.inviteExpired', 'Invite expired')}</Badge>
+      ) : (
+        <Badge variant="warning">{t('ops.team.state.invited', 'Invited')}</Badge>
+      );
     default:
       return <Badge variant="secondary">{t('ops.team.state.disabled', 'Disabled')}</Badge>;
   }
