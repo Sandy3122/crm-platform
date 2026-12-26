@@ -470,7 +470,8 @@ export async function placedWarnings(
     }
     if (raw.type !== 'action' || raw.action === undefined) continue;
     for (const def of automation.actions().filter((a) => a.kind === raw.action)) {
-      for (const w of (await def.warningsOf?.(tx, raw.params ?? {}, { access, entityType })) ?? [])
+      for (const w of (await def.warningsOf?.(tx, raw.params ?? {}, { access, entityType, triggerEvent })) ??
+        [])
         add({ setupId, rowId, field: w.field, code: w.code });
     }
   }

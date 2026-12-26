@@ -10226,7 +10226,7 @@ export interface components {
         WorkflowStepWarning: {
             /** @description The id of the step in the definition. */
             step_id: string;
-            /** @description The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may read that field. */
+            /** @description The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may read that field. For `may_message_twice` (a message step on "new contact" while a published "new lead" automation also messages, or the other way round) it is the id of that other automation, or `automation` for a viewer without `workflows.view`. */
             field: string;
             /** @description A code, for example `unique_field`. Never a value. */
             code: string;
