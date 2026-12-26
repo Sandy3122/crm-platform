@@ -14,10 +14,10 @@
 // It is SELF-DECLARED and NOT VERIFIED: nothing checks it against your real network or place. If the tenant has listed
 // allowed locations, a request without one of them is refused and nothing is stored; the tenant sees the label you gave.
 import { parseArgs } from 'node:util';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { OperatorAccessInputError, requestOperatorAccess } from '../../src/platform/identity/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: node tools/ops/request-operator-access.ts --tenant <tenant uuid> --identity <operator identity uuid> --reason <code> --ticket <OPS-1234> [--minutes <1..480>] [--location <code>]\n' +
@@ -65,7 +65,7 @@ if (args.minutes !== undefined) {
 }
 
 // the database settings come only from the environment it is given (the API's), never from a local file
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 const correlationId = uuidv7();
 try {
   const { id } = await requestOperatorAccess(db, {

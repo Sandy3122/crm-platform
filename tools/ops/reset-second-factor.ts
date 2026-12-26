@@ -25,12 +25,13 @@ import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { configuredMailer } from '../../src/app/mailer.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { type Config, loadConfig } from '../../src/platform/config/index.ts';
+import type { Config } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { staffIdentityByEmail, staffSignInEmails } from '../../src/platform/identity/index.ts';
 import { resetSecondFactor, SecondFactorResetRefused } from '../../src/platform/identity/second-factor.ts';
 import { isUuid, uuidv7 } from '../../src/platform/ids.ts';
 import type { Mailer } from '../../src/platform/mail/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: npm run ops:reset-second-factor -- (--tenant <tenant uuid> | --target <identity uuid>) --operator <operator identity uuid> --ticket <OPS-1234> --reason <code>   (with --tenant: the e-mail address on stdin)';
@@ -87,7 +88,7 @@ async function readAddressLine(): Promise<string> {
 let config: Config;
 let mailer: Mailer;
 try {
-  config = loadConfig();
+  config = loadOpsConfig();
   mailer = configuredMailer(config);
 } catch (e) {
   fail((e as Error).message);

@@ -7,11 +7,11 @@
 // Without --confirm it only says how many feeds it would renew. Prints tenant ids only. Running it twice is harmless: the
 // clients read in full once more. Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (run the same command again).
 import { parseArgs } from 'node:util';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { renewFeeds } from '../../src/platform/feed/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import { existingTenantIds } from '../../src/platform/tenancy/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: node tools/ops/renew-feed.ts (--tenant <id> | --all) --operator <handle> --ticket <ticket ref> [--confirm]';
@@ -44,7 +44,7 @@ if ((tenant === undefined) === !all) fail('give either --tenant or --all');
 if (!operator || !CODE.test(operator)) fail('--operator is required: a short code, not your name');
 if (!ticket || !CODE.test(ticket)) fail('--ticket is required: a short code');
 
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 const correlationId = uuidv7();
 try {
   const existing = await existingTenantIds(db);

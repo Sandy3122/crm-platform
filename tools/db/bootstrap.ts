@@ -1,6 +1,6 @@
 // Cluster bootstrap for local development and CI (PADR-003, PADR-019, PADR-021, PADR-045).
-// Runs as a superuser. The master user of RDS is none and is expected to be stopped half-way: open, see "Not solved" in
-// docs/build/TASKS-M12.md, M12-29. The application never connects as a superuser, the owner or an rds_superuser member.
+// Runs as a superuser, or as a master user without SUPERUSER as on Amazon RDS (rds_superuser: CREATEROLE and CREATEDB only;
+// M12-29-F2). The application never connects as a superuser, the owner or an rds_superuser member.
 //
 //   NODE_ENV=development node tools/db/bootstrap.ts    the roles, crm_dev and crm_shadow (`npm run setup:dev` does more)
 //   NODE_ENV=production  node tools/db/bootstrap.ts    the roles and the database CRM_DB_NAME; every setting must be given
@@ -49,21 +49,127 @@ function scramVerifier(password: string): string {
   return `SCRAM-SHA-256$4096:${salt.toString('base64')}$${stored}:${hmac('Server Key').toString('base64')}`;
 }
 
+async function isSuperuser(c: pg.Client): Promise<boolean> {
+  const r = await c.query<{ s: boolean }>('select rolsuper as s from pg_roles where rolname = current_user');
+  return r.rows[0]?.s === true;
+}
+
+/**
+ * The attributes said for one role. M12-29-F2: only a superuser may name SUPERUSER, BYPASSRLS or REPLICATION in ALTER ROLE, even
+ * to switch them off, so a master user without it leaves them out there. A role it made cannot have them (nobody without
+ * SUPERUSER can give them), and `checkRoleAttributes` proves it after every run.
+ */
+function attributes(r: (typeof ROLES)[number], superuser: boolean, exists: boolean): string {
+  if (superuser || !exists) return `${r.attrs} noreplication`;
+  return r.attrs
+    .split(' ')
+    .filter((a) => a !== 'nosuperuser' && a !== 'nobypassrls')
+    .join(' ');
+}
+
+/** After every run, whoever ran it: no role of ours may have more than LOGIN. Names roles, never a password. */
+async function checkRoleAttributes(c: pg.Client): Promise<void> {
+  const r = await c.query<{ name: string }>(
+    `select rolname as name from pg_roles where rolname = any($1)
+        and (rolsuper or rolbypassrls or rolreplication or rolcreatedb or rolcreaterole or not rolcanlogin) order by 1`,
+    [ROLES.map((x) => x.name)],
+  );
+  if (r.rows.length > 0)
+    throw new Error(
+      `${r.rows.map((x) => x.name).join(', ')}: SUPERUSER, BYPASSRLS, REPLICATION, CREATEDB or CREATEROLE, or no LOGIN; only a superuser can take that away`,
+    );
+}
+
 /** Only with settings from `bootstrapSettings`, which refuses unsafe ones (M12-29). */
 export async function bootstrapRoles(s: BootstrapSettings): Promise<void> {
   const c = new pg.Client({ connectionString: s.rootUrl });
   await c.connect();
   try {
+    const superuser = await isSuperuser(c);
+    // M12-29-F2 (PostgreSQL 16 and later): a role made by a user without SUPERUSER gives that user ADMIN on it, so later runs
+    // may change it; SET and INHERIT come only for one step (`asOwner`), whatever the server's parameter group says
+    if (!superuser) {
+      await c.query("set createrole_self_grant = ''");
+      // a run that was killed during its owner step left this user a member of crm_owner: taken away first (review M1)
+      if ((await c.query("select 1 from pg_roles where rolname = 'crm_owner'")).rowCount === 1)
+        await takeOwnerMembershipAway(c);
+    }
     for (const r of ROLES) {
-      const exists = await c.query('select 1 from pg_roles where rolname = $1', [r.name]);
-      const verb = exists.rowCount ? 'alter' : 'create';
+      const exists = (await c.query('select 1 from pg_roles where rolname = $1', [r.name])).rowCount === 1;
+      const verb = exists ? 'alter' : 'create';
       // password only for local/CI TCP connections; RDS uses Secrets Manager or IAM authentication
       // M12-09: crm_identity_remover has its own, so a process that knows the password of the others cannot become it
       const password = r.name === 'crm_identity_remover' ? s.identityRemoverPassword : s.password;
       await c.query(
-        `${verb} role ${r.name} with ${r.attrs} password ${pg.escapeLiteral(scramVerifier(password))}`,
+        `${verb} role ${r.name} with ${attributes(r, superuser, exists)} password ${pg.escapeLiteral(scramVerifier(password))}`,
       );
     }
+    await checkRoleAttributes(c);
+  } finally {
+    await c.end();
+  }
+}
+
+/**
+ * M12-29-F2. A master user without SUPERUSER (Amazon RDS) may make a database owned by crm_owner, connect to it and set it up
+ * only as a member of crm_owner (PostgreSQL 16 and later: SET to name it the owner, INHERIT to act as the owner). It holds
+ * ADMIN on the role because it made it, so it gives itself the membership for this step and takes it away at the end, also
+ * when the step fails (a run that was killed in between is cleaned up by the next one). For a superuser nothing changes.
+ * crm_owner itself becomes a member of nothing, and the application roles are not touched.
+ */
+async function asOwner<T>(rootUrl: string, step: () => Promise<T>): Promise<T> {
+  const c = new pg.Client({ connectionString: rootUrl });
+  await c.connect();
+  try {
+    // two runs at once wait for each other here, so one never takes the membership away while the other still needs it;
+    // the lock ends with this connection (review L2)
+    await c.query("select pg_advisory_lock(hashtextextended('crm.bootstrap.owner_step', 0))");
+    if (await isSuperuser(c)) return await step();
+    await c.query('grant crm_owner to current_user with inherit true, set true');
+    let failure: { error: unknown } | undefined;
+    let result: T | undefined;
+    try {
+      result = await step();
+    } catch (e) {
+      failure = { error: e };
+    }
+    try {
+      await takeOwnerMembershipAway(c);
+    } catch (e) {
+      // the first error is the one the operator sees; this one is said, and `refuseOwnerMembership` stops the run (review M1)
+      console.error(`bootstrap: the membership in crm_owner could not be taken away: ${reason(e)}`);
+      failure ??= { error: e };
+    }
+    if (failure) throw failure.error;
+    return result as T;
+  } finally {
+    await c.end();
+  }
+}
+
+/** Only the membership this user gave itself (`asOwner`); its ADMIN on the role stays, RDS cannot take that away. */
+async function takeOwnerMembershipAway(c: pg.Client): Promise<void> {
+  await c.query('revoke crm_owner from current_user');
+}
+
+/**
+ * After the last step (review M1): the user that ran the bootstrap must not stay a member of crm_owner with SET or INHERIT, from
+ * this run, a killed one or anybody else's grant. Otherwise the run fails, naming what to do and never a password.
+ */
+export async function refuseOwnerMembership(rootUrl: string): Promise<void> {
+  const c = new pg.Client({ connectionString: rootUrl });
+  await c.connect();
+  try {
+    if (await isSuperuser(c)) return;
+    const r = await c.query(
+      `select 1 from pg_auth_members
+        where roleid = 'crm_owner'::regrole and member = (select oid from pg_roles where rolname = current_user)
+          and (set_option or inherit_option)`,
+    );
+    if (r.rows.length > 0)
+      throw new Error(
+        'the user that runs the bootstrap is still a member of crm_owner with SET or INHERIT; an administrator must take that away ("revoke crm_owner from <user> granted by <grantor>"), then run this again',
+      );
   } finally {
     await c.end();
   }
@@ -84,7 +190,8 @@ export async function createDatabase(rootUrl: string, name: string, template?: s
   }
 }
 
-// Extensions are created by the superuser (on RDS: rds_superuser); only the PADR-055 C list.
+// Extensions are created by the user that runs the bootstrap (a superuser, or on RDS the master user, which then owns them;
+// all five are trusted extensions); only the PADR-055 C list.
 // Safe to repeat on a database in use: an extension that is there is left alone, and the rights change only the database's and the
 // schema's own row. No migration may grant anything to PUBLIC on either: the next bootstrap takes it away.
 export async function prepareDatabase(rootUrl: string, name: string): Promise<void> {
@@ -138,7 +245,11 @@ export async function refuseForeignDatabases(s: BootstrapSettings): Promise<void
  * Creates the database if it does not exist, and sets it up in both cases, so a run that stopped half-way is finished by the next.
  * Never drops: "already exists" is the server's answer, not an earlier look. True when it was created.
  */
-export async function ensureDatabase(rootUrl: string, name: string): Promise<boolean> {
+export function ensureDatabase(rootUrl: string, name: string): Promise<boolean> {
+  return asOwner(rootUrl, () => ensureDatabaseAsOwner(rootUrl, name));
+}
+
+async function ensureDatabaseAsOwner(rootUrl: string, name: string): Promise<boolean> {
   let created = true;
   const c = new pg.Client({ connectionString: rootUrl });
   await c.connect();
@@ -171,6 +282,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const created = await ensureDatabase(s.rootUrl, name);
       console.log(`bootstrap: ${name} ${created ? 'created' : 'kept'}`);
     }
+    await refuseOwnerMembership(s.rootUrl);
     console.log('bootstrap: roles ready');
   } catch (e) {
     console.error(

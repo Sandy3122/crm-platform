@@ -29,7 +29,6 @@
 import { parseArgs } from 'node:util';
 import { connectUnite, moveConnectionDeps, type UniteKeys } from '../../src/app/restore-connections.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
@@ -46,6 +45,7 @@ import {
 import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import { OutsideRefused } from '../../src/platform/tenancy/outside.ts';
 import { leadLines, openBeforeLine } from './lead-lines.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const STEPS = ['connect-unite', 'prepare-keys', 'release-connections', 'connect-target', 'confirm-gap'];
 const USAGE = STEPS.map(
@@ -274,7 +274,7 @@ const incomplete = (message: string) => {
 };
 // ---- the steps ------------------------------------------------------------------------------------------------------------------
 
-const config = loadConfig();
+const config = loadOpsConfig();
 const db = new Database(config.db);
 try {
   const actor = {

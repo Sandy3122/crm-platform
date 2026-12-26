@@ -15,9 +15,10 @@
 // Exit codes: 0 done (created or already existed); 2 refused (nothing stored).
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/create-operator-identity.ts ...
 import { parseArgs } from 'node:util';
-import { loadConfig, operatorIssuers } from '../../src/platform/config/index.ts';
+import { operatorIssuers } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { createOperatorIdentity, OperatorIdentityRefused } from '../../src/platform/identity/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: npm run ops:create-operator-identity -- --issuer <https issuer> --handle <ops-01> --ticket <OPS-1234> --reason <code>';
@@ -57,7 +58,7 @@ try {
 } catch (e) {
   fail(e instanceof Error ? e.message : 'CRM_OPERATOR_ISSUERS is malformed');
 }
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 try {
   const made = await createOperatorIdentity(db, {
     issuer: args.issuer,

@@ -194,7 +194,10 @@ export function adResultNoticeKind(deps: AdResultNoticeDeps): WorkKind {
       if (!deps.mailer) return { status: 'dead', errorCode: 'mail_not_configured' };
       // no transaction is open here; a failure is an event code, and who was already mailed may get it again
       const facts = { link: `${new URL(deps.appOrigin).origin}/` };
-      for (const to of told.to) await deps.mailer.sendAdminNotice({ to, kind: told.kind, facts });
+      for (const to of told.to) {
+        ctx.signal.throwIfAborted(); // timed out or given back at a stop (M15-B1): no further mail from this attempt
+        await deps.mailer.sendAdminNotice({ to, kind: told.kind, facts });
+      }
       return ctx.inTenant(async (tx) => {
         await audit(tx, {
           actorType: 'system',
