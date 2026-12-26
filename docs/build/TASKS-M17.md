@@ -513,8 +513,8 @@ Meta, Google and Unite connections, held messages; counts and ages only; link to
 Reviewers: isolation-auditor.
 
 ## M17-20 Platform settings and maintenance tools
-Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-06 · Migration: drafted in
-`migrations/current.sql` (000101 when committed; owner's `db:commit`): `platform.platform_setting`, `platform.platform_key`
+Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-06 · Migration: committed as
+`000103-m17-20-21-platform-settings-...` (schema 103): `platform.platform_setting`, `platform.platform_key`
 Steps: sign-up daily limit; platform app keys (Meta app, Google Ads, other providers) into the locked safe; feature
 switches per business; Maintenance page with the remaining commands (`secret-orphans`, `clear-erased-messages`,
 `backfill-role-templates`, `renew-feed`, `ad-results-stop`, `lead-lines`, `clear-ip-allowlist`, `register-client`)
@@ -536,7 +536,7 @@ the page says when a key is also there) - follow-up with M15. Ops-config shown o
 Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-21 E-mail settings and delivery
-Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-05 · Migration: drafted
+Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-05 · Migration: in 000103
 with M17-20 (`platform.mail_delivery`)
 Steps: sender settings and a test send; list of system e-mails (sign-in code, invite, renewal, usage, lifecycle...)
 with a preview of each; delivery counts (sent, failed, bounced) per kind and per business; look up one address's last
