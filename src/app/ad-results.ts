@@ -13,6 +13,7 @@ import {
   adResultSendKind,
   adResultWakeOf,
   GOOGLE_CALLBACK_PATH,
+  googlePickEndKind,
   type OpenAdSender,
   subscribeAdResults,
 } from '../modules/adresult/index.ts';
@@ -24,9 +25,9 @@ import {
   createMetaSender,
   createSimulatedAdResults,
   type GoogleOAuthClient,
+  GoogleShareRate,
   type MetaAccount,
   type MetaTestSeams,
-  ProcessRate,
 } from '../platform/adresults/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
@@ -143,20 +144,25 @@ export function registerAdResults(
     /** the worker outside production: the simulator (config `adResultsSimulator`); absent: no sender */
     simulator?: { nodeEnv: 'development' | 'test' } | undefined;
     /** M16-13a part 2: the real senders (the worker in production: `metaAdSenders`); they win over the simulator */
-    senders?: { meta?: OpenAdSender | undefined } | undefined;
+    senders?: { meta?: OpenAdSender | undefined; google?: OpenAdSender | undefined } | undefined;
     /** M16-12a part 2b: the platforms operations stopped (config CRM_AD_RESULTS_STOPPED): nothing is sent to them */
     stopped?: readonly AdPlatform[] | undefined;
     ops?: AdResultOps | undefined;
+    /** M16-14c: the worker's secret store, for the end of a Google pick (absent in the API, which only queues it) */
+    secrets?: Pick<SecretStore, 'remove'> | undefined;
   },
 ): void {
   const { registry, bus } = runtime;
   const { clock } = deps;
+  registry.register(googlePickEndKind({ clock, secrets: deps.secrets }));
   const meta = deps.senders?.meta;
-  const openSender: OpenAdSender | undefined = meta
-    ? (o) => (o.platform === 'meta' ? meta(o) : undefined)
-    : deps.simulator
-      ? simulatedAdSenders(clock, { NODE_ENV: deps.simulator.nodeEnv })
-      : undefined;
+  const google = deps.senders?.google; // M16-14b part 2 (google-ad-senders.ts)
+  const openSender: OpenAdSender | undefined =
+    meta || google
+      ? (o) => (o.platform === 'meta' ? meta?.(o) : google?.(o))
+      : deps.simulator
+        ? simulatedAdSenders(clock, { NODE_ENV: deps.simulator.nodeEnv })
+        : undefined;
   // no sender in this process (the API; production without a secret store): new rows wake nothing, the hourly check counts them
   registry.register(
     adResultEventKind({ clock, wake: openSender ? adResultWakeOf(() => registry, clock) : undefined }),
@@ -176,7 +182,7 @@ export function registerAdResults(
       clock,
       registry: () => registry,
       openSender,
-      rate: new ProcessRate(),
+      rate: new GoogleShareRate(), // ProcessRate's minute, plus Google's fair share per business (M16-14b part 2)
       ops: deps.ops,
       stopped: deps.stopped,
     }),

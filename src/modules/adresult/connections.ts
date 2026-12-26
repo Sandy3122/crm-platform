@@ -776,11 +776,15 @@ export async function forgetAdConnectionSecrets(
   return { secretsRemoved, pendingEnded };
 }
 
-/** Google sign-ins whose 10 minutes are over go (used or not); in the caller's transaction. */
+/**
+ * Google sign-ins whose 10 minutes are over go (used or not); in the caller's transaction. M16-14c: never a pick that holds a
+ * secret (google-pick.ts `finishGooglePicks` removes the secret first, then its row).
+ */
 export async function purgeGoogleSignIns(tx: TenantTx, now: Date): Promise<number> {
   const r = await tx.db
     .deleteFrom('adresult.google_sign_in')
     .where('expires_at', '<=', now)
+    .where('secret_ref', 'is', null)
     .executeTakeFirst();
   return Number(r.numDeletedRows);
 }

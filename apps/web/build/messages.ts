@@ -18,6 +18,17 @@
 // Harmless text is let through: an address or path (starting with `/` or `https://`, no spaces), `{{ }}`, JSON, CSS.
 // A message the compiler refuses, a catalogue it cannot read, a file the step did not write and a step that did nothing
 // also stop the build (`verify`).
+//
+// Short ids (M16-18). The id of a message is only a key to look its text up (in the catalogue of a language). In the built
+// app every such id becomes a code of 3 or more characters, the start of a hash of the id (`idHash`; ids that start alike take one more
+// character: the same id gives the same code in every build unless another id now starts the same, so a catalogue never has to be renamed by hand), in the code AND in the catalogues. The source files, `lingui extract`,
+// the tests and the development server keep the long ids. An id is shortened only when every place that uses it is a plain
+// lookup (`t(...)`, `i18n._(id, values, { message })`, a helper that only passes the id on to those). It stays long when it
+// is also a key of something else: a `{ id, message }` object (the tenant's own words are found by that id, a table may
+// read it), a plain string of the same text somewhere else, or an id in `KEEP_LONG_IDS` / `COMPUTED_IDS`. The build stops:
+// on two ids with one code, on an id it cannot see (a `t(`x.${n}`, ...)` that is not listed in `COMPUTED_IDS`), on an id in
+// a catalogue that no message of the code has, and on a long id that is still in the built files.
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { compileMessageOrThrow } from '@lingui/message-utils/compileMessage';
@@ -50,6 +61,12 @@ export interface Site {
   line: number;
   /** the id as written, null when it is not a literal */
   id: string | null;
+  /** where the id literal stands in the text, to replace it with its short code; absent when it is not a literal */
+  idRange?: [number, number];
+  /** the id is only a key to look the text up (so it may be shortened); false for a `{ id, message }` object and its helpers */
+  lookup: boolean;
+  /** the source text of an id that is not a literal (a template like `calendar.add.foundMore.${form}`, a variable) */
+  computed?: string;
   /** the text as written in the source; empty when the code holds a compiled message (see `compiled`) */
   message: string;
   /** a message already in its compiled form, read from code this step wrote */
@@ -65,6 +82,8 @@ export interface Problem {
 export interface Scan {
   sites: Site[];
   problems: Problem[];
+  /** every plain string of the file that has the form of an id and is not the id of a message */
+  strings: { text: string; line: number; file: string }[];
 }
 
 const isText = (n: ts.Node | undefined): n is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral =>
@@ -156,25 +175,94 @@ export function localHelpers(sf: ts.SourceFile, file: string): Set<string> {
   return helpers;
 }
 
+/**
+ * Of the message functions of one file, those that only look a text up: the id they are given goes nowhere but into
+ * `i18n._(id, ...)` or into another such function. `t` and `isolated` (imported) are known to; a local `(id, message)`
+ * function is one when every use of its `id` is such a call. A function that puts the id in an object (`{ id, message }`)
+ * or returns it is not: the id may be read as a key elsewhere, so it is not shortened.
+ */
+export function pureHelpers(sf: ts.SourceFile, file: string, helpers: ReadonlySet<string>): Set<string> {
+  const declared: { name: string; fn: ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration }[] = [];
+  const collect = (n: ts.Node): void => {
+    if (ts.isFunctionDeclaration(n) && n.name) declared.push({ name: n.name.text, fn: n });
+    else if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.initializer &&
+      (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+    ) {
+      declared.push({ name: n.name.text, fn: n.initializer });
+    }
+    ts.forEachChild(n, collect);
+  };
+  collect(sf);
+  const local = new Set(declared.map((d) => d.name));
+  const pure = new Set<string>();
+  // imported from a known module: known to be a plain lookup (tested in production-messages.test.ts)
+  for (const name of helpers) if (!local.has(name)) pure.add(name);
+  const onlyLooksUp = (fn: ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration): boolean => {
+    const first = fn.parameters[0];
+    if (!first || !ts.isIdentifier(first.name) || !fn.body) return false;
+    const name = first.name.text;
+    let uses = 0;
+    let ok = true;
+    const look = (n: ts.Node): void => {
+      if (!ok) return;
+      if (ts.isIdentifier(n) && n.text === name) {
+        const p = n.parent;
+        // a property called `id` (`x.id`, `{ id: 1 }`) is not this parameter
+        if ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n)) return;
+        uses++;
+        const call = p;
+        const lookup =
+          ts.isCallExpression(call) &&
+          call.arguments[0] === n &&
+          (isI18nCall(call.expression) || (ts.isIdentifier(call.expression) && pure.has(call.expression.text)));
+        if (!lookup) ok = false;
+        return;
+      }
+      ts.forEachChild(n, look);
+    };
+    look(fn.body);
+    return ok && uses > 0;
+  };
+  for (let again = true; again; ) {
+    again = false;
+    for (const { name, fn } of declared) {
+      if (helpers.has(name) && !pure.has(name) && onlyLooksUp(fn)) {
+        pure.add(name);
+        again = true;
+      }
+    }
+  }
+  return pure;
+}
+
 /** Every message of one file, and every string with an ICU placeholder that is not in a message place. */
 export function scanFile(file: string, code: string): Scan {
   const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?jsx?$/.test(file) ? (file.endsWith('x') ? ts.ScriptKind.JSX : ts.ScriptKind.JS) : ts.ScriptKind.TS);
   const sites: Site[] = [];
   const problems: Problem[] = [];
+  const strings: { text: string; line: number; file: string }[] = [];
+  const idNodes = new Set<ts.Node>(); // the id literals of messages
   const known = new Set<ts.Node>(); // string nodes that are messages
   const helpers = localHelpers(sf, file);
+  const pure = pureHelpers(sf, file, helpers);
   const lineOf = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
-  const site = (idNode: ts.Node | undefined, msg: ts.Expression): void => {
+  const site = (idNode: ts.Node | undefined, msg: ts.Expression, lookup: boolean): void => {
     const id = isText(idNode) ? idNode.text : null;
+    const idRange: [number, number] | undefined = isText(idNode) ? [idNode.getStart(sf), idNode.getEnd()] : undefined;
+    const computed = idNode !== undefined && !isText(idNode) ? idNode.getText(sf) : undefined;
+    if (idNode !== undefined) idNodes.add(idNode);
     known.add(msg);
     if (isText(msg)) {
-      sites.push({ file, line: lineOf(msg), id, message: msg.text, messageRange: [msg.getStart(sf), msg.getEnd()] });
+      sites.push({ file, line: lineOf(msg), id, idRange, lookup, computed, message: msg.text, messageRange: [msg.getStart(sf), msg.getEnd()] });
     } else if (ts.isArrayLiteralExpression(msg)) {
       // code this step already wrote: the compiled form, read back for the tests
       try {
         const compiled = JSON.parse(msg.getText(sf)) as unknown;
         if (Array.isArray(compiled)) {
-          sites.push({ file, line: lineOf(msg), id, message: '', compiled, messageRange: [msg.getStart(sf), msg.getEnd()] });
+          sites.push({ file, line: lineOf(msg), id, idRange, lookup, computed, message: '', compiled, messageRange: [msg.getStart(sf), msg.getEnd()] });
         }
       } catch {
         // not a compiled message: not ours
@@ -190,14 +278,14 @@ export function scanFile(file: string, code: string): Scan {
       const callee = n.expression;
       const [a0, a1, a2] = n.arguments;
       if (ts.isIdentifier(callee) && helpers.has(callee.text) && !isShadowed(callee.text) && a1) {
-        site(a0, a1);
+        site(a0, a1, pure.has(callee.text));
       } else if (isI18nCall(callee)) {
         if (a0 && ts.isObjectLiteralExpression(a0)) {
           const message = propOf(a0, 'message');
-          if (message) site(propOf(a0, 'id'), message);
+          if (message) site(propOf(a0, 'id'), message, true);
         } else if (a2 && ts.isObjectLiteralExpression(a2)) {
           const message = propOf(a2, 'message');
-          if (message) site(a0, message);
+          if (message) site(a0, message, true);
         }
       }
     } else if (ts.isObjectLiteralExpression(n)) {
@@ -206,7 +294,7 @@ export function scanFile(file: string, code: string): Scan {
       const dotted = isText(id)
         ? DOTTED_ID.test(id.text)
         : id !== undefined && ts.isTemplateExpression(id) && DOTTED_HEAD.test(id.head.text);
-      if (message && dotted && !known.has(message)) site(id, message);
+      if (message && dotted && !known.has(message)) site(id, message, false);
     }
     ts.forEachChild(n, visit);
     if (fn) shadowed.pop();
@@ -229,6 +317,7 @@ export function scanFile(file: string, code: string): Scan {
     );
   };
   const strays = (n: ts.Node): void => {
+    if (isText(n) && !idNodes.has(n) && !known.has(n) && DOTTED_ID.test(n.text)) strings.push({ text: n.text, line: lineOf(n), file });
     if ((isText(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) && !known.has(n)) {
       if (PLACEHOLDER.test(n.text) && !ADDRESS.test(n.text) && !marked(n)) {
         problems.push({ file, line: lineOf(n), text: n.text.slice(0, 80) });
@@ -237,7 +326,7 @@ export function scanFile(file: string, code: string): Scan {
     ts.forEachChild(n, strays);
   };
   strays(sf);
-  return { sites, problems };
+  return { sites, problems, strings };
 }
 
 /** What to tell somebody whose build stopped on these. Names both ways out. */
@@ -267,11 +356,12 @@ export function sourceFiles(dir: string): string[] {
 
 export function scanApp(srcDir: string): Scan {
   const root = normalizePath(srcDir);
-  const all: Scan = { sites: [], problems: [] };
+  const all: Scan = { sites: [], problems: [], strings: [] };
   for (const f of sourceFiles(root)) {
     const s = scanFile(posix.relative(root, f), readFileSync(f, 'utf8'));
     all.sites.push(...s.sites);
     all.problems.push(...s.problems);
+    all.strings.push(...s.strings);
   }
   return all;
 }
@@ -324,14 +414,122 @@ export function duplicates(sites: readonly Site[]): {
   };
 }
 
+/** The plural forms a language can ask for (`Intl.PluralRules`), for the ids that are built from one. */
+const PLURAL_FORMS = ['zero', 'one', 'two', 'few', 'many', 'other'];
+const pluralIds = (prefix: string): string[] => PLURAL_FORMS.map((form) => `${prefix}${form}`);
+
+/**
+ * The ids of a message whose id is not a plain string, by the source text of the id. Every id it can take is listed here
+ * and stays long (the catalogues of the languages have it under that name). An id that is computed and not in this list
+ * stops the build: write it as a plain string, or list its ids.
+ */
+export const COMPUTED_IDS: Readonly<Record<string, readonly string[]>> = {
+  '`contacts.erase.count.${form}`': pluralIds('contacts.erase.count.'),
+  '`calendar.add.foundMore.${form}`': pluralIds('calendar.add.foundMore.'),
+};
+
+/** Ids that stay long although they are only looked up, for a reason that is written next to the id. */
+export const KEEP_LONG_IDS: readonly string[] = [];
+
+/** The long hash an id's code is cut from (SHA-256 in base 36: digits and lower-case letters, about 50 characters, the evenly spread end of the number first): the same id always gives the same one. */
+export const idHash = (id: string): string => BigInt(`0x${createHash('sha256').update(id).digest('hex')}`).toString(36).split('').reverse().join('');
+
+/** The fewest characters a code has. A code is the start of the id's hash; the ids that share a start take more characters. */
+export const MIN_CODE = 3;
+
+export interface IdPlan {
+  /** every id the code knows -> the id the built app uses (the same id when it stays long) */
+  map: Map<string, string>;
+  /** the ids that stay long, with why */
+  kept: Map<string, string>;
+  problems: Problem[];
+}
+
+/**
+ * Which id becomes which code. An id is shortened only when every place that uses it only looks a text up; it stays long
+ * when a place may read it as a key (a `{ id, message }` object, a plain string of the same text), or when it is listed. A
+ * computed id that is not listed, and two ids with one code, are problems that stop the build.
+ */
+export function planIds(
+  sites: readonly Site[],
+  strings: readonly { text: string; line: number; file: string }[],
+  keepLong: readonly string[] = KEEP_LONG_IDS,
+  computed: Readonly<Record<string, readonly string[]>> = COMPUTED_IDS,
+  hash: (id: string) => string = idHash,
+  minCode: number = MIN_CODE,
+): IdPlan {
+  const problems: Problem[] = [];
+  const kept = new Map<string, string>();
+  const known = new Set<string>();
+  for (const id of keepLong) kept.set(id, 'listed in KEEP_LONG_IDS');
+  for (const site of sites) {
+    if (site.id !== null) {
+      known.add(site.id);
+      if (!site.lookup && !kept.has(site.id)) kept.set(site.id, 'also read as a key: it is in a { id, message } object');
+    } else if (site.computed !== undefined) {
+      const listed = computed[site.computed];
+      if (!listed) {
+        problems.push({
+          file: site.file,
+          line: site.line,
+          text: `the id ${site.computed} cannot be seen by the build: write it as a plain string, or list every id it can take in COMPUTED_IDS (build/messages.ts)`,
+        });
+        continue;
+      }
+      for (const id of listed) {
+        known.add(id);
+        if (!kept.has(id)) kept.set(id, 'computed: listed in COMPUTED_IDS');
+      }
+    }
+  }
+  const stray = new Map<string, string>();
+  for (const x of strings) if (known.has(x.text) && !stray.has(x.text)) stray.set(x.text, `${x.file}:${x.line}`);
+  for (const [id, where] of stray) if (!kept.has(id)) kept.set(id, `the same text is a plain string at ${where}`);
+  const map = new Map<string, string>();
+  const owner = new Map<string, string>(); // final id -> the id it stands for
+  const claim = (id: string, final: string, file = ''): void => {
+    const other = owner.get(final);
+    if (other !== undefined && other !== id) {
+      problems.push({ file, line: 0, text: `the ids "${other}" and "${id}" would both be "${final}": two ids with one code` });
+    }
+    owner.set(final, id);
+    map.set(id, final);
+  };
+  for (const id of [...known].sort()) if (kept.has(id)) claim(id, id);
+  // a code is the start of the id's hash, as short as is still its own: ids that share a start all take one more
+  // character, so adding an id changes the code of another only when the two now start the same (about 1 in 260 000)
+  let open = [...known].filter((id) => !kept.has(id)).sort();
+  for (let n = minCode; open.length > 0; n++) {
+    const groups = new Map<string, string[]>();
+    for (const id of open) {
+      const h = hash(id);
+      if (n > h.length) {
+        problems.push({ file: '', line: 0, text: `the ids "${id}" and another one have the same hash: two ids with one code` });
+        continue;
+      }
+      groups.set(h.slice(0, n), [...(groups.get(h.slice(0, n)) ?? []), id]);
+    }
+    open = [];
+    for (const [code, ids] of groups) {
+      if (ids.length === 1 && ids[0] !== undefined) claim(ids[0], code);
+      else open.push(...ids);
+    }
+    open.sort();
+    if (n > 60) break;
+  }
+  return { map, kept, problems };
+}
+
 /**
  * One file of the app with its messages compiled. A plain text is left as the author wrote it. The newlines of a replaced
  * text are kept after it, so every line of the output is the line of the source (the source map stays right by line).
  */
-export function transformFile(file: string, code: string, scan?: Scan): string {
+export function transformFile(file: string, code: string, scan?: Scan, ids?: ReadonlyMap<string, string>): string {
   const { sites } = scan ?? scanFile(file, code);
   const edits: { range: [number, number]; text: string }[] = [];
   for (const site of sites) {
+    const final = ids && site.id !== null ? ids.get(site.id) : undefined;
+    if (final !== undefined && final !== site.id && site.idRange) edits.push({ range: site.idRange, text: JSON.stringify(final) });
     if (site.compiled) continue;
     const compiled = compile(site.message);
     if (typeof compiled === 'string') continue;
@@ -358,7 +556,7 @@ export const HOOK_FILE = 'lib/i18n.ts';
  * catalogue that is already compiled (what `lingui compile` writes) comes back as null: nothing to do. A file that is not
  * that shape stops the build.
  */
-export function compileCatalogue(file: string, code: string): string | null {
+export function compileCatalogue(file: string, code: string, ids?: ReadonlyMap<string, string>): string | null {
   const head = /export\s+const\s+messages\s*=\s*/.exec(code);
   if (!head) throw new Error(`${file}: a catalogue must be \`export const messages = ...\``);
   const expr = code.slice(head.index + head[0].length).replace(/;\s*$/, '');
@@ -371,14 +569,22 @@ export function compileCatalogue(file: string, code: string): string | null {
   let changed = false;
   const out: Record<string, unknown> = {};
   for (const [id, value] of Object.entries(messages)) {
+    let key = id;
+    if (ids) {
+      const final = ids.get(id);
+      // a text for an id the code does not use would never show, and the one who wrote it would not know
+      if (final === undefined) throw new Error(`${file}: the id "${id}" is in the catalogue, but no message of the code has it`);
+      if (final !== id) changed = true;
+      key = final;
+    }
     if (typeof value === 'string' && (NEEDS_COMPILE.test(value) || ESCAPES.test(value))) {
       try {
-        out[id] = compile(value);
+        out[key] = compile(value);
       } catch (error) {
         throw new Error(`${file}: the text of "${id}" cannot be compiled (${(error as Error).message})`);
       }
       changed = true;
-    } else out[id] = value;
+    } else out[key] = value;
   }
   return changed ? `${code.slice(0, head.index)}export const messages = ${JSON.stringify(out)};\n` : null;
 }
@@ -391,14 +597,16 @@ export function createMessageStep(srcDir: string) {
   const scans = new Map<string, { code: string; scan: Scan }>(); // by absolute posix path
   const written = new Set<string>(); // absolute posix paths the transform wrote (or checked)
   let hookAdded = false;
+  let plan: IdPlan = { map: new Map(), kept: new Map(), problems: [] };
   const relOf = (id: string): string | null => {
     const path = normalizePath(id.split('?')[0] ?? id);
     return path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null;
   };
   return {
     /** Reads the whole source before the build: the problems that stop it, and the sites (to report an id with two texts). */
-    start(): { problems: Problem[]; sites: Site[] } {
-      const all: Scan = { sites: [], problems: [] };
+    start(): { problems: Problem[]; sites: Site[]; plan: IdPlan } {
+      const all: Scan = { sites: [], problems: [], strings: [] };
+      const catalogues: { file: string; code: string }[] = [];
       scans.clear();
       written.clear();
       hookAdded = false;
@@ -407,20 +615,26 @@ export function createMessageStep(srcDir: string) {
         const code = readFileSync(f, 'utf8');
         if (isCatalogue(file)) {
           // a catalogue holds translated texts, not source messages: it is compiled, not scanned for strays
-          try {
-            compileCatalogue(file, code);
-          } catch (error) {
-            all.problems.push({ file, line: 1, text: (error as Error).message });
-          }
+          catalogues.push({ file, code });
           continue;
         }
         const scan = scanFile(file, code);
         scans.set(f, { code, scan });
         all.sites.push(...scan.sites);
         all.problems.push(...scan.problems);
+        all.strings.push(...scan.strings);
       }
       all.problems.push(...uncompilable(all.sites));
-      return { problems: all.problems, sites: all.sites };
+      plan = planIds(all.sites, all.strings);
+      all.problems.push(...plan.problems);
+      for (const { file, code } of catalogues) {
+        try {
+          compileCatalogue(file, code, plan.map);
+        } catch (error) {
+          all.problems.push({ file, line: 1, text: (error as Error).message });
+        }
+      }
+      return { problems: all.problems, sites: all.sites, plan };
     },
     /** The Vite `transform`: null when the file is not ours or nothing changes. */
     transform(code: string, id: string): { code: string; map: null } | null {
@@ -429,19 +643,31 @@ export function createMessageStep(srcDir: string) {
       const abs = `${root}/${file}`;
       if (isCatalogue(file)) {
         written.add(abs);
-        const out = compileCatalogue(file, code);
+        const out = compileCatalogue(file, code, plan.map);
         return out === null ? null : { code: out, map: null };
       }
       if (!/\.(ts|tsx)$/.test(file) || /\.(test|d|gen)\.tsx?$/.test(file) || file.includes('gallery/')) return null;
       const cached = scans.get(abs);
       const scan = cached && cached.code === code ? cached.scan : scanFile(file, code);
       written.add(abs);
-      let out = transformFile(file, code, scan);
+      let out = transformFile(file, code, scan, plan.map);
       if (file === HOOK_FILE) {
         out += compilerHook;
         hookAdded = true;
       }
       return out === code ? null : { code: out, map: null };
+    },
+    /** The built files hold no long id that was given a code: an id the step did not see would miss its translation. */
+    verifyBundle(chunks: Iterable<{ name: string; code: string }>): string[] {
+      const longs = new Set([...plan.map].filter(([id, final]) => id !== final).map(([id]) => id));
+      const left = new Map<string, string>();
+      for (const { name, code } of chunks) {
+        for (const m of code.matchAll(/(["'`])([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_:-]+)+)\1/g)) {
+          const id = m[2] ?? '';
+          if (longs.has(id) && !left.has(id)) left.set(id, name);
+        }
+      }
+      return [...left].slice(0, 10).map(([id, name]) => `the id "${id}" is still in ${name}: the step did not shorten every place that uses it`);
     },
     /** At the end of the build: the step must have done its work, or the app would ship with raw texts unseen. */
     verify(loadedIds: Iterable<string>): string[] {
@@ -497,8 +723,9 @@ export function productionMessages(srcDir: string): Plugin {
     // the scan runs when the settings are resolved, before any other step of the build
     configResolved(config) {
       log = (text) => config.logger.error(text);
-      const { problems, sites } = step.start();
+      const { problems, sites, plan } = step.start();
       if (problems.length > 0) stop(describeProblems(problems));
+      config.logger.info(`production messages: ${plan.map.size - plan.kept.size} ids shortened, ${plan.kept.size} stay long`);
       for (const [id, texts] of duplicates(sites).sameIdOtherText) {
         config.logger.warn(
           `message id "${id}" has ${texts.length} different texts: ${texts.map((x) => JSON.stringify(x.slice(0, 50))).join(' | ')}`,
@@ -506,8 +733,13 @@ export function productionMessages(srcDir: string): Plugin {
       }
     },
     transform: (code, id) => step.transform(code, id),
-    generateBundle() {
+    generateBundle(_options, bundle) {
       const problems = step.verify(this.getModuleIds());
+      problems.push(
+        ...step.verifyBundle(
+          Object.values(bundle).flatMap((f) => (f.type === 'chunk' ? [{ name: f.fileName, code: f.code }] : [])),
+        ),
+      );
       if (problems.length > 0) stop(`The production message step did not do its work:\n  ${problems.join('\n  ')}`);
     },
   };

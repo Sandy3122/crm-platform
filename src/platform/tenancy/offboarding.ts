@@ -81,6 +81,8 @@ const NAMES_A_SECRET: ReadonlyMap<string, string> = new Map([
   ['inbound.meta_page_request', SETUP_REQUESTS],
   ['platform.webhook_key', WEBHOOK_KEYS],
   ['adresult.connection', AD_RESULT_CONNECTIONS],
+  // M16-14c: a Google pick in progress (secret_ref); the same outside step removes it
+  ['adresult.google_sign_in', AD_RESULT_CONNECTIONS],
 ]);
 /** Looked at again just before the tombstone: a worker that stood still can write these after their table was emptied. */
 const WRITTEN_LATE = [
@@ -90,6 +92,7 @@ const WRITTEN_LATE = [
   ['inbound.meta_page_connection', 'meta_pages'],
   ['platform.webhook_key', WEBHOOK_KEYS],
   ['adresult.connection', AD_RESULT_CONNECTIONS],
+  ['adresult.google_sign_in', AD_RESULT_CONNECTIONS],
 ] as const;
 
 export type OffboardingRefusal =

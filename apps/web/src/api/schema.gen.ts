@@ -4629,6 +4629,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reports/campaigns/costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What each campaign cost per month, as the business typed it
+         * @description Needs `reports.view` at every Location (a cost is for the whole business; with the right for some Locations only, 403). The amounts typed for the options of ONE field of `GET /v1/reports/campaigns/groups` (`field_id`), for the months `from` to `to` (first-of-month dates, at most 36 months), by month, option and currency. One row per option, month and currency; no row means nothing was typed (a dash on the screen, never 0). `amount_minor` is a whole number in the currency's minor unit (fils, paise); amounts in different currencies are never converted or added. Nothing is read from Google or Meta. A field the report no longer offers (its URL mappings removed) keeps its amounts: they are listed with `field_offered: false`, can be removed and take no new one. An option that was retired or taken out of the field keeps its amounts too, with `option_retired: true`. A field that does not exist, belongs to another tenant or cannot be read by everyone with `reports.view` answers `omitted: true` with no rows, exactly as the report does. Ids, numbers and codes only.
+         */
+        get: operations["listCampaignCosts"];
+        /**
+         * Type what campaigns cost in one month
+         * @description Needs `tracking.manage`. Sets the amounts of one month (`month`, a first-of-month date) for options of one field the report offers (`field_id`): one row per option and currency, added or changed; rows not named stay as they are (removing one is `DELETE /v1/reports/campaigns/costs/{id}`). `currency` is an ISO 4217 code (`AED`, `INR`); several currencies may be typed for one option and are kept apart. `amount_minor` is a whole number from 0 (a typed zero) in the currency's minor unit. A retired option may still be given an amount (the report still counts its past leads). A field that is unknown, another tenant's or no longer offered, or an option the field does not have, is 404. An option and currency named twice is 400 `duplicate`. To change a row that is there, send the `version` you read: another one is 412 (somebody changed it since), and none is 428, so a second person never overwrites an amount unseen. A row removed since you read it is added again. All rows or none: a refusal changes nothing. Every row that changed writes one audit entry (`inquiry.campaign_cost_set`, with the field id, the month, the currency and the amount).
+         */
+        put: operations["setCampaignCosts"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/campaigns/costs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one typed amount
+         * @description Needs `tracking.manage` and `If-Match` with the row's `version` (428 without it, 412 when it changed). Another tenant's or an unknown id is 404. Writes one audit entry (`inquiry.campaign_cost_removed`, with the field id, the month, the currency and the amount).
+         */
+        delete: operations["deleteCampaignCost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/unite/connections": {
         parameters: {
             query?: never;
@@ -6604,10 +6648,90 @@ export interface paths {
         put?: never;
         /**
          * Start a Google sign-in for the Google connection
-         * @description Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The first sign-in sends no `If-Match`; another one while a Google connection is shown (other account numbers, or Reconnect after its access expired) sends that connection's ETag (428 without, 412 when it changed meanwhile). `account_id` is the Google Ads customer number, `login_account_id` the manager account it is reached through, if any: 10 digits each, spaces and dashes allowed. The answer is the address of Google's sign-in page for the browser to open, and a short cookie (10 minutes) that the return needs; the address holds a one-time state, so this route takes no Idempotency-Key and nothing of it is stored for a replay. Google sends the person back to this system's return address, which ends at the connections page with `google=connected`, `cancelled` or `failed`; only then is the connection made (or swapped), audited as `ad_result_connection.connected`. A sign-in not used within 10 minutes ends by itself. 400 with errors[] `platform` / `not_available` when Google sign-in is not set up on this system; 503 `database_unavailable` when no secret store is set up.
+         * @description Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The first sign-in sends no `If-Match`; another one while a Google connection is shown (other account numbers, or Reconnect after its access expired) sends that connection's ETag (428 without, 412 when it changed meanwhile). `account_id` is the Google Ads customer number, `login_account_id` the manager account it is reached through, if any: 10 digits each, spaces and dashes allowed. The answer is the address of Google's sign-in page for the browser to open, and a short cookie (10 minutes) that the return needs; the address holds a one-time state, so this route takes no Idempotency-Key and nothing of it is stored for a replay. Google sends the person back to this system's return address, which ends at the connections page with `google=connected`, `cancelled` or `failed`; only then is the connection made (or swapped), audited as `ad_result_connection.connected`. A sign-in not used within 10 minutes ends by itself. 400 with errors[] `platform` / `not_available` when Google sign-in is not set up on this system; 503 `database_unavailable` when no secret store is set up. "Pick from a list" (only when the platforms answer carries `Ad-Result-Lists: google`): `wider: true` and no numbers, no `If-Match`. Google then also asks for the Google Ads access, which Google words as seeing, editing, creating and deleting: this system only reads account names and conversion actions. The return ends with `google=pick` (the person picks within 30 minutes, through the lists below), `lists_refused` (the person did not give the wider access: nothing changed, the working connection stays) or `failed`. Any new sign-in ends an unfinished pick of the business. 400 `wider` / `not_available` when the lists are off; 400 `account_id` / `not_with_wider` when numbers are sent with it.
          */
         post: operations["startGoogleAdResultsSignIn"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/connections/google/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Google Ads accounts the person can reach (Pick from a list)
+         * @description Only when the platforms answer carries `Ad-Result-Lists: google` (404 otherwise). Needs `ad_results.manage` for the whole business and a signed-in person (a service client gets 403). Read live from Google, nothing is stored: inside the person's own pick (after a "Pick from a list" sign-in, for 30 minutes) every account that Google person reaches; without a pick, through the working Google connection, with a second-factor verification within the last 10 minutes, and only the connection's own account tree (its manager account, else the connected account, and the accounts under it). Outside that tree the conversion actions and the save answer 400 `account_id` / `not_under_connection` (or `login_account_id` / `not_under_connection`). An account below a manager names the manager in `login_account_id`. Errors: 400 errors[] `token` / `no_access` (no pick and no connection) or `wider_access_missing` (sign in with "Pick from a list"), 400 `account_id` / `two_step_needed` (a manager account asks for 2-step verification), 429 `rate_limited` with Retry-After when the day's share of Google's limit is used up (typing the numbers still works), 503 `database_unavailable` when Google does not answer. Warning `google_lists_limit_near` near the end of the share.
+         */
+        get: operations["listGoogleAdAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/connections/google/accounts/{id}/conversion-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The conversion actions of a Google Ads account, and the account that owns them
+         * @description As the account list (the same rights, token, errors and limit). `owner_id` is the account that owns the conversion actions (with cross-account tracking a manager): that is the account to save. Only enabled actions; `UPLOAD_CLICKS` is the type that takes these results, any other carries the warning `not_upload_clicks`; also `short_click_window` (under 30 days) and `counts_one_per_click`.
+         */
+        get: operations["listGoogleConversionActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/connections/google/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the picked Google Ads account as the Google connection
+         * @description As the account list, plus: a signed-in person only, with a second-factor verification within the last 10 minutes; `If-Match` with the shown Google connection's ETag (none on the first). Google is asked once which account owns the conversion actions, and that owner is saved. The token of the person's pick (or of the working connection) is kept for the new connection; other account numbers end the results still being checked by Google (`unknown`). The pick then ends. No Idempotency-Key: a repeat finds a newer version (412). Audited as `ad_result_connection.connected`.
+         */
+        put: operations["saveGoogleAdAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/connections/google/pick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel an unfinished pick
+         * @description Ends the person's unfinished "Pick from a list" now; its token is deleted. Needs `ad_results.manage`. Nothing else changes. 404 when the lists are off.
+         */
+        delete: operations["endGoogleAdPick"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9549,6 +9673,44 @@ export interface components {
             qualified_marked: boolean;
             total: components["schemas"]["CampaignReportCounts"];
             data: components["schemas"]["CampaignReportRow"][];
+        };
+        CampaignCost: {
+            /** Format: uuid */
+            id: string;
+            option_id: string;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+            /** @description ISO 4217. */
+            currency: string;
+            /** @description In the currency's minor unit. */
+            amount_minor: number;
+            /** @description For `If-Match` on removal. */
+            version: number;
+            /** @description The option was retired or taken out of the field; the amount stays. */
+            option_retired: boolean;
+        };
+        CampaignCostList: {
+            omitted: boolean;
+            /** @description False when the report no longer offers the field; its amounts stay. */
+            field_offered: boolean;
+            data: components["schemas"]["CampaignCost"][];
+        };
+        CampaignCostWritten: {
+            data: components["schemas"]["CampaignCost"][];
+        };
+        CampaignCostSet: {
+            field_id: string;
+            month: string;
+            rows: {
+                /** @description The `version` read for a row that is there; leave it out or null for a new row. */
+                version?: number | null;
+                option_id: string;
+                currency: string;
+                amount_minor: number;
+            }[];
         };
         UniteCredentials: {
             app_id: string;
@@ -20694,6 +20856,110 @@ export interface operations {
             503: components["responses"]["Problem"];
         };
     };
+    listCampaignCosts: {
+        parameters: {
+            query: {
+                field_id: string;
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The typed amounts, or `omitted`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignCostList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setCampaignCosts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CampaignCostSet"];
+            };
+        };
+        responses: {
+            /** @description The rows named, as they are now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignCostWritten"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    deleteCampaignCost: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     listUniteConnections: {
         parameters: {
             query?: {
@@ -24404,6 +24670,8 @@ export interface operations {
                 headers: {
                     /** @description What the caller may do here, `GET, PATCH` or `GET`. */
                     Allow?: string;
+                    /** @description `google` when "Pick from a list" is available on this system (Google approved the wider access); absent otherwise, and then nothing of it is offered (typing the numbers works either way). */
+                    "Ad-Result-Lists"?: "google";
                     [name: string]: unknown;
                 };
                 content: {
@@ -24809,8 +25077,10 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @example 123-456-7890 */
-                    account_id: string;
+                    account_id?: string;
                     login_account_id?: string | null;
+                    /** @description "Pick from a list": also the Google Ads access, no numbers. */
+                    wider?: boolean;
                 };
             };
         };
@@ -24837,6 +25107,160 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
+        };
+    };
+    listGoogleAdAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The accounts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            id: string;
+                            name: string;
+                            manager: boolean;
+                            level: number;
+                            login_account_id: string | null;
+                            test_account: boolean;
+                        }[];
+                        truncated: boolean;
+                        warnings: string[];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listGoogleConversionActions: {
+        parameters: {
+            query?: {
+                login_account_id?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The owner and its conversion actions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        owner_id: string;
+                        login_account_id: string | null;
+                        data: {
+                            id: string;
+                            name: string;
+                            type: string;
+                            category: string;
+                            counting_type: string;
+                            click_window_days: number | null;
+                            warnings: string[];
+                        }[];
+                        truncated: boolean;
+                        warnings: string[];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    saveGoogleAdAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    account_id: string;
+                    login_account_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The working connection. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdResultConnectionMade"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    endGoogleAdPick: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended (also when there was none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ended: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
         };
     };
     disconnectAdResults: {

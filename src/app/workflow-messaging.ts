@@ -202,9 +202,14 @@ export function registerWorkflowMessaging(
     checkParams: checkSendMessageParams,
     checkParamsLive: checkSendMessageLive,
     warningsOf: messageWarnings,
-    // a message is worth sending only for 24 hours after its step became due (a resumed automation, a long worker stop)
-    stepDropAfterMs: (entityType) =>
-      entityType === 'inquiry' || entityType === 'booking' || entityType === 'contact'
+    // a message is worth sending only for 24 hours after its step became due (a resumed automation, a long worker stop):
+    // every message about a lead or a contact, and a reminder or confirmation of a visit with no window of its own. A
+    // marketing message about a visit keeps the business's own window (a review request: three days) and is held, not lost,
+    // while the allowance is used up (M6-10)
+    stepDropAfterMs: (entityType, step) =>
+      entityType === 'inquiry' ||
+      entityType === 'contact' ||
+      (entityType === 'booking' && step.params.category === 'transactional' && step.dropAfterMs === undefined)
         ? MESSAGE_STEP_WINDOW_MS
         : undefined,
     entityTypes: ['booking', 'inquiry', 'contact'],

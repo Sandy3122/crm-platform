@@ -737,9 +737,12 @@ Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 Status: todo · Depends on: M16-01a to M16-09 (with M16-08a1 to 08e) · Migration: no
 Steps: one end-to-end test: link with UTM values, second page, form, lead, mapping, automation with two Setups, report, erasure; the same through the webhook and the WhatsApp button;
 independent review. A checkpoint, not a release (decision 10); the browser gate runs once, in M16-15.
-- [ ] The three paths pass end to end, and a link without UTM values too.
+- [x] The three paths pass end to end, and a link without UTM values too. (`test/m16-part-a-end-to-end.test.ts`, 7 tests, on the real composed API and the real worker kinds)
 - [ ] Proofs A1, A4 and A10 are run again on the changed code.
 - [ ] No high or medium finding is open.
+Test built 2026-12-26 (Claude Code; branch `m16-10-exit-part-a`): website (two pages, form), webhook and WhatsApp tap, each with UTM values and a click id, and a link without any. Found on the way: a lead made from a WhatsApp chat got its
+mapped field only from "fill older leads", and an automation on "new lead" runs before the chat is linked, so it sees no URL values; the test uses "stage changed". Proofs and review still open.
+Repaired 2026-12-26 (no migration, no contract change): when a link fills the lead's visit, its mapped fields are written at once, in the link's transaction, by the same rule and writer as lead intake and "fill older leads" (`mappedFields` through `resolveVisit`, `fillEmptyFields`): only empty fields, only fields an integration may write, origin `parameter_change` (a feed entry and an audit row; no "field changed" event, so no automation, exactly as at the fill of older leads); no "new lead" event; a second link changes nothing. Source rules are NOT applied on link: they set the first source, which is written once at creation (PADR-014, 018, 101; `inquiry.first_touch` has no update grant); applying them later is an owner decision. Tests: `test/chat-fill-mapping.test.ts`; the WhatsApp part of the end-to-end test no longer runs "fill older leads".
 Reviewers: proof-runner, independent-reviewer.
 
 ## M16-17 Texts in the finished web app (repair)
@@ -755,6 +758,7 @@ Size, gzip, against the build before this repair (measured 2026-12-25): all Java
 - [x] A message function is recognised by where it comes from, not by its name. (unit tests of the same file)
 - [x] A translated catalogue with uncompiled texts is compiled in the build, one that is not readable stops it. (unit tests of the same file)
 - [x] Built and looked at in a browser after the last change: `production-build.spec.ts` 4 of 4 on the final build, and the contacts list and the report table looked at in screenshots.
+Short ids (added 2026-12-26, build only, `apps/web/build/messages.ts`): the earlier shortening was dropped because a translation could be missed silently and every release would rename ids. Now the code is the start of a hash of the id (3 characters or more, one more only for ids that start alike), so the same id keeps its code; source files, `lingui extract`, tests and the development server keep the long ids. The build stops on two ids with one code, on a computed id that is not listed in `COMPUTED_IDS`, on an id in a catalogue that no message of the code has, and on a long id left in the built files. Ids that are also a key of something else (a `{ id, message }` object: the tenant's own words are found by it) or a plain string elsewhere stay long (150 of 4,822). Size (gzip, sum): 694.60 to 688.97 kB (-5.6); first load 235.16 to 234.83 kB. Proof: `production-messages.test.ts` (made-up Arabic and Hindi catalogues, every message equal to development) and the built app looked at in en, ar and hi.
 Reviewers: independent-reviewer.
 
 ---
@@ -892,7 +896,7 @@ Isolation cases: the sign-in belongs to the business that started it; another te
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
 ## M16-14b Send results to Google by click id
-Status: in progress · part 1 (the adapter alone: exact requests, first answers, status questions, value 0, pace; nothing calls it yet) done 2026-12-26; part 2 (account lookup and access token cache per business, wiring, value frozen at the first attempt, share of the day per business, Swap ends `checking` rows) is to do after M16-14a part 2 · Depends on: M16-14a · Migration: no · Decisions: PADR-049, 101; decisions `.local/m16-plans/m16-14b-decisions.md`
+Status: in progress · part 1 (the adapter alone: exact requests, first answers, status questions, value 0, pace; nothing calls it yet) done 2026-12-26; part 2 (account lookup per business, access tokens in memory, value frozen at the first attempt, a fair share per business, a full cap in flight waits, wiring; `test/ad-google-connected.test.ts`) built 2026-12-26, joins with M16-14a part 2 (the worker line and the Swap that ends `checking` rows are there) · Depends on: M16-14a · Migration: no · Decisions: PADR-049, 101; decisions `.local/m16-plans/m16-14b-decisions.md`
 Steps: (1) the exact fields of the table; (2) keep `request_id`, ask for the result after 30 minutes and up to 24 hours; (3) "test" uses validate-only; (4) value 0 for a wrong event; (5) simulator.
 Part 1 (branch `m16-14b-google-adapter`): `src/platform/adresults/google.ts` (fixed host `datamanager.googleapis.com`, one event per request, token handed in and sent in the Authorization header only, `GooglePace`: 250 a minute for sending and 250 for status questions apart, at most 10 in flight, per process) and `google-errors.ts` (reason first, then status; codes only). The port has a new check answer `not_known` (a duplicate transaction id, or the status is gone): the row ends `unknown` (`no_answer`), never accepted or refused; the simulator and the contract know it. Tests: `test/ad-google-adapter.test.ts` on the fake `test/support/google-ads-fake.ts`, and the shared contract over the adapter (`answersLater`: a live send is `taken`, the result comes from the status question). The adapter says `daily_limit` with scope `app` for every per-day limit (Google documents only per-project limits; see the item on scope `account` below), so the contract's `account` case is skipped for Google.
 - [ ] The request holds exactly the fields of the table: no phone or e-mail unless the business switched it on, and then only hashed.
@@ -905,9 +909,17 @@ Isolation cases: one business per request; the token of one business is never us
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-14c Google: pick the account and conversion actions from lists
-Status: todo · Depends on: M16-14b, Google's wider access · Migration: no · Decisions: PADR-041, 101
+Status: in progress (backend built in worktree m16-14c, not committed) · Depends on: M16-14b, Google's wider access · Migration: one expand migration, 000099 "99 when joined" (`secret_ref` and `pick_ended_at` on adresult.google_sign_in, a guard trigger, the column grant) · Decisions: PADR-041, 101
 Typing the numbers stays possible for every business. If Google has not given the access when the rest of M16 is done, this task moves to a follow-up and does not hold the release.
 Steps: (1) read Google's facts on the `adwords` access again; (2) ask for it only when the business presses "Pick from a list"; (3) read account names and conversion actions, nothing else; (4) simulator.
+Built (option B, owner's words "Sign in, then pick from lists"): config `CRM_GOOGLE_ADS_LISTS=on` switches it on (off: the routes 404, no `Ad-Result-Lists` header,
+`wider` refused). Sign-in with `wider: true` and no numbers; the return keeps the refresh token on the sign-in row for 30 minutes (reserve, then store); GET
+`.../google/accounts`, GET `.../google/accounts/{id}/conversion-actions`, PUT `.../google/account` (saves the conversion OWNER, 12b-1 order), DELETE `.../google/pick`.
+The pick's token goes at a new sign-in, cancel, the save, the connection removed, its work item `ad_results.google_pick_end` (runs in maintenance, suspended
+and offboarding), the hourly clean-up and the offboarding; a restore makes older picks unusable. Limit: in memory per API copy, 2,500 a day shared, 20% per
+business, a warning near the end, 429 with Retry-After; Google's day is taken as UTC midnight (not proven). Files: src/modules/adresult/google-pick.ts,
+google-list-routes.ts, google-lists-quota.ts, src/platform/adresults/google-ads-read.ts, src/app/google-lists.ts. Tests: test/ad-google-lists.test.ts.
+When joined: SUPPORTED_SCHEMA moves to {min: 99, latest: 99} (src/platform/db/schema-version.ts), the schema number in current.sql stays 99.
 - [ ] A business that says no to the wider access can still type its numbers and send.
 - [ ] No request changes anything in the business's Google Ads account.
 Isolation cases: the lists of one business are never shown to another.
@@ -925,6 +937,25 @@ Reviewers: proof-runner, independent-reviewer.
 ## Optional, separate yes: M16-16 Ad cost
 Read cost per campaign and show cost per qualified lead. Needs Meta `ads_read` with App Review and Google's wider `adwords` access. Recommended: later, and first as a
 monthly amount the business types in.
+
+**Optional part, included (owner, 2026-12-26: nothing is left out).** The simple version is built now: the business TYPES what a campaign cost per
+month; nothing is read from Meta or Google (no `ads_read`, no wider `adwords` access, no App Review for it). Reading the cost from the platforms stays
+a later, separate yes. Outline `.local/m16-plans/m16-16-outline.md` (approved 2026-12-26 with all its choices).
+
+**PR 1, the server, built 2026-12-26 (migration 000098; export format 18; no new
+Problem code):** table `inquiry.campaign_cost` (one amount per option of the report's grouping field, whole month and currency, in whole minor units,
+never converted; standard row level security). `GET /v1/reports/campaigns/costs` (`reports.view` at every Location), `PUT` (one month's rows) and
+`DELETE .../{id}` with `If-Match` (`tracking.manage`); audit `inquiry.campaign_cost_set` and `_removed` with the field id, month, currency and amount only.
+A PUT row carries the `version` it read: another one is 412, none on a row that is there is 428, all rows or none; a row removed meanwhile (also by a DELETE at
+the same moment) is inserted again, never a 500. Runbook `restore-tenant.md`: a cost deleted after the export comes back with a restore.
+The report's own answer is unchanged: the screen (PR 2) divides the cost by its counts and shows cost columns only when the report covers all Locations.
+What happens when the field changes (owner's point, 2026-12-26): no typed amount is ever deleted by it. A retired option keeps its amounts
+(`option_retired: true`); a field the report no longer offers (its URL mappings removed) keeps them too (`field_offered: false`): they can be read and
+removed, and take no new amount. Custom fields have no merge of options, and options are never removed or reused. A purged field, or one that now
+has a field permission, reads as `omitted` like an unknown field; its rows stay in the table and in the export and show again if the field is offered
+again. A restore keeps an amount typed again after the export (the row with the same key is left out and counted); a move clears who typed it.
+Tests: `test/campaign-costs.test.ts`, `test/campaign-costs-restore.test.ts`, `test/proofs/a1-m16-campaign-cost.test.ts`.
+Still to do: PR 2, the screen (test 8 of the outline and its browser tests); the reviews (isolation-auditor, migration-reviewer) and `db:commit`.
 
 ## Left out, and why
 

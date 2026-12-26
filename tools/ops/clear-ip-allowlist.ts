@@ -10,10 +10,10 @@
 // Exactly one tenant per run; there is no "every tenant" form. Handle and ticket are short codes (letters, digits,
 // . _ : -), never a name or an e-mail address: they are stored in the tenant's audit log.
 import { parseArgs } from 'node:util';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid, uuidv7 } from '../../src/platform/ids.ts';
 import { ClearIpAllowlistInputError, clearIpAllowlistAsOperator } from '../../src/platform/security/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: npm run ops:clear-ip-allowlist -- --tenant <tenant uuid> --operator <handle> --ticket <ticket ref> [--yes]';
@@ -45,7 +45,7 @@ if (!args.ticket) fail('--ticket is required (the support ticket that asked for 
 
 // the database settings come only from the environment it is given (the API's), never from a local file: an
 // operations command must not quietly pick up a developer's .env.local
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 const correlationId = uuidv7();
 try {
   const result = await clearIpAllowlistAsOperator(db, {
