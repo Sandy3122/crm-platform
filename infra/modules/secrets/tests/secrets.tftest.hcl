@@ -25,7 +25,7 @@ run "what_the_program_needs_to_start_is_there" {
 
   assert {
     condition = length(setsubtract([
-      "CRM_DB_PASSWORD", "CRM_DB_IDENTITY_REMOVER_PASSWORD", "CRM_IDENTITY_HMAC_KEY", "CRM_IDENTITY_ENCRYPTION_KEY",
+      "CRM_DB_PASSWORD", "CRM_DB_OWNER_PASSWORD", "CRM_DB_IDENTITY_REMOVER_PASSWORD", "CRM_IDENTITY_HMAC_KEY", "CRM_IDENTITY_ENCRYPTION_KEY",
       "CRM_SECOND_FACTOR_ENCRYPTION_KEY", "CRM_SERVICE_TOKEN_SIGNING_KEY", "CRM_ERASURE_FINGERPRINT_KEY", "FILES_ENCRYPTION_KEY",
     ], keys(aws_secretsmanager_secret.entry))) == 0
     error_message = "A setting without which the program does not start has no entry."
