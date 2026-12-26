@@ -804,6 +804,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 
 **M16-11b part 2 done 2026-12-25 (no migration; isolation audit in three rounds, findings repaired):** lead and visit events fill the record (a consumer that reads the real state of the lead), the checks before sending, and a notice when a rule is switched off because its stage or value field went. Nothing is sent yet: that is M16-12a.
 
+**M16-12b part 1 done 2026-12-26 (no migration):** the routes to connect Meta, choose what is sent, go live, keep the rules, read the log and send a refused result again; rights `ad_results.view` / `ad_results.manage` (runbook step B11b). Warnings only, nothing blocks. The screens are part 2.
 **M16-12a part 2a built 2026-12-26 (no migration):** the sender of ad results: one result at a time per business and platform, never with the database waiting on a call, at most half of the shared pool, every answer recorded only by the request it belongs to. Outside production it talks to the simulator only; production has no sender yet, so results wait. Part 2b follows.
 
 **M16 C0 done 2026-12-25 (migration 000093; export format 15):** where the connections to Meta and Google are kept: the account, a reference to the token in the secret store (never the token), the status and the health, with a safe order for connecting, swapping and removing, an hourly clean-up of unused tokens and an offboarding step. A restore or a move brings a connection back waiting for a new token. No screen and no call to Meta or Google yet.
