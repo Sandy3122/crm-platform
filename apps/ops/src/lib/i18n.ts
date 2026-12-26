@@ -3,7 +3,7 @@
 // The chosen language is a device preference, not personal data: it is the only key besides the theme that the console
 // keeps in localStorage.
 import { i18n } from '@lingui/core';
-import { compileMessage } from '@lingui/message-utils/compileMessage';
+import { compileIcu } from '@ops/lib/icu';
 
 export const SUPPORTED_LOCALES = ['en', 'ar'] as const;
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
@@ -16,8 +16,9 @@ export function isRtl(locale: string): boolean {
 }
 
 // A production build of @lingui/core has no message compiler, and the console has no build-time compile step, so an ICU
-// message ("{seconds} s") would show its braces. The compiler is set here once, for every build.
-i18n.setMessagesCompiler(compileMessage);
+// message ("{seconds} s") would show its braces. The compiler is set here once, for every build: the console's own small
+// one (lib/icu.ts), which compiles every console message exactly as @lingui/message-utils does without its 6 kB parser.
+i18n.setMessagesCompiler(compileIcu as Parameters<typeof i18n.setMessagesCompiler>[0]);
 
 const isSupported = (v: string | null | undefined): v is SupportedLocale =>
   v != null && (SUPPORTED_LOCALES as readonly string[]).includes(v);
