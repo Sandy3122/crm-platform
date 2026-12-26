@@ -243,6 +243,8 @@ async function clinic(label: string, withVisit = false, withTracking = false) {
             fbp: `fbp-of-${contact}`,
             clicked_at: at,
             result_seed: randomBytes(32).toString('hex'),
+            // M16-08d B6-0: this seed runs with triggers off (session_replication_role = replica), so the mark is written here as the trigger would
+            had_click_ids: ['ctwa_clid', 'fbclid', 'fbp', 'gclid', 'msclkid'],
             // M16-06a (format 12): the WhatsApp click of the Lead with its own time and its ad
             ctwa_clid: `ctwa-of-${contact}`,
             wa_clicked_at: at,
@@ -1654,6 +1656,89 @@ describe('an export of format 15 (before the way a Lead\u2019s request came in)'
       'the rest of the first touch came across',
     ).toBe(3);
     expect(await count('platform.business_event', to)).toBe(0);
+  }, 120_000);
+});
+
+describe('a purged click id keeps its mark (M16-08d B6-0, migration 000097)', () => {
+  /** what the 90-day deletion leaves: no id, no click time, the other platforms' click ids gone; the mark of the names stays */
+  const purged = async (tenantId: string) => {
+    await root.query(
+      `update inquiry.first_touch_identifier set gclid = null, fbclid = null, fbp = null, ctwa_clid = null,
+              clicked_at = null, wa_clicked_at = null where tenant_id = $1`,
+      [tenantId],
+    );
+    await root.query('delete from inquiry.touch_click_id where tenant_id = $1', [tenantId]);
+  };
+  const NAMES =
+    "had_click_ids @> array['gclid','fbclid','fbp','ctwa_clid','msclkid']::text[] and gclid is null and ctwa_clid is null";
+
+  it('a move carries the names a lead held, with the ids gone: the new business still knows "had one"; nothing is brought back', async () => {
+    const c = await clinic('marked', true);
+    await purged(c.tenantId);
+    const seen = await root.query(
+      'select had_click_ids, gclid, ctwa_clid from inquiry.first_touch_identifier where tenant_id = $1',
+      [c.tenantId],
+    );
+    expect(
+      await count('inquiry.first_touch_identifier', c.tenantId, NAMES),
+      `the deletion left the marks: ${JSON.stringify(seen.rows)}`,
+    ).toBe(3);
+    const exportId = await takeExport(c);
+    await enter(c.tenantId);
+    const to = await target();
+    const report = await move(c, exportId, to);
+    expect(report.marked).toBe(true);
+    expect(
+      await count('inquiry.first_touch_identifier', to, NAMES),
+      'the marks came across, the ids did not',
+    ).toBe(3);
+    expect(
+      await count(
+        'inquiry.first_touch_identifier',
+        to,
+        'gclid is not null or fbclid is not null or ctwa_clid is not null',
+      ),
+    ).toBe(0);
+    expect(await count('inquiry.touch_click_id', to)).toBe(0);
+  }, 120_000);
+
+  it('an export older than format 17 (no mark in the file) loads with no mark at all (null): today\u2019s age rule decides for those leads, and no mark is invented', async () => {
+    const c = await clinic('unmarked', true);
+    await purged(c.tenantId);
+    const exportId = await takeExport(c);
+    const m = await manifestOf(exportId);
+    m.format_version = 16;
+    const fileKey = await exportFileKey(files, c.tenantId, exportId, 'inquiry_first_touch_identifiers.jsonl');
+    const lines = (await files.get(c.tenantId, fileKey)).toString('utf8').split('\n').filter(Boolean);
+    expect(lines.join(), 'the export of today carries the mark').toContain('had_click_ids');
+    const old = Buffer.from(
+      `${lines
+        .map((l) => {
+          const row = JSON.parse(l) as Record<string, unknown>;
+          delete row.had_click_ids;
+          return JSON.stringify(row);
+        })
+        .join('\n')}\n`,
+    );
+    await files.delete(c.tenantId, fileKey);
+    await files.put(c.tenantId, fileKey, old);
+    const entry = m.files.find((f) => f.entity === 'inquiry_first_touch_identifiers');
+    if (!entry) throw new Error('no identifier file in the export');
+    entry.bytes = old.length;
+    entry.sha256 = createHash('sha256').update(old).digest('hex');
+    const key = await exportFileKey(files, c.tenantId, exportId, 'manifest.json');
+    await files.delete(c.tenantId, key);
+    await files.put(c.tenantId, key, Buffer.from(JSON.stringify(m)));
+    await root.query('update platform.tenant_export set manifest = $2::jsonb where id = $1', [
+      exportId,
+      JSON.stringify(m),
+    ]);
+    await enter(c.tenantId);
+    const to = await target();
+    const report = await move(c, exportId, to);
+    expect(report.marked).toBe(true);
+    expect(await count('inquiry.first_touch_identifier', to), 'the leads came across').toBe(3);
+    expect(await count('inquiry.first_touch_identifier', to, 'had_click_ids is null')).toBe(3);
   }, 120_000);
 });
 
