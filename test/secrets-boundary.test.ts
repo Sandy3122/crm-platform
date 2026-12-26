@@ -17,6 +17,7 @@ const ALLOWED = (rel: string) =>
   /^src\/platform\/unite\/http[^/]*\.ts$/.test(rel) ||
   rel === 'src/platform/messaging/gallabox.ts' ||
   rel === 'src/platform/leadads/graph.ts' ||
+  rel === 'src/platform/adresults/meta.ts' ||
   rel === 'src/platform/webhooks/signing.ts';
 
 function revealCallers(files: Record<string, string>): string[] {
@@ -35,7 +36,7 @@ describe('M12-06c: who may remove everything of a tenant', () => {
 });
 
 describe('who may reveal a secret', () => {
-  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client and the webhook signer call `.reveal(`', () => {
+  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client, the Meta Conversions API adapter and the webhook signer call `.reveal(`', () => {
     const files = Object.fromEntries(
       walk(path.join(ROOT, 'src')).map((f) => [path.relative(ROOT, f), readFileSync(f, 'utf8')]),
     );
