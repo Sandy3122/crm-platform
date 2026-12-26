@@ -12835,9 +12835,15 @@ paths:
         Needs `ad_results.view` for the whole business. Meta first, then Google: the setting (mode, the moments, the switches,
         its version), every Location with its switch, how many results wait or are being checked by the platform (the whole
         business), the connections (never a token or its reference, only `token_set`) and the warnings. A warning never blocks.
+        The `Allow` header says what the caller may do: `GET, PATCH` with `ad_results.manage`, `GET` without, so a page can hide
+        the changes the server would refuse.
       responses:
         '200':
           description: Both platforms.
+          headers:
+            Allow:
+              description: What the caller may do here, `GET, PATCH` or `GET`.
+              schema: { type: string }
           content:
             application/json:
               schema:
@@ -13193,8 +13199,11 @@ paths:
         the same purpose runs at that moment). A connection with status `needs_token` (Meta refused its token) is mended the same
         way: enter a new token with that connection's ETag. 412 with errors[] `connection` / `connect_ended` when this Connect was
         ended while its token was being stored (start again). The dataset id (and for `whatsapp` the WhatsApp account id) may be typed with
-        spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited, and Meta is not
-        called here. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
+        spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited. Before anything is
+        stored, Meta is asked once whether it takes the token (in production): when Meta refuses the token, nothing is kept and
+        the answer is 400 with errors[] `token` / `refused_by_meta`; when Meta does not let us check it or does not answer, the
+        connection is saved with `health_code` `not_checked` and the warning `token_not_checked` (the first result shows whether
+        it works). For `whatsapp` the check can only refuse: any other answer is saved as `not_checked` with that warning. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
       parameters:
         - name: purpose
           in: path
@@ -13379,7 +13388,10 @@ components:
       type: object
       required: [id, platform, purpose, account_id, wa_account_id, status, health, health_code, health_changed_at, connected_at, token_set, version, warnings]
       additionalProperties: false
-      description: The working connection after a Connect or a Swap, with its warnings (`health_categories`, `new_dataset`, `whatsapp_double_count`).
+      description: >
+        The working connection after a Connect or a Swap, with its warnings (`health_categories`, `new_dataset`,
+        `whatsapp_double_count`, `token_not_checked`, `test_dataset_is_live`, that is Meta's test and results connections name one
+        dataset, so test events would count live).
       properties:
         id: { type: string, format: uuid }
         platform: { type: string, enum: [meta, google] }
@@ -13431,7 +13443,10 @@ components:
             `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is),
             `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on:
             a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system
-            cannot send to the platform yet).
+            cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test
+            events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that
+            connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the
+            same way, and not for a token that was only not checked).
           items: { type: string }
     AdResultPlatformChange:
       type: object
