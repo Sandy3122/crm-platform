@@ -224,10 +224,12 @@ async function isLastTry(ctx: WorkContext): Promise<boolean> {
 
 export function pageRequestKind(deps: PageRequestDeps): WorkKind {
   const log = (tenantId: string, correlationId: string) => deps.logger?.with({ tenantId, correlationId });
-  const drop = (ref: string | null) =>
+  const drop = (ref: string | null, tenantId: string) =>
     ref === null
       ? Promise.resolve()
-      : deps.secrets.remove(ref as Parameters<PageDeps['secrets']['remove']>[0]).catch(() => undefined);
+      : deps.secrets
+          .remove(ref as Parameters<PageDeps['secrets']['remove']>[0], tenantId)
+          .catch(() => undefined);
   return {
     name: PAGE_REQUEST_KIND,
     pool: 'a', // an external write: Meta's subscription and the routing table
@@ -310,7 +312,7 @@ export function pageRequestKind(deps: PageRequestDeps): WorkKind {
       // a failed request keeps no token behind (the commands delete theirs; this covers every other path), but never
       // one a live connection holds (a command that did its work and failed only afterwards)
       if (result.status === 'failed' && req.secret_ref !== null && !(await heldBy(ctx, req.secret_ref)))
-        await drop(req.secret_ref);
+        await drop(req.secret_ref, tenantId);
 
       await ctx.inTenant(async (tx) => {
         if (!(await ctx.stillClaimedIn(tx))) return; // the pool records "fenced"
@@ -487,7 +489,7 @@ export async function endRequestOfDeadItem(
   });
   if (!ref) return false;
   // after the commit: a rolled-back end never deletes a token a request still names
-  if (ref.ref !== null && !ref.keep) await removeSecret(deps, ref.ref);
+  if (ref.ref !== null && !ref.keep) await removeSecret(deps, ref.ref, tenantId);
   return true;
 }
 
@@ -532,8 +534,8 @@ async function undoAndEndRequestOfDeadItem(
   return endRequestOfDeadItem(deps, tenantId, itemId);
 }
 
-const removeSecret = (deps: Pick<PageDeps, 'secrets'>, ref: string) =>
-  deps.secrets.remove(ref as Parameters<PageDeps['secrets']['remove']>[0]).catch(() => undefined);
+const removeSecret = (deps: Pick<PageDeps, 'secrets'>, ref: string, tenantId: string) =>
+  deps.secrets.remove(ref as Parameters<PageDeps['secrets']['remove']>[0], tenantId).catch(() => undefined);
 
 /**
  * One item per tenant, armed when a request is made and re-armed hourly by itself while a request of the tenant is
@@ -612,7 +614,7 @@ export function pageRequestSweepKind(deps: PageRequestDeps): WorkKind {
         await ctx.completeIn(tx);
       });
       // after the commit: a rolled-back sweep never deletes a token a request still names
-      for (const ref of refs) await removeSecret(deps, ref);
+      for (const ref of refs) await removeSecret(deps, ref, ctx.item.tenantId);
       if (ended > 0)
         deps.logger
           ?.with({ tenantId: ctx.item.tenantId, correlationId: d.correlationId })

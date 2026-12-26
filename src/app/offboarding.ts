@@ -107,7 +107,7 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         // Cloud connection (no adapter yet, PADR-081 item 1: its provider webhook is removed by hand, runbook)
         const rest = rows.filter((r) => !live.includes(r));
         if (rest.length > 0 && !secrets) throw new Unreachable('whatsapp');
-        for (const r of rest) await removeSecret(secrets as SecretStore, r.secret_ref as string);
+        for (const r of rest) await removeSecret(secrets as SecretStore, r.secret_ref as string, tenantId);
         return rows.length;
       },
     },
@@ -129,12 +129,13 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
             clock,
             registry: o.registry,
             secrets,
-            openChannel: (secretRef: string) =>
-              graphLeadAdsFromSecret(secrets, secretRef, {
-                version: meta.graphVersion,
-                appId: meta.appId,
-                clock,
-              }),
+            openChannel: (secretRef: string, tenantId: string) =>
+              graphLeadAdsFromSecret(
+                secrets,
+                secretRef,
+                { version: meta.graphVersion, appId: meta.appId, clock },
+                tenantId,
+              ),
           };
           for (const { id } of ids) await removeMetaPage(deps, tenantId, id);
         }
@@ -147,7 +148,7 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
             .execute(),
         );
         if (done.length > 0 && !secrets) throw new Unreachable('meta_pages');
-        for (const r of done) await removeSecret(secrets as SecretStore, r.secret_ref);
+        for (const r of done) await removeSecret(secrets as SecretStore, r.secret_ref, tenantId);
         return ids.length;
       },
     },
@@ -159,7 +160,7 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         );
         if (refs.length === 0) return 0;
         if (!secrets) throw new Unreachable('unite');
-        for (const { credential_ref } of refs) await removeSecret(secrets, credential_ref);
+        for (const { credential_ref } of refs) await removeSecret(secrets, credential_ref, tenantId);
         return refs.length;
       },
     },
@@ -171,7 +172,7 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         );
         if (keys.length > 0 && !secrets) throw new Unreachable(WEBHOOK_KEYS);
         for (const key of keys)
-          await removeWebhookKey(secrets as SecretStore, key, (fn) => db.withTenant(tenantId, fn));
+          await removeWebhookKey(secrets as SecretStore, key, (fn) => db.withTenant(tenantId, fn), tenantId);
         return keys.length;
       },
     },
@@ -211,7 +212,7 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
           for (const r of await db.withTenant(tenantId, list)) {
             if (!secrets) throw new Unreachable(SETUP_REQUESTS);
             if (r.live) throw new StillConnected();
-            await removeSecret(secrets, r.secretRef);
+            await removeSecret(secrets, r.secretRef, tenantId);
             await db.withTenant(tenantId, async (tx) => {
               // a worker that stood still and came back may have connected in between: the next run removes that properly
               if ((await list(tx)).some((x) => x.id === r.id && x.live)) throw new StillConnected();
@@ -226,10 +227,13 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
   ];
 }
 
-/** Removes one stored secret; one an earlier run already removed is fine (a re-run after a crash). */
-async function removeSecret(secrets: SecretStore, ref: string): Promise<void> {
+/**
+ * Removes one stored secret; one an earlier run already removed is fine (a re-run after a crash). One of another deployment or
+ * business is NOT gone: its code is thrown, the step stops and its rows stay (the operator sees the code).
+ */
+async function removeSecret(secrets: SecretStore, ref: string, tenantId: string): Promise<void> {
   try {
-    await secrets.remove(ref as Parameters<SecretStore['remove']>[0]);
+    await secrets.remove(ref as Parameters<SecretStore['remove']>[0], tenantId);
   } catch (e) {
     if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
   }
@@ -250,7 +254,7 @@ export async function webhookRemovedByHand(
   if (!secrets || !isUuid(a.connectionId)) throw new OffboardingRefused('not_by_hand');
   const done = await removeConnectionByHand(o, a.tenantId, a.connectionId, {
     secretMissing: (ref) =>
-      gallaboxSecretMissing(secrets, ref).catch(() => {
+      gallaboxSecretMissing(secrets, ref, a.tenantId).catch(() => {
         throw new OffboardingRefused('not_by_hand'); // the store did not answer: nobody knows
       }),
     record: () => recordWebhookRemovedByHand(o.db, a),

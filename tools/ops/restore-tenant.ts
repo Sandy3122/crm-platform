@@ -55,10 +55,12 @@
 // Prints counts, codes, those assignment ids and booking ids with start times only, never a name, a number or an id of a person.
 // Exit codes: 0 done (or dry run); 3 read-unite: not every Location was read; 2 refused (code only; a batch already loaded stays, a re-run is safe); 1 failed.
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/restore-tenant.ts ...
+
 import { parseArgs } from 'node:util';
 import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { setUpRemindersDeps } from '../../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../../src/app/restore-unite.ts';
+import { filesFromConfig, secretDeploymentRefusal, secretStoreFromConfig } from '../../src/app/stores.ts';
 import {
   EXPORT_SOURCES,
   registerRestoreRebuildKinds,
@@ -69,8 +71,8 @@ import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/i
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { TENANT_EXPORT_KIND, tenantExportKind, waitingLine } from '../../src/platform/export/index.ts';
-import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
+import { createLogger } from '../../src/platform/log/index.ts';
 import {
   abandonRestore,
   callListLines,
@@ -95,7 +97,6 @@ import {
 } from '../../src/platform/restore/index.ts';
 import { leadsNotHere } from '../../src/platform/restore/leads-left.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
-import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import { commandLines } from '../../src/platform/tenancy/after-export.ts';
 import { entriesHeld, entriesSinceExport, entryLines } from '../../src/platform/tenancy/entries-left.ts';
 import { moveMarkOf } from '../../src/platform/tenancy/moved-out.ts';
@@ -558,6 +559,16 @@ function print(r: RestoreReport): void {
 // the database and files settings come only from the environment it is given (the API's), never from a local file
 const config = loadOpsConfig();
 const db = new Database(config.db);
+
+// M15: the secrets in use must carry this deployment's id (src/app/secret-store-check.ts)
+{
+  const refusal = await secretDeploymentRefusal(config, db, createLogger({ clock: systemClock }));
+  if (refusal) {
+    console.error(`Refused (deployment_id_mismatch). ${refusal} Nothing was changed.`);
+    await db.close();
+    process.exit(2);
+  }
+}
 const clock = systemClock;
 // the platform kinds (the feed sequencer, the reporting rebuild) and the kinds the derived-data rebuilds queue: this tool
 // only queues them; the worker runs them once the tenant leaves maintenance
@@ -580,10 +591,8 @@ const unite = uniteReadDeps({
   clock,
   runtime,
   config,
-  // the credential store of the API and the worker (development file store only; the real one is a go-live item)
-  secrets: config.devSecrets
-    ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-    : undefined,
+  // the credential store of the API and the worker (src/app/stores.ts)
+  secrets: secretStoreFromConfig(config),
 });
 const actor = {
   confirm: args.confirm === true,

@@ -70,9 +70,11 @@ export async function removeWebhookKey(
   secrets: SecretStore,
   key: { id: string; secret_ref: string },
   inTenant: <T>(fn: (tx: TenantTx) => Promise<T>) => Promise<T>,
+  tenantId: string,
 ): Promise<void> {
+  // only "not there" lets the row go: a secret of another deployment or business throws its code and the row stays
   try {
-    await secrets.remove(key.secret_ref as SecretRef);
+    await secrets.remove(key.secret_ref as SecretRef, tenantId);
   } catch (e) {
     if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
   }
@@ -115,7 +117,7 @@ export function registerWebhookKeySweep(
       for (const key of due) {
         try {
           if (await ctx.inTenant((tx) => claimDueKey(tx, key.id, now)))
-            await removeWebhookKey(deps.secrets as SecretStore, key, ctx.inTenant);
+            await removeWebhookKey(deps.secrets as SecretStore, key, ctx.inTenant, ctx.item.tenantId);
         } catch {
           failed = true; // the others still go; its row stays, so nothing is lost
         }

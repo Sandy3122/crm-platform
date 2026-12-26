@@ -334,10 +334,10 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - Used in: — (today.tsx not yet migrated)
 
 ### DataTable (DataTable, DataTableToolbar, DataTablePagination, createSelectionColumn, createColumnHelper)
-- Source: project (TanStack Table v8 headless + TanStack Virtual, rendered with `ui/Table`)
+- Source: project (TanStack Table v8 headless, rendered with `ui/Table`; the window of rows is our own hook `use-fixed-rows.ts`, plain React: fixed row height, overscan, ResizeObserver, a passive scroll listener, `scrollToIndex` with the least movement; it replaced @tanstack/react-virtual on 2026-12-26, M16-19)
 - URL: n/a · Version / date pulled: 2026-10-25
-- Licence: MIT (@tanstack/react-table 8.21.3, @tanstack/react-virtual 3.14.22; checked 2026-10-25)
-- Dependencies added: @tanstack/react-table ^8.21.3 (v9 deliberately not used: new API, no stable docs yet), @tanstack/react-virtual ^3.14.22 · Bundle cost: not yet measured (run `test:size`)
+- Licence: MIT (@tanstack/react-table 8.21.3; checked 2026-10-25); `use-fixed-rows.ts` is project code
+- Dependencies added: @tanstack/react-table ^8.21.3 (v9 deliberately not used: new API, no stable docs yet); @tanstack/react-virtual was removed in M16-19 · Bundle cost: not yet measured (run `test:size`)
 - Adaptations: sort headers are buttons with `aria-sort` and a screen-reader hint; checkbox column for single and bulk select (`getRowId` keeps selection stable); bulk-action bar only while rows are selected, in a polite live region; column-visibility menu (keeps at least one column); `filters` slot; client or server paging with page-size select; skeleton rows in the final layout (`aria-busy`); `EmptyState` when no rows; spacer-row virtualisation inside a real `<table>`; roving-tabindex keyboard (Arrow/Home/End/PageUp/PageDown move, Enter opens, Space selects); `meta.align: 'end'` for numbers; tokens and logical properties only; strings through Lingui
 - Gallery: pending · Tests: pending
 - Used in: —

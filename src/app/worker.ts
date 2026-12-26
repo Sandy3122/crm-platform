@@ -1,5 +1,6 @@
 // Process entry for the worker: runs the work-queue pools, stops cleanly on SIGTERM or SIGINT. Lives in src/app
 // (the composition root) because it joins the platform and the feature modules (the platform never imports one).
+
 import { randomUUID } from 'node:crypto';
 import {
   cleanUpAdConnections,
@@ -45,9 +46,10 @@ import type { Config } from '../platform/config/index.ts';
 import { assertWorkerProductionConfig, loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { createWebhookEgress } from '../platform/egress/index.ts';
+import { ensureExportFilesExpiry } from '../platform/export/index.ts';
 import { ensureFeedPurge, feedPurgeAlert, registerFeedPurge } from '../platform/feed/index.ts';
 import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
-import { filesFromConfig } from '../platform/files/index.ts';
+import type { Files } from '../platform/files/index.ts';
 import {
   clientUsagePurgeAlert,
   ensureClientUsagePurge,
@@ -93,7 +95,7 @@ import { type FingerprintKeys, fingerprintKeys } from '../platform/retention/ind
 import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
-import { LocalFileSecretStore } from '../platform/secrets/index.ts';
+import { ensureSecretOrphanSweep, secretOrphansKind } from '../platform/secrets/orphans.ts';
 import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts, ensureUniteWatches, quietWithoutWatch } from '../platform/unite/index.ts';
 import {
@@ -120,7 +122,9 @@ import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { configuredMailer } from './mailer.ts';
 import { senderErasedAt } from './message-erasure.ts';
 import { remindNew } from './restore-reminders.ts';
+import { secretReferenceCensus } from './secret-references.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
+import { filesFromConfig, secretDeploymentRefusal, secretStoreFromConfig } from './stores.ts';
 import { messagingConfigWarnings, registerMessagingCheckPorts } from './template-ports.ts';
 import { registerTenantExport } from './tenant-export.ts';
 import { registerUsageNotices } from './usage-notices.ts';
@@ -318,6 +322,11 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // M11-11 (PADR-030): the tenant export, written through the one files helper (the API registers the same kind to
   // queue it); no files helper configured = the item ends dead with files_unavailable (the API already answers 503)
   registerTenantExport(runtime.registry, { db, clock, files: filesFromConfig(config) });
+  // M15 C1 review: the daily REPORT of secrets a failed or interrupted `put` left (never deletes; only a store that lists its own)
+  if (secrets?.listOwn)
+    runtime.registry.register(
+      secretOrphansKind({ secrets, census: secretReferenceCensus, logger: rootLogger }),
+    );
   // every inbox entry (lead, website submission, WhatsApp message) that ends in the dead letters is said: an event code
   // on the tenant's log line, the work item id and a counter (also when its retries ran out)
   runtime.inbound.deadLetter = inboxDeadLetterAlert(rootLogger, new MetricsRegistry());
@@ -541,6 +550,8 @@ export interface HourlySweeps {
   baseLog: Logger;
   /** M16 C0: the secret store, for the tokens of ad connections nobody uses any more (absent: they wait, and it is said) */
   secrets?: SecretStore | undefined;
+  /** M12-20-F4: the files helper; when there is one, export files past their end date get their removal */
+  files?: Files | undefined;
   /** M12-20-F2 (review M3): the erasure keys, checked against each business's erasures (absent: development, not checked) */
   erasureKeys?: FingerprintKeys | undefined;
 }
@@ -550,7 +561,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
   // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
   // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
   // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
-  const { db, registry, catalogue, clock, log, baseLog, secrets, erasureKeys } = o;
+  const { db, registry, catalogue, clock, log, baseLog, secrets, files, erasureKeys } = o;
   const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
   const errorCode = (e: unknown): string => {
     const c = (e as { code?: unknown }).code;
@@ -599,6 +610,24 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .warn('billing.renewal_arm_failed', { error_code: errorCode(e) });
       }
       await armRawMessagePurge(db, registry, t.id, correlationId, baseLog);
+      // M15 C1 review: once a day, the secrets of the tenant that no row names (only a store that can list its own)
+      if (secrets?.listOwn)
+        try {
+          await db.withTenant(t.id, (tx) => ensureSecretOrphanSweep(tx, registry, clock, correlationId));
+        } catch (e) {
+          baseLog
+            .with({ tenantId: t.id, correlationId })
+            .warn('secrets.orphan_sweep_arm_failed', { error_code: errorCode(e) });
+        }
+      // M12-20-F4: the files of an export past their end date get their removal (only where files are stored)
+      if (files)
+        try {
+          await db.withTenant(t.id, (tx) => ensureExportFilesExpiry(tx, registry, clock, correlationId));
+        } catch (e) {
+          baseLog
+            .with({ tenantId: t.id, correlationId })
+            .warn('export.files_expiry_arm_failed', { error_code: errorCode(e) });
+        }
       // M12-10: a tenant whose oldest feed entry is past 30 days gets its purge, once a day
       try {
         await db.withTenant(t.id, (tx) => ensureFeedPurge(tx, registry, clock, correlationId));
@@ -797,10 +826,8 @@ if (import.meta.main) {
     correlationId: 'worker-process',
   });
   const db = new Database(config.db);
-  // the credential store is the same one the API uses (development file store only; the real one is a go-live item)
-  const secrets = config.devSecrets
-    ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-    : undefined;
+  // the credential store is the same one the API uses (src/app/stores.ts)
+  const secrets = secretStoreFromConfig(config);
   const runtime = composeWorkerRuntime({
     config,
     db,
@@ -821,6 +848,13 @@ if (import.meta.main) {
     log.error('worker.schema_not_usable', { error_code: blocked });
     await db.close().catch(() => undefined);
     process.exit(1);
+  }
+  // M15: the secrets in use must carry this deployment's id (src/app/secret-store-check.ts)
+  const deploymentRefusal = await secretDeploymentRefusal(config, db, rootLogger);
+  if (deploymentRefusal) {
+    log.error('secrets.deployment_wrong', { reason_code: 'deployment_id_mismatch' });
+    await db.close().catch(() => undefined);
+    throw new Error(deploymentRefusal);
   }
   // M12-20-F2 (review M3): in production a key that fits no business, or a dropped key version, stops the start
   // (src/app/erasure-key-check.ts); the rolling deployment keeps the old copies running
@@ -866,6 +900,7 @@ if (import.meta.main) {
         log,
         baseLog: createLogger({ clock: systemClock }),
         secrets,
+        files: filesFromConfig(config),
         ...(config.retention.fingerprintRootKey
           ? { erasureKeys: fingerprintKeys(config.retention.fingerprintRootKey) }
           : {}),

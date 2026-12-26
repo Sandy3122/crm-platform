@@ -29,19 +29,20 @@
 // Without --confirm it only shows where the tenant stands; nothing is written. Each step is refused until the previous
 // one is recorded. Prints codes, ids and counts only. Exit codes: 0 done (or dry run); 2 refused (code only); 1 failed.
 // Runbook: docs/runbooks/offboard-tenant.md.
+
 import { parseArgs } from 'node:util';
 import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { offboardingOutsideSteps, webhookRemovedByHand } from '../../src/app/offboarding.ts';
+import { filesFromConfig, secretDeploymentRefusal, secretStoreFromConfig } from '../../src/app/stores.ts';
 import { registerTenantExport } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { identityRemoverRole } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { readExport } from '../../src/platform/export/core.ts';
 import { waitingLine } from '../../src/platform/export/index.ts';
-import { filesFromConfig } from '../../src/platform/files/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
+import { createLogger } from '../../src/platform/log/index.ts';
 import { listConnections } from '../../src/platform/messaging/index.ts';
-import { LocalFileSecretStore } from '../../src/platform/secrets/index.ts';
 import {
   confirmReceipt,
   deleteTenant,
@@ -169,10 +170,18 @@ if ((command === 'delete' || command === 'identities') && !identityRemover)
     'Refused (identity_remover_unavailable): set CRM_DB_IDENTITY_REMOVER_PASSWORD, different from CRM_DB_PASSWORD. Nothing was changed.',
   );
 const db = new Database(config.db, { identityRemover });
+
+// M15: the secrets in use must carry this deployment's id (src/app/secret-store-check.ts)
+{
+  const refusal = await secretDeploymentRefusal(config, db, createLogger({ clock: systemClock }));
+  if (refusal) {
+    console.error(`Refused (deployment_id_mismatch). ${refusal} Nothing was changed.`);
+    await db.close();
+    process.exit(2);
+  }
+}
 const clock = systemClock;
-const secrets = config.devSecrets
-  ? new LocalFileSecretStore(config.devSecrets.dir, { NODE_ENV: config.devSecrets.nodeEnv })
-  : undefined;
+const secrets = secretStoreFromConfig(config);
 const tenantId = args.tenant as string;
 const actor = { tenantId, operator: args.operator ?? '', ticket: args.ticket ?? '', clock };
 try {

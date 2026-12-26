@@ -42,6 +42,7 @@ import {
   type TaskCtx,
 } from '../modules/task/index.ts';
 import { type ActionRequest, DAY_KEY } from '../platform/automation/engine.ts';
+import { HOUR_MS } from '../platform/automation/limits.ts';
 import { liveWorkflowsWithAction } from '../platform/automation/reads.ts';
 import type { ActionPublisher, ActionResult, AutomationRegistry } from '../platform/automation/registry.ts';
 import type { Clock } from '../platform/clock/index.ts';
@@ -219,12 +220,18 @@ export function registerWorkflowMessaging(
   return automation;
 }
 
+/** The hourly rule of the send path: one automated marketing message an hour per automation and person (`AUTOMATION_CAPS`). */
+const MARKETING_GAP_MS = HOUR_MS;
+
 /**
  * What the builder says about a message step; codes only, never a block.
  *  - `first_name_may_be_unknown`: a lead or a contact with no name given gets the neutral word (05f §47 point 6), never "Lead".
  *  - `may_message_twice` (F5): a new lead makes its Contact too, so a "new contact" and a "new lead" automation that both
  *    message start for one person. One per other automation, by its id, to a person who may see automations; to anyone
  *    else once, without it.
+ *  - `marketing_within_hour` (box 643): an earlier marketing message of this automation goes less than an hour before or
+ *    after this one (two Setups that can both fit, or two steps of one Setup), so this one may be held by the hourly rule of
+ *    the send path. Only when the time between them is known; `field` is the earlier row. The builder says the same.
  */
 async function messageWarnings(
   tx: TenantTx,
@@ -237,6 +244,12 @@ async function messageWarnings(
     Object.entries(p).some(([k, v]) => k.startsWith(VAR_PREFIX) && v === 'first_name')
   )
     out.push({ field: 'first_name', code: 'first_name_may_be_unknown' });
+  if (p.category === 'marketing') {
+    const near = publisher.earlier?.find(
+      (e) => e.params.category === 'marketing' && e.gapMs < MARKETING_GAP_MS,
+    );
+    if (near) out.push({ field: near.rowId, code: 'marketing_within_hour' });
+  }
   const twin = publisher.triggerEvent === undefined ? undefined : TWIN_STARTS[publisher.triggerEvent];
   if (twin === undefined) return out;
   const others = await liveWorkflowsWithAction(tx, twin, 'send_message');

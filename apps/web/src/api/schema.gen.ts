@@ -323,7 +323,7 @@ export interface paths {
         put?: never;
         /**
          * Every mistake and warning of a definition, at its Setup and row
-         * @description Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish by this caller (the rights their actions need, the fields this caller may read, what is still there, and `setups.id` `reused` for a Setup id a later published version dropped that comes back with other conditions or steps while runs of it are kept (named by `setup_id`), `publish` `forbidden` without `workflows.publish`, and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits` `cycle` when it would close a loop with the live chained automations, leaving out the one named by `workflow_id`); `warnings` never refuse anything (for example `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed there, and not recognised as a phone number, or `first_name_may_be_unknown` on a message about a lead: a lead with no name given gets a neutral word). A message step about a lead is refused with `answer_not_allowed` (an answer after another start than "new lead"), `answer_too_late` (the waits before it reach 24 hours) or `field_not_for_lead` (a visit field, recipients or buttons). Each names the Setup (`setup_id`; `setup_1` for the older form) and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given. Ids and codes only: never a value, never a Setup's title.
+         * @description Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish by this caller (the rights their actions need, the fields this caller may read, what is still there, and `setups.id` `reused` for a Setup id a later published version dropped that comes back with other conditions or steps while runs of it are kept (named by `setup_id`), `publish` `forbidden` without `workflows.publish`, and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits` `cycle` when it would close a loop with the live chained automations, leaving out the one named by `workflow_id`); `warnings` never refuse anything (for example `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed there, and not recognised as a phone number, or `first_name_may_be_unknown` on a message about a lead: a lead with no name given gets a neutral word, or `marketing_within_hour` on a marketing message that goes less than an hour from an earlier marketing message of the same automation, in its Setup or in another Setup that can fit too, so the hourly rule may hold it back; its `field` is the earlier row's id, and it is given only when the time between the two is known). A message step about a lead is refused with `answer_not_allowed` (an answer after another start than "new lead"), `answer_too_late` (the waits before it reach 24 hours) or `field_not_for_lead` (a visit field, recipients or buttons). Each names the Setup (`setup_id`; `setup_1` for the older form) and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given. Ids and codes only: never a value, never a Setup's title.
          */
         post: operations["checkWorkflowDefinition"];
         delete?: never;
@@ -3085,7 +3085,7 @@ export interface paths {
         };
         /**
          * Download one file of a finished tenant export
-         * @description Needs the same five permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`).
+         * @description Needs the same five permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`). The files are kept 30 days after `finished_at` and then removed; after that every name answers the same 404 and the export's `error_code` becomes `files_expired` (while the tenant is being offboarded they stay until its deletion).
          */
         get: operations["downloadTenantExportFile"];
         put?: never;
@@ -7959,7 +7959,7 @@ export interface components {
             requested_at: string;
             /** Format: date-time */
             finished_at: string | null;
-            /** @description Why it failed, a short code: `permission_revoked`, `files_unavailable`, `not_delivered`. */
+            /** @description Why it failed, a short code: `permission_revoked`, `files_unavailable`, `not_delivered`. On a `done` export, `files_expired`: its files were removed 30 days after `finished_at`. */
             error_code: string | null;
             manifest: components["schemas"]["TenantExportManifest"] | null;
         };
@@ -10388,7 +10388,7 @@ export interface components {
         WorkflowStepWarning: {
             /** @description The id of the step in the definition. */
             step_id: string;
-            /** @description The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may read that field. For `may_message_twice` (a message step on "new contact" while a published "new lead" automation also messages, or the other way round) it is the id of that other automation, or `automation` for a viewer without `workflows.view`. */
+            /** @description The field the warning is about (`<entity>.cf_<32 hex>`, as the step names it); listed only when the viewer may read that field. For `may_message_twice` (a message step on "new contact" while a published "new lead" automation also messages, or the other way round) it is the id of that other automation, or `automation` for a viewer without `workflows.view`. For `marketing_within_hour` it is the id of the earlier marketing step less than an hour away. */
             field: string;
             /** @description A code, for example `unique_field`. Never a value. */
             code: string;

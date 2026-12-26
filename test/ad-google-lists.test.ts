@@ -434,6 +434,54 @@ describe('the limits', () => {
   });
 });
 
+describe('the day share over the routes (box 904)', () => {
+  // 250 copies of the API: this copy's day is 10 reads and one business's share 2 (`GoogleListsQuota`). The helpers above use
+  // `r`, so this block swaps in its own rig and puts the shared one back after.
+  let shared: Rig;
+  let small: Rig;
+  beforeAll(async () => {
+    shared = r;
+    small = await startRig({ google: true, lists: true, copies: 250 });
+    r = small;
+  }, 240_000);
+  afterAll(async () => {
+    r = shared;
+    await small?.stop();
+  });
+
+  it('a business over its share gets 429 with Retry-After at the next day; another business still reads; typing the numbers still works; the next day it reads again', async () => {
+    const a = await r.side('share-a');
+    const b = await r.side('share-b');
+    expect(await pick(a)).toBe('/ads/connections?google=pick');
+    expect(await pick(b)).toBe('/ads/connections?google=pick');
+    const reads: number[] = [];
+    let refused: Awaited<ReturnType<Rig['call']>> | undefined;
+    for (let i = 0; i < 6 && refused === undefined; i++) {
+      const x = await asProd(() => r.call(a.admin, 'GET', `${G}/accounts`));
+      if (x.status === 429) refused = x;
+      else reads.push(x.status);
+    }
+    expect(reads, 'its share first').toEqual(reads.map(() => 200));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(refused?.status, 'then refused').toBe(429);
+    expect(refused?.json).toMatchObject({ code: 'rate_limited' });
+    const wait = Number(refused?.headers.get('retry-after'));
+    const now = r.clock.now();
+    const nextDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    expect(wait, 'Retry-After points at the next day').toBe(Math.ceil((nextDay - now.getTime()) / 1000));
+    const other = await asProd(() => r.call(b.admin, 'GET', `${G}/accounts`));
+    expect(other.status, `the other business keeps its own share: ${other.text}`).toBe(200);
+    const typed = await r.call(a.admin, 'POST', `${G}/sign-in`, { body: { account_id: acct() } });
+    expect(typed.status, `typing the numbers needs no read: ${typed.text}`).toBe(200);
+    r.clock.set(new Date(nextDay + MINUTE));
+    // the sessions of yesterday have ended: a person of the same business signs in again
+    const today = (await a.as(a.every)).cookie;
+    expect(await pick(a, today)).toBe('/ads/connections?google=pick');
+    const again = await asProd(() => r.call(today, 'GET', `${G}/accounts`));
+    expect(again.status, `a new day: ${again.text}`).toBe(200);
+  });
+});
+
 describe('lists off', () => {
   it('no header, the list routes are unknown, `wider` is refused, typing still works', async () => {
     const s = await off.side('off');

@@ -412,7 +412,7 @@ async function readTemplates(
     return r.secret_ref as string;
   });
   const list = await (d.whatsapp as ConnectDeps)
-    .openChannel(secretRef, { accountId: c.accountId, channelId: c.channelId })
+    .openChannel(secretRef, { accountId: c.accountId, channelId: c.channelId }, i.to)
     .listTemplates();
   return d.db.withTenant(i.to, async (tx) => {
     await holdTarget(tx, i.from);

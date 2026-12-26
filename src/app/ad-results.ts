@@ -95,6 +95,7 @@ export function metaAdSenders(d: {
     const kept = made.get(tenantId);
     if (kept) return kept;
     const s: AdResultSender = createMetaSender({
+      tenantId,
       clock: d.clock,
       leadEventSource: AD_RESULTS_LEAD_EVENT_SOURCE,
       account: (connectionId) =>

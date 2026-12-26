@@ -119,7 +119,7 @@ export interface UniteAlerts {
 export interface UniteDeps {
   clock: Clock;
   /** production: the HTTP client for the connection; tests: the simulator */
-  apiFor(conn: UniteConnectionRef): UniteApi;
+  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi;
   applier: SyncApplier;
   alerts?: UniteAlerts;
   /** M3-09: true while the connection has a write pending or submitting (writes outrank polls) */
@@ -536,7 +536,7 @@ export function unitePollKind(deps: UniteDeps): WorkKind {
         snapshot = await readComplete(
           ctx,
           deps,
-          deps.apiFor(conn),
+          deps.apiFor(conn, ctx.item.tenantId),
           conn.id,
           c.binding.clinicId,
           range.from,

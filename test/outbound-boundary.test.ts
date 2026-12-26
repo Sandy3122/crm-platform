@@ -76,3 +76,21 @@ it('sees each way to use it, and not a comment, a type or a property', () => {
   ])
     expect(usesGlobalNetwork(code), code).toBe(false);
 });
+
+// M15 C1/C2: the AWS SDK calls out through its own https client, which no rule above sees. Only the two AWS stores may load it,
+// and each reaches one fixed AWS service of our own configuration, never an address a customer typed.
+const AWS_SDK_USERS = ['src/platform/files/s3.ts', 'src/platform/secrets/aws.ts'];
+
+it('only the two AWS stores import the AWS SDK', () => {
+  const root = join(import.meta.dirname, '..');
+  const users = readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+    .map((f) => join(root, 'src', f))
+    .filter((f) =>
+      /\bfrom\s+['"]@aws-sdk\/|\bimport\(\s*['"]@aws-sdk\/|require\(\s*['"]@aws-sdk\//.test(
+        readFileSync(f, 'utf8'),
+      ),
+    )
+    .map((f) => relative(root, f));
+  expect(users.sort()).toEqual(AWS_SDK_USERS);
+});
