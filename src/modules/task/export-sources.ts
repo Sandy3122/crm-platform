@@ -21,6 +21,8 @@ export const taskExportSources: readonly ExportSource[] = [
       'origin',
       'booking_id',
       'workflow_run_id',
+      // M16-08d B6 (format 17): the automation of an admin Task; an older export loads it as null (found through its run)
+      'workflow_id',
       'done_at',
       'done_by',
       'cancelled_at',

@@ -12,6 +12,7 @@ import {
   adResultNoticeKind,
   adResultSendKind,
   adResultWakeOf,
+  GOOGLE_CALLBACK_PATH,
   type OpenAdSender,
   subscribeAdResults,
 } from '../modules/adresult/index.ts';
@@ -19,13 +20,16 @@ import { adminAlertTasks } from '../modules/task/index.ts';
 import {
   type AdPlatform,
   type AdResultSender,
+  createGoogleOAuthClient,
   createMetaSender,
   createSimulatedAdResults,
+  type GoogleOAuthClient,
   GoogleShareRate,
   type MetaAccount,
   type MetaTestSeams,
 } from '../platform/adresults/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
+import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import type { EventBus } from '../platform/events/index.ts';
 import type { IdentityKeys } from '../platform/identity/index.ts';
@@ -37,6 +41,26 @@ import type { WorkRegistry } from '../platform/work/index.ts';
 
 /** `custom_data.lead_event_source` of Meta lead-form events: the product's name (owner to name it; one constant, not configurable). */
 export const AD_RESULTS_LEAD_EVENT_SOURCE = 'CRM';
+
+/**
+ * M16-14a part 2: THE Google sign-in client of this system, for the API (sign-in routes) and the worker (refresh, M16-14b): from
+ * config `googleOAuth` and `${http.publicBaseUrl}/oauth/google/callback` (registered at Google exactly). Undefined when either
+ * setting is missing. Its token call reaches Google's real host from production only (google-oauth.ts).
+ */
+export function googleOAuthClientOf(
+  config: Pick<Config, 'googleOAuth'> & { http: Pick<Config['http'], 'publicBaseUrl'> },
+  clock: Clock,
+): GoogleOAuthClient | undefined {
+  const { googleOAuth } = config;
+  const base = config.http.publicBaseUrl;
+  if (!googleOAuth || !base) return undefined;
+  return createGoogleOAuthClient({
+    clientId: googleOAuth.clientId,
+    clientSecret: googleOAuth.clientSecret,
+    redirectUri: `${base}${GOOGLE_CALLBACK_PATH}`,
+    clock,
+  });
+}
 
 /** One simulator per business and platform, made on first use (development and test only; the simulator refuses otherwise). */
 export function simulatedAdSenders(clock: Clock, env: { NODE_ENV?: string | undefined }): OpenAdSender {

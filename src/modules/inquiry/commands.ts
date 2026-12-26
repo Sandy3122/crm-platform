@@ -387,6 +387,36 @@ export async function lockInquiryForChange(
 }
 
 /**
+ * M16-08f F2: how a lead's request came in, as an automation's answer needs it (05f §47 addition B): the channel lead intake
+ * recorded (`website`, `webhook`, `meta_form`; null: typed by staff, sent through the public API, loaded, or a webhook whose
+ * "submitted at" could not be used), the first touch's provenance and time, and when the lead was stored. Ids and codes
+ * only. Undefined: no such lead here (another tenant's reads as missing).
+ */
+export async function leadRequestOf(
+  tx: TenantTx,
+  inquiryId: string,
+): Promise<
+  | { channel: RequestChannel | null; provenance: string; firstTouchAt: Date | null; createdAt: Date }
+  | undefined
+> {
+  if (!isUuid(inquiryId)) return undefined;
+  const r = await tx.db
+    .selectFrom('inquiry.inquiry as i')
+    .leftJoin('inquiry.first_touch as f', 'f.inquiry_id', 'i.id')
+    .select(['i.created_at', 'f.request_channel', 'f.provenance', 'f.first_touch_at'])
+    .where('i.id', '=', inquiryId)
+    .executeTakeFirst();
+  if (!r) return undefined;
+  return {
+    channel: r.request_channel ?? null,
+    // no first touch row at all: nothing proves a request
+    provenance: r.provenance ?? 'unknown',
+    firstTouchAt: r.first_touch_at ?? null,
+    createdAt: new Date(r.created_at),
+  };
+}
+
+/**
  * M16-08c (PADR-101 amendment): a field, stage or Location changed by an automation is not activity of the business, so it
  * leaves the inactivity clock alone; otherwise an automation that touches leads would keep dead leads open for ever. An
  * assignment counts as activity whatever made it (by role or a named person), as it always did, and so does a REOPEN (a

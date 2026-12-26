@@ -71,6 +71,17 @@ export interface AdMatchKeys {
 export type AdSendKey = AdClickId | AdMatchKeys;
 
 /**
+ * The business's switches that decide which ids and keys may be used (booleans only): `phone` / `email`, a switched-on hash key the
+ * person has (M16-12a part 2b); `website`, Meta's website leads switched on (M16-13c, `setting.sendWebsiteLeads`, off at first):
+ * only then is an `fbc` (a stored Meta click of a website lead) used. Absent or false: not used.
+ */
+export interface AdSendSwitches {
+  phone: boolean;
+  email: boolean;
+  website?: boolean | undefined;
+}
+
+/**
  * The id a platform counts a lead by, for the way it is sent, or null. Meta: the lead ads id first, then `fbc` (made from `fbclid`
  * and the click time when only that is known, in Meta's form `fb.1.<ms>.<fbclid>`); a WhatsApp ad: its click id; Google: `gclid`,
  * then `gbraid`, then `wbraid`. *
@@ -85,9 +96,9 @@ export function chooseClickId(
   platform: AdPlatform,
   channel: AdChannel,
   ids: InquiryResultClickIds | null,
-  keys?: { phone: boolean; email: boolean },
+  keys?: AdSendSwitches,
 ): AdSendKey | null {
-  const id = clickIdOf(platform, channel, ids);
+  const id = clickIdOf(platform, channel, ids, keys?.website === true);
   if (id) return id;
   if (channel !== 'main' || !keys || (!keys.phone && !keys.email)) return null;
   return { kind: 'match_keys', phone: keys.phone, email: keys.email, clickedAt: null };
@@ -97,12 +108,15 @@ function clickIdOf(
   platform: AdPlatform,
   channel: AdChannel,
   ids: InquiryResultClickIds | null,
+  website: boolean,
 ): AdClickId | null {
   if (!ids) return null;
   if (platform === 'meta' && channel === 'whatsapp')
     return ids.ctwaClid ? { kind: 'ctwa_clid', value: ids.ctwaClid, clickedAt: ids.waClickedAt } : null;
   if (platform === 'meta') {
     if (ids.metaLeadId) return { kind: 'meta_lead_id', value: ids.metaLeadId, clickedAt: null };
+    // a website lead from a Meta ad (M16-13c): only with the business's own switch, off at first
+    if (!website) return null;
     if (ids.fbc) return { kind: 'fbc', value: ids.fbc, clickedAt: ids.clickedAt };
     if (ids.fbclid && ids.clickedAt)
       return {
@@ -200,6 +214,7 @@ async function switchedOn(
       rule: AdRule;
       phone: boolean;
       email: boolean;
+      website: boolean;
       slowUntil: Date | null;
     }
 > {
@@ -218,6 +233,7 @@ async function switchedOn(
     rule,
     phone: setting.sendPhoneHash,
     email: setting.sendEmailHash,
+    website: r.platform === 'meta' && setting.sendWebsiteLeads,
     slowUntil: setting.slowUntil,
   };
 }
@@ -302,13 +318,14 @@ export async function checkBeforeSending(
   if (now.getTime() - r.occurredAt.getTime() > limits.eventMaxAgeMs)
     return { kind: 'end', reason: 'too_old' };
   // M16-12a part 2b: which switched-on key the person has (booleans only, never a value)
-  const keys =
+  const keys: AdSendSwitches =
     on.phone || on.email
       ? await matchKeysPresent(tx, facts.contactId).then((k) => ({
           phone: on.phone && k.phone,
           email: on.email && k.email,
+          website: on.website,
         }))
-      : undefined;
+      : { phone: false, email: false, website: on.website };
   const clickId = chooseClickId(r.platform, r.channel, facts.clickIds, keys);
   if (clickId?.clickedAt && now.getTime() - clickId.clickedAt.getTime() > limits.clickMaxAgeMs)
     return { kind: 'end', reason: 'too_old' };
@@ -368,6 +385,8 @@ export async function stillGoesNow(
   // newest this look can see, nothing read before a slower statement
   const on = await switchedOn(tx, row, lead.locationId, tenant.lastRestoreAt);
   if (!on.on || on.mode !== facts.mode) return false;
+  // M16-13c: website leads switched off since the turn was taken: an fbc does not leave
+  if (facts.clickId.kind === 'fbc' && !on.website) return false;
   return { phone: on.phone, email: on.email, contactId: lead.contactId, slowUntil: on.slowUntil };
 }
 

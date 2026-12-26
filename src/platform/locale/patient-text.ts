@@ -33,3 +33,17 @@ export function patientText(
   const cat = CATALOGUES[patientLanguage(formatLocale)] ?? EN;
   return cat[key]({ clinicPhone: formatPhone(v.clinicPhone, 'ZZ') });
 }
+
+/**
+ * M16-08f (05f §47 point 6): the neutral word that stands in a message for a first name nobody gave (a lead stored as
+ * "Lead"), by the template's language (`en`, `en_US`, `ar` ...): "Hello there" instead of "Hello Lead". A language with no
+ * word falls back to English. Never a person's data.
+ */
+// The languages of the country packs (India and the United Arab Emirates: English, Hindi, Arabic). NOT checked by a native
+// speaker yet: `ar` and `hi`. Any other language falls back to English; the builder warns (`first_name_may_be_unknown`).
+const UNKNOWN_NAME: Readonly<Record<string, string>> = { en: 'there', ar: 'عميلنا العزيز', hi: 'जी' };
+
+export function unknownNameWord(templateLanguage: string | undefined): string {
+  const lang = (templateLanguage ?? '').split(/[-_]/)[0]?.toLowerCase() ?? '';
+  return Object.hasOwn(UNKNOWN_NAME, lang) ? (UNKNOWN_NAME[lang] as string) : 'there';
+}

@@ -124,7 +124,7 @@ export interface SetUpRemindersDeps {
 /** The Task to the tenant's administrators the composition root wires (the Task module's `adminAlertTasks`). */
 export type NotifyAdmins = (
   tx: TenantTx,
-  alert: { code: string; key: string; correlationId?: string },
+  alert: { code: string; key: string; correlationId?: string; workflowId?: string },
 ) => Promise<void>;
 
 /**
@@ -197,6 +197,11 @@ export interface SetUpRemindersReport {
   goesOn: SetupGoingOn[];
   /** M16-08a2: Setups of those automations that are not reminders, had not started for the visit, and will not start */
   notStarted: SetupGoingOn[];
+  /**
+   * M16-08f (05f §47 addition E): waiting runs about a lead that still had a message ahead, ended (reason `restored`, no
+   * Task), counted per automation: the lead may have been answered in the old place, and a late "thanks" is worse than none
+   */
+  leadRunsEnded: { workflowId: string; count: number }[];
   /** ids of messages waiting in the old clinic, and of failed messages of ours, that no line of the list stands for */
   untied: string[];
   /** those of `untied` that are a failed message of ours, with the visit it was about */
@@ -1031,6 +1036,7 @@ async function decide(
     throw new RestoreRefused('messages_not_accepted', String(untied.length));
 
   if (old) await noteSentThere(tx, new Set(ids), ownEvidence, old.evidence, correlationId);
+  const leadRunsEnded = await endLeadRunsWithMessage(tx, now);
   const count = (g: ReminderLine['group']) => lines.filter((l) => l.group === g).length;
   const byHand = new Set(
     lines.filter((l) => l.group === 'call' && GIVEN_TO_A_PERSON.includes(l.reason)).map((l) => l.bookingId),
@@ -1069,12 +1075,66 @@ async function decide(
     ended,
     goesOn,
     notStarted,
+    leadRunsEnded,
     untied,
     untiedFailed: notOnList.flatMap((m) => (m.failed ? [{ id: m.id, bookingId: m.failed.bookingId }] : [])),
     optOuts,
     uniteNotWorking: [...new Set([...loose, ...notRead])].sort(),
     exportRequestedAt: own,
   };
+}
+
+/** A message step at or after `stepIndex` of the run's Setup, or in a later Setup (which the run would hand on to). */
+function messageAhead(definition: unknown, setupId: string | null, stepIndex: number): boolean {
+  const setups = setupsOf<{ type?: string; action?: string }>(definition);
+  // a definition that cannot be read: end the run, never risk a message
+  if (setups.length === 0) return true;
+  const at = setups.findIndex((x) => x.id === (setupId ?? OLD_FORM_SETUP_ID));
+  if (at < 0) return true;
+  return setups.some((setup, k) =>
+    k < at
+      ? false
+      : setup.steps.some(
+          (step, j) => (k > at || j >= stepIndex) && step.type === 'action' && step.action === 'send_message',
+        ),
+  );
+}
+
+/**
+ * M16-08f (05f §47 addition E): a restore or a move ends every WAITING run about a lead that still has a message ahead,
+ * reason `restored`, no Task: the lead may have been answered in the old place (a move) or long ago (a restore), and the
+ * outbox is not carried over, so a message from this run would be a second or a late one. Runs without a message ahead go
+ * on. In the reminders' own transaction, so a dry run ends nothing.
+ */
+async function endLeadRunsWithMessage(
+  tx: TenantTx,
+  now: Date,
+): Promise<{ workflowId: string; count: number }[]> {
+  const rows = (
+    await sql<{
+      id: string;
+      workflow_id: string;
+      setup_id: string | null;
+      step_index: number;
+      definition: unknown;
+    }>`
+      select r.id, r.workflow_id, r.setup_id, r.step_index,
+             coalesce(v.definition, case when w.version = r.workflow_version then w.definition end) as definition
+        from platform.workflow_run r
+        join platform.workflow w on w.id = r.workflow_id
+        left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
+       where r.state = 'waiting' and r.entity_type = 'inquiry'
+       order by r.id
+         for update of r`.execute(tx.db)
+  ).rows;
+  const toEnd = rows.filter((r) => messageAhead(r.definition, r.setup_id, r.step_index));
+  if (toEnd.length === 0) return [];
+  await sql`
+    update platform.workflow_run set state = 'exited', reason = 'restored', updated_at = ${now}, next_setup_id = null
+     where id = any(${toEnd.map((r) => r.id)}::uuid[]) and state = 'waiting'`.execute(tx.db);
+  const per = new Map<string, number>();
+  for (const r of toEnd) per.set(r.workflow_id, (per.get(r.workflow_id) ?? 0) + 1);
+  return [...per].sort(([a], [b]) => (a < b ? -1 : 1)).map(([workflowId, count]) => ({ workflowId, count }));
 }
 
 /**
@@ -1142,6 +1202,8 @@ export async function remindNewVisits(
       code: NEW_VISITS_NOT_STARTED,
       key: `wf_setups_not_started:${workflowId}:${NEW_VISITS_AFTER_OPENING}:${DAY_KEY(now)}`,
       correlationId,
+      // M16-08d B6: the Task names its automation (it has no run to reach it through)
+      workflowId,
     });
   }
   const forAPerson = new Set(lines.filter((l) => l.group === 'call').map((l) => l.bookingId));

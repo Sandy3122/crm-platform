@@ -21,7 +21,7 @@ export {
   packCountries,
   type ReviewStatus,
 } from './packs.ts';
-export { type PatientTextKey, patientLanguage, patientText } from './patient-text.ts';
+export { type PatientTextKey, patientLanguage, patientText, unknownNameWord } from './patient-text.ts';
 export {
   countryDashNumber,
   formatPhone,

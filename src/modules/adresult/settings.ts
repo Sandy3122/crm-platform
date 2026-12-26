@@ -252,8 +252,13 @@ export async function setAdResultSwitches(
     entityType: 'ad_result_setting',
     data: { platform, version: r.version, ...next },
   });
-  // M16-12a part 2b: a key switched ON opens the never-tried no_click_id rows again (reopen.ts)
-  if ((next.send_phone_hash && !cur.sendPhoneHash) || (next.send_email_hash && !cur.sendEmailHash)) {
+  // M16-12a part 2b: a key switched ON opens the never-tried no_click_id rows again (reopen.ts); M16-13c: so do Meta's website
+  // leads switched on (an fbc may now be used)
+  if (
+    (next.send_phone_hash && !cur.sendPhoneHash) ||
+    (next.send_email_hash && !cur.sendEmailHash) ||
+    (platform === 'meta' && next.send_website_leads && !cur.sendWebsiteLeads)
+  ) {
     const { dueAt } = await reopenNoClickIdRows(c.tx, c.clock.now(), platform);
     if (dueAt) await c.wake?.(c.tx, platform, dueAt);
   }

@@ -801,7 +801,7 @@ describe("isolation (another business's URL name is refused like an unknown one)
 });
 
 describe('ninety days (an "is empty" on a click id is answered only while none can have been deleted)', () => {
-  it('a young lead without a click id reads empty; once the lead is old, a deleted or never-held click id BLOCKS and never reads empty (this test moves the clock on, so it is the last)', async () => {
+  it('a young lead without a click id reads empty; once the lead is old, a deleted click id BLOCKS and never reads empty (one never held reads empty, by the mark) (this test moves the clock on, so it is the last)', async () => {
     const w = await urlWorld('ninety');
     const young = await leadV(w, {
       visit: visit({ first: utm({ utm_source: 'google' }, new Date(lab.clock.now().getTime() - 5 * DAY)) }),
@@ -828,10 +828,16 @@ describe('ninety days (an "is empty" on a click id is answered only while none c
     expect(purged.purged, 'the real deletion ran and took the old click id').toBeGreaterThan(0);
     for (const l of [had, never]) await emitCreated(w, l.id);
     await w.drain();
-    for (const l of [had, never]) {
-      const v = (await verdict(w, wfEmpty, l.id)).split(',').pop() ?? '';
-      expect(v, 'an old lead is never "empty": it may have been deleted').toMatch(/^blocked\/blocked_/);
-      expect((await verdict(w, wfSet, l.id)).split(',').pop() ?? '').not.toBe('completed/');
-    }
+    // a lead that had a click id never reads "empty" once it was deleted
+    expect(
+      (await verdict(w, wfEmpty, had.id)).split(',').pop() ?? '',
+      'had one: deleted, not absent',
+    ).toMatch(/^blocked\/blocked_/);
+    expect((await verdict(w, wfSet, had.id)).split(',').pop() ?? '').not.toBe('completed/');
+    // B6-0 (mark `had_click`, test/inquiry-had-click.test.ts): a lead that NEVER had one is known to be empty at any age
+    expect((await verdict(w, wfEmpty, never.id)).split(',').pop() ?? '', 'never had one: empty').toBe(
+      'completed/',
+    );
+    expect((await verdict(w, wfSet, never.id)).split(',').pop() ?? '').toBe('exited/condition_false');
   }, 180_000);
 });

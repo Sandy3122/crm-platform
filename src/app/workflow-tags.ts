@@ -163,6 +163,8 @@ export function registerWorkflowTags(
     name: 'tag_or_list',
     module: 'contacts',
     kind: 'tag_or_list',
+    // M16-08d B6: the tag it names, for the "used by" warning
+    usesOf: (p) => (p.tag_id && isUuid(p.tag_id) ? [{ kind: 'tag', id: p.tag_id.toLowerCase() }] : []),
     guards: ['record_state'],
     expiry: { dropAfterMs: DAY },
     idempotencyKey: 'run_step_anchor',

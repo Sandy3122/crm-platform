@@ -1952,6 +1952,18 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         await finish(tx, run.id, 'dropped', 'expired');
         return DONE;
       }
+      // M16-08f: the action's own window from when the step became due (a message about a lead: 24 hours). Past it this
+      // step is `expired` and the run goes on, so a resumed automation never sends an old message.
+      const windowMs = automation
+        .actions()
+        .filter((a) => a.kind === step.action)
+        .map((a) => a.stepDropAfterMs?.(run.entity_type))
+        .filter((ms): ms is number => ms !== undefined);
+      if (windowMs.length > 0 && now.getTime() >= dueAt.getTime() + Math.min(...windowMs)) {
+        await recordStep(tx, run.id, step.id, 'expired');
+        deps.log?.info('automation.step_skipped', { reason_code: 'expired', ref_id: wf.id });
+        continue;
+      }
       const guardStep: GuardStep = { action: step.action, params: step.params ?? {} };
       const failed = await failedGuard(
         tx,
@@ -1988,6 +2000,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         // A message guard (one that judges only some actions) on a step that is NOT transactional skips that step
         // and the run goes on, exactly as the action itself skips a marketing message nobody consented to: a
         // missing marketing consent must not cost the patient every later reminder of the same run.
+        // M16-08f: by the step's own purpose (an answer to a lead stops here too, so "set stage: contacted" after it
+        // never runs as if the person was answered), not by the record's allowance rule
         const transactionalStep = automation
           .actions()
           .filter((a) => a.kind === step.action)
@@ -2027,7 +2041,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         // decides per template category; until then the budget still counts these, it just never stops them.
         const transactional = kindDefs.some((a) =>
           typeof a.transactional === 'function'
-            ? a.transactional(step.params ?? {})
+            ? a.transactional(step.params ?? {}, { entityType: run.entity_type })
             : a.transactional === true,
         );
         // PADR-098: while the tenant is suspended only transactional steps run (a reminder, a confirmation); any
@@ -2443,13 +2457,19 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     const deliveryGuards = guardsOf(trigger, step.guards).filter(
       (g) => automation.guard(g)?.actions === undefined,
     );
-    if (
-      (await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, deliveryGuards, {
-        action: step.action,
-        params: step.params ?? {},
-      })) !== null
-    )
-      return false;
+    const record = { type: run.entity_type, id: run.entity_id };
+    const guardStep = { action: step.action, params: step.params ?? {} };
+    const failedDelivery = await failedGuard(tx, record, deliveryGuards, guardStep);
+    // M16-08f (05f §47 point 7): an open merge proposal HOLDS a queued message, for every record type: only when the merge
+    // guard is the one failing guard and the proposal is still open; every other check below must still hold
+    let mergeHeld = false;
+    if (failedDelivery !== null) {
+      if (failedDelivery !== MERGE_GUARD || !(await automation.guard(MERGE_GUARD)?.waitFor?.(tx, record)))
+        return false;
+      const rest = deliveryGuards.filter((g) => g !== MERGE_GUARD);
+      if ((await failedGuard(tx, record, rest, guardStep)) !== null) return false;
+      mergeHeld = true;
+    }
     if (run.entity_type === 'booking' && attendeeId) {
       // One send per attendee, and only while the seat is still in the state THIS RUN IS ABOUT. The states a
       // message is still right for depend on what started the run: a reminder is wrong once the seat is gone, but
@@ -2509,7 +2529,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // item's own `drop_after` (the visit start) still stops it ever being sent late.
       if (await attentionHeld(tx, run.entity_id)) return 'held';
     }
-    return true;
+    return mergeHeld ? 'held' : true;
   };
 
   const followBooking = async (tx: TenantTx, bookingId: string, correlationId: string): Promise<void> => {

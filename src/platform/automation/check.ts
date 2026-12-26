@@ -145,7 +145,9 @@ export async function checkDefinition(
         })) ??
         (await refusalOf(() => assertConditionsPublishable(tx, access, one, automation, triggerEvent))) ??
         (await refusalOf(() => assertAnchorsPublishable(tx, access, one, automation, triggerEvent))) ??
-        (await refusalOf(() => assertActionParamsPublishable(tx, one, automation, { access, entityType })));
+        (await refusalOf(() =>
+          assertActionParamsPublishable(tx, one, automation, { access, entityType, triggerEvent }),
+        ));
       if (publishError) publishErrors.push(at(publishError));
     }
   }

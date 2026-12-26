@@ -16,6 +16,7 @@
 // Nothing here logs: the audit rows and change entries carry ids, versions and codes only.
 import { audit } from '../../platform/audit/index.ts';
 import { linkRebooking } from '../../platform/booking/commands.ts';
+import { erasedVisitTypeTexts, isErasedVisitType } from '../../platform/booking/erasure.ts';
 import {
   createExternalBooking,
   type ExternalAttendeeStatus,
@@ -195,12 +196,13 @@ class Applier {
       .where('unite_connection_id', '=', connection.id)
       .execute())
       this.#doctors.set(d.doctor_id, d.resource_id);
+    // M12-06b-F1: a row an erasure emptied is never found by its plain text (a Unite text may look like it)
     for (const v of await this.#tx.db
       .selectFrom('platform.unite_visit_type_map')
       .select(['raw_value', 'service_id'])
       .where('unite_connection_id', '=', connection.id)
       .execute())
-      this.#visitTypes.set(v.raw_value, v.service_id);
+      if (!isErasedVisitType(v.raw_value)) this.#visitTypes.set(v.raw_value, v.service_id);
   }
 
   /**
@@ -439,14 +441,51 @@ class Applier {
   async #serviceFor(visitType: string): Promise<string> {
     const raw = visitType.trim().length > 0 ? visitType.trim().slice(0, 200) : '(none)';
     if (!this.#visitTypes.has(raw)) {
-      await this.#tx.db
-        .insertInto('platform.unite_visit_type_map')
-        .values({ unite_connection_id: this.#in.connection.id, raw_value: raw, service_id: null })
-        .onConflict((oc) => oc.columns(['tenant_id', 'unite_connection_id', 'raw_value']).doNothing())
-        .execute();
-      this.#visitTypes.set(raw, null);
+      const back = await this.#visitTypeBack(raw);
+      if (back !== undefined) this.#visitTypes.set(raw, back);
+      else {
+        const made = await this.#tx.db
+          .insertInto('platform.unite_visit_type_map')
+          .values({ unite_connection_id: this.#in.connection.id, raw_value: raw, service_id: null })
+          .onConflict((oc) => oc.columns(['tenant_id', 'unite_connection_id', 'raw_value']).doNothing())
+          .returning('id')
+          .executeTakeFirst();
+        // another sync made it (or gave an erased row its text back) at the same moment: its mapping is read again; a Unite
+        // text that looks like an erased row is never given that row's service
+        const row =
+          made || isErasedVisitType(raw)
+            ? undefined
+            : await this.#tx.db
+                .selectFrom('platform.unite_visit_type_map')
+                .select('service_id')
+                .where('unite_connection_id', '=', this.#in.connection.id)
+                .where('raw_value', '=', raw)
+                .executeTakeFirst();
+        this.#visitTypes.set(raw, row?.service_id ?? null);
+      }
     }
     return this.#visitTypes.get(raw) ?? this.#fallbackServiceId;
+  }
+
+  /**
+   * M12-06b-F1: an erasure left `erased:<keyed hash>` where this text was. The row gets the text back and keeps its service, so a
+   * mapping staff made is not lost to the next visit of another person. Two syncs at once: the second waits for the row, finds
+   * it no longer erased and reads it again (#serviceFor). Without the key (development) nothing is found: the fallback applies.
+   */
+  async #visitTypeBack(raw: string): Promise<string | null | undefined> {
+    const keys = this.#deps.keys;
+    if (!keys || isErasedVisitType(raw)) return undefined;
+    const marks = erasedVisitTypeTexts(keys, this.#tx.tenantId, raw);
+    const c = this.#in.connection.id;
+    const r = await sql<{ service_id: string | null }>`
+      update platform.unite_visit_type_map set raw_value = ${raw}
+       where id = (select id from platform.unite_visit_type_map
+                    where unite_connection_id = ${c} and raw_value = any(${marks}::text[]) order by id limit 1)
+         and raw_value = any(${marks}::text[])
+         and not exists (select 1 from platform.unite_visit_type_map
+                          where unite_connection_id = ${c} and raw_value = ${raw})
+      returning service_id`.execute(this.#tx.db);
+    return r.rows.length === 0 ? undefined : (r.rows[0]?.service_id ?? null);
   }
 
   /**

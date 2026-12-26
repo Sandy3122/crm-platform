@@ -189,7 +189,14 @@ describe('navigation config rules', () => {
     expect(by('developers')?.section).toBe('admin');
     // Ads came with its first pages (M16-07): never an empty entry
     expect(by('ads')?.section).toBe('main');
-    expect(by('ads')?.children?.map((c) => c.id)).toEqual(['ads-websites', 'ads-url-values', 'ads-meaning']);
+    expect(by('ads')?.children?.map((c) => c.id)).toEqual([
+      'ads-websites',
+      'ads-url-values',
+      'ads-meaning',
+      'ads-connections',
+      'ads-results',
+      'ads-log',
+    ]);
     expect(routes.map((r) => r.path)).toEqual(
       expect.arrayContaining([
         '/automations/workflows',

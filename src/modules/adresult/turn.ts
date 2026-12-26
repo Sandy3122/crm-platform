@@ -9,7 +9,8 @@
 //     while this process's daily pause of the platform holds (`DailyPause`, after `daily_limit`), only questions about taken
 //     results are asked, nothing is sent;
 //  4. a channel counts only with a sender that carries it and an active connection that is healthy (main: `results`, or Meta's
-//     `test` connection in test mode; WhatsApp: `whatsapp`); rows of other channels wait and use no attempt;
+//     `test` connection in test mode; WhatsApp: `whatsapp`, never in test mode, M16-13b); rows of other channels wait and use no
+//     attempt;
 //  5. the oldest due row: `waiting`, or `checking` with its question due;
 //  6. a waiting row is read again (`checkBeforeSending`): `end` ends it here, `retry` must ROLL BACK this transaction (the caller
 //     gives the attempt back in a new one), `go` makes it `sending` with the next turn (the fence), one more attempt and a lease,
@@ -144,6 +145,8 @@ export async function usableChannels(
   const out = new Map<AdChannel, { connectionId: string; repeat: RepeatRule }>();
   if (!sender || mode === 'off') return out;
   for (const channel of AD_CHANNELS) {
+    // M16-13b: Meta has no test way for WhatsApp ad leads (a test would count live): in test mode their rows wait, no attempt
+    if (channel === 'whatsapp' && mode === 'test') continue;
     const repeat = repeatOf(sender, channel);
     if (!repeat) continue;
     const c = await activeAdConnection(tx, platform, purposeOf(platform, channel, mode));

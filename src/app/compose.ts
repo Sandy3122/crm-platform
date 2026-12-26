@@ -47,6 +47,7 @@ import {
   inquiryErasureHook,
   inquirySearchEntity,
   keptTrackingNames,
+  LEAD_EXAMPLES,
   loadTracking,
   makeInquiryMergeMover,
   readableReferrerNames,
@@ -131,14 +132,14 @@ import {
 } from '../platform/policy/index.ts';
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { createAdNameLookup } from '../platform/reporting/index.ts';
-import { erasureKeyMissing, fingerprintKeys } from '../platform/retention/index.ts';
+import { erasureKeyMissing, type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { platformKeySet } from '../platform/security/jwt.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { registerWebhookKeySweep } from '../platform/webhooks/index.ts';
-import { registerAdResults } from './ad-results.ts';
+import { googleOAuthClientOf, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { feedRules } from './feed-rules.ts';
@@ -206,22 +207,29 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
  * Erasure of a Contact also removes who-treats-them (M2-08, PADR-033): the projection holds a Contact id per doctor, so
  * the erased person must leave it. The platform owns the table; this hook is the composition root's glue.
  */
-const serviceRelationshipErasureHook: ErasureHook = async (c, e) => {
-  // M2 audit F2: the free text staff typed about the person's visits (seat, cancel and slot reasons) goes with them.
-  // FIRST: it locks the person's Bookings, and the booking commands take the Booking before the relationship lock
-  // below, so the two run in the same order (no deadlock).
-  const bookingText = await scrubBookingTextOfContacts(c.tx, e.erasedIds, async (ids) => {
-    const erased = new Set<string>();
-    for (const id of ids) if ((await getContact(c.tx, id))?.status === 'erased') erased.add(id);
-    return erased;
-  });
-  return {
-    service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
-    // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
-    break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
-    ...bookingText,
+const serviceRelationshipErasureHook =
+  (keys: FingerprintKeys | undefined): ErasureHook =>
+  async (c, e) => {
+    // M2 audit F2: the free text staff typed about the person's visits (seat, cancel and slot reasons) goes with them.
+    // FIRST: it locks the person's Bookings, and the booking commands take the Booking before the relationship lock
+    // below, so the two run in the same order (no deadlock).
+    const bookingText = await scrubBookingTextOfContacts(
+      c.tx,
+      e.erasedIds,
+      async (ids) => {
+        const erased = new Set<string>();
+        for (const id of ids) if ((await getContact(c.tx, id))?.status === 'erased') erased.add(id);
+        return erased;
+      },
+      keys,
+    );
+    return {
+      service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
+      // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
+      break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
+      ...bookingText,
+    };
   };
-};
 
 /**
  * M4-10 (review M1): erasing a Contact overwrites it in place (it keeps its id), so its contact-time preference (a
@@ -409,6 +417,8 @@ export function composeRuntime(
   registerWorkflowVisits(automation);
   // the workflow `fact` condition (M16-08b): what a lead's facts say; the worker the same
   registerWorkflowFacts(automation, buildPermissionCatalogue());
+  // M16-08d B6: the starting examples a business may copy into a new automation (the API only)
+  automation.registerExamples(LEAD_EXAMPLES);
   // M16-08e: who may try a lead automation with which lead ("try it"); the API only, the worker never tries
   automation.registerRecordTry(inquiryTryPort());
   // M16-08b: which Contacts a run is about, for the erasure check before every condition; the worker the same
@@ -698,6 +708,9 @@ export function composeApi(deps: {
       (platform === 'google' && googleSendingOn({ production, secrets: deps.secrets, oauth: googleOAuth })),
     wake: adSender ? adResultWakeOf(() => registry, clock) : undefined,
     checkMetaToken: production ? (o) => checkMetaToken({ ...o, clock }) : undefined,
+    // M16-14a part 2: Google sign-in only with the OAuth client AND the public address (the return address is registered at
+    // Google exactly). Its token call reaches Google's real host from production only (google-oauth.ts)
+    google: googleOAuthClientOf(config, clock),
   });
   // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
   // contact-time windows; a connect's key pair only in the secret store, the webhook address from the public base URL
@@ -799,7 +812,7 @@ export function composeApi(deps: {
       taskErasureHook,
       conversationErasureHook,
       dealErasureHook,
-      serviceRelationshipErasureHook,
+      serviceRelationshipErasureHook(keys),
       contactTimeErasureHook,
       unmappedAnswerErasureHook,
       leadSourceTestErasureHook,

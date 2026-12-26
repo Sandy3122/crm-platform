@@ -24,6 +24,7 @@ import {
   publishWorkflow,
   type WorkflowDefinition,
 } from '../src/platform/automation/engine.ts';
+import { pauseWorkflow, resumeWorkflow } from '../src/platform/automation/lifecycle.ts';
 import { AutomationRegistry } from '../src/platform/automation/registry.ts';
 import { cancelBooking, createBooking, rescheduleBooking } from '../src/platform/booking/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
@@ -1685,5 +1686,57 @@ describe('M6-04 guards: consent, contact_not_erased, missing_in_external, templa
     expect(w.sim.controls.messages).toHaveLength(0);
     expect(await lines(w)).toContain('held_attention');
     expect(await ended(w)).toEqual(['waiting:null']);
+  });
+});
+
+// M16-08f (05f section 47, points E and F): a message step of a booking runs only until 24 hours after it became due. An
+// automation paused over the due time and resumed later never sends "your visit is in 2 days" hours before the visit.
+describe('M16-08f send_message: a reminder resumed late is dropped, a reminder resumed soon after its time is sent', () => {
+  const EARLY = (): WorkflowDefinition => ({
+    steps: [
+      { id: 'wait', type: 'wait_anchor', anchor: 'booking.starts_at', offsetMs: -2 * DAY },
+      { id: 'send', type: 'action', action: 'send_message', guards: ['booking_active'], params: REMINDER },
+    ],
+  });
+  const resumeAt = async (late: number) => {
+    const w = await world(`late-${late}`);
+    const a = await person(w, 'Amal Test');
+    const startsAt = new Date(clock.now().getTime() + 10 * DAY);
+    startsAt.setUTCMinutes(0, 0, 0);
+    const wf = await publish(w, `wf-${++seq}`, EARLY());
+    const id = (wf as { id: string }).id;
+    await book(w, [a], startsAt);
+    await drain(poolB);
+    const due = new Date(startsAt.getTime() - 2 * DAY);
+    const who = (tx: TenantTx) => ({
+      access: createAccess({ tx, catalogue, actor: w.admin, clock }),
+      actor: w.admin,
+      correlationId: uuidv7(),
+    });
+    clock.set(new Date(due.getTime() - HOUR));
+    await t.db.withTenant(w.tenantId, (tx) => pauseWorkflow(tx, who(tx), id));
+    clock.set(new Date(due.getTime() + late));
+    await t.db.withTenant(w.tenantId, (tx) =>
+      resumeWorkflow(tx, { ...who(tx), automation, clock, registry }, id),
+    );
+    await drain(poolB);
+    await drain(poolA);
+    return w;
+  };
+
+  it('resumed 30 hours after it was due: nothing is sent, no Task, the step is expired and the run goes on to its end', async () => {
+    const w = await resumeAt(30 * HOUR);
+    expect(w.sim.controls.messages).toHaveLength(0);
+    expect(await tasks(w)).toHaveLength(0);
+    expect(await lines(w)).toContain('expired');
+    expect((await runs(w)).map((r) => r.state)).toEqual(['completed']);
+  });
+
+  it('resumed 2 hours after it was due: the message is sent once', async () => {
+    const w = await resumeAt(2 * HOUR);
+    expect(w.sim.controls.messages).toHaveLength(1);
+    expect(await lines(w)).not.toContain('expired');
+    expect(await tasks(w)).toHaveLength(0);
+    expect(await actionLog(w)).toBe(1);
   });
 });

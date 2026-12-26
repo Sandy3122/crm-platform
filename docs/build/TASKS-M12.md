@@ -1244,9 +1244,34 @@ Different from the plan:
 Open follow-ups (found by the audit, not built here):
 - **M12-06b-F1 (privacy; due before the first deployment): the visit type text from Unite stays after an erasure.** `unite_visit_type_map.raw_value` is free text that Unite sends. If somebody at the clinic typed a
   person's name into a visit type there, that name stays here after the person was erased, and it is now also in the export file.
+  **Built 2026-12-26 (branch `m12-06b-f1-f2-export-privacy`; the grant goes into migration 000097, part C, written with M16-08d B6; this
+  branch carries the same statement in `current.sql` until the branches join):** `grant update (raw_value) on platform.unite_visit_type_map
+  to crm_app`. The erasure (`src/platform/booking/erasure.ts`) locks the map rows of the texts of the person's visits (id order),
+  then clears the text on the visit's link when every attendee of the visit is erased (the rule of the cancel reason; before it went
+  also while another person was on the visit), removes `visit_type` from changes kept for Unite, and replaces a map text that no link
+  still carries with `erased:<keyed hash of the text>`: an HMAC with a key of the business (HKDF of its erasure fingerprint key, label
+  `crm.visit_type_erased.v1`, tenant id; never comparable with any other hash). The row and its service stay. Two erasures at once
+  wait for each other on the lock. The next Unite visit with the same text, of another person, finds that row in the sync
+  (`#serviceFor`), gives it its text back and keeps the staff's mapping; two syncs at once: one gives the text back, the other reads
+  the row again. A Unite text that itself looks like `erased:<hash>` never matches such a row and gets the fallback service. The
+  mapping screen shows such a row as `(erased)` with its service (it would have shown `erased:<id>` before this repair). Without the
+  key the erasure refuses in production; in development the row id stands in for the hash (the mapping is then lost).
+  **After a move to a new tenant id the hash no longer matches: a visit with such a text gets the fallback service until staff map
+  it again.** The restore (`src/platform/restore/sinks.ts`, the link step) does the same for the links it leaves out because of an
+  erased person, with the live rule (a visit with a second person who is not erased keeps the text), and counts the links left out
+  by earlier batches of the run, so batch size and order give the same end. Logs, events and work items never held the text (they
+  carry ids). Test: `test/visit-type-erasure.test.ts`.
 - **M12-06b-F2 (privacy; due before the first deployment): two clinics could find shared patients.** `message_attempts.recipient_hash` is made with one key for the whole platform, so the same phone number gives the
   same code in every clinic's export. Two clinics that put their exports side by side could see which patients they share. A key per clinic, or a
   new code for each export, would end that. From before this task.
+  **Built 2026-12-26 (branch `m12-06b-f1-f2-export-privacy`):** the send path keys the code per business: HKDF of the platform key, the
+  label `crm.recipient_hash.v1` as salt and the tenant id as info, the same pattern as the erasure fingerprints (`fingerprintKeys`).
+  Inside one business equal numbers keep equal codes (its limits, its webhook and reminder matches, its exports agree); across
+  businesses they differ. No migration. Files made before: none exist (nothing is deployed). A restore in place keeps the tenant id, so
+  the loaded codes still match. A move makes a new tenant id: the old clinic's codes no longer match, which changes only the per-number
+  daily limit for the first day (the old sends went from another number; webhook and reminder matches need the old connection or a
+  provider id, which a move does not carry). No comparison of exports reads this code. Test: `test/recipient-hash-per-business.test.ts`.
+  The helper `recipientHashOf` of `test/m4-composition.test.ts` makes the code with `recipientHash(to, key, tenantId)` now.
 
 Known limits: a connection made by hand after the last coming visit is over brings the visits of the last 30 days a second time. No patient gets a message by that: the
 first load of a connection starts no automation, and a later change in Unite is said once, about the visit that is tied to Unite (C: "a new connection made
