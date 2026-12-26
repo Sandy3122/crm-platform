@@ -86,6 +86,12 @@ export function actionWord(action: string): string {
     'business.state_change': t('ops.action.stateChange', 'State changed'),
     'bundle.record': t('ops.action.bundleRecord', 'Bundle recorded'),
     'payment.record': t('ops.action.paymentRecord', 'Payment recorded'),
+    // M17-12, M17-13
+    'payment_link.create': t('ops.action.paymentLink', 'Payment link sent'),
+    'provider.business_set': t('ops.action.providerSet', 'Payment provider changed'),
+    'renewal.start': t('ops.action.renewalStart', 'Automatic renewal turned on'),
+    'renewal.stop': t('ops.action.renewalStop', 'Automatic renewal turned off'),
+    'payment_attention.clear': t('ops.action.attentionClear', 'Payment matter dealt with'),
   };
   return words[action] ?? action;
 }
