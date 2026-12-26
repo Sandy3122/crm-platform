@@ -6,8 +6,10 @@ import { assertApiProductionConfig, loadConfig } from '../platform/config/index.
 import { Database } from '../platform/db/index.ts';
 import { createEmailCodeProvider } from '../platform/identity/index.ts';
 import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
+import { fingerprintKeys } from '../platform/retention/index.ts';
 import { LocalFileSecretStore } from '../platform/secrets/index.ts';
 import { composeApi } from './compose.ts';
+import { erasureKeyStartCheck } from './erasure-key-check.ts';
 import { configuredMailer } from './mailer.ts';
 import { createSignupService, signupCapAlert, signupSettings } from './signup.ts';
 import { messagingConfigWarnings } from './template-ports.ts';
@@ -88,5 +90,15 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
       () => process.exit(1),
     );
   });
+}
+// M12-20-F2 (review M3): the erasure key against the businesses' erasures, before the API takes a request. In production a key
+// that fits no business, or a dropped key version, stops the start (src/app/erasure-key-check.ts); the old copies keep running
+if (config.retention.fingerprintRootKey) {
+  const key = await erasureKeyStartCheck(db, fingerprintKeys(config.retention.fingerprintRootKey), logger);
+  if (key.refuse && config.production) {
+    await db.close().catch(() => undefined);
+    throw new Error(key.refuse);
+  }
+  if (key.refuse) log.warn('retention.erasure_key_unfit', { reason_code: 'fingerprint_key_wrong' });
 }
 await server.listen();
