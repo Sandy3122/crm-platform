@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-26 (M16 is built and in `main` (#348, #350, #351, #356) but not closed: the final independent review is to come; M15 has #353, #354 and #357 in `main`).
+Last updated: 2026-12-26 (M16: all tasks done and in `main`, release waits for a green full run; M15 has #353, #354, #357 and #355 in `main`, nothing on AWS).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **12 of 15 milestones are built (M1 to M12, plus the M10.1 follow-ups).** M1 to M11 are released to `prod`; M12 is closed and is released with the tag `release/M12`, after one last green full run.
-M16 (ads) is built, not yet closed; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26 and its first part is in `main` (#353); then M13; M14 when wanted.
+M16 (ads) is done and waits for its release mark; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26 and its first part is in `main` (#353); then M13; M14 when wanted.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -39,7 +39,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic. An import must leave out people who were erased, with a test, before it is released (M12-02f-F4) | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Part 1 (first empty, safe environment) started 2026-12-26: `docs/build/TASKS-M15.md`; merged into `main`: #353, #354 and #357 (2026-12-26). The three container images (B1) are built and tried on a Mac, open: the RDS certificate checksum (owner) and the image scan; A1 (database roles, erasure key check) and C4 (worker pools) are built; C1 to C3 (secrets and files on AWS, an end date for export files) are built, not switched on; the table owner's database login now has its own password; the setup files for AWS (`infra/`) are written, reviewed and in `main` (#355, the owner's yes on 2026-12-26), not applied. Nothing on AWS yet | — |
-| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | Built, in `main`, **not closed** (`docs/status/M16-CLOSE.md`): #348, #350, #351, #356. Full browser run on `734ac6fe`: all four browser shards passed; that run is red at its secret scan (three made-up values; #358 open). Open: the final independent review, 8 task boxes, then the release. Nothing was sent to a real Google or Meta | — |
+| M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | All tasks done, in `main` (`docs/status/M16-CLOSE.md`): #348, #350, #351, #356, #359; two independent reviews. Release mark waits for a green full run. Nothing was sent to a real Google or Meta | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
@@ -48,7 +48,7 @@ Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are me
 ## Current milestone: M16 Ads (plan approved 2026-12-23)
 
 UTM values and click ids are saved with each lead, automations become one flexible builder, and later lead results can go back to Meta and Google. Task file: `docs/build/TASKS-M16.md`.
-The first free migration number is 000100. M16 is not closed; what is unproven, not built and needed from the owner is in `docs/status/M16-CLOSE.md`.
+The first free migration number is 000100. M16's tasks are done; what is unproven, not built and needed from the owner is in `docs/status/M16-CLOSE.md`.
 
 | Task | What it does | Status |
 |---|---|---|
@@ -66,10 +66,10 @@ The first free migration number is 000100. M16 is not closed; what is unproven, 
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Done 2026-12-26 (the engine; reminders, restore and reports; publishing several Setups, #341) |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Done 2026-12-26 (the ordinary fields, custom fields, typed values; URL values such as UTM Source, and whether there is a click id) |
 | M16-08c | Automations: actions that change the lead | Done 2026-12-26 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id; "Working source"; the warning row on the screen) |
-| M16-08d, 08e | The new builder screen; trying an automation | Built and in `main`: the new builder screen, several Setups, "Try it", run history per Setup, four examples, "used by" before retiring. The three screen boxes of M16-08d were proven on branch `m16-close-tests` (2026-12-26, merge pending) |
+| M16-08d, 08e | Done 2026-12-26: the new builder screen, several Setups, "Try it", run history per Setup, four examples, "used by" before retiring |
 | M16-08f | Automations that answer a new lead with a message | Done 2026-12-26, in `main`: the limit per phone number, how each new lead came in, the message action for leads and customers, the example "Answer a new lead", its screen. A reminder or confirmation of a visit is not sent more than 24 hours late (owner item 149) |
 | M16-09 | Campaign report | Done 2026-12-25 (the numbers; the report on the Reports page, the "Qualified" switch on stages and the website visit on the lead page) |
-| M16-10 | Exit of Part A | In progress: the end-to-end test, the chat-link repair (#356) and proofs A1, A4, A10 again (GitHub 51924137151) done; the independent review to do |
+| M16-10 | Done 2026-12-26: the end-to-end test, the chat-link repair, the proofs again and the independent review |
 | M16-16 | What campaigns cost (typed by the business; optional part, included at the owner's word of 2026-12-26) | Done 2026-12-26, server and screen, in `main` |
 | M16-17 | Repair: texts in the finished web app showed raw codes instead of counts and names | Done 2026-12-25 |
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server) done 2026-12-25; part 2 (the section on the customer's page and the choice in the form map) done 2026-12-26 |
@@ -77,8 +77,8 @@ The first free migration number is 000100. M16 is not closed; what is unproven, 
 | M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
 | M16-12a, 12b | The sending engine and its screens (off by default) | 12a done 2026-12-26: the sender with its limits, emergency stop and notices, on the simulator only; 12b part 1 (the routes behind the screens) done 2026-12-26; 12b part 2 (the pages Connections, What is sent and Log) done 2026-12-26 after two design reviews |
 | M16-13a to 13c | Results to Meta | 13a, 13b (WhatsApp ads) and 13c (website leads) done 2026-12-26, audit safe; connected to the product, tested on a made-up Meta only; calls to the real Meta happen in production only. Still open, only a real Meta account can show it: that Meta takes and counts these events as expected |
-| M16-14a to 14c | Results to Google | Built, in `main`, tested on a made-up Google only: sign-in and the Google card, sending, the lists of accounts and conversion actions. One box of 14b is open (a daily limit of one account, which no adapter gives today) |
-| M16-15 | Exit of M16 | In progress: the three Meta paths and Google pass end to end on made-up platforms (the Meta test is not yet on GitHub), the full browser run passed its browser shards, `M16-CLOSE.md` written; the final independent review to do |
+| M16-14a to 14c | Done 2026-12-26, tested on a made-up Google only: sign-in and the Google card, sending, the lists of accounts and conversion actions |
+| M16-15 | Done 2026-12-26: the Meta and Google paths end to end on made-up platforms, the browser run, `M16-CLOSE.md`, the reviews. Release mark follows the green full run |
 
 M12, the last closed milestone: task file `docs/build/TASKS-M12.md`, close note `docs/status/M12-CLOSE.md` (what was built, what is not proven, every follow-up with its date).
 Before it: M11, `docs/build/TASKS-M11.md` and `docs/status/M11-CLOSE.md`.
@@ -134,7 +134,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 ## What comes next
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
-2. Close M16 (`docs/status/M16-CLOSE.md` section 8): the final independent review, the new test and a green full run on GitHub (needs #358, the owner's yes), then the release.
+2. Release M16: a green full run on the final `main`, then `prod` and the tag `release/M16` (`docs/status/M16-CLOSE.md` section 8).
 3. Before the first deployment: the dry run of the bootstrap on an empty RDS test database (M12-29-F2 is built: it works with a master user without superuser on PostgreSQL 18 here; only RDS itself is not tried), and the two privacy repairs M12-06b-F1 and -F2 (table above). No start without the erasure key (M12-20-F2) is built.
 4. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
