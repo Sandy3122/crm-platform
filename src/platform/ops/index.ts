@@ -5,8 +5,10 @@ export {
   type OpsActionMeta,
   type OpsActor,
   OpsLogUnavailable,
+  recordOpsPreview,
   recordOpsRefusal,
   runBusinessAction,
+  runLoggedAction,
   runPlatformAction,
 } from './activity.ts';
 export {

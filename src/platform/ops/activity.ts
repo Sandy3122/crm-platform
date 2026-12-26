@@ -142,3 +142,48 @@ export async function runBusinessAction<T>(
   await db.withPlatform((tx) => write(tx, clock, actor, meta, 'done', null, correlationId));
   return out;
 }
+
+/**
+ * M17-20: a preview (dry run) of an ops action: nothing changed, one 'preview' row in its own platform transaction after the
+ * preview was computed. A preview that threw is logged by the caller as a refusal or failure through `runLoggedAction`.
+ */
+export async function recordOpsPreview(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+): Promise<void> {
+  await db.withPlatform((tx) =>
+    write(tx, clock, actor, meta, 'preview', null, actor.correlationId ?? uuidv7()),
+  );
+}
+
+/**
+ * M17-20: an ops action that opens its own transactions (a maintenance job over one or many businesses, a mail send), so it
+ * cannot share one with its log row: the 'attempted' row first (the action does not run without it), then the action, then a
+ * row with its result ('done', or 'refused' / 'failed' when it threw), as `runBusinessAction` does for one business.
+ */
+export async function runLoggedAction<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const correlationId = actor.correlationId ?? uuidv7();
+  try {
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, 'attempted', null, correlationId));
+  } catch {
+    throw new OpsLogUnavailable();
+  }
+  let out: T;
+  try {
+    out = await fn();
+  } catch (e) {
+    const { result, code } = outcomeOf(e);
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, result, code, correlationId));
+    throw e;
+  }
+  await db.withPlatform((tx) => write(tx, clock, actor, meta, 'done', null, correlationId));
+  return out;
+}

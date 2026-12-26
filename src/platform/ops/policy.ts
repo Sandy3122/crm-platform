@@ -68,6 +68,16 @@ export const OPS_ACTIONS = {
   'settings.change': { roles: OWNER, reason: true },
   'maintenance.run': { roles: OWNER, reason: true },
   'notice.send': { roles: OWNER, reason: true },
+  // platform settings, maintenance and e-mail (M17-20, M17-21; panel places in docs/build/TASKS-M17.md). Owners only: the
+  // Platform menu is the owners'. A job on one business's connections or security keeps that business action's rule above
+  // (business.connections, staff.ip_allowlist_clear); a job over every business is maintenance.run.
+  'settings.read': { roles: OWNER },
+  'platform_key.set': { roles: OWNER, reason: true, stepUp: true },
+  'maintenance.read': { roles: OWNER },
+  'partner_key.check': { roles: OWNER, reason: true },
+  'email.read': { roles: OWNER },
+  'email.test_send': { roles: OWNER, reason: true },
+  'email.lookup': { roles: OWNER, reason: true },
 } as const satisfies Record<string, OpsActionRule>;
 
 export type OpsAction = keyof typeof OPS_ACTIONS;
