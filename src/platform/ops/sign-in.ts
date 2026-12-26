@@ -42,6 +42,7 @@ import {
 } from '../identity/second-factor.ts';
 import type { Mailer } from '../mail/index.ts';
 import {
+  maySignIn,
   type OperatorRole,
   openOperatorEmail,
   operatorEmailHash,
@@ -119,8 +120,8 @@ async function countCeiling(
 /** The count of wrong authenticator codes from one internet address (the identity has its own, shared with staff code). */
 const totpSourceKey = (keys: IdentityKeys, source: string) => mac(keys, 'ops_totp_source', source);
 
-/** States that may take the sign-in steps: an active operator, or an invited one enrolling for the first time. */
-const MAY_SIGN_IN: readonly string[] = ['active', 'invited'];
+// Who may take the sign-in steps: an active operator, or an invited one enrolling for the first time whose invite has not
+// run out (7 days, M17-18): `maySignIn` in operators.ts, asked at every step.
 
 /**
  * Step 1: asks for a code. Answers `accepted` whether or not the address belongs to an operator, and does the same database
@@ -141,7 +142,7 @@ export async function requestOperatorCode(
   const outcome = await db.withPlatform(async ({ db: tx }) => {
     const op = await tx
       .selectFrom('platform.operator')
-      .select(['id', 'identity_id', 'state'])
+      .select(['id', 'identity_id', 'state', 'created_at', 'invited_at'])
       .where('email_hash', '=', emailH)
       .executeTakeFirst();
     const known = op !== undefined && knownDeviceFor(keys.identity, input.known, op.id, now);
@@ -151,7 +152,7 @@ export async function requestOperatorCode(
     await recordAttempt(tx, 'request', attempts, now);
     await countCeiling(tx, 'request', attempts, now);
     await sweepStale(tx, now);
-    const allowed = op !== undefined && MAY_SIGN_IN.includes(op.state);
+    const allowed = op !== undefined && maySignIn(op, now);
     await tx
       .insertInto('iam.login_challenge')
       .values({
@@ -209,12 +210,12 @@ export async function verifyOperatorCode(
     const op = challenge.identityId
       ? await tx
           .selectFrom('platform.operator')
-          .select(['id', 'identity_id', 'state'])
+          .select(['id', 'identity_id', 'state', 'created_at', 'invited_at'])
           .where('identity_id', '=', challenge.identityId)
           .where('email_hash', '=', emailH)
           .executeTakeFirst()
       : undefined;
-    if (!op || !MAY_SIGN_IN.includes(op.state)) {
+    if (!op || !maySignIn(op, now)) {
       // the right code for an address that is not (or no longer) an operator who may sign in: refused like a wrong one
       await refuseCode(tx, {
         challenge: { id: challenge.id, consumed_at: null },
@@ -265,16 +266,16 @@ interface SigningOperator {
  * still sign in and the cookie was not used yet. A pre-auth cookie makes at most one session: once the operator has a
  * session that began after the cookie was issued, the cookie is spent.
  */
-async function signingOperator(tx: PlatformTx, pre: PreAuth): Promise<SigningOperator | null> {
+async function signingOperator(tx: PlatformTx, pre: PreAuth, now: Date): Promise<SigningOperator | null> {
   await sql`select pg_advisory_xact_lock(hashtextextended(${`ops:sign-in:${pre.operatorId}`}, 0))`.execute(
     tx.db,
   );
   const op = await tx.db
     .selectFrom('platform.operator')
-    .select(['id', 'identity_id', 'role', 'state', 'email_ciphertext'])
+    .select(['id', 'identity_id', 'role', 'state', 'email_ciphertext', 'created_at', 'invited_at'])
     .where('id', '=', pre.operatorId)
     .executeTakeFirst();
-  if (!op || !MAY_SIGN_IN.includes(op.state)) return null;
+  if (!op || !maySignIn(op, now)) return null;
   const spent = await tx.db
     .selectFrom('platform.operator_session')
     .select('id')
@@ -345,7 +346,7 @@ export async function beginOperatorEnrolment(deps: OpsSignInDeps, pre: PreAuth):
   const { db, clock, keys } = deps;
   const now = clock.now();
   return db.withPlatform(async (tx) => {
-    const op = await signingOperator(tx, pre);
+    const op = await signingOperator(tx, pre, now);
     if (!op) return { status: 'expired' } as const;
     if ((await activeCount(tx.db, op.identityId)) > 0) return { status: 'already_enrolled' } as const;
     // only the newest enrolment can be confirmed: older pending ones are voided (never a pile of live secrets)
@@ -375,7 +376,7 @@ export async function confirmOperatorEnrolment(
   const { db, clock, keys } = deps;
   const now = clock.now();
   const out = await db.withPlatform(async (tx) => {
-    const op = await signingOperator(tx, pre);
+    const op = await signingOperator(tx, pre, now);
     if (!op) return { status: 'expired' } as const;
     const rows = (await tx.db
       .selectFrom('iam.identity_credential')
@@ -430,7 +431,7 @@ export async function verifyOperatorTotp(
   const { db, clock, keys } = deps;
   const now = clock.now();
   const out = await db.withPlatform(async (tx) => {
-    const op = await signingOperator(tx, pre);
+    const op = await signingOperator(tx, pre, now);
     if (!op) return { status: 'expired' } as const;
     const who = { operatorId: op.id, role: op.role };
     const blocked = await totpBlocked(tx.db, keys, op.identityId, input.source, now);

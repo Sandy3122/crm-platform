@@ -32,7 +32,9 @@ import { opsAuthRoutes } from './ops/auth-routes.ts';
 import { opsBillingRoutes } from './ops/billing-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
 import { type OpsHealthDeps, opsHealthRoutes } from './ops/health-routes.ts';
+import { opsPeopleRoutes } from './ops/people-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
+import { opsTeamRoutes } from './ops/team-routes.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
@@ -180,6 +182,11 @@ export function buildServer(deps: {
   files?: Files;
   /** M12-16: where the usage counts of service clients are written; absent: nothing is counted */
   clientUsage?: UsageFlushPort;
+  /**
+   * M17-21: called once on shutdown after the in-flight requests are done and before the database closes (the mail delivery
+   * notes still held in memory); its failure is ignored
+   */
+  onDrained?: () => Promise<void>;
   /** M12-12b: the webhook endpoint routes exist only when it is given; without a secret store no key can be made (503) */
   webhookEndpoints?: Pick<WebhookEndpointDeps, 'egress' | 'secrets'>;
   /**
@@ -506,6 +513,8 @@ export function buildServer(deps: {
             production: deps.ops.billing?.production ?? isProductionEnv(),
           }),
           opsHealthRoutes(deps.ops.health),
+          opsPeopleRoutes,
+          opsTeamRoutes,
           ...(deps.ops.routes ?? []),
         ],
       )
@@ -555,6 +564,7 @@ export function buildServer(deps: {
         } finally {
           clearTimeout(timer);
           await usage?.stop(); // the last counts, for a bounded time; never rejects
+          await deps.onDrained?.().catch(() => undefined);
           await db.close();
         }
         log.info('http.shutdown_finished', { outcome });

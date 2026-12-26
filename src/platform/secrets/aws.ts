@@ -47,6 +47,7 @@ import {
 import { withDeadline } from '../deadline.ts';
 import {
   checkRef,
+  checkBusiness,
   checkTenant,
   checkValue,
   isSecretRef,
@@ -299,7 +300,7 @@ export class AwsSecretStore implements SecretStore {
    * is an error. For the orphan report (orphans.ts) and the operator's command only.
    */
   async listOwn(tenantId: string): Promise<{ ref: SecretRef; createdAt: Date | undefined }[]> {
-    checkTenant(tenantId);
+    checkBusiness(tenantId);
     return this.#listTenant(tenantId);
   }
 
@@ -344,7 +345,7 @@ export class AwsSecretStore implements SecretStore {
   }
 
   async removeAllOf(tenantId: string): Promise<number> {
-    checkTenant(tenantId);
+    checkBusiness(tenantId);
     // 1. every page first: a page that fails throws before anything is deleted
     const names = (await this.#listTenant(tenantId)).map((s) => s.ref);
     // 2. each one: the whole tag once more, right before its deletion; one already gone is not counted

@@ -132,7 +132,10 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
           [table],
         )
       ).rows[0].cols;
-    expect(await updatable('platform.operator')).toEqual(['disabled_at', 'role', 'state']);
+    // M17-18: invited_at (an invite sent again) joins the three
+    expect(await updatable('platform.operator')).toEqual(['disabled_at', 'invited_at', 'role', 'state']);
+    // M17-15: of the global identity, the application may change the sign-in block only (never the issuer or subject)
+    expect(await updatable('iam.identity')).toEqual(['sign_in_blocked_at']);
     expect(await updatable('platform.operator_session')).toEqual([
       'end_reason',
       'ended_at',
@@ -288,6 +291,25 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
     expect(await withResult('done', 59)).toBe('23514');
     expect(await withResult('done', 481)).toBe('23514');
     expect(await withResult('maybe', null)).toBe('23514');
+  });
+
+  it('M17-15: the sign-in block of an identity cannot be changed under a tenant context (42501), even by crm_app', async () => {
+    const staff = uuidv7();
+    const root = await t.raw('postgres');
+    await root.query(`insert into iam.identity (id, issuer, subject) values ($1, 'crm-local', $2)`, [
+      staff,
+      `a1blk-${staff}`,
+    ]);
+    const app = await t.raw('crm_app');
+    await app.query('begin');
+    await app.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
+    const err = await codeOf(
+      app.query('update iam.identity set sign_in_blocked_at = now() where id = $1', [staff]),
+    );
+    await app.query('rollback');
+    expect(err).toBe('42501');
+    const r = await root.query('select sign_in_blocked_at from iam.identity where id = $1', [staff]);
+    expect(r.rows[0].sign_in_blocked_at).toBeNull();
   });
 
   it("an operator's identity must be its own crm-ops identity: a staff identity is refused (23514); a staff address hashes differently", async () => {

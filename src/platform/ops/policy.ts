@@ -62,6 +62,11 @@ export const OPS_ACTIONS = {
   // staff of a business, support access, the founder look (M17-15 to M17-17)
   'staff.second_factor_reset': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'staff.ip_allowlist_clear': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  // M17-15 People: finding a staff user by their exact address is logged with its reason and ticket like every action on them
+  'staff.read': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_out_everywhere': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_block': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_unblock': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'support_access.request': { roles: OWNER_SUPPORT, reason: true },
   'founder_look.start': { roles: OWNER, reason: true, stepUp: true },
   // our team and the activity log (M17-18)
@@ -71,6 +76,8 @@ export const OPS_ACTIONS = {
   'operator.role_change': { roles: OWNER, reason: true, stepUp: true },
   'operator.second_factor_reset': { roles: OWNER, reason: true, ticket: true, stepUp: true },
   'activity.read': { roles: OWNER },
+  // M17-18: the CSV download of the activity log (codes and ids only); the download itself is logged
+  'activity.export': { roles: OWNER },
   // the platform (M17-19 to M17-22)
   // M17-19: system health, read by owner and support (support helps businesses; billing's list in PADR-102 point 6 has no
   // health). Counts and ages only.
@@ -78,6 +85,16 @@ export const OPS_ACTIONS = {
   'settings.change': { roles: OWNER, reason: true },
   'maintenance.run': { roles: OWNER, reason: true },
   'notice.send': { roles: OWNER, reason: true },
+  // platform settings, maintenance and e-mail (M17-20, M17-21; panel places in docs/build/TASKS-M17.md). Owners only: the
+  // Platform menu is the owners'. A job on one business's connections or security keeps that business action's rule above
+  // (business.connections, staff.ip_allowlist_clear); a job over every business is maintenance.run.
+  'settings.read': { roles: OWNER },
+  'platform_key.set': { roles: OWNER, reason: true, stepUp: true },
+  'maintenance.read': { roles: OWNER },
+  'partner_key.check': { roles: OWNER, reason: true },
+  'email.read': { roles: OWNER },
+  'email.test_send': { roles: OWNER, reason: true },
+  'email.lookup': { roles: OWNER, reason: true },
 } as const satisfies Record<string, OpsActionRule>;
 
 export type OpsAction = keyof typeof OPS_ACTIONS;
