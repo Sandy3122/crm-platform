@@ -611,8 +611,9 @@ written are lost if the process stops within 10 seconds. E-mail pages are owner-
 Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-22 Notices to businesses
-Status: built 2026-12-26 (Claude Code), branch `m17-22-notices`, migration drafted in `current.sql` (not committed, number
-assigned later), waits for isolation-auditor, migration-reviewer and ui-reviewer · Depends on: M17-05 · Migration: yes
+Status: built 2026-12-27 (Claude Code), branch `m17-22-notices` (merged with the M17 branch at 000105), reviews done
+(security safe to merge, migration approved, UI fixes in); migration drafted in `current.sql`, to be committed as 000106
+(SUPPORTED_SCHEMA 106 prepared, commented) · Depends on: M17-05 · Migration: yes
 Steps: create a notice (title, text, start and end time, who: all, by plan, by country, chosen businesses), shown as a
 banner in the CRM, optional e-mail to business admins; staff can dismiss it.
 - [x] A notice for some businesses never shows in others (isolation test): `test/notices.test.ts:162` (by plan, by
@@ -625,8 +626,10 @@ banner in the CRM, optional e-mail to business admins; staff can dismiss it.
   (`notice.read`, `notice.write`), CRM routes `src/platform/http/routes/notices.ts` (`GET /v1/notices`,
   `POST /v1/notices/{id}/dismiss`), work kind `platform.notice_mail`; console page `apps/ops/src/pages/notices.tsx`, CRM
   banner `apps/web/src/components/layout/platform-notices.tsx`. Browser specs (milestone close; run once with a mocked
-  API, all passed): `apps/ops/tests/notices.spec.ts` (7 + 3 screenshots), `apps/web/tests/platform-notices.spec.ts` (3 + 1).
-  The mail text sits in `src/platform/mail/notice-text.ts` until M17-21's `texts.ts` takes it.
+  API, all passed): `apps/ops/tests/notices.spec.ts` (7 + 3 screenshots), `apps/web/tests/platform-notices.spec.ts` (4 + 1).
+  The mail text is with the other admin notices in `src/platform/mail/notice-text.ts` and listed in `texts.ts`. The e-mail is
+  queued by the worker's hourly sweep only (a save never walks every business). Accepted at review: crm_app reads every
+  notice row (business_ids too) in a tenant transaction; an admin may get the e-mail twice after a crash mid-send.
 Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 # Part F — Close
