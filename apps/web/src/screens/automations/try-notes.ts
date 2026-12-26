@@ -64,7 +64,7 @@ export function setupVerdict(setup: TrySetup, mine: EditorSetup, names: SummaryN
         tone: 'unseen',
         text: t(
           'try.setup.notShown',
-          'One of its conditions looks at something you may not see, so it is not judged for you.',
+          'A condition looks at something you may not see, so it is not judged for you.',
         ),
       };
   }
@@ -126,18 +126,4 @@ export function triedNotes(answer: TryAnswer, doc: EditorDoc, names: SummaryName
     }
   }
   return out;
-}
-
-/** Puts the notes of a try after the others at the same place. Returns the same object when there is nothing to add. */
-export function withTried<N extends { bySetup: Map<string, RowNote[]>; byRow: Map<string, RowNote[]> }>(
-  notes: N,
-  tried: TriedNotes | null,
-): N {
-  if (!tried) return notes;
-  const join = (a: Map<string, RowNote[]>, b: Map<string, RowNote[]>) => {
-    const m = new Map(a);
-    for (const [k, v] of b) m.set(k, [...(a.get(k) ?? []), ...v]);
-    return m;
-  };
-  return { ...notes, bySetup: join(notes.bySetup, tried.bySetup), byRow: join(notes.byRow, tried.byRow) };
 }

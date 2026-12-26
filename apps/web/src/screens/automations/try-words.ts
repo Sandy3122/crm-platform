@@ -15,24 +15,24 @@ export function notCheckedWords(code: TryAnswer['not_checked'][number] | string)
     case 'messages_checked_when_it_runs':
       return t(
         'try.notChecked.messages',
-        'Messages: whether the customer has agreed to them, has opted out, or has had too many automated messages is checked only when the automation really runs.',
+        'Messages: consent, opt-out and the limit on automated messages are checked only when the automation really runs.',
       );
     case 'changes_by_earlier_setups':
       return t(
         'try.notChecked.earlier',
-        'Changes by earlier Setups: every Setup is judged on the {lead} as it is now, so what an earlier Setup would change is not counted.',
+        'Changes by earlier Setups: every Setup is judged on the {lead} as it is now.',
         { lead: lead() },
       );
     case 'already_running':
       return t(
         'try.notChecked.running',
-        'A run that is already going: a Setup does not start again for a {lead} while its run is still going, and a try does not look at that.',
+        'A run already going: a Setup does not start again for a {lead} while its run goes on. A try ignores that.',
         { lead: lead() },
       );
     case 'step_guards':
       return t(
         'try.notChecked.guards',
-        'The checks a step makes just before it acts, for example that the {booking} is still on, are not made.',
+        'The checks a step makes just before it acts, such as the {booking} still being on, are not made.',
         { booking: lower(bookingWord()) },
       );
     default:
@@ -91,7 +91,7 @@ export function tryProblem(error: unknown): TryProblem {
       kind: 'text',
       text: t(
         'try.notFound',
-        'We could not find this {lead}. It may not exist, or you may not have access to it. Choose another.',
+        'We could not find this {lead}. It may not exist, or you may not have access. Choose another.',
         { lead: lead() },
       ),
     };

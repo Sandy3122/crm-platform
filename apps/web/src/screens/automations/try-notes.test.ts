@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { type EditorDoc, readDefinition } from './model';
-import { type TryAnswer, triedNotes, withTried } from './try-notes';
+import { withTried } from './notes';
+import { type TryAnswer, triedNotes } from './try-notes';
 import { notCheckedWords, tryProblem } from './try-words';
 import type { SummaryNames } from './words';
 
