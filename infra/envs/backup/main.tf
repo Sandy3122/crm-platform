@@ -10,6 +10,8 @@ module "key" {
   name_prefix = local.name_prefix
   account_id  = var.account_id
   tags        = local.tags
+
+  break_glass_role_arn = var.break_glass_role_arn
 }
 
 module "vault" {
@@ -20,4 +22,7 @@ module "vault" {
   vault_kms_key_arn  = module.key.key_arn
   source_account_ids = [var.production_account_id]
   tags               = local.tags
+
+  break_glass_role_arn = var.break_glass_role_arn
+  alarm_emails         = var.alarm_emails
 }
