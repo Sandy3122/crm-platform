@@ -6,6 +6,7 @@
 //   * blocked: the channel's rows end `platform_blocked` and no more requests leave; the administrators are told
 //   * a WhatsApp connection that is unhealthy does not stop the main channel
 //   * a result the platform took (`taken`) is asked about later until it is `accepted`, or ends `unknown` without a sender that can ask
+//     or when the platform cannot say (`not_known`, M16-14b), or when every question past the 24 hours is answered busy
 //   * the sender that cannot be opened (no simulator): rows stay as they are, operations are told, the hourly check comes back
 //   * no busy loop: the sender is claimed a few times, not again and again, while a channel cannot send
 // Not covered: Google's daily limit and the stop command (part 2b), the real adapters.
@@ -315,6 +316,42 @@ describe('a result the platform took', () => {
       reason: 'platform_refused',
       provider_code: 'bad_click',
     });
+  });
+
+  it('M16-14b: the platform cannot say at the question (not_known): the row ends unknown (no answer), never accepted or refused, and is not sent again', async () => {
+    const x = await ready(r, 'taken-not-known', { kind: 'google' });
+    const sim = simOf(r, x.w, 'google');
+    sim.controls.will({ kind: 'take' });
+    sim.controls.checkWill({ kind: 'not_known' });
+    await connect(r, x.w, 'google');
+    await until(r, async () => (await rowOf(r, x.rowId)).state === 'unknown', {
+      stepMs: 15 * MINUTE,
+      max: 20,
+    });
+    expect(await rowOf(r, x.rowId)).toMatchObject({
+      state: 'unknown',
+      reason: 'no_answer',
+      next_attempt_at: null,
+    });
+    expect(sim.controls.received(), 'not sent again').toHaveLength(1);
+  });
+
+  it('M16-14b: questions answered busy past the 24 hours end the row unknown (no answer); it does not stay checking for ever', async () => {
+    const x = await ready(r, 'taken-busy', { kind: 'google' });
+    const sim = simOf(r, x.w, 'google');
+    sim.controls.will({ kind: 'take' });
+    sim.controls.checkWill(...Array.from({ length: 200 }, () => ({ kind: 'busy' }) as const));
+    await connect(r, x.w, 'google');
+    await until(r, async () => (await rowOf(r, x.rowId)).state === 'unknown', {
+      stepMs: HOUR,
+      max: 48,
+    });
+    expect(await rowOf(r, x.rowId)).toMatchObject({
+      state: 'unknown',
+      reason: 'no_answer',
+      next_attempt_at: null,
+    });
+    expect(sim.controls.received(), 'not sent again').toHaveLength(1);
   });
 });
 
