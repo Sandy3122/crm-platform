@@ -113,7 +113,16 @@ export const roleWord = (role: 'owner' | 'support' | 'billing'): string =>
       : t('ops.role.billing', 'Billing');
 
 /** Reason codes offered on the business forms (the server takes any lower-case code). */
-export function reasonOptions(kind: 'create' | 'test' | 'invite'): { code: string; label: string }[] {
+export function reasonOptions(
+  kind: 'create' | 'test' | 'invite' | 'access',
+): { code: string; label: string }[] {
+  // M17-16/17: why we look inside a business (support access, founder look)
+  if (kind === 'access')
+    return [
+      { code: 'customer_issue', label: t('ops.reason.customerIssue', 'The business reported a problem') },
+      { code: 'bug_investigation', label: t('ops.reason.bugInvestigation', 'We are looking into a bug') },
+      { code: 'data_question', label: t('ops.reason.dataQuestion', 'A question about their data') },
+    ];
   if (kind === 'test')
     return [
       { code: 'partner_sandbox', label: t('ops.reason.partnerSandbox', 'A partner needs a test business') },
@@ -141,6 +150,7 @@ export function fieldErrorWord(field: string, code: string): string {
   if (field === 'timeZone') return t('ops.field.timeZone', 'Pick a time zone from the list.');
   if (field === 'currency') return t('ops.field.currency', 'Enter a three-letter currency code, like AED.');
   if (field === 'ticket') return t('ops.field.ticket', 'Use a ticket reference like OPS-1234.');
+  if (field === 'code') return t('ops.field.code', 'Enter the 6-digit code from your authenticator app.');
   if (field === 'partner')
     return t('ops.field.partner', 'Use 3 to 32 lower-case letters, digits or dashes, like acme-tools.');
   if (field === 'countryCode') return t('ops.field.country', 'Pick a country from the list.');
@@ -181,6 +191,22 @@ export function businessProblemWords(e: unknown): string {
         );
       case 'no_address':
         return t('ops.problem.noAddress', 'We have no sign-in address on file for the admin.');
+      // M17-16/17: support access and the founder look
+      case 'not_approved':
+        return t('ops.problem.notApproved', 'The business has not approved this access, or it has ended.');
+      case 'look_open':
+        return t('ops.problem.lookOpen', 'You already have an open look in this business.');
+      case 'look_ended':
+        return t('ops.problem.lookEnded', 'This look has ended. Start a new one if you still need it.');
+      case 'operator_access_live':
+        return t(
+          'ops.problem.accessLive',
+          'Your support access to this business is still running. Use that instead.',
+        );
+      case 'business_not_active':
+        return t('ops.problem.notActive', 'You can only look inside an active business.');
+      case 'location_not_allowed':
+        return t('ops.problem.location', 'This business does not allow access from your location.');
       default:
         return t('ops.problem.conflict', 'This could not be done in the business as it is now.');
     }
