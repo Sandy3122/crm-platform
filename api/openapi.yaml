@@ -12821,6 +12821,464 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/platforms:
+    get:
+      operationId: listAdResultPlatforms
+      tags: [Integrations]
+      summary: The ad platforms and what is sent to them
+      description: >
+        Needs `ad_results.view` for the whole business. Meta first, then Google: the setting (mode, the moments, the switches,
+        its version), every Location with its switch, how many results wait or are being checked by the platform (the whole
+        business), the connections (never a token or its reference, only `token_set`) and the warnings. A warning never blocks.
+      responses:
+        '200':
+          description: Both platforms.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdResultPlatform' } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/platforms/{platform}:
+    patch:
+      operationId: changeAdResultPlatform
+      tags: [Integrations]
+      summary: Change what is sent to an ad platform
+      description: >
+        Needs `ad_results.manage` for the whole business and `If-Match` with the setting's version (428 without, 412
+        `precondition_failed` when somebody saved in between). Fields left out stay. `mode` may be `off` or `test` here; going
+        live is `POST .../go-live`. Switching `send_phone_hash` or `send_email_hash` on sends hashed personal data from then on, so
+        it asks what going live asks: a signed-in person (a service client gets 403) with a second-factor verification within the
+        last 10 minutes. Switching them off, and every other field, does not. A Location left out keeps its switch; switching a
+        Location on starts it from that moment.
+        Audited as `ad_result.mode_changed`, `ad_result.switches_changed`, `ad_result.location_on` / `ad_result.location_off`.
+      parameters:
+        - $ref: '#/components/parameters/AdPlatform'
+        - name: If-Match
+          in: header
+          required: true
+          description: The setting's ETag (its version; `"0"` before the first save).
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdResultPlatformChange' }
+      responses:
+        '200':
+          description: The platform after the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdResultPlatform' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/platforms/{platform}/go-live:
+    post:
+      operationId: goLiveAdResults
+      tags: [Integrations]
+      summary: Start sending results to an ad platform
+      description: >
+        Needs `ad_results.manage` for the whole business, `If-Match` with the setting's version and `confirmed: true` (400,
+        errors[] `confirmed` / `required`, otherwise). A signed-in person only (a service client gets 403), with a second-factor
+        verification within the last 10 minutes. Only events from this moment on are sent. Allowed without a connection: the
+        answer then warns `no_connection_main` or `no_connection_whatsapp` for each way a switched-on rule uses and has no
+        connection for (a business with only WhatsApp rules needs only the WhatsApp connection), `no_rule` when no rule is on,
+        and `sending_not_available` while this system cannot send yet; such results wait and end `too_old`. Audited as
+        `ad_result_setting.go_live`.
+      parameters:
+        - $ref: '#/components/parameters/AdPlatform'
+        - name: If-Match
+          in: header
+          required: true
+          description: The setting's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmed]
+              additionalProperties: false
+              properties:
+                confirmed: { const: true }
+      responses:
+        '200':
+          description: The platform, live.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdResultPlatform' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/rules:
+    get:
+      operationId: listAdResultRules
+      tags: [Integrations]
+      summary: The rules of what is sent
+      description: >
+        Needs `ad_results.view` for the whole business. Every rule with its warnings: `stage_retired` and `value_field_gone`
+        switch it off until it is changed (`in_force` false); the others are only shown.
+      parameters:
+        - name: platform
+          in: query
+          required: false
+          schema: { type: string, enum: [meta, google] }
+      responses:
+        '200':
+          description: The rules.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                additionalProperties: false
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdResultRule' } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createAdResultRule
+      tags: [Integrations]
+      summary: Add a rule
+      description: >
+        Needs `ad_results.manage` for the whole business. "This event, then this platform event": the target is typed by the
+        business and kept as typed (trimmed). Audited as `ad_result.rule_created`.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdResultRuleCreate' }
+      responses:
+        '201':
+          description: The rule.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdResultRule' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/rules/{id}:
+    patch:
+      operationId: changeAdResultRule
+      tags: [Integrations]
+      summary: Change a rule
+      description: >
+        Needs `ad_results.manage` and `If-Match` with the rule's version. Switching it on, or changing its event, stage or target,
+        starts it from now. Another business's rule answers 404. Audited as `ad_result.rule_changed`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The rule's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdResultRuleChange' }
+      responses:
+        '200':
+          description: The rule after the change.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdResultRule' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteAdResultRule
+      tags: [Integrations]
+      summary: Remove a rule
+      description: >
+        Needs `ad_results.manage` and `If-Match`. The send records stay (they keep a result from being sent twice). Audited as
+        `ad_result.rule_removed`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The rule's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results:
+    get:
+      operationId: listAdResults
+      tags: [Integrations]
+      summary: The log of results
+      description: >
+        Needs `ad_results.view` for the whole business. Newest first, by page (`next_cursor`). Never a name, phone, e-mail, click
+        id, platform lead id, event id or request id. `lead_id` only when the viewer may see that lead (`inquiries.view` in its
+        Location, and for a person under a hold `retention_hold.view` in the person's Location), otherwise null; `value_sent`
+        and `currency_sent` only with `revenue.view` in the lead's Location. No filter by lead or person.
+      parameters:
+        - name: platform
+          in: query
+          required: false
+          schema: { type: string, enum: [meta, google] }
+        - name: state
+          in: query
+          required: false
+          schema: { type: string, enum: [waiting, sending, checking, accepted, tested, refused, not_sent, unknown] }
+        - name: reason
+          in: query
+          required: false
+          schema: { type: string }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: One page of the log.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                additionalProperties: false
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/AdResult' } }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/{id}/send-again:
+    post:
+      operationId: sendAdResultAgain
+      tags: [Integrations]
+      summary: Send a refused result again
+      description: >
+        Needs `ad_results.manage` for the whole business. Only a result the platform refused, still young enough, from after the
+        business's last restore or move in and after the platform's last go-live, with the platform live and a working connection
+        for its way (400, errors[] `state` with `not_refused`, `too_old`, `restored`, `not_live`, `before_live`,
+        `switched_off` (its rule or Location) or `not_connected`, otherwise; an erased person's row is `not_refused`). The same row and event id: the platform counts it at
+        most once. Pressed again while it waits, the row is left unchanged. The answer carries nothing a right shapes (a repeat of
+        the same Idempotency-Key replays it); read the row again through `GET /v1/ad-results`. Audited as `ad_result.send_again`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The result, waiting again.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, state, can_send_again]
+                additionalProperties: false
+                properties:
+                  id: { type: string, format: uuid }
+                  state: { type: string, enum: [waiting, sending, checking, accepted, tested, refused, not_sent, unknown] }
+                  can_send_again: { type: boolean }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/connections/meta/{purpose}:
+    put:
+      operationId: connectMetaAdResults
+      tags: [Integrations]
+      summary: Connect or swap a Meta connection
+      description: >
+        Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a
+        second-factor verification within the last 10 minutes. The first Connect sends no `If-Match`; a Swap sends the ETag of
+        the connection shown for this purpose (428 without, 412 when another was made or changed meanwhile, or another Connect of
+        the same purpose runs at that moment). A connection with status `needs_token` (Meta refused its token) is mended the same
+        way: enter a new token with that connection's ETag. 412 with errors[] `connection` / `connect_ended` when this Connect was
+        ended while its token was being stored (start again). The dataset id (and for `whatsapp` the WhatsApp account id) may be typed with
+        spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited, and Meta is not
+        called here. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
+      parameters:
+        - name: purpose
+          in: path
+          required: true
+          schema: { type: string, enum: [results, test, whatsapp] }
+        - name: If-Match
+          in: header
+          required: false
+          description: On a Swap, the ETag of the working connection; none on the first Connect.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id, token]
+              additionalProperties: false
+              properties:
+                account_id: { type: string, maxLength: 64, examples: ['123456789012345'] }
+                wa_account_id: { type: [string, 'null'], maxLength: 64, description: 'Only for `whatsapp`, and needed there.' }
+                token: { type: string, minLength: 1, maxLength: 2000, writeOnly: true }
+      responses:
+        '200':
+          description: The working connection.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdResultConnectionMade' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/connections/{id}:
+    delete:
+      operationId: disconnectAdResults
+      tags: [Integrations]
+      summary: Remove a connection
+      description: >
+        Needs `ad_results.manage` for the whole business and `If-Match` with the connection's version. A signed-in person only (a
+        service client gets 403), with a second-factor verification within the last 10 minutes. The token is deleted; the results that connection would send end
+        (`switched_off`). Removing the connection the main way sends over in the platform's mode switches the platform off
+        (`results`, or Meta's `test` connection in test mode); removing Meta's `results` connection in test mode leaves test mode
+        on. The answer carries the mode after it. Audited as `ad_result_connection.removed`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          description: The connection's ETag.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Removed (`removed` false when it was removed before).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removed, results_ended, mode]
+                additionalProperties: false
+                properties:
+                  removed: { type: boolean }
+                  results_ended: { type: integer, minimum: 0 }
+                  mode: { type: string, enum: ['off', test, live], description: 'The platform''s mode after it.' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     sessionCookie:
@@ -12835,6 +13293,11 @@ components:
       scheme: bearer
       description: Short-lived client-credentials token, bound to one tenant and one client. Header only.
   parameters:
+    AdPlatform:
+      name: platform
+      in: path
+      required: true
+      schema: { type: string, enum: [meta, google] }
     NotificationTypeCode:
       name: code
       in: path
@@ -12889,6 +13352,189 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    AdResultConnection:
+      type: object
+      required: [id, platform, purpose, account_id, wa_account_id, status, health, health_code, health_changed_at, connected_at, token_set, version]
+      additionalProperties: false
+      description: A connection to an ad platform. Never the token or its reference.
+      properties:
+        id: { type: string, format: uuid }
+        platform: { type: string, enum: [meta, google] }
+        purpose: { type: string, enum: [results, test, whatsapp] }
+        account_id: { type: string, description: 'The Meta dataset id, or the Google customer number (10 digits).' }
+        wa_account_id: { type: [string, 'null'] }
+        status: { type: string, enum: [pending, active, needs_token, removed], description: '`needs_token`: enter the token again with a Swap (PUT with this ETag).' }
+        health: { type: string }
+        health_code: { type: [string, 'null'] }
+        health_changed_at: { type: [string, 'null'], format: date-time }
+        connected_at: { type: string, format: date-time, description: 'When this connection was made (a Swap makes a new one).' }
+        token_set: { type: boolean }
+        version: { type: integer }
+    AdResultConnectionMade:
+      type: object
+      required: [id, platform, purpose, account_id, wa_account_id, status, health, health_code, health_changed_at, connected_at, token_set, version, warnings]
+      additionalProperties: false
+      description: The working connection after a Connect or a Swap, with its warnings (`health_categories`, `new_dataset`, `whatsapp_double_count`).
+      properties:
+        id: { type: string, format: uuid }
+        platform: { type: string, enum: [meta, google] }
+        purpose: { type: string, enum: [results, test, whatsapp] }
+        account_id: { type: string }
+        wa_account_id: { type: [string, 'null'] }
+        status: { type: string, enum: [pending, active, needs_token, removed] }
+        health: { type: string }
+        health_code: { type: [string, 'null'] }
+        health_changed_at: { type: [string, 'null'], format: date-time }
+        connected_at: { type: string, format: date-time, description: 'When this connection was made (a Swap makes a new one).' }
+        token_set: { type: boolean }
+        version: { type: integer }
+        warnings: { type: array, items: { type: string } }
+    AdResultPlatform:
+      type: object
+      required: [platform, mode, live_since, test_since, automation_stages, send_phone_hash, send_email_hash, send_website_leads, version, locations, waiting, checking, connections, sending_available, warnings]
+      additionalProperties: false
+      properties:
+        platform: { type: string, enum: [meta, google] }
+        mode: { type: string, enum: ['off', test, live] }
+        live_since: { type: [string, 'null'], format: date-time }
+        test_since: { type: [string, 'null'], format: date-time }
+        automation_stages: { type: boolean }
+        send_phone_hash: { type: boolean }
+        send_email_hash: { type: boolean }
+        send_website_leads: { type: boolean }
+        version: { type: integer, description: 'Also the ETag; 0 before the first save.' }
+        locations:
+          type: array
+          items:
+            type: object
+            required: [location_id, enabled, changed_at]
+            additionalProperties: false
+            properties:
+              location_id: { type: string, format: uuid }
+              enabled: { type: boolean }
+              changed_at: { type: [string, 'null'], format: date-time }
+        waiting: { type: integer, minimum: 0, description: 'Results of the whole business that wait or are being sent.' }
+        checking: { type: integer, minimum: 0, description: 'Results the platform is still checking.' }
+        connections: { type: array, items: { $ref: '#/components/schemas/AdResultConnection' }, description: 'Never one that is still being made.' }
+        sending_available: { type: boolean, description: 'Whether this system can send to this platform at all yet. While false, results wait and end `too_old`.' }
+        warnings:
+          type: array
+          description: >
+            Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`,
+            `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and
+            `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses
+            `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is),
+            `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on:
+            a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system
+            cannot send to the platform yet).
+          items: { type: string }
+    AdResultPlatformChange:
+      type: object
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: ['off', test] }
+        automation_stages: { type: boolean }
+        send_phone_hash: { type: boolean }
+        send_email_hash: { type: boolean }
+        send_website_leads: { type: boolean }
+        locations:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [location_id, enabled]
+            additionalProperties: false
+            properties:
+              location_id: { type: string, format: uuid }
+              enabled: { type: boolean }
+    AdResultRule:
+      type: object
+      required: [id, platform, channel, location_id, event, stage_id, target, wait_minutes, value_mode, value_amount, value_field_id, currency, enabled, on_since, in_force, version, warnings, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        platform: { type: string, enum: [meta, google] }
+        channel: { type: string, enum: [main, whatsapp] }
+        location_id: { type: [string, 'null'], format: uuid, description: 'null: every Location.' }
+        event: { type: string, enum: [lead_received, stage_entered, visit_booked, visit_attended, won] }
+        stage_id: { type: [string, 'null'], format: uuid }
+        target: { type: string }
+        wait_minutes: { type: integer }
+        value_mode: { type: string, enum: [none, fixed, field] }
+        value_amount: { type: [string, 'null'] }
+        value_field_id: { type: [string, 'null'], format: uuid }
+        currency: { type: [string, 'null'] }
+        enabled: { type: boolean }
+        on_since: { type: [string, 'null'], format: date-time }
+        in_force: { type: boolean }
+        version: { type: integer }
+        warnings:
+          type: array
+          description: >
+            Codes only; none blocks: `stage_retired`, `value_field_gone` (the rule counts as off until changed),
+            `purchase_without_value`, `target_looks_personal`, `target_looks_contact` (never for Google or a target of digits
+            alone), `later_stage_shorter_wait`, `whatsapp_double_count`, `whatsapp_event_not_named` (a Meta WhatsApp rule for
+            an event other than `lead_received` or `stage_entered`: Meta counts WhatsApp ad leads only as received and qualified).
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AdResultRuleCreate:
+      type: object
+      required: [platform, event, target]
+      additionalProperties: false
+      properties:
+        platform: { type: string, enum: [meta, google] }
+        channel: { type: string, enum: [main, whatsapp] }
+        event: { type: string, enum: [lead_received, stage_entered, visit_booked, visit_attended, won] }
+        stage_id: { type: [string, 'null'], format: uuid }
+        location_id: { type: [string, 'null'], format: uuid }
+        target: { type: string, maxLength: 400 }
+        wait_minutes: { type: integer }
+        value_mode: { type: string, enum: [none, fixed, field] }
+        value_amount: { type: [string, number, 'null'] }
+        value_field_id: { type: [string, 'null'], format: uuid }
+        currency: { type: [string, 'null'] }
+        enabled: { type: boolean }
+    AdResultRuleChange:
+      type: object
+      additionalProperties: false
+      properties:
+        channel: { type: string, enum: [main, whatsapp] }
+        event: { type: string, enum: [lead_received, stage_entered, visit_booked, visit_attended, won] }
+        stage_id: { type: [string, 'null'], format: uuid }
+        location_id: { type: [string, 'null'], format: uuid }
+        target: { type: string, maxLength: 400 }
+        wait_minutes: { type: integer }
+        value_mode: { type: string, enum: [none, fixed, field] }
+        value_amount: { type: [string, number, 'null'] }
+        value_field_id: { type: [string, 'null'], format: uuid }
+        currency: { type: [string, 'null'] }
+        enabled: { type: boolean }
+    AdResult:
+      type: object
+      required: [id, platform, channel, event, stage_id, target, state, reason, provider_code, attempts, occurred_at, created_at, finished_at, next_attempt_at, before_live, lead_id, value_sent, currency_sent, can_send_again]
+      additionalProperties: false
+      description: One result in the log. Never a name, phone, e-mail, click id, platform lead id, event id or request id.
+      properties:
+        id: { type: string, format: uuid }
+        platform: { type: string, enum: [meta, google] }
+        channel: { type: string, enum: [main, whatsapp] }
+        event: { type: string, enum: [lead_received, stage_entered, visit_booked, visit_attended, won] }
+        stage_id: { type: [string, 'null'], format: uuid }
+        target: { type: string }
+        state: { type: string, enum: [waiting, sending, checking, accepted, tested, refused, not_sent, unknown] }
+        reason: { type: [string, 'null'] }
+        provider_code: { type: [string, 'null'] }
+        attempts: { type: integer, minimum: 0 }
+        occurred_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        next_attempt_at: { type: [string, 'null'], format: date-time, description: 'When the next try is due; only for a waiting result.' }
+        before_live: { type: boolean, description: 'The platform is live now and this happened before it went live; such a result is never sent. False while the platform is off or in test mode.' }
+        lead_id: { type: [string, 'null'], format: uuid, description: 'null when the viewer may not see that lead.' }
+        value_sent: { type: [string, 'null'], description: 'Only with `revenue.view` in the lead''s Location.' }
+        currency_sent: { type: [string, 'null'] }
+        can_send_again: { type: boolean }
     InquiryVisit:
       type: object
       required: [first, latest]

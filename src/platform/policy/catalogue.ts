@@ -149,6 +149,13 @@ export function platformPermissions(): PermissionCatalogue {
   );
   // M12-12b (PADR-043): Tenant admin only (the same way). A service client may hold it, for its own endpoints only
   p('webhooks.manage', 'Add, change, rotate the key of and delete webhook endpoints');
+  // M16-12b (plan 6.1): what is sent to an ad platform. Both count for the whole business only (a grant at one Location opens
+  // nothing). Marketing and Clinic admin get both (TEMPLATE_TOP_UPS); the Tenant admin through the sync
+  p('ad_results.view', 'See the ad platforms, the rules of what is sent to them and the log of results');
+  p(
+    'ad_results.manage',
+    'Connect ad platforms, change what is sent to them, go live and send a refused result again',
+  );
   // M10-04b (PADR-071 D5/D6): Tenant admin only (ensureTenantAdminRole picks up every platform permission)
   p('sign_in_policy.manage', "Change the tenant's sign-in policy: which second factor its admins must use");
   // M11-04 (PADR-022): the usage answer and the usage notices by e-mail; Tenant admin only through the sync

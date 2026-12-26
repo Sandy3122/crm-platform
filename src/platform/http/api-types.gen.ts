@@ -6345,10 +6345,414 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ad-results/platforms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The ad platforms and what is sent to them
+         * @description Needs `ad_results.view` for the whole business. Meta first, then Google: the setting (mode, the moments, the switches, its version), every Location with its switch, how many results wait or are being checked by the platform (the whole business), the connections (never a token or its reference, only `token_set`) and the warnings. A warning never blocks.
+         */
+        get: operations["listAdResultPlatforms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/platforms/{platform}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change what is sent to an ad platform
+         * @description Needs `ad_results.manage` for the whole business and `If-Match` with the setting's version (428 without, 412 `precondition_failed` when somebody saved in between). Fields left out stay. `mode` may be `off` or `test` here; going live is `POST .../go-live`. Switching `send_phone_hash` or `send_email_hash` on sends hashed personal data from then on, so it asks what going live asks: a signed-in person (a service client gets 403) with a second-factor verification within the last 10 minutes. Switching them off, and every other field, does not. A Location left out keeps its switch; switching a Location on starts it from that moment. Audited as `ad_result.mode_changed`, `ad_result.switches_changed`, `ad_result.location_on` / `ad_result.location_off`.
+         */
+        patch: operations["changeAdResultPlatform"];
+        trace?: never;
+    };
+    "/v1/ad-results/platforms/{platform}/go-live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start sending results to an ad platform
+         * @description Needs `ad_results.manage` for the whole business, `If-Match` with the setting's version and `confirmed: true` (400, errors[] `confirmed` / `required`, otherwise). A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. Only events from this moment on are sent. Allowed without a connection: the answer then warns `no_connection_main` or `no_connection_whatsapp` for each way a switched-on rule uses and has no connection for (a business with only WhatsApp rules needs only the WhatsApp connection), `no_rule` when no rule is on, and `sending_not_available` while this system cannot send yet; such results wait and end `too_old`. Audited as `ad_result_setting.go_live`.
+         */
+        post: operations["goLiveAdResults"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The rules of what is sent
+         * @description Needs `ad_results.view` for the whole business. Every rule with its warnings: `stage_retired` and `value_field_gone` switch it off until it is changed (`in_force` false); the others are only shown.
+         */
+        get: operations["listAdResultRules"];
+        put?: never;
+        /**
+         * Add a rule
+         * @description Needs `ad_results.manage` for the whole business. "This event, then this platform event": the target is typed by the business and kept as typed (trimmed). Audited as `ad_result.rule_created`.
+         */
+        post: operations["createAdResultRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a rule
+         * @description Needs `ad_results.manage` and `If-Match`. The send records stay (they keep a result from being sent twice). Audited as `ad_result.rule_removed`.
+         */
+        delete: operations["deleteAdResultRule"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a rule
+         * @description Needs `ad_results.manage` and `If-Match` with the rule's version. Switching it on, or changing its event, stage or target, starts it from now. Another business's rule answers 404. Audited as `ad_result.rule_changed`.
+         */
+        patch: operations["changeAdResultRule"];
+        trace?: never;
+    };
+    "/v1/ad-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The log of results
+         * @description Needs `ad_results.view` for the whole business. Newest first, by page (`next_cursor`). Never a name, phone, e-mail, click id, platform lead id, event id or request id. `lead_id` only when the viewer may see that lead (`inquiries.view` in its Location, and for a person under a hold `retention_hold.view` in the person's Location), otherwise null; `value_sent` and `currency_sent` only with `revenue.view` in the lead's Location. No filter by lead or person.
+         */
+        get: operations["listAdResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/{id}/send-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a refused result again
+         * @description Needs `ad_results.manage` for the whole business. Only a result the platform refused, still young enough, from after the business's last restore or move in and after the platform's last go-live, with the platform live and a working connection for its way (400, errors[] `state` with `not_refused`, `too_old`, `restored`, `not_live`, `before_live`, `switched_off` (its rule or Location) or `not_connected`, otherwise; an erased person's row is `not_refused`). The same row and event id: the platform counts it at most once. Pressed again while it waits, the row is left unchanged. The answer carries nothing a right shapes (a repeat of the same Idempotency-Key replays it); read the row again through `GET /v1/ad-results`. Audited as `ad_result.send_again`.
+         */
+        post: operations["sendAdResultAgain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/connections/meta/{purpose}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Connect or swap a Meta connection
+         * @description Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The first Connect sends no `If-Match`; a Swap sends the ETag of the connection shown for this purpose (428 without, 412 when another was made or changed meanwhile, or another Connect of the same purpose runs at that moment). A connection with status `needs_token` (Meta refused its token) is mended the same way: enter a new token with that connection's ETag. 412 with errors[] `connection` / `connect_ended` when this Connect was ended while its token was being stored (start again). The dataset id (and for `whatsapp` the WhatsApp account id) may be typed with spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited, and Meta is not called here. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
+         */
+        put: operations["connectMetaAdResults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ad-results/connections/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a connection
+         * @description Needs `ad_results.manage` for the whole business and `If-Match` with the connection's version. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The token is deleted; the results that connection would send end (`switched_off`). Removing the connection the main way sends over in the platform's mode switches the platform off (`results`, or Meta's `test` connection in test mode); removing Meta's `results` connection in test mode leaves test mode on. The answer carries the mode after it. Audited as `ad_result_connection.removed`.
+         */
+        delete: operations["disconnectAdResults"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description A connection to an ad platform. Never the token or its reference. */
+        AdResultConnection: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            platform: "meta" | "google";
+            /** @enum {string} */
+            purpose: "results" | "test" | "whatsapp";
+            /** @description The Meta dataset id, or the Google customer number (10 digits). */
+            account_id: string;
+            wa_account_id: string | null;
+            /**
+             * @description `needs_token`: enter the token again with a Swap (PUT with this ETag).
+             * @enum {string}
+             */
+            status: "pending" | "active" | "needs_token" | "removed";
+            health: string;
+            health_code: string | null;
+            /** Format: date-time */
+            health_changed_at: string | null;
+            /**
+             * Format: date-time
+             * @description When this connection was made (a Swap makes a new one).
+             */
+            connected_at: string;
+            token_set: boolean;
+            version: number;
+        };
+        /** @description The working connection after a Connect or a Swap, with its warnings (`health_categories`, `new_dataset`, `whatsapp_double_count`). */
+        AdResultConnectionMade: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            platform: "meta" | "google";
+            /** @enum {string} */
+            purpose: "results" | "test" | "whatsapp";
+            account_id: string;
+            wa_account_id: string | null;
+            /** @enum {string} */
+            status: "pending" | "active" | "needs_token" | "removed";
+            health: string;
+            health_code: string | null;
+            /** Format: date-time */
+            health_changed_at: string | null;
+            /**
+             * Format: date-time
+             * @description When this connection was made (a Swap makes a new one).
+             */
+            connected_at: string;
+            token_set: boolean;
+            version: number;
+            warnings: string[];
+        };
+        AdResultPlatform: {
+            /** @enum {string} */
+            platform: "meta" | "google";
+            /** @enum {string} */
+            mode: "off" | "test" | "live";
+            /** Format: date-time */
+            live_since: string | null;
+            /** Format: date-time */
+            test_since: string | null;
+            automation_stages: boolean;
+            send_phone_hash: boolean;
+            send_email_hash: boolean;
+            send_website_leads: boolean;
+            /** @description Also the ETag; 0 before the first save. */
+            version: number;
+            locations: {
+                /** Format: uuid */
+                location_id: string;
+                enabled: boolean;
+                /** Format: date-time */
+                changed_at: string | null;
+            }[];
+            /** @description Results of the whole business that wait or are being sent. */
+            waiting: number;
+            /** @description Results the platform is still checking. */
+            checking: number;
+            /** @description Never one that is still being made. */
+            connections: components["schemas"]["AdResultConnection"][];
+            /** @description Whether this system can send to this platform at all yet. While false, results wait and end `too_old`. */
+            sending_available: boolean;
+            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`, `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is), `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet). */
+            warnings: string[];
+        };
+        AdResultPlatformChange: {
+            /** @enum {string} */
+            mode?: "off" | "test";
+            automation_stages?: boolean;
+            send_phone_hash?: boolean;
+            send_email_hash?: boolean;
+            send_website_leads?: boolean;
+            locations?: {
+                /** Format: uuid */
+                location_id: string;
+                enabled: boolean;
+            }[];
+        };
+        AdResultRule: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            platform: "meta" | "google";
+            /** @enum {string} */
+            channel: "main" | "whatsapp";
+            /**
+             * Format: uuid
+             * @description null: every Location.
+             */
+            location_id: string | null;
+            /** @enum {string} */
+            event: "lead_received" | "stage_entered" | "visit_booked" | "visit_attended" | "won";
+            /** Format: uuid */
+            stage_id: string | null;
+            target: string;
+            wait_minutes: number;
+            /** @enum {string} */
+            value_mode: "none" | "fixed" | "field";
+            value_amount: string | null;
+            /** Format: uuid */
+            value_field_id: string | null;
+            currency: string | null;
+            enabled: boolean;
+            /** Format: date-time */
+            on_since: string | null;
+            in_force: boolean;
+            version: number;
+            /** @description Codes only; none blocks: `stage_retired`, `value_field_gone` (the rule counts as off until changed), `purchase_without_value`, `target_looks_personal`, `target_looks_contact` (never for Google or a target of digits alone), `later_stage_shorter_wait`, `whatsapp_double_count`, `whatsapp_event_not_named` (a Meta WhatsApp rule for an event other than `lead_received` or `stage_entered`: Meta counts WhatsApp ad leads only as received and qualified). */
+            warnings: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AdResultRuleCreate: {
+            /** @enum {string} */
+            platform: "meta" | "google";
+            /** @enum {string} */
+            channel?: "main" | "whatsapp";
+            /** @enum {string} */
+            event: "lead_received" | "stage_entered" | "visit_booked" | "visit_attended" | "won";
+            /** Format: uuid */
+            stage_id?: string | null;
+            /** Format: uuid */
+            location_id?: string | null;
+            target: string;
+            wait_minutes?: number;
+            /** @enum {string} */
+            value_mode?: "none" | "fixed" | "field";
+            value_amount?: string | number | null;
+            /** Format: uuid */
+            value_field_id?: string | null;
+            currency?: string | null;
+            enabled?: boolean;
+        };
+        AdResultRuleChange: {
+            /** @enum {string} */
+            channel?: "main" | "whatsapp";
+            /** @enum {string} */
+            event?: "lead_received" | "stage_entered" | "visit_booked" | "visit_attended" | "won";
+            /** Format: uuid */
+            stage_id?: string | null;
+            /** Format: uuid */
+            location_id?: string | null;
+            target?: string;
+            wait_minutes?: number;
+            /** @enum {string} */
+            value_mode?: "none" | "fixed" | "field";
+            value_amount?: string | number | null;
+            /** Format: uuid */
+            value_field_id?: string | null;
+            currency?: string | null;
+            enabled?: boolean;
+        };
+        /** @description One result in the log. Never a name, phone, e-mail, click id, platform lead id, event id or request id. */
+        AdResult: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            platform: "meta" | "google";
+            /** @enum {string} */
+            channel: "main" | "whatsapp";
+            /** @enum {string} */
+            event: "lead_received" | "stage_entered" | "visit_booked" | "visit_attended" | "won";
+            /** Format: uuid */
+            stage_id: string | null;
+            target: string;
+            /** @enum {string} */
+            state: "waiting" | "sending" | "checking" | "accepted" | "tested" | "refused" | "not_sent" | "unknown";
+            reason: string | null;
+            provider_code: string | null;
+            attempts: number;
+            /** Format: date-time */
+            occurred_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the next try is due; only for a waiting result.
+             */
+            next_attempt_at: string | null;
+            /** @description The platform is live now and this happened before it went live; such a result is never sent. False while the platform is off or in test mode. */
+            before_live: boolean;
+            /**
+             * Format: uuid
+             * @description null when the viewer may not see that lead.
+             */
+            lead_id: string | null;
+            /** @description Only with `revenue.view` in the lead's Location. */
+            value_sent: string | null;
+            currency_sent: string | null;
+            can_send_again: boolean;
+        };
         /** @description The visit that came with an Inquiry. Never a click id, a visitor id or a lead id of another platform. */
         InquiryVisit: {
             first: components["schemas"]["InquiryVisitTouch"] | null;
@@ -10342,6 +10746,7 @@ export interface components {
         };
     };
     parameters: {
+        AdPlatform: "meta" | "google";
         NotificationTypeCode: "booking_confirmation" | "reminder" | "same_day_reminder" | "reschedule_notice" | "cancellation_notice";
         /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
         CsrfToken: string;
@@ -23664,6 +24069,454 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    listAdResultPlatforms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Both platforms. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdResultPlatform"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    changeAdResultPlatform: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The setting's ETag (its version; `"0"` before the first save). */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                platform: components["parameters"]["AdPlatform"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdResultPlatformChange"];
+            };
+        };
+        responses: {
+            /** @description The platform after the change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdResultPlatform"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    goLiveAdResults: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The setting's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                platform: components["parameters"]["AdPlatform"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @constant */
+                    confirmed: true;
+                };
+            };
+        };
+        responses: {
+            /** @description The platform, live. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdResultPlatform"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listAdResultRules: {
+        parameters: {
+            query?: {
+                platform?: "meta" | "google";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdResultRule"][];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    createAdResultRule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdResultRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description The rule. */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdResultRule"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteAdResultRule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The rule's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    changeAdResultRule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The rule's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdResultRuleChange"];
+            };
+        };
+        responses: {
+            /** @description The rule after the change. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdResultRule"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listAdResults: {
+        parameters: {
+            query?: {
+                platform?: "meta" | "google";
+                state?: "waiting" | "sending" | "checking" | "accepted" | "tested" | "refused" | "not_sent" | "unknown";
+                reason?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AdResult"][];
+                        next_cursor: string | null;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    sendAdResultAgain: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result, waiting again. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** @enum {string} */
+                        state: "waiting" | "sending" | "checking" | "accepted" | "tested" | "refused" | "not_sent" | "unknown";
+                        can_send_again: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    connectMetaAdResults: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description On a Swap, the ETag of the working connection; none on the first Connect. */
+                "If-Match"?: string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                purpose: "results" | "test" | "whatsapp";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example 123456789012345 */
+                    account_id: string;
+                    /** @description Only for `whatsapp`, and needed there. */
+                    wa_account_id?: string | null;
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The working connection. */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdResultConnectionMade"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    disconnectAdResults: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The connection's ETag. */
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed (`removed` false when it was removed before). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        removed: boolean;
+                        results_ended: number;
+                        /**
+                         * @description The platform's mode after it.
+                         * @enum {string}
+                         */
+                        mode: "off" | "test" | "live";
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
 }
