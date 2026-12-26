@@ -296,6 +296,7 @@ export async function requestPaymentLinkIn(
   await tx.db
     .updateTable('platform.payment_link')
     .set({ state: 'failed', failure_code: 'stale_request', updated_at: now })
+    .where('business_id', '=', tx.tenantId)
     .where('bundle_id', '=', bundleId)
     .where('state', '=', 'requested')
     .where('created_at', '<=', new Date(now.getTime() - DAY_MS))
@@ -554,6 +555,7 @@ export async function stopAutoRenewalIn(
     await tx.db
       .updateTable('platform.payment_subscription')
       .set({ state: 'cancel_requested', updated_at: clock.now() })
+      .where('business_id', '=', tx.tenantId)
       .where('id', '=', live.id)
       .execute();
     await enqueue(tx, registry, clock, {
@@ -841,6 +843,7 @@ export async function acceptProviderEvent(
       const sub = await tx.db
         .selectFrom('platform.payment_subscription')
         .select(['state', 'provider_subscription_id'])
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', match.subscriptionId)
         .forUpdate()
         .executeTakeFirst();
@@ -853,6 +856,7 @@ export async function acceptProviderEvent(
             updated_at: now,
             ...(waiting ? { state: 'active' as const } : {}),
           })
+          .where('business_id', '=', tx.tenantId)
           .where('id', '=', match.subscriptionId)
           .execute();
         if (!waiting) {

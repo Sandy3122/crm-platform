@@ -154,6 +154,7 @@ async function endRowOfDeadCall(deps: OnlineDeps, tenantId: string, workItemId: 
       await tx.db
         .updateTable('platform.payment_link')
         .set({ state: 'failed', failure_code: 'call_dead', updated_at: now })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', refId)
         .where('state', '=', 'requested')
         .execute();
@@ -161,6 +162,7 @@ async function endRowOfDeadCall(deps: OnlineDeps, tenantId: string, workItemId: 
       await tx.db
         .updateTable('platform.payment_subscription')
         .set({ state: 'failed', failure_code: 'call_dead', updated_at: now })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', refId)
         .where('state', '=', 'requested')
         .execute();
@@ -171,6 +173,7 @@ async function endRowOfDeadCall(deps: OnlineDeps, tenantId: string, workItemId: 
       await tx.db
         .updateTable('platform.payment_subscription')
         .set({ failure_code: 'cancel_dead', updated_at: now })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', refId)
         .execute();
   });
@@ -192,6 +195,7 @@ async function makeLink(deps: OnlineDeps, ctx: WorkContext, id: string, lastTry:
     const r = await tx.db
       .selectFrom('platform.payment_link')
       .selectAll()
+      .where('business_id', '=', tx.tenantId)
       .where('id', '=', id)
       .executeTakeFirst();
     return r ? { ...r, on: await providerOn(tx, r.provider) } : undefined;
@@ -206,6 +210,7 @@ async function makeLink(deps: OnlineDeps, ctx: WorkContext, id: string, lastTry:
       await tx.db
         .updateTable('platform.payment_link')
         .set({ ...set, updated_at: deps.clock.now() })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', id)
         .where('state', '=', 'requested')
         .execute();
@@ -244,6 +249,7 @@ async function makeSubscription(
     const r = await tx.db
       .selectFrom('platform.payment_subscription')
       .selectAll()
+      .where('business_id', '=', tx.tenantId)
       .where('id', '=', id)
       .executeTakeFirst();
     return r ? { ...r, on: await providerOn(tx, r.provider) } : undefined;
@@ -259,6 +265,7 @@ async function makeSubscription(
       await tx.db
         .updateTable('platform.payment_subscription')
         .set({ ...set, updated_at: deps.clock.now() })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', id)
         .where('state', '=', 'requested')
         .execute();
@@ -299,7 +306,12 @@ async function cancelSubscription(
   lastTry: boolean,
 ): Promise<Outcome> {
   const row = await ctx.inTenant((tx) =>
-    tx.db.selectFrom('platform.payment_subscription').selectAll().where('id', '=', id).executeTakeFirst(),
+    tx.db
+      .selectFrom('platform.payment_subscription')
+      .selectAll()
+      .where('business_id', '=', tx.tenantId)
+      .where('id', '=', id)
+      .executeTakeFirst(),
   );
   const done = (failure?: string) =>
     ctx.inTenant(async (tx) => {
@@ -311,6 +323,7 @@ async function cancelSubscription(
             ? { failure_code: failure, updated_at: now }
             : { state: 'cancelled', cancelled_at: now, updated_at: now, failure_code: null },
         )
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', id)
         .where('state', '=', 'cancel_requested')
         .execute();
@@ -348,7 +361,12 @@ async function lateCancelSubscription(
   lastTry: boolean,
 ): Promise<Outcome> {
   const row = await ctx.inTenant((tx) =>
-    tx.db.selectFrom('platform.payment_subscription').selectAll().where('id', '=', id).executeTakeFirst(),
+    tx.db
+      .selectFrom('platform.payment_subscription')
+      .selectAll()
+      .where('business_id', '=', tx.tenantId)
+      .where('id', '=', id)
+      .executeTakeFirst(),
   );
   const done = (failure?: string) =>
     ctx.inTenant(async (tx) => {
@@ -357,17 +375,20 @@ async function lateCancelSubscription(
         await tx.db
           .updateTable('platform.payment_subscription')
           .set({ failure_code: failure, updated_at: now })
+          .where('business_id', '=', tx.tenantId)
           .where('id', '=', id)
           .execute();
       else {
         await tx.db
           .updateTable('platform.payment_subscription')
           .set({ failure_code: null, updated_at: now })
+          .where('business_id', '=', tx.tenantId)
           .where('id', '=', id)
           .execute();
         await tx.db
           .updateTable('platform.payment_subscription')
           .set({ state: 'cancelled', cancelled_at: now, updated_at: now })
+          .where('business_id', '=', tx.tenantId)
           .where('id', '=', id)
           .where('state', '=', 'cancel_requested')
           .execute();
@@ -432,12 +453,14 @@ export async function endAutoRenewalNow(
       await tx.db
         .updateTable('platform.payment_subscription')
         .set({ state: 'cancelled', cancelled_at: now })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', row.id)
         .where('state', '<>', 'cancelled')
         .execute();
       await tx.db
         .updateTable('platform.payment_subscription')
         .set({ failure_code: 'offboarding', updated_at: now })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', row.id)
         .execute();
     });
@@ -582,6 +605,7 @@ async function linkPaid(
     await tx.db
       .updateTable('platform.payment_link')
       .set({ state, payment_id: ev.payment_id, paid_at: now, updated_at: now })
+      .where('business_id', '=', tx.tenantId)
       .where('id', '=', link.id)
       .where('state', 'in', ['open', 'requested', 'failed', 'cancelled'])
       .execute();
@@ -730,6 +754,7 @@ async function chargePaid(
     await tx.db
       .updateTable('platform.payment_subscription')
       .set({ ...(stillFailing ? {} : { state: 'active' as const }), last_charged_at: now, updated_at: now })
+      .where('business_id', '=', tx.tenantId)
       .where('id', '=', sub.id)
       .where('state', 'in', ['requested', 'awaiting_customer', 'active', 'past_due'])
       .execute();
@@ -781,6 +806,7 @@ async function chargeFailed(
       await tx.db
         .updateTable('platform.payment_subscription')
         .set({ state: 'past_due', updated_at: now })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', sub.id)
         .execute();
     if (open) return;
@@ -825,6 +851,7 @@ async function subscriptionChange(deps: OnlineDeps, ctx: WorkContext, ev: EventR
       await tx.db
         .updateTable('platform.payment_subscription')
         .set({ state: 'cancelled', cancelled_at: now, updated_at: now })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', ev.subscription_id)
         .where('state', '<>', 'cancelled')
         .execute();
@@ -832,6 +859,7 @@ async function subscriptionChange(deps: OnlineDeps, ctx: WorkContext, ev: EventR
       await tx.db
         .updateTable('platform.payment_subscription')
         .set({ state: 'active', updated_at: now })
+        .where('business_id', '=', tx.tenantId)
         .where('id', '=', ev.subscription_id)
         .where('state', 'in', ['requested', 'awaiting_customer'])
         .execute();
