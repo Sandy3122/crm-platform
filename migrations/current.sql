@@ -19,10 +19,9 @@
 --     demoting each other at the same moment are serialised under read committed AND repeatable read (no write skew).
 --  3. platform.operator.invited_at: when the invite was last sent (null = created_at). An invite works for 7 days; an owner
 --     can send it again while the operator is still invited, which moves this time. crm_app may update it.
---  4. crm_provisioner may insert iam.identity_tenant: provisioning now writes the first admin's sign-in link like an invite
---     does (ensureIdentity), so People finds a business's first admin through the links alone. No backfill here: a
---     migration runs as crm_owner under FORCE row security with no tenant set and cannot see the Memberships (the rule of
---     000041 and 000063); no production tenant exists yet, and a dev database is seeded again.
+-- People reaches a person's businesses through iam.identity_tenant only. Every way a staff member is made writes that link
+-- (an invite and create-tenant's e-mail admin both go through ensureIdentity), so nothing is backfilled here; a migration
+-- could not anyway (it runs as crm_owner under FORCE row security with no tenant set: the rule of 000041 and 000063).
 -- Expand only. The ALTERs take a short ACCESS EXCLUSIVE lock on iam.identity (read on every sign-in) and platform.operator:
 -- give up loudly rather than queue behind a long transaction.
 set local lock_timeout = '2s';
@@ -74,8 +73,6 @@ create trigger operator_last_owner_guard before update of role, state on platfor
   for each row
   when (old.role = 'owner' and old.state = 'active' and (new.role <> 'owner' or new.state <> 'active'))
   execute function platform.operator_last_owner_guard();
-
-grant insert on iam.identity_tenant to crm_provisioner;
 
 -- 101 WHEN COMMITTED. SUPPORTED_SCHEMA {min: 101, latest: 101}: the session rule and the per-request session check read
 -- iam.identity.sign_in_blocked_at, and the operator sign-in and Our team read platform.operator.invited_at, which schema

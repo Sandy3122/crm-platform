@@ -7,9 +7,9 @@
 // The address is looked up as the sign-in does (normalised, keyed hash of iam.identity_email): never stored, logged or
 // answered by anything here. The view holds ids, the business's name and state, the Membership's state and role names only.
 // A person is reached in every business through `withTenant` (row level security, no BYPASSRLS), the same way the
-// second-factor reset does, but only in the person's own businesses: their iam.identity_tenant links (an invite writes
-// one, and since M17-15 provisioning writes one for the first admin), kept to businesses that are not deleted. No business
-// the person has no link to is opened.
+// second-factor reset does, but only in the person's own businesses: their iam.identity_tenant links (every way a staff
+// member is made writes one: an invite and create-tenant's e-mail admin both go through ensureIdentity), kept to
+// businesses that are not deleted. No business the person has no link to is opened.
 import { audit } from '../audit/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import {
