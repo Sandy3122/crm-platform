@@ -3,9 +3,9 @@
 // (Our team) by an owner.
 //
 //   npm run ops:create-first-owner -- [--ticket <OPS-1234>] [--yes]
-//     then the owner's e-mail address as one line on STDIN (or in CRM_FIRST_OWNER_EMAIL); never a flag, so it stays out
-//     of the shell history and the process list. Without --yes a DRY RUN: it checks everything, says what it would do and
-//     changes nothing.
+//     then the owner's e-mail address as one line on STDIN; never a flag, so it stays out of the shell history and the
+//     process list. Without --yes a DRY RUN: it checks everything, says what it would do and changes nothing.
+//     (For automation only, CRM_FIRST_OWNER_EMAIL is read instead of stdin and removed from the environment at once.)
 //
 // Refused, with nothing stored (exit 2): an owner already exists (active or disabled), the address already belongs to an
 // operator, a ticket that is not like OPS-1234, no identity keys, an unknown flag, no plain address. The address is never
@@ -24,7 +24,7 @@ import { createFirstOwner, FirstOwnerRefused, firstOwnerState } from '../../src/
 import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
-  'usage: npm run ops:create-first-owner -- [--ticket <OPS-1234>] [--yes]   (the owner e-mail address on stdin or in CRM_FIRST_OWNER_EMAIL)';
+  'usage: npm run ops:create-first-owner -- [--ticket <OPS-1234>] [--yes]   (the owner e-mail address on stdin)';
 
 function fail(message: string): never {
   console.error(message);
@@ -63,6 +63,8 @@ if (!keys)
 /** the address: CRM_FIRST_OWNER_EMAIL when set, else the first line of stdin; never echoed by this tool */
 async function readAddress(): Promise<string> {
   const fromEnv = process.env.CRM_FIRST_OWNER_EMAIL;
+  // read once and forget: nothing later in this process (or a child) can see it
+  delete process.env.CRM_FIRST_OWNER_EMAIL;
   if (fromEnv !== undefined && fromEnv.trim() !== '') return fromEnv.trim();
   if (process.stdin.isTTY) process.stderr.write("The first owner's e-mail address: ");
   const rl = createInterface({ input: process.stdin, terminal: false });
@@ -78,7 +80,7 @@ let email: string;
 try {
   email = normalizeEmail(await readAddress());
 } catch {
-  fail('no plain e-mail address on stdin or in CRM_FIRST_OWNER_EMAIL. Nothing changed.');
+  fail('no plain e-mail address on stdin. Nothing changed.');
 }
 
 /** a short cause code for an error: a database error code or the error's class name; never its message */

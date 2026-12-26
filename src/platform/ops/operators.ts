@@ -41,7 +41,7 @@ export interface Operator {
   id: string;
   identityId: string;
   role: OperatorRole;
-  state: 'active' | 'disabled';
+  state: 'invited' | 'active' | 'disabled';
   createdAt: Date;
   disabledAt: Date | null;
 }
@@ -118,6 +118,8 @@ export async function recordOperatorAction(
     throw new OperatorActionInputError('result code must be a short lower-case code');
   if (entry.correlationId != null && !isUuid(entry.correlationId))
     throw new OperatorActionInputError('correlation id must be a uuid');
+  if (entry.result === 'attempted' && entry.correlationId == null)
+    throw new OperatorActionInputError('an attempted entry needs a correlation id');
   if (
     entry.durationMinutes != null &&
     !(Number.isInteger(entry.durationMinutes) && entry.durationMinutes >= 60 && entry.durationMinutes <= 480)
