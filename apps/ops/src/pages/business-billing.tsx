@@ -4,17 +4,15 @@
 // due bundle, choose the provider (owner), switch automatic renewal on or off. With the provider off the server refuses
 // the link and the screen says so; manual billing works either way. Amounts are typed in major units, sent in minor units.
 
-import { i18n } from '@lingui/core';
 import { type BusinessBilling, money, type PanelBundle, type ProviderName } from '@ops/api/money';
 import { LabelledSelect } from '@ops/components/business-form-parts';
-import { type FieldErrors, MoneyAction } from '@ops/components/money-action';
+import { type FieldErrors, MoneyAction, MoneyResults } from '@ops/components/money-action';
 import { PaymentIssueList } from '@ops/components/payment-issues';
 import { dateTimeWord, dateWord } from '@ops/lib/business-words';
 import {
   CURRENCY,
   correctable,
   dueBundles,
-  formatMinor,
   isolate,
   minorToInput,
   nextStart,
@@ -39,11 +37,13 @@ import { session } from '@ops/session/store';
 import { type ReactNode, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { SelectItem } from '@/components/ui/select';
+import { formatMoney } from '@/lib/format';
 
-const money$ = (minor: number, currency: string) => formatMinor(minor, currency, i18n.locale || 'en');
+const money$ = (minor: number, currency: string) => formatMoney(minor, currency);
 const months = (n: number) =>
   t('ops.business.bundle.months', '{count, plural, one {# month} other {# months}}', { count: n });
 
@@ -73,6 +73,21 @@ function ScrollTable({ caption, children }: { caption: string; children: ReactNo
         {children}
       </table>
     </section>
+  );
+}
+
+/** A link to the provider's own page, in a new tab, said so to a screen reader. */
+function NewTabLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-[var(--color-accent)] underline-offset-4 hover:underline"
+    >
+      {children}
+      <span className="sr-only">{t('ops.money.newTab', ' (opens in a new tab)')}</span>
+    </a>
   );
 }
 
@@ -112,15 +127,22 @@ export default function BusinessBillingPanel({ businessId }: { businessId: strin
         {t('ops.money.billing', 'Billing')}
       </h2>
       {failure ? (
-        <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
-          {failure}
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+            {failure}
+          </p>
+          <Button variant="outline" size="sm" onPress={reload}>
+            {t('ops.money.retry', 'Try again')}
+          </Button>
+        </div>
       ) : data === null ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t('ops.money.loading', 'Loading…')}
         </p>
       ) : (
-        <Billing data={data} isOwner={isOwner} onChanged={reload} />
+        <MoneyResults>
+          <Billing data={data} isOwner={isOwner} onChanged={reload} />
+        </MoneyResults>
       )}
     </section>
   );
@@ -217,7 +239,7 @@ function Billing({
             </tbody>
           </ScrollTable>
         )}
-        <RecordBundle data={data} onDone={onChanged} />
+        <RecordBundle key={`record-${data.bundles.length}`} data={data} onDone={onChanged} />
       </Section>
 
       {due.length > 0 ? (
@@ -265,14 +287,9 @@ function Billing({
                   </td>
                   <td className={td}>
                     {l.state === 'open' && l.url ? (
-                      <a
-                        href={l.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[var(--color-accent)] underline-offset-4 hover:underline"
-                      >
+                      <NewTabLink href={l.url}>
                         {t('ops.money.link.openPage', 'Open the payment page')}
-                      </a>
+                      </NewTabLink>
                     ) : (
                       '—'
                     )}
@@ -284,7 +301,11 @@ function Billing({
         </Section>
       ) : null}
 
-      <Renewal data={data} onDone={onChanged} />
+      <Renewal
+        key={`renewal-${data.bundles.length}-${data.renewal?.state ?? 'none'}`}
+        data={data}
+        onDone={onChanged}
+      />
 
       <Section title={t('ops.money.issues', 'Payments that need a look')}>
         <PaymentIssueList items={data.attention} onCleared={onChanged} showBusiness={false} />
@@ -322,6 +343,7 @@ function DueBundle({
           doLabel={t('ops.money.pay.recordDo', 'Record payment')}
           busyLabel={t('ops.money.saving', 'Saving…')}
           reasons="payment"
+          body={bundle.id}
           preview={async (why) => {
             await money.recordPayment(businessId, { ...why, bundleId: bundle.id, confirm: false });
             return t(
@@ -405,6 +427,7 @@ function RecordBundle({ data, onDone }: { data: BusinessBilling; onDone: () => v
       doLabel={t('ops.money.bundle.recordDo', 'Record bundle')}
       busyLabel={t('ops.money.saving', 'Saving…')}
       reasons="bundle"
+      body={{ term, startsOn, currency, amount, paid, replaces }}
       check={check}
       fields={(errors, clear) => {
         const w = (f: string) => (errors[f] ? moneyFieldWord(f, errors[f] as string) : undefined);
@@ -532,13 +555,7 @@ function RecordBundle({ data, onDone }: { data: BusinessBilling; onDone: () => v
           number: isolate(`#${r.invoiceNumber ?? ''}`),
         });
       }}
-      onDone={() => {
-        setTerm('');
-        setAmount('');
-        setPaid(false);
-        setReplaces('');
-        onDone();
-      }}
+      onDone={onDone}
     />
   );
 }
@@ -559,6 +576,7 @@ function ChooseProvider({
       doLabel={t('ops.money.provider.changeDo', 'Change provider')}
       busyLabel={t('ops.money.saving', 'Saving…')}
       reasons="provider"
+      body={provider}
       check={(): FieldErrors => (provider ? {} : { provider: 'required' })}
       fields={(errors, clear) => (
         <div data-field="provider">
@@ -619,14 +637,9 @@ function Renewal({ data, onDone }: { data: BusinessBilling; onDone: () => void }
       </p>
       {r?.state === 'awaiting_customer' && r.url ? (
         <p className="text-[length:var(--text-sm)]">
-          <a
-            href={r.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[var(--color-accent)] underline-offset-4 hover:underline"
-          >
+          <NewTabLink href={r.url}>
             {t('ops.money.renewal.page', 'The page where the business agrees')}
-          </a>
+          </NewTabLink>
         </p>
       ) : null}
       {live ? (
@@ -650,6 +663,18 @@ function Renewal({ data, onDone }: { data: BusinessBilling; onDone: () => void }
           doLabel={t('ops.money.renewal.startDo', 'Turn on')}
           busyLabel={t('ops.money.saving', 'Saving…')}
           reasons="renewal"
+          body={{ term, amount }}
+          preview={async () =>
+            t(
+              'ops.money.renewal.preview',
+              'This charges {amount} every {term} through {provider}, once the business agrees on the provider’s page.',
+              {
+                amount: isolate(money$(parseAmount(amount, cur) as number, cur)),
+                term: isolate(months(Number(term))),
+                provider: isolate(providerWord(data.provider?.name ?? 'stripe')),
+              },
+            )
+          }
           check={() => {
             const e: FieldErrors = {};
             if (!term) e.termMonths = 'required';

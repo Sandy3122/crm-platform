@@ -3,7 +3,7 @@
 // the Money page and on a business's billing panel; Home (M17-09) can show it as it is: <PaymentIssues />.
 
 import { money, type PaymentIssue } from '@ops/api/money';
-import { MoneyAction } from '@ops/components/money-action';
+import { MoneyAction, MoneyResults } from '@ops/components/money-action';
 import { dateTimeWord } from '@ops/lib/business-words';
 import { isolate } from '@ops/lib/money';
 import { issueWord, moneyProblemWords, providerWord } from '@ops/lib/money-words';
@@ -11,6 +11,7 @@ import { t } from '@ops/lib/t';
 import { session } from '@ops/session/store';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router';
+import { Button } from '@/components/ui/button';
 
 export function PaymentIssueList({
   items,
@@ -39,7 +40,7 @@ export function PaymentIssueList({
               <>
                 <Link
                   to={`/businesses/${i.businessId}`}
-                  className="text-[var(--color-accent)] underline-offset-4 hover:underline"
+                  className="text-[var(--color-accent)] underline underline-offset-4"
                 >
                   {i.businessName ?? t('ops.money.issues.business', 'Open the business')}
                 </Link>
@@ -48,7 +49,9 @@ export function PaymentIssueList({
             ) : null}
             {providerWord(i.provider)}
             {' · '}
-            <time dateTime={i.createdAt}>{dateTimeWord(i.createdAt)}</time>
+            <bdi>
+              <time dateTime={i.createdAt}>{dateTimeWord(i.createdAt)}</time>
+            </bdi>
           </span>
           {canClear ? (
             <MoneyAction
@@ -89,9 +92,22 @@ export function PaymentIssues() {
   }, [attempt]);
   if (failure)
     return (
-      <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
-        {failure}
-      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+          {failure}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          onPress={() => {
+            setFailure(null);
+            setItems(null);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          {t('ops.money.retry', 'Try again')}
+        </Button>
+      </div>
     );
   if (items === null)
     return (
@@ -99,5 +115,9 @@ export function PaymentIssues() {
         {t('ops.money.loading', 'Loading…')}
       </p>
     );
-  return <PaymentIssueList items={items} onCleared={() => setAttempt((n) => n + 1)} showBusiness />;
+  return (
+    <MoneyResults>
+      <PaymentIssueList items={items} onCleared={() => setAttempt((n) => n + 1)} showBusiness />
+    </MoneyResults>
+  );
 }
