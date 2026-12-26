@@ -2,7 +2,7 @@
 // Run with `npm run --workspace apps/ops test:screenshots`; the pictures go to apps/ops/screenshots/ (git-ignored, never
 // committed). Excluded from the browser gate by name.
 import { expect, test } from '@playwright/test';
-import { mockOpsApi } from './mock-api';
+import { mockOpsApi, STAFF_ADDRESS } from './mock-api';
 
 const OUT = 'screenshots';
 const looks = [
@@ -65,3 +65,30 @@ test('screenshots idle warning and idle sign-out', async ({ page }) => {
   await page.locator('input[name="email"]').waitFor();
   await page.screenshot({ path: `${OUT}/idle-signed-out.png` });
 });
+
+// M17-15/18: People (with a staff user found), Our team and the activity log, in light, dark and right-to-left.
+for (const look of looks) {
+  test(`screenshots people-team ${look.name}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: look.scheme });
+    await page.addInitScript((locale) => localStorage.setItem('crm-ops-locale', locale), look.locale);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true, activity: 'full' });
+
+    await page.goto('/people');
+    await page.locator('[data-state="empty"]').waitFor();
+    await page.screenshot({ path: `${OUT}/people-empty-${look.name}.png` });
+    await page.locator('input[name="staff-email"]').fill(STAFF_ADDRESS);
+    await page.locator('input[name="ticket"]').fill('OPS-4101');
+    await page.locator('form button[type="submit"]').click();
+    await page.locator('#people-result').waitFor();
+    await page.screenshot({ path: `${OUT}/people-found-${look.name}.png`, fullPage: true });
+
+    await page.goto('/team');
+    await page.locator('table').waitFor();
+    await page.screenshot({ path: `${OUT}/team-${look.name}.png` });
+
+    await page.goto('/activity');
+    await page.locator('table').waitFor();
+    await page.screenshot({ path: `${OUT}/activity-${look.name}.png` });
+  });
+}
