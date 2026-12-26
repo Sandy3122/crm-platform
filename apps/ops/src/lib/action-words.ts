@@ -54,7 +54,7 @@ export function refusalWord(code: string): string {
     ),
     clinic_phone_missing: t(
       'ops.refused.clinicPhoneMissing',
-      'Add a clinic phone first: customers need a number to call while the business is suspended.',
+      'Add a business phone first: customers need a number to call while the business is suspended.',
     ),
     unknown_tenant: t('ops.refused.unknownTenant', 'This business could not be found.'),
     moved_out: t('ops.refused.movedOut', 'This business was moved to another one. It can only be closed.'),
@@ -166,6 +166,12 @@ export function refusalWord(code: string): string {
 export function actionProblemWords(e: unknown): string {
   if (e instanceof OpsError && (e.code === 'conflict' || e.code === 'validation_failed')) {
     const code = e.errors[0]?.code;
+    if (code === 'erasures_not_copied' && e.count !== null)
+      return t(
+        'ops.refused.erasuresNotCopiedCount',
+        '{count, plural, one {# erased record is} other {# erased records are}} not in this business yet. Run the move again.',
+        { count: e.count },
+      );
     if (code && code !== 'required') return refusalWord(code);
     if (e.code === 'validation_failed') return t('ops.problem.checkFields', 'Check the marked fields.');
   }
