@@ -104,6 +104,8 @@ export interface StartOptions {
   webhookEndpoints?: NonNullable<Parameters<typeof buildServer>[0]['webhookEndpoints']>;
   /** M12-16: deprecated parts instead of the real table */
   deprecations?: readonly DeprecatedPart[];
+  /** M17-12: the Razorpay and Stripe callbacks (they also need `registry`) */
+  paymentHooks?: NonNullable<Parameters<typeof buildServer>[0]['paymentHooks']>;
 }
 
 export async function startApi(
@@ -168,6 +170,7 @@ export async function startApi(
     ...(opts.clientUsage ? { clientUsage: opts.clientUsage } : {}),
     ...(opts.webhookEndpoints ? { webhookEndpoints: opts.webhookEndpoints } : {}),
     ...(opts.deprecations ? { deprecations: opts.deprecations } : {}),
+    ...(opts.paymentHooks ? { paymentHooks: opts.paymentHooks } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();
