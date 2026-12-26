@@ -4870,5 +4870,17 @@
   "ads.google.list.kind.clicks": "3r8",
   "ads.google.list.typeNumbers": "3r9",
   "ads.results.rule.whatsappWhy": "3ra",
-  "ads.results.rule.whatsappKept": "3rb"
+  "ads.results.rule.whatsappKept": "3rb",
+  "api.problem.operatorReadOnly": "3rc",
+  "handoff.heading": "3rd",
+  "handoff.invalid.body": "3re",
+  "handoff.invalid.title": "3rf",
+  "handoff.unreachable.body": "3rg",
+  "handoff.unreachable.title": "3rh",
+  "handoff.working": "3ri",
+  "states.operatorView.description": "3rj",
+  "states.operatorView.label": "3rk",
+  "states.operatorView.look.title": "3rl",
+  "states.operatorView.support.title": "3rm",
+  "states.operatorView.until": "3rn"
 }
