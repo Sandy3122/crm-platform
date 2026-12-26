@@ -80,6 +80,7 @@ import {
   taskErasureHook,
   taskMergeMover,
 } from '../modules/task/index.ts';
+import type { GoogleOAuthClient } from '../platform/adresults/google-oauth.ts';
 import { checkMetaToken } from '../platform/adresults/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
@@ -142,6 +143,7 @@ import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { feedRules } from './feed-rules.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
+import { googleSendingOn } from './google-ad-senders.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
@@ -684,10 +686,16 @@ export function composeApi(deps: {
   const production = deps.config.production === true && deps.secrets !== undefined;
   const simulated = deps.config.adResultsSimulator !== undefined;
   const adSender = production || simulated;
+  // M16-14b part 2: the same condition the worker uses (google-ad-senders.ts); the client comes with M16-14a part 2:
+  // googleOAuthClientOf(deps.config, clock)
+  const googleOAuth: Pick<GoogleOAuthClient, 'refresh'> | undefined = undefined;
   registerAdResultRoutes(server.app, server.pipeline, {
     clock,
     secrets: deps.secrets,
-    sendingAvailable: (platform) => simulated || (production && platform === 'meta'),
+    sendingAvailable: (platform) =>
+      simulated ||
+      (production && platform === 'meta') ||
+      (platform === 'google' && googleSendingOn({ production, secrets: deps.secrets, oauth: googleOAuth })),
     wake: adSender ? adResultWakeOf(() => registry, clock) : undefined,
     checkMetaToken: production ? (o) => checkMetaToken({ ...o, clock }) : undefined,
   });
