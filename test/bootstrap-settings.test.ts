@@ -1,6 +1,7 @@
 // M12-29: the role bootstrap decides what it may do before it connects. The real program, as an operator starts it.
 // Not covered here: that it makes a new database, and that no password reaches the server's log (tried by hand, see the task file).
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { cpSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -22,6 +23,8 @@ const production = {
   ROOT_DATABASE_URL: `postgres://master:${ROOT_PW}@db.clinic.invalid:5432/postgres`,
   CRM_DB_PASSWORD: PW,
   CRM_DB_IDENTITY_REMOVER_PASSWORD: OWN,
+  // M15: the owner's own, made at run time (test/bootstrap-owner-password.test.ts)
+  CRM_DB_OWNER_PASSWORD: randomBytes(18).toString('base64url'),
   CRM_DB_NAME: 'crm',
 };
 
