@@ -13,6 +13,7 @@ import { mac } from '../identity/codes.ts';
 import { CONSOLE_OPERATOR_ISSUER, type IdentityKeys, normalizeEmail } from '../identity/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { open, seal } from '../security/seal.ts';
+import { endViewsOfOperator } from './handoff.ts';
 
 export const OPERATOR_ISSUER = CONSOLE_OPERATOR_ISSUER;
 export const OPERATOR_ROLES = ['owner', 'support', 'billing'] as const;
@@ -259,6 +260,8 @@ export async function disableOperator(tx: PlatformTx, operatorId: string, now: D
     .where('operator_id', '=', operatorId)
     .where('ended_at', 'is', null)
     .execute();
+  // M17-16/17: and every read-only window of theirs in the CRM (support views, founder looks)
+  await endViewsOfOperator(tx, operatorId, now);
   return true;
 }
 
