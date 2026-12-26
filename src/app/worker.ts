@@ -90,6 +90,7 @@ import {
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { armNoticeMails, registerNoticeMail } from '../platform/notices/index.ts';
 import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
 import { type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
@@ -194,6 +195,13 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     appOrigin: passkeySite(config.webauthn, config.production).origin,
     // M17-12/13: the provider calls, the callbacks' recording and the failed-charge mail run here
     online: { db, secrets },
+  });
+  // M17-22: the e-mail of a platform notice to a business's admins, sent here (addresses read at send time)
+  registerNoticeMail(runtime.registry, {
+    clock,
+    mailer: d.mailer,
+    keys: config.identity,
+    appOrigin: passkeySite(config.webauthn, config.production).origin,
   });
   // M11-08: the lifecycle notices (suspended, reactivated, maintenance started and ended), sent here
   registerLifecycleNotices(runtime.registry, {
@@ -594,6 +602,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('task.overdue_arm_failed', { error_code: errorCode(e) });
+      }
+      // M17-22: a running platform notice that asks for the admins' e-mail is queued once per business (claimed first)
+      try {
+        await db.withTenant(t.id, (tx) => armNoticeMails(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('notice.mail_arm_failed', { error_code: errorCode(e) });
       }
       // M11-04: a tenant with an allowance at 100 % gets its notice of the day (armed only when one is due)
       try {

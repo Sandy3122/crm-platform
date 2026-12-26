@@ -443,6 +443,10 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'platform.webhook_delivery',
   'platform.webhook_key',
   'platform.work_item',
+  // M17-22: which person dismissed which platform notice, and that the admins' e-mail of a notice was queued; the notices
+  // themselves are our team's, not the business's
+  'platform.ops_notice_dismissal',
+  'platform.ops_notice_mail',
   // M16 C0: a Google sign-in in progress, hashes only; it lives 10 minutes
   'adresult.google_sign_in',
   // M16-06a: a tap on a WhatsApp link waiting for its message. It holds a website visit (the visitor id, click ids and pages)

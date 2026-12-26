@@ -122,6 +122,7 @@ import {
   moveContactTimePreference,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { registerNoticeMail } from '../platform/notices/index.ts';
 import { registerNotificationRoutes } from '../platform/notifications/routes.ts';
 import type { OpsBusinessPorts } from '../platform/ops/business-ports.ts';
 import {
@@ -400,6 +401,8 @@ export function composeRuntime(
   registerBillingNotices(runtime, { clock, online: { db, secrets: send?.secrets } });
   // M11-08: the lifecycle notices; the operator tool queues them, the worker sends
   registerLifecycleNotices(registry, { clock });
+  // M17-22: the e-mail of a platform notice to a business's admins (queued here, sent by the worker)
+  registerNoticeMail(registry, { clock });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
   registerWorkflowMessaging(automation, { clock, registry, sendPath: () => runtime.messaging.send });
   // the workflow assign action (M6-10): round-robin within a role and Location; the worker registers the same

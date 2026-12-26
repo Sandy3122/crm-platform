@@ -31,6 +31,7 @@ import type { BearerVerifier } from './identity.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
 import { opsBillingRoutes } from './ops/billing-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
+import { opsNoticeRoutes } from './ops/notice-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
@@ -44,6 +45,7 @@ import { registerInviteRoutes } from './routes/invites.ts';
 import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
+import { registerNoticeRoutes } from './routes/notices.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
 import { registerPaymentHookRoutes } from './routes/payment-hooks.ts';
@@ -415,6 +417,8 @@ export function buildServer(deps: {
   registerSignInPolicyRoutes(app, { pipeline, clock });
   // M11-04: the plan's limits, this month's usage and WhatsApp volume (usage.view)
   registerUsageRoutes(app, { pipeline, clock });
+  // M17-22: the platform notices our team wrote for this business, and dismissing one (per person)
+  registerNoticeRoutes(app, { pipeline, clock });
   // M11-06: the bundle, days left and the invoice records (billing.view)
   // M17-14: "Pay now" and automatic renewal (billing.pay); links and renewals are queued through the work registry
   registerBillingRoutes(app, { pipeline, clock, ...(deps.registry ? { registry: deps.registry } : {}) });
@@ -502,6 +506,8 @@ export function buildServer(deps: {
             registry: deps.registry,
             production: deps.ops.billing?.production ?? isProductionEnv(),
           }),
+          // M17-22: notices to businesses (owner and support)
+          opsNoticeRoutes({ registry: deps.registry }),
           ...(deps.ops.routes ?? []),
         ],
       )
