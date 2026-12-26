@@ -12,7 +12,7 @@ import { EnvFileRefused, loadLocalEnv } from '../env.ts';
 import { BootstrapRefused, type BootstrapSettings, bootstrapSettings } from './settings.ts';
 
 /** Which password a role gets: the owner and the identity remover each have one of their own, the others share one. */
-type Secret = 'owner' | 'identityRemover' | 'application';
+type Secret = 'owner' | 'remover' | 'application';
 export interface Role {
   name: string;
   attrs: string;
@@ -70,7 +70,7 @@ const ROLES: readonly Role[] = [
   {
     name: 'crm_identity_remover',
     attrs: 'login nosuperuser nocreatedb nocreaterole nobypassrls',
-    secret: 'identityRemover',
+    secret: 'remover',
   },
 ];
 
@@ -120,7 +120,7 @@ async function checkRoleAttributes(c: pg.Client, roles: readonly Role[]): Promis
 /** The password of one role, from the settings of this run. */
 function passwordOf(r: Role, s: BootstrapSettings): string {
   if (r.secret === 'owner') return s.ownerPassword;
-  if (r.secret === 'identityRemover') return s.identityRemoverPassword;
+  if (r.secret === 'remover') return s.identityRemoverPassword;
   return s.password;
 }
 
