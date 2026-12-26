@@ -368,9 +368,14 @@ async function reservationStands(tx: TenantTx, id: string, ref: SecretRef): Prom
 }
 
 /** Removes one secret; one that is already gone is fine. Any other failure is thrown (the reference then stays). */
-async function removeSecret(secrets: Pick<SecretStore, 'remove'>, ref: string): Promise<void> {
+async function removeSecret(
+  secrets: Pick<SecretStore, 'remove'>,
+  ref: string,
+  tenantId?: string,
+): Promise<void> {
+  // another deployment's or business's secret is not "gone": thrown with its code, so the reference stays
   try {
-    await secrets.remove(ref as SecretRef);
+    await secrets.remove(ref as SecretRef, tenantId);
   } catch (e) {
     if (!(e instanceof SecretError && e.code === 'not_found')) throw e;
   }
@@ -410,12 +415,12 @@ export async function storeAdConnectionToken(
   if (!(await d.run((tx) => reservationStands(tx, reserved.id, reserved.secretRef)))) {
     // if this fails, the clean-up removes it: the row still names it, because a row that was never active keeps its reference
     // for the hour (forgetAdConnectionSecrets), and this putAt ended within its deadline, far inside that hour
-    await removeSecret(d.secrets, reserved.secretRef).catch(() => undefined);
+    await removeSecret(d.secrets, reserved.secretRef, d.tenantId).catch(() => undefined);
     throw new AdConnectionNotStored();
   }
   if (!stored) {
     // a putAt past its deadline may still land: the row names the reference, and the clean-up deletes it after its hour
-    await removeSecret(d.secrets, reserved.secretRef).catch(() => undefined);
+    await removeSecret(d.secrets, reserved.secretRef, d.tenantId).catch(() => undefined);
     throw new AdConnectionNotStored();
   }
 }
