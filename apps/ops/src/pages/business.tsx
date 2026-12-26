@@ -4,6 +4,7 @@
 
 import { type BusinessAction, type BusinessFacts, businesses } from '@ops/api/businesses';
 import { OpsError } from '@ops/api/client';
+import { BusinessActionPanels } from '@ops/components/business-action-panels';
 import { WhyFields } from '@ops/components/business-form-parts';
 import { PageStates } from '@ops/components/page-states';
 import { businessActionsFor, stateTone } from '@ops/lib/business-filters';
@@ -82,6 +83,14 @@ export function BusinessPage() {
       live = false;
     };
   }, [businessId, allowed, attempt]);
+
+  // after an action: read the business again without the loading state, so the panels keep their result (M17-08 to M17-10)
+  const refresh = () => {
+    businesses.get(businessId).then(
+      (r) => setLoad({ kind: 'ready', business: r.business, actions: r.recentActions }),
+      () => {},
+    );
+  };
 
   const back = (
     <Link
@@ -247,6 +256,8 @@ export function BusinessPage() {
       {can.resendInvite && b.state !== 'deleted' ? (
         <ResendInvite businessId={b.id} onSent={() => setAttempt((n) => n + 1)} />
       ) : null}
+
+      <BusinessActionPanels business={b} role={me?.role} onChanged={refresh} />
 
       <Panel title={t('ops.business.recent', 'Recent actions by our team')}>
         {load.actions.length === 0 ? (
