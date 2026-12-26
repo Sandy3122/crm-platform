@@ -32,7 +32,9 @@ export function BusinessActionPanels({
       ) : null}
       {can.state && open ? <StatePanel business={business} onChanged={onChanged} /> : null}
       {can.move && open ? <MovePanel businessId={business.id} onChanged={onChanged} /> : null}
-      {can.close ? <ClosePanel businessId={business.id} onChanged={onChanged} /> : null}
+      {can.close ? (
+        <ClosePanel businessId={business.id} businessName={business.name} onChanged={onChanged} />
+      ) : null}
     </>
   );
 }

@@ -3,7 +3,7 @@
 // would refuse (then the save is refused too). The database trigger checks the same shape again.
 
 import { type Catalogue, type LimitInfo, type PlanEditPreview, plans } from '@ops/api/business-actions';
-import { ActionFlow, ActionPanel, ResultNote } from '@ops/components/action-flow';
+import { ActionFlow, ActionPanel, ResultNote, useOpenerFocus } from '@ops/components/action-flow';
 import { PageStates } from '@ops/components/page-states';
 import { actionFieldWord, limitWord } from '@ops/lib/action-words';
 import { checkPlanDraft, draftOf, type PlanDraftRow } from '@ops/lib/business-actions';
@@ -16,9 +16,8 @@ import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
-import { Input, inputClass } from '@/components/ui/input';
+import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { cn } from '@/lib/utils';
 
 type Load = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; catalogue: Catalogue };
 type Editing = { code: string; isNew: boolean } | null;
@@ -94,7 +93,7 @@ function NumberCell({
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
-      <input
+      <Input
         aria-label={label}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : undefined}
@@ -103,10 +102,7 @@ function NumberCell({
         autoComplete="off"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={cn(
-          inputClass,
-          'w-28 text-end tabular-nums focus-visible:border-[color:var(--color-accent)] focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-[color:var(--color-focus)] aria-[invalid=true]:border-[color:var(--color-danger)]',
-        )}
+        className="w-28 text-end tabular-nums aria-[invalid=true]:border-[color:var(--color-danger)]"
       />
       {error ? (
         <span
@@ -233,7 +229,7 @@ function Editor({
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t(
             'ops.plans.editor.help',
-            'Each limit needs its value and the lowest and highest a business’s override may be. The value must sit between them.',
+            'Each limit needs its value and the lowest and highest a business’s override may be. The value must sit between them. Plan-only limits take a value only.',
           )}
         </p>
         <div className="overflow-x-auto">
@@ -264,24 +260,31 @@ function Editor({
                         </span>
                       )}
                     </th>
-                    {(['value', 'min', 'max'] as const).map((key) => (
-                      <TableCell key={key}>
-                        <NumberCell
-                          label={t('ops.plans.cell', '{limit}: {column}', {
-                            limit: name,
-                            column:
-                              key === 'value'
-                                ? t('ops.plans.col.value', 'Value')
-                                : key === 'min'
-                                  ? t('ops.plans.col.min', 'Lowest override')
-                                  : t('ops.plans.col.max', 'Highest override'),
-                          })}
-                          value={row[key]}
-                          onChange={(v) => set(l.name, key, v)}
-                          error={word(`${l.name}.${key}`) ?? (key === 'value' ? word(l.name) : undefined)}
-                        />
-                      </TableCell>
-                    ))}
+                    {(['value', 'min', 'max'] as const).map((key) =>
+                      key !== 'value' && !l.overridable ? (
+                        <TableCell key={key} className="text-[var(--color-muted)]">
+                          <span aria-hidden="true">—</span>
+                          <span className="sr-only">{t('ops.plans.noOverride', 'No override allowed')}</span>
+                        </TableCell>
+                      ) : (
+                        <TableCell key={key}>
+                          <NumberCell
+                            label={t('ops.plans.cell', '{limit}: {column}', {
+                              limit: name,
+                              column:
+                                key === 'value'
+                                  ? t('ops.plans.col.value', 'Value')
+                                  : key === 'min'
+                                    ? t('ops.plans.col.min', 'Lowest override')
+                                    : t('ops.plans.col.max', 'Highest override'),
+                            })}
+                            value={row[key]}
+                            onChange={(v) => set(l.name, key, v)}
+                            error={word(`${l.name}.${key}`) ?? (key === 'value' ? word(l.name) : undefined)}
+                          />
+                        </TableCell>
+                      ),
+                    )}
                   </TableRow>
                 );
               })}
@@ -300,6 +303,7 @@ export function PlansPage() {
   const [attempt, setAttempt] = useState(0);
   const [editing, setEditing] = useState<Editing>(null);
   const [saved, setSaved] = useState<{ seq: number; code: string; created: boolean } | null>(null);
+  const opener = useOpenerFocus();
   useTitle(t('ops.plans.title', 'Plans'));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is Try again and the reload after a save
@@ -375,7 +379,10 @@ export function PlansPage() {
           key={`${editing.code}-${editing.isNew}`}
           catalogue={catalogue}
           editing={editing}
-          onCancel={() => setEditing(null)}
+          onCancel={() => {
+            opener.cancelled(editing.isNew ? 'add' : editing.code);
+            setEditing(null);
+          }}
           onDone={(r) => {
             setEditing(null);
             setSaved((s) => ({ seq: (s?.seq ?? 0) + 1, ...r }));
@@ -387,6 +394,7 @@ export function PlansPage() {
           {catalogue.plans.map((p) => (
             <Button
               key={p.code}
+              id={opener.openerId(p.code)}
               variant="outline"
               onPress={() => {
                 setSaved(null);
@@ -397,6 +405,7 @@ export function PlansPage() {
             </Button>
           ))}
           <Button
+            id={opener.openerId('add')}
             onPress={() => {
               setSaved(null);
               setEditing({ code: '', isNew: true });
