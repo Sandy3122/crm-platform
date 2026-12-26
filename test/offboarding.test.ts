@@ -1306,6 +1306,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       'ad_sharing_choices', // M16-11a, format 13 (the code is the test writer's choice; the builder may rename it here)
       'ad_results', // M16-11b, format 14 (the code is the test writer's choice; the builder may rename it here)
       'ad_result_connections', // M16 C0, format 15
+      'lead_request_channel', // M16-08f F2a, format 16
     ]);
     const codes = async (id: string) => (await notInConfirmedExport(t.db, id)).map((c) => c.code);
     const today = await makeTenant(t.db, `Offboard format two ${++seq}`, 'AE');
@@ -1375,6 +1376,7 @@ describe('what the export does not carry is named (M11-18)', () => {
     // 13: M16-11a, one table (a person's yes or no to sharing results with ad platforms)
     // 14: M16-11b, four tables (the settings, the Location switches, the rules and the send record of sharing results)
     // 15: M16 C0, one table (the connections to Meta and Google, never the token) and the column "send website leads"
+    // 16: M16-08f F2a, one column: how a lead's request came in (inquiry.first_touch.request_channel)
     expect(perFormat).toEqual({
       2: 12,
       3: 8,
@@ -1390,6 +1392,7 @@ describe('what the export does not carry is named (M11-18)', () => {
       13: 1,
       14: 4,
       15: 2,
+      16: 1,
     });
     expect(
       EXPORTED_SINCE.filter((c) => c.since === 13)
@@ -1406,6 +1409,11 @@ describe('what the export does not carry is named (M11-18)', () => {
         .flatMap((c) => [...c.tables, ...(c.columns ?? [])])
         .sort(),
     ).toEqual(['adresult.connection', 'adresult.setting.send_website_leads']);
+    expect(
+      EXPORTED_SINCE.filter((c) => c.since === 16)
+        .flatMap((c) => [...c.tables, ...(c.columns ?? [])])
+        .sort(),
+    ).toEqual(['inquiry.first_touch.request_channel']);
     expect(
       EXPORTED_SINCE.filter((c) => c.since === 12)
         .flatMap((c) => [...c.tables, ...(c.columns ?? [])])

@@ -532,7 +532,8 @@ export function restoreWorlds(
       );
     }
     await q(
-      `insert into inquiry.first_touch (tenant_id, inquiry_id, provenance, source_category, source_id, captured_at) select $1, id, 'captured', 'website', $2, $3 from inquiry.inquiry where tenant_id = $1`,
+      // M16-08f F2a: the way a request came in, one of each and an old row (null), so no restore can lose the column unseen
+      `insert into inquiry.first_touch (tenant_id, inquiry_id, provenance, source_category, source_id, captured_at, request_channel) select $1, id, 'captured', 'website', $2, $3, (array['website', 'webhook', 'meta_form', null])[1 + (row_number() over (order by id) - 1) % 4]::text from inquiry.inquiry where tenant_id = $1`,
       [source, at],
     );
     // M16-02: click ids, the click time and the result seed on the identifier row; the visit (two touches and their values)
