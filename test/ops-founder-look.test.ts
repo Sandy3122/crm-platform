@@ -6,15 +6,17 @@
 //     read-only session; the ops address answers no /v1 route; an ops session is still refused on /v1;
 //   - the session reads only: a write is 403 operator_read_only; each read is logged FIRST in platform.operator_look_read and
 //     is refused (503) when that row cannot be written;
-//   - the business sees no trace: nothing in its audit log, its member and seat lists, its sessions; the look's Membership is
-//     left out of its export;
-//   - the look ends by itself at its end, or when an owner ends it; its window stops at the next request.
+//   - the business sees no trace: a look creates, reactivates or changes NO Membership (iam.membership is byte for byte the
+//     same), no session, nothing in its audit log;
+//   - one look at a time: an owner with an open look cannot start one in another business;
+//   - the look ends by itself at its end (the hourly sweep writes its end row), or when an owner ends it; its window stops at
+//     the next request; a replayed code ends the session it made; the console sign-out ends the operator's windows.
 // Synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { csrfToken } from '../src/platform/http/auth.ts';
 import { createEmailCodeProvider } from '../src/platform/identity/index.ts';
-import type { OperatorRole } from '../src/platform/ops/index.ts';
+import { type OperatorRole, sweepOperatorViews } from '../src/platform/ops/index.ts';
 import { type ApiHarness, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { OutboxMailer, testKeys } from './support/identity.ts';
@@ -32,6 +34,7 @@ let api: ApiHarness;
 let ip = 0;
 type Tenant = Awaited<ReturnType<typeof makeTenant>>;
 let A: Tenant;
+let B: Tenant;
 let seq = 0;
 const signed = new Map<OperatorRole, { br: OpsBrowser; secret: Buffer; operatorId: string }>();
 
@@ -97,6 +100,13 @@ async function lookSession(minutes?: number): Promise<{ lookId: string; cookie: 
 const endLook = (lookId: string) =>
   as('owner').br.call('POST', `/businesses/${A.tenantId}/looks/${lookId}/end`);
 
+/** every Membership and session row of a business, as the business's own export and lists would read them */
+const businessRows = async (tenantId: string) => {
+  const root = await t.raw('postgres');
+  const m = await root.query('select * from iam.membership where tenant_id = $1 order by id', [tenantId]);
+  const s = await root.query('select * from iam.session where tenant_id = $1 order by id', [tenantId]);
+  return JSON.stringify([m.rows, s.rows]);
+};
 const auditCount = async (tenantId: string) =>
   Number(
     (
@@ -123,6 +133,7 @@ beforeAll(async () => {
   });
   for (const role of ['owner', 'support', 'billing'] as const) signed.set(role, await signedIn(role));
   A = await makeTenant(t.db, 'Lookco Alpha Studio', 'AE');
+  B = await makeTenant(t.db, 'Lookco Beta Studio', 'AE');
 }, 180_000);
 afterAll(async () => {
   await api?.stop();
@@ -178,14 +189,16 @@ describe('starting a look', () => {
     expect((await actions('founder_look.start')).filter((r) => r.result === 'done')).toEqual([
       { result: 'done', result_code: null, duration_minutes: 120 },
     ]);
-    // one open look per owner and business
-    const again = await startLook('owner', {
-      reason: 'customer_issue',
-      ticket: ticket(),
-      code: freshCode(as('owner').secret),
-    });
-    expect(again.status).toBe(409);
-    expect(again.body.errors).toEqual([{ field: 'request', code: 'look_open' }]);
+    // one open look per owner, in one business at a time: neither here nor in another business
+    for (const businessId of [A.tenantId, B.tenantId]) {
+      const again = await startLook(
+        'owner',
+        { reason: 'customer_issue', ticket: ticket(), code: freshCode(as('owner').secret) },
+        businessId,
+      );
+      expect(again.status, businessId).toBe(409);
+      expect(again.body.errors).toEqual([{ field: 'request', code: 'look_open' }]);
+    }
     expect(await auditCount(A.tenantId)).toBe(before);
     const ended = await endLook(started.body.id);
     expect(ended.status).toBe(204);
@@ -215,9 +228,13 @@ describe('the hand-off code', () => {
       payload: JSON.stringify({ code: codeOf(first.body.url) }),
     });
     expect(onOps.statusCode).toBe(404);
-    // single use
-    expect((await exchange(codeOf(first.body.url))).status).toBe(201);
+    // single use; a replayed code ends the session it made (a copied code is a stolen code)
+    const made = await exchange(codeOf(first.body.url));
+    expect(made.status).toBe(201);
+    const madeCookie = cookieOf(made);
+    expect((await crm(madeCookie, 'GET', '/v1/locations')).status).toBe(200);
     expect((await exchange(codeOf(first.body.url))).status).toBe(401);
+    expect((await crm(madeCookie, 'GET', '/v1/locations')).status).toBe(401);
     // expiry
     const late = await open();
     clock.advance(61_000);
@@ -244,8 +261,11 @@ describe('the hand-off code', () => {
 describe('the look session', () => {
   it('reads (each read logged first, with the route and the ids), never writes, and leaves the business no trace', async () => {
     const before = await auditCount(A.tenantId);
+    const rowsBefore = await businessRows(A.tenantId);
     const { lookId, cookie } = await lookSession();
     expect(cookie.startsWith(`h1.${A.tenantId}.`)).toBe(true);
+    // the look made no Membership and no session in the business
+    expect(await businessRows(A.tenantId)).toBe(rowsBefore);
 
     const me = await crm(cookie, 'GET', '/v1/auth/session');
     expect(me.status).toBe(200);
@@ -281,7 +301,8 @@ describe('the look session', () => {
     );
     expect(reads).toBe(2); // a refused write is refused before anything is read or logged
 
-    // no trace in the business: audit, member list, seats, sessions
+    // no trace in the business: Memberships and sessions byte for byte as before the look, audit, member list
+    expect(await businessRows(A.tenantId)).toBe(rowsBefore);
     expect(await auditCount(A.tenantId)).toBe(before);
     const admin = await makeSession(t.db, A.tenantId, A.adminMembershipId as string, now(), [
       'members.manage',
@@ -290,24 +311,7 @@ describe('the look session', () => {
       headers: { cookie: `__Host-crm_session=${admin}` },
     });
     expect(members.status).toBe(200);
-    const look = await (await t.raw('postgres')).query(
-      'select membership_id from platform.founder_look where id = $1',
-      [lookId],
-    );
-    expect(JSON.stringify(await members.json())).not.toContain(look.rows[0].membership_id);
-    const sessions = await (await t.raw('postgres')).query(
-      'select count(*)::int n from iam.session where membership_id = $1',
-      [look.rows[0].membership_id],
-    );
-    expect(sessions.rows[0].n).toBe(0);
-    // the export of memberships leaves the look's Membership out
-    const exported = await (await t.raw('postgres')).query(
-      `select count(*)::int n from iam.membership t where t.id = $1
-          and (t.kind = 'staff' or exists (select 1 from iam.operator_access_request r
-               where r.tenant_id = t.tenant_id and r.membership_id = t.id))`,
-      [look.rows[0].membership_id],
-    );
-    expect(exported.rows[0].n).toBe(0);
+    expect(JSON.stringify(await members.json())).not.toContain(lookId);
 
     // sign-out ends the window only; nothing is written in the business
     expect((await crm(cookie, 'POST', '/v1/auth/logout')).status).toBe(204);
@@ -357,5 +361,55 @@ describe('the look session', () => {
     expect((await crm(two.cookie, 'GET', '/v1/locations')).status).toBe(200);
     expect((await endLook(two.lookId)).status).toBe(204);
     expect((await crm(two.cookie, 'GET', '/v1/locations')).status).toBe(401);
+  });
+
+  it('the hourly sweep writes the end row of a look whose time is over, and ends a code nobody exchanged', async () => {
+    const started = await startLook('owner', {
+      reason: 'customer_issue',
+      ticket: ticket(),
+      code: freshCode(as('owner').secret),
+      minutes: 60,
+    });
+    expect(started.status).toBe(201);
+    const unused = await as('owner').br.call(
+      'POST',
+      `/businesses/${A.tenantId}/looks/${started.body.id}/open`,
+    );
+    expect(unused.status).toBe(200);
+    const ends = (await actions('founder_look.end')).length;
+    clock.advance(2 * MIN);
+    await sweepOperatorViews(t.db, clock);
+    const root = await t.raw('postgres');
+    const code = await root.query(
+      'select end_reason from platform.operator_handoff where look_id = $1 and used_at is null',
+      [started.body.id],
+    );
+    expect(code.rows).toEqual([{ end_reason: 'expired' }]);
+    clock.advance(60 * MIN);
+    await sweepOperatorViews(t.db, clock);
+    expect((await actions('founder_look.end')).length).toBe(ends + 1);
+    expect((await actions('founder_look.end')).at(-1)).toMatchObject({
+      result_code: 'expired',
+      duration_minutes: 60,
+    });
+    const look = await root.query('select end_reason from platform.founder_look where id = $1', [
+      started.body.id,
+    ]);
+    expect(look.rows).toEqual([{ end_reason: 'expired' }]);
+  });
+
+  it("signing out of the console closes that operator's read-only windows", async () => {
+    const owner = as('owner');
+    const back = await signIn(
+      owner.br,
+      'owner.look@ops.example.invalid',
+      (e) => mailer.operatorCodeFor(e),
+      () => freshCode(owner.secret),
+    );
+    expect(back.status).toBe(200);
+    const three = await lookSession();
+    expect((await crm(three.cookie, 'GET', '/v1/locations')).status).toBe(200);
+    expect((await owner.br.call('POST', '/auth/sign-out')).status).toBe(204);
+    expect((await crm(three.cookie, 'GET', '/v1/locations')).status).toBe(401);
   });
 });

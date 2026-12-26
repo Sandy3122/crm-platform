@@ -5,17 +5,22 @@
 //   - without the business's approval nothing opens; once approved, "Open" mints a one-time hand-off code for that grant
 //     only, for the operator who asked; the CRM address exchanges it for a read-only session (one audit row in the
 //     business: the business approved it and sees it);
-//   - the session reads only, and ends when the grant ends or the business revokes it.
+//   - the session reads only, and ends when the grant ends or the business revokes it;
+//   - a founder look of the same operator never touches the support Membership: after a revoked grant, a look leaves every
+//     Membership row as it was (created_at, removed_at, status, end), and a later approval shows no trace of the look.
 // Synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { csrfToken } from '../src/platform/http/auth.ts';
 import { createEmailCodeProvider } from '../src/platform/identity/index.ts';
 import {
+  endLook,
   listSupportAccess,
   type OperatorRole,
+  openLook,
   openSupportAccess,
   SupportOpenRefused,
+  startLook,
 } from '../src/platform/ops/index.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { type ApiHarness, csrfOf, makeSession, startApi } from './support/api.ts';
@@ -149,6 +154,62 @@ describe('support access from the console', () => {
     expect((await crm(cookie, 'GET', '/v1/locations')).status).toBe(200);
     expect((await decide(grantId, 'revoke')).status).toBe(200);
     expect((await crm(cookie, 'GET', '/v1/locations')).status).toBe(401);
+  });
+
+  it('a look after a revoked grant changes no Membership; a later approval shows no trace of the look', async () => {
+    const root = await t.raw('postgres');
+    const memberships = async () =>
+      JSON.stringify(
+        (await root.query('select * from iam.membership where tenant_id = $1 order by id', [A.tenantId]))
+          .rows,
+      );
+    const owner = (
+      await root.query(
+        `select id, identity_id from platform.operator where role = 'owner' order by created_at limit 1`,
+      )
+    ).rows[0] as { id: string; identity_id: string };
+    const before = await memberships();
+    // the owner's revoked support Membership is in there; the owner now looks at the same business
+    const look = await startLook(t.db, clock, {
+      businessId: A.tenantId,
+      operatorId: owner.id,
+      identityId: owner.identity_id,
+      minutes: 60,
+      reasonCode: 'customer_issue',
+      ticket: ticket(),
+    });
+    const { code } = await openLook(t.db, keys, clock, {
+      businessId: A.tenantId,
+      lookId: look.id,
+      operatorId: owner.id,
+    });
+    const res = await exchange(code);
+    expect(res.status).toBe(201);
+    const cookie = cookieOf(res);
+    expect((await crm(cookie, 'GET', '/v1/locations')).status).toBe(200);
+    expect((await crm(cookie, 'GET', '/v1/members')).status).toBe(403); // the read-only template has no member list
+    expect(await memberships()).toBe(before);
+    await endLook(t.db, clock, {
+      businessId: A.tenantId,
+      lookId: look.id,
+      operatorId: owner.id,
+      role: 'owner',
+    });
+    expect(await memberships()).toBe(before);
+
+    // a new request approved after the look: its Membership carries the grant's own times, nothing of the look
+    const made = await ask('owner', 30);
+    expect((await decide(made.body.id, 'approve')).status).toBe(200);
+    const after = await memberships();
+    expect(after).not.toContain(look.id);
+    expect(after).not.toContain(look.expiresAt.toISOString());
+    const lookRow = (await root.query('select * from platform.founder_look where id = $1', [look.id]))
+      .rows[0];
+    expect(Object.keys(lookRow)).not.toContain('membership_id');
+    const views = await root.query('select membership_id from platform.operator_handoff where look_id = $1', [
+      look.id,
+    ]);
+    expect(views.rows).toEqual([{ membership_id: null }]);
   });
 
   it('nothing opens without approval; after approval only the asking operator opens it, read only, until it ends', async () => {
