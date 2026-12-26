@@ -64,6 +64,12 @@ export interface Config {
    */
   adResultsSimulator?: { nodeEnv: 'development' | 'test' } | undefined;
   /**
+   * M16-12a part 2b: CRM_AD_RESULTS_STOPPED, a comma-separated list of ad platforms (`meta`, `google`) that this process sends
+   * nothing to, for every business (also one made, moved in or restored later). The emergency stop of operations, together with
+   * tools/ops/ad-results-stop.ts for the processes not yet restarted (runbook). A name that is no platform stops the start.
+   */
+  adResultsStopped?: readonly ('meta' | 'google')[] | undefined;
+  /**
    * M12-12a (PADR-050): CRM_WEBHOOK_LOCAL_RECEIVERS, comma-separated plain-http origins on this machine
    * (`http://localhost:4010`) that webhooks may also be sent to. Everything else still needs https and a public address.
    * Accepted only when NODE_ENV is `development` or `test`; every other value stops the start of the API and the worker.
@@ -469,6 +475,19 @@ function webhookLocalReceivers(env: NodeJS.ProcessEnv): string[] | undefined {
   });
 }
 
+function adResultsStopped(env: NodeJS.ProcessEnv): ('meta' | 'google')[] | undefined {
+  const raw = (env.CRM_AD_RESULTS_STOPPED ?? '').trim();
+  if (raw === '') return undefined;
+  const out: ('meta' | 'google')[] = [];
+  for (const entry of raw.split(',')) {
+    const p = entry.trim();
+    if (p !== 'meta' && p !== 'google')
+      throw new Error('CRM_AD_RESULTS_STOPPED must be a comma-separated list of ad platforms: meta, google');
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
 function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
   const appSecret = env.CRM_META_APP_SECRET || undefined;
   const verifyToken = env.CRM_META_VERIFY_TOKEN || undefined;
@@ -637,6 +656,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         ? { nodeEnv: env.NODE_ENV }
         : undefined,
     webhookLocalReceivers: webhookLocalReceivers(env),
+    ...(adResultsStopped(env) ? { adResultsStopped: adResultsStopped(env) } : {}),
     unite: {
       sandboxUrl: env.UNITE_SANDBOX_URL || undefined,
       productionUrl: env.UNITE_PRODUCTION_URL || undefined,
