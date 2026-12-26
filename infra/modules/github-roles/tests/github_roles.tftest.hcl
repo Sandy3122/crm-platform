@@ -1,0 +1,99 @@
+mock_provider "aws" {}
+
+variables {
+  name_prefix           = "crm-np"
+  environment           = "nonproduction"
+  account_id            = "111111111111"
+  github_subject_prefix = "repo:example-owner@123/example-repo@456"
+  state_bucket_name     = "crm-np-terraform-state-111111111111"
+  state_kms_key_arn     = "arn:aws:kms:ap-south-1:111111111111:key/state"
+}
+
+run "only_the_protected_environment_of_this_repository" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for r in aws_iam_role.github : alltrue([
+        for s in jsondecode(r.assume_role_policy).Statement :
+        s.Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example-owner@123/example-repo@456:environment:nonproduction"
+        && s.Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+      ])
+    ])
+    error_message = "A role can be taken by a job outside the protected environment."
+  }
+  assert {
+    condition = alltrue(flatten([
+      for r in aws_iam_role.github : [
+        for ref in flatten([jsondecode(r.assume_role_policy).Statement[0].Condition.StringLike["token.actions.githubusercontent.com:ref"]]) :
+        startswith(ref, "refs/tags/release/") || ref == "refs/heads/main"
+      ]
+    ]))
+    error_message = "A pull request could take a role."
+  }
+  assert {
+    condition = alltrue([
+      for name in ["push", "deploy"] :
+      jsondecode(aws_iam_role.github[name].assume_role_policy).Statement[0].Condition.StringLike["token.actions.githubusercontent.com:ref"] == ["refs/tags/release/*"]
+    ])
+    error_message = "Something other than a release tag can push or deploy."
+  }
+}
+
+run "rights_are_narrow" {
+  command = plan
+
+  assert {
+    condition = alltrue(flatten([
+      for p in aws_iam_role_policy.github : [
+        for s in jsondecode(p.policy).Statement : !anytrue([for a in flatten([s.Action]) : endswith(a, ":*") || a == "*"]) if s.Effect == "Allow"
+      ]
+    ]))
+    error_message = "A role may do everything in a service."
+  }
+  # the task that gets the master user of the database is started by a person, never by GitHub
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.github["deploy"].policy, "bootstrap")
+    error_message = "The deploy role reaches the bootstrap task or its roles."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.github["deploy"].policy).Statement :
+      s.Effect == "Deny" || !contains(flatten([s.Resource]), "*")
+    ])
+    error_message = "The deploy role may change something on every resource."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.github["deploy"].policy).Statement :
+      s.Condition.StringEquals["iam:PassedToService"] == "ecs-tasks.amazonaws.com" if contains(s.Action, "iam:PassRole")
+    ])
+    error_message = "The deploy role can hand a role to another service."
+  }
+  # both carry ReadOnlyAccess, so the refusal of secrets has to be there
+  assert {
+    condition = alltrue([
+      for name in ["deploy", "plan"] : anytrue([
+        for s in jsondecode(aws_iam_role_policy.github[name].policy).Statement :
+        s.Effect == "Deny" && contains(s.Action, "secretsmanager:GetSecretValue") && try(s.Resource, "") == "*"
+      ])
+    ])
+    error_message = "A role from GitHub can read secrets."
+  }
+}
+
+run "wildcard_repository_is_refused" {
+  command = plan
+  variables {
+    github_subject_prefix = "repo:example-owner/*"
+  }
+  expect_failures = [var.github_subject_prefix]
+}
+
+run "branch_deployment_is_refused" {
+  command = plan
+  variables {
+    release_refs = ["refs/heads/main"]
+  }
+  expect_failures = [var.release_refs]
+}
