@@ -247,10 +247,12 @@ export function ErrorState({
 
 export interface NotPermittedStateProps {
   resource?: string;
+  /** who can do it and how to get the right, when the shared words are too general */
+  description?: string;
   className?: string;
 }
 
-export function NotPermittedState({ resource, className }: NotPermittedStateProps) {
+export function NotPermittedState({ resource, description, className }: NotPermittedStateProps) {
   return (
     <EmptyState className={className} data-state="not-permitted">
       <EmptyStateIcon>
@@ -262,7 +264,8 @@ export function NotPermittedState({ resource, className }: NotPermittedStateProp
           : t('states.notPermitted.title', 'You do not have access to this')}
       </EmptyStateTitle>
       <EmptyStateDescription>
-        {t('states.notPermitted.description', 'Ask your administrator to change your role if you need it.')}
+        {description ??
+          t('states.notPermitted.description', 'Ask your administrator to change your role if you need it.')}
       </EmptyStateDescription>
     </EmptyState>
   );

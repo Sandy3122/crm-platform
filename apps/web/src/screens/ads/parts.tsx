@@ -43,7 +43,15 @@ export function StateBadge({ state }: { state: WebsiteState }) {
  */
 export function AdsProblem({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   if (error instanceof ApiError && isForbidden(error)) {
-    return <NotPermittedState resource={t('ads.thisPage', 'ad tracking')} />;
+    return (
+      <NotPermittedState
+        resource={t('ads.thisPage', 'ad tracking')}
+        description={t(
+          'ads.notPermitted.who',
+          'Only people who may manage ad tracking can set this up. Ask your administrator to add that right to your role.',
+        )}
+      />
+    );
   }
   return <RecordProblem error={error} onRetry={onRetry} />;
 }
