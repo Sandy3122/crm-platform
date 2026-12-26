@@ -2,12 +2,11 @@
 // billing; a typed address by another role shows the no-permission state. Business names in the page only, never in the
 // address or the tab title.
 
-import { i18n } from '@lingui/core';
 import { type InvoicePage, money } from '@ops/api/money';
 import { PageStates } from '@ops/components/page-states';
 import { PaymentIssues } from '@ops/components/payment-issues';
 import { dateWord } from '@ops/lib/business-words';
-import { formatMinor, isolate } from '@ops/lib/money';
+import { isolate } from '@ops/lib/money';
 import { moneyProblemWords } from '@ops/lib/money-words';
 import { t } from '@ops/lib/t';
 import { useTitle } from '@ops/lib/use-title';
@@ -19,6 +18,7 @@ import { Link } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { formatMoney } from '@/lib/format';
 
 const PAGE = 50;
 const th = 'px-2 py-2 text-start font-medium text-[var(--color-muted)] whitespace-nowrap';
@@ -31,6 +31,7 @@ export default function MoneyPage() {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<InvoicePage | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const caption = useId();
 
@@ -38,11 +39,20 @@ export default function MoneyPage() {
   useEffect(() => {
     if (!allowed) return;
     let live = true;
-    setData(null);
+    // the rows of the page before stay on screen (marked busy) while the next one loads: focus stays on the button
+    setLoading(true);
     setFailure(null);
     money.invoices(page, PAGE).then(
-      (r) => live && setData(r),
-      (e) => live && setFailure(moneyProblemWords(e)),
+      (r) => {
+        if (!live) return;
+        setData(r);
+        setLoading(false);
+      },
+      (e) => {
+        if (!live) return;
+        setFailure(moneyProblemWords(e));
+        setLoading(false);
+      },
     );
     return () => {
       live = false;
@@ -105,7 +115,7 @@ export default function MoneyPage() {
           />
         ) : (
           <>
-            {data.unreadable > 0 || !data.complete ? (
+            {data.unreadable > 0 ? (
               <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-warning)]">
                 {t(
                   'ops.money.invoices.partial',
@@ -114,8 +124,17 @@ export default function MoneyPage() {
                 )}
               </p>
             ) : null}
+            {!data.complete ? (
+              <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-warning)]">
+                {t(
+                  'ops.money.invoices.incomplete',
+                  'Only the first businesses are listed here. Open a business to see all of its invoices.',
+                )}
+              </p>
+            ) : null}
             <section
               aria-labelledby={caption}
+              aria-busy={loading || undefined}
               className="max-w-full overflow-x-auto rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus)]"
               // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling table region must be reachable by keyboard
               tabIndex={0}
@@ -160,9 +179,7 @@ export default function MoneyPage() {
                           to: isolate(dateWord(i.periodEnd)),
                         })}
                       </td>
-                      <td className={`${td} tabular-nums`}>
-                        {formatMinor(i.amountMinor, i.currency, i18n.locale || 'en')}
-                      </td>
+                      <td className={`${td} tabular-nums`}>{formatMoney(i.amountMinor, i.currency)}</td>
                       <td className={td}>
                         {i.state === 'void' ? (
                           <Badge variant="secondary">{t('ops.money.void', 'Replaced by a correction')}</Badge>
@@ -181,13 +198,25 @@ export default function MoneyPage() {
               aria-label={t('ops.money.pages', 'Invoice pages')}
               className="flex items-center justify-between gap-2"
             >
-              <Button variant="outline" onPress={() => setPage((p) => p - 1)} isDisabled={page <= 1}>
+              <Button
+                variant="outline"
+                aria-disabled={page <= 1 || loading || undefined}
+                onPress={() => {
+                  if (page > 1 && !loading) setPage((p) => p - 1);
+                }}
+              >
                 {t('ops.list.previous', 'Previous')}
               </Button>
               <span className="text-[length:var(--text-sm)] text-[var(--color-muted)] tabular-nums">
                 {t('ops.list.pageOf', 'Page {page} of {pages}', { page, pages })}
               </span>
-              <Button variant="outline" onPress={() => setPage((p) => p + 1)} isDisabled={page >= pages}>
+              <Button
+                variant="outline"
+                aria-disabled={page >= pages || loading || undefined}
+                onPress={() => {
+                  if (page < pages && !loading) setPage((p) => p + 1);
+                }}
+              >
                 {t('ops.list.next', 'Next')}
               </Button>
             </nav>

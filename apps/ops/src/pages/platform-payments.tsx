@@ -5,7 +5,7 @@
 
 import { money, type ProviderName, type ProviderSetting } from '@ops/api/money';
 import { LabelledSelect } from '@ops/components/business-form-parts';
-import { type FieldErrors, MoneyAction } from '@ops/components/money-action';
+import { type FieldErrors, MoneyAction, MoneyResults } from '@ops/components/money-action';
 import { PageStates } from '@ops/components/page-states';
 import { dateTimeWord } from '@ops/lib/business-words';
 import { isolate } from '@ops/lib/money';
@@ -77,9 +77,11 @@ export default function PlatformPaymentsPage() {
                   'Businesses pay their bundles online through these providers. This server also takes test keys.',
                 )}
           </p>
-          {data.providers.map((p) => (
-            <Provider key={p.provider} setting={p} onChanged={reload} />
-          ))}
+          <MoneyResults>
+            {data.providers.map((p) => (
+              <Provider key={p.provider} setting={p} onChanged={reload} />
+            ))}
+          </MoneyResults>
         </>
       )}
     </div>
@@ -194,7 +196,7 @@ function Keys({ provider, onDone }: { provider: ProviderName; onDone: () => void
         isRequired
         validationBehavior="aria"
       >
-        <Input type="password" dir="ltr" autoComplete="off" spellCheck={false} />
+        <Input type="password" dir="ltr" autoComplete="new-password" spellCheck={false} />
       </FormField>
     </div>
   );
@@ -205,6 +207,7 @@ function Keys({ provider, onDone }: { provider: ProviderName; onDone: () => void
       busyLabel={t('ops.money.saving', 'Saving…')}
       reasons="keys"
       check={check}
+      onClose={forget}
       fields={(errors, clear) => (
         <>
           <div data-field="mode">
@@ -236,7 +239,7 @@ function Keys({ provider, onDone }: { provider: ProviderName; onDone: () => void
                 isRequired
                 validationBehavior="aria"
               >
-                <Input dir="ltr" autoComplete="off" spellCheck={false} />
+                <Input dir="ltr" autoComplete="new-password" spellCheck={false} />
               </FormField>
             </div>
           ) : null}
