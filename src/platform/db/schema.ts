@@ -324,6 +324,9 @@ export interface AdResultGoogleSignInTable {
   expires_at: ColumnType<Date, Date | string, never>;
   used_at: Timestamp | null;
   created_at: ColumnType<Date, Date | string | undefined, never>;
+  /** M16-14a part 2 (000097): the Google connection shown when the sign-in started, and its version (none: both null) */
+  seen_connection_id: ColumnType<string | null, string | null | undefined, never>;
+  seen_version: ColumnType<number | null, number | null | undefined, never>;
 }
 
 /** M16-11b: on or off per platform and Location; no row means "on". */
