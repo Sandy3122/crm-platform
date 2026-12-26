@@ -41,6 +41,10 @@ test('screenshots platform dialogs and phone', async ({ page }) => {
   await page.getByRole('button', { name: 'Sign-in code', exact: true }).click();
   await page.getByText('123456', { exact: false }).first().waitFor();
   await page.screenshot({ path: `${OUT}/platform-email-preview.png`, fullPage: true });
+  await page.goto('/platform/maintenance');
+  await page.locator('summary', { hasText: 'Stop ad results for every business' }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUT}/platform-maintenance-open.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/platform/maintenance');
   await page.locator('h1').waitFor();
