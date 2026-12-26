@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FounderLook, SupportGrant } from '../api/access';
+import { createOpsClient } from '../api/client';
 import { accessActionsFor, canOpenGrant, checkWhy, isLookOpen, openInNewWindow } from './access';
+import { businessProblemWords } from './business-words';
 
 const now = new Date('2026-12-26T10:00:00Z');
 const grant = (over: Partial<SupportGrant>): SupportGrant => ({
@@ -66,5 +68,31 @@ describe('support access and founder look rules', () => {
       opened: false,
       url: 'u',
     });
+  });
+});
+
+describe('ending a look that has already ended', () => {
+  it('the real 409 Problem body reads as its own words, not a general conflict', async () => {
+    // the body the ops router sends for LookRefused('look_ended') (access-routes.ts lookAnswer, router.ts sendOps)
+    const body = {
+      type: 'about:blank',
+      title: 'Conflict',
+      status: 409,
+      code: 'conflict',
+      errors: [{ field: 'request', code: 'look_ended' }],
+    };
+    const client = createOpsClient({
+      fetch: async () =>
+        new Response(JSON.stringify(body), {
+          status: 409,
+          headers: { 'Content-Type': 'application/problem+json' },
+        }),
+      getCsrf: () => 'tokenone',
+      setCsrf: () => {},
+      onSessionEnded: vi.fn(),
+      requestStepUp: async () => false,
+    });
+    const refused = await client.post('/businesses/b/looks/l/end').catch((e: unknown) => e);
+    expect(businessProblemWords(refused)).toBe('This look has ended. Start a new one if you still need it.');
   });
 });

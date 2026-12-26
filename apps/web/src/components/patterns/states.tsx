@@ -463,11 +463,18 @@ export function SandboxBanner({ className }: { className?: string }) {
   );
 }
 
-/** "14:30 GMT+4": the hour the operator's session ends, with its zone, in the active language. Empty if unreadable. */
-function untilWords(iso: string): string {
+/**
+ * "14:30 GMT+4" (or "27 Dec, 14:30 GMT+4" when the end is not today): when the operator's session ends, with its zone,
+ * in the active language. Empty if unreadable.
+ */
+function untilWords(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return new Intl.DateTimeFormat(i18n.locale || 'en', {
+  const lang = i18n.locale || 'en';
+  const day = new Intl.DateTimeFormat(lang, { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const today = day.format(d) === day.format(now);
+  return new Intl.DateTimeFormat(lang, {
+    ...(today ? {} : { day: 'numeric', month: 'short' }),
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
@@ -505,7 +512,7 @@ export function OperatorViewBanner({
       )}
     >
       <Icon icon={look ? ScanEye : Headset} name={look ? 'ScanEye' : 'Headset'} className="size-4 shrink-0" />
-      <span className="rounded-[var(--radius-control)] border border-current px-1.5 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide">
+      <span className="rounded-[var(--radius-control)] border border-current px-1.5 text-[length:var(--text-xs)] font-semibold">
         {t('states.operatorView.label', 'Operator console')}
       </span>
       <strong className="font-semibold">
