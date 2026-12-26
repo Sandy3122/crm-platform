@@ -30,7 +30,8 @@ export interface TestDb {
 export async function createTestDb(
   opts: { appPoolSize?: number; statementTimeoutMs?: number } = {},
 ): Promise<TestDb> {
-  const name = `crm_t_${randomBytes(6).toString('hex')}`;
+  // the fixed letter: a random part of digits only reads like a phone number to the telemetry privacy scan (A11)
+  const name = `crm_t_x${randomBytes(6).toString('hex')}`;
   const root = new pg.Client({ connectionString: ROOT_DATABASE_URL });
   await root.connect();
   await root.query(`create database ${name} template ${TEMPLATE_DB} owner crm_owner`);
