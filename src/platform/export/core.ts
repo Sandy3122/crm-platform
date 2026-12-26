@@ -23,6 +23,40 @@ import { DELIVERY_NOTICE } from '../inbound/event-types.ts';
 export const TENANT_EXPORT_KIND = 'tenant.export';
 /** removes the files of an export that ended without being handed over (queued in that same transaction) */
 export const TENANT_EXPORT_CLEANUP_KIND = 'tenant.export_cleanup';
+/**
+ * M12-20-F4 (PADR-058 C): the files of a done export are handed out for this many days after it finished, and then removed,
+ * so a file made before an erasure cannot hold the erased person longer than the 35-day erasure lag. Five days below 35 leave
+ * room for a removal that must be retried. An export of a tenant that is being offboarded stays until the deletion.
+ */
+export const EXPORT_FILES_DAYS = 30;
+/** the error code a done export gets when its files were removed at their end date */
+export const EXPORT_FILES_EXPIRED = 'files_expired';
+
+/** When the files of an export that finished at `finishedAt` stop being handed out. */
+export function exportFilesEndAt(finishedAt: Date | string): Date {
+  return new Date(new Date(finishedAt).getTime() + EXPORT_FILES_DAYS * 86_400_000);
+}
+
+/** Whether the tenant of this transaction is being offboarded (its exports then stay until the deletion). */
+export async function tenantOffboarding(tx: TenantTx): Promise<boolean> {
+  const t = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
+  return t?.state === 'offboarding';
+}
+
+/**
+ * Whether the files of a done export may no longer be handed out: removed already, or past their end date while the tenant
+ * is not being offboarded. `now` is the platform clock's.
+ */
+export async function exportFilesEnded(
+  tx: TenantTx,
+  record: { finished_at: Date | string | null; error_code: string | null },
+  now: Date,
+): Promise<boolean> {
+  if (record.error_code === EXPORT_FILES_EXPIRED) return true;
+  if (record.finished_at === null || now < exportFilesEndAt(record.finished_at)) return false;
+  return !(await tenantOffboarding(tx));
+}
+
 /** the permission that starts an export */
 export const EXPORT_PERMISSION = 'export.run';
 /**
