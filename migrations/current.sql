@@ -36,8 +36,12 @@ begin
 end
 $m17_08$;
 
-grant insert (code, limits, bounds) on platform.plan to crm_app;
-grant update (limits, bounds) on platform.plan to crm_app;
+-- M17-08: the plan editor writes the catalogue as the provisioning role (it already writes platform.tenant_plan for
+-- provisioning and set-plan); the application role only reads it (A1). Columns only: never a delete, never a rename.
+-- The revoke undoes an earlier draft of this file in a database where it ran; it changes nothing elsewhere.
+revoke insert, update on platform.plan from crm_app;
+grant insert (code, limits, bounds) on platform.plan to crm_provisioner;
+grant update (limits, bounds) on platform.plan to crm_provisioner;
 
 -- The catalogue check. Its own statement (create or replace), so a change is re-applied on every watch. Runs as the writer.
 create or replace function platform.plan_guard() returns trigger

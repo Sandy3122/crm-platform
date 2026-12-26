@@ -386,7 +386,7 @@ describe('criterion 3: isolation of tenant_plan', () => {
     expect(a?.contact_tag_definitions).toBe(PLANS.plan1.contact_tag_definitions);
   });
 
-  it('the application role cannot insert, update or delete tenant_plan, nor delete or rename a plan, nor write one out of shape', async () => {
+  it('the application role cannot insert, update or delete tenant_plan, nor write platform.plan (permission denied)', async () => {
     const denied = (fn: (tx: TenantTx) => Promise<unknown>) =>
       expect(t.db.withTenant(B.tenantId, fn)).rejects.toMatchObject({ code: '42501' });
     await denied(({ db }) => sql`update platform.tenant_plan set plan_code = 'plan1'`.execute(db));
@@ -396,13 +396,7 @@ describe('criterion 3: isolation of tenant_plan', () => {
       sql`insert into platform.tenant_plan (plan_code, effective_from, updated_at, updated_by)
           values ('plan2', '2026-12-22', now(), 'x')`.execute(db),
     );
-    // M17-08 (PADR-097, PADR-102): the operator console's plan editor writes the catalogue as the application role,
-    // limits and bounds only, and never a plan that drops a limit or leaves its bounds (platform.plan_guard, 23514);
-    // deleting a plan stays denied
-    await expect(
-      t.db.withTenant(B.tenantId, ({ db }) => sql`update platform.plan set limits = '{}'::jsonb`.execute(db)),
-    ).rejects.toMatchObject({ code: '23514' });
-    await denied(({ db }) => sql`update platform.plan set code = 'plan7' where code = 'plan2'`.execute(db));
+    await denied(({ db }) => sql`update platform.plan set limits = '{}'::jsonb`.execute(db));
     await denied(({ db }) => sql`delete from platform.plan`.execute(db));
     // B's row is untouched
     expect((await planRow(B.tenantId))[0]?.plan_code).toBe('plan2');
