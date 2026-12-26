@@ -598,6 +598,11 @@ export function composeApi(deps: {
             mailer: deps.mailer,
             // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
             ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
+            // M17-11 to M17-13: provider keys go into the secret store; production refuses test-mode keys
+            billing: {
+              ...(deps.secrets ? { secrets: deps.secrets } : {}),
+              production: config.production === true,
+            },
           },
         }
       : {}),
