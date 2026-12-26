@@ -362,26 +362,65 @@ address goes only into the request body and the invite: never into the activity 
 Reviewers: isolation-auditor.
 
 ## M17-08 Plans and limits
-Status: todo · Depends on: M17-06 · Migration: maybe
+Status: built 2026-12-26 on `m17-08-business-actions` (Claude Code), in review · Depends on: M17-06 · Migration: yes, a draft in
+`migrations/current.sql` (not committed; the orchestrator numbers it at `db:commit`)
 Steps: business → plan and per-business limits within bounds (`set-plan`, preview, reason); Platform → plan editor
 (limits and their bounds for plan 1 and plan 2; add a plan), owner only.
-- [ ] Out-of-bounds values refused by the panel and by the database trigger.
-Reviewers: isolation-auditor, migration-reviewer if needed.
+What was built: `src/platform/http/ops/plan-routes.ts` calls `setTenantPlan` (the function of `tools/ops/set-plan.ts`);
+its dry run is the preview. The plan editor is `src/platform/limits/plan-editor.ts` (`/plans`, `/plans/{code}`): every
+limit named once, whole numbers, min <= value <= max, rate limits always not overridable; a change of bounds that would
+leave a business's override outside them is refused (`overrides_outside_bounds`). Choice (owner's yes needed with the
+migration): no narrower database role exists for a platform-wide write, so the application role gets column grants on
+`platform.plan` (insert code, limits, bounds; update limits, bounds; never delete or rename), and the new trigger
+`platform.plan_guard` refuses a plan out of shape (23514). `test/plans.test.ts` and the A1 file
+`test/proofs/a1-m11-tenant-plan.test.ts` now say this, in place of "the application role may not write `platform.plan`".
+Screens: `apps/ops/src/components/plan-panel.tsx`, `apps/ops/src/pages/plans.tsx` (`/platform/plans`).
+- [x] Out-of-bounds values refused by the panel and by the database trigger. Evidence:
+  `test/ops-business-actions.test.ts:246` (an override outside the bounds: 422 from the panel, 23514 from the database
+  trigger; not overridable refused), `:284` (the plan editor: 422 `value_outside_bounds`, `missing_limit`, the database
+  refuses again with 23514), `:317` (`overrides_outside_bounds` 409), `:223` (set-plan with preview and the audit row),
+  `:154`/`:182` (roles, CRM session); form checks `apps/ops/src/lib/business-actions.test.ts`.
+Reviewers: isolation-auditor, migration-reviewer (before `db:commit`), ui-reviewer.
 
 ## M17-09 State: suspend, reactivate, extend, maintenance, decision-due
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 on `m17-08-business-actions` (Claude Code), in review · Depends on: M17-06 · Migration: yes (the
+daily mail's claim table, in the same draft)
 Steps: business → State with the impact preview (counts only) and the allowed actions (`tenant-lifecycle`); Home →
 "Needs a decision" (`decision-due`); daily e-mail to owners listing it.
-- [ ] Illegal changes are refused exactly as the command refuses them.
-- [ ] Nothing changes by itself at day 30 (PADR-098 kept).
-Reviewers: isolation-auditor.
+What was built: `src/platform/http/ops/state-routes.ts` calls the functions of `tools/ops/tenant-lifecycle.ts`
+(`checkTransition` and `previewImpact` for the preview; `suspend`, `reactivate`, `extendSuspension`, `startMaintenance`,
+`endMaintenance`, `setClinicPhone`), with the API's registry for the administrators' notice; a refusal answers 409 with
+the command's code and the ids it names (`ids`, new in the Problem schema). `GET /decision-due` uses `listDecisionDue`.
+Choice: the daily mail is not a work kind (work items belong to one business; this mail is for our team). It runs in
+the worker's hourly sweep (`src/platform/ops/decision-due-mail.ts`, `src/app/worker.ts`). The claim table
+`platform.ops_daily_mail` sends it once a day (at most 3 tries, 50 minutes apart), to active owners only, with counts and
+a link and no business name or id (`Mailer.sendOpsDecisionDue`, text in code). Screens: `state-panel.tsx`,
+`apps/ops/src/pages/home.tsx`.
+- [x] Illegal changes are refused exactly as the command refuses them. Evidence: `test/ops-business-actions.test.ts:334`
+  (`clinic_phone_missing`, `illegal_transition` from the change and from the preview, logged with the command's code).
+- [x] Nothing changes by itself at day 30 (PADR-098 kept). Evidence: `test/ops-business-actions.test.ts:361` (day 31:
+  still suspended; Needs a decision lists it for billing; the mail goes once, to the one active owner, counts and link
+  only; still suspended after it), `:415` (extend needs days; reactivate clears the decision day).
+Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
 
 ## M17-10 Close, restore and move a business
-Status: todo · Depends on: M17-04, M17-09 · Migration: no
+Status: built 2026-12-26 on `m17-08-business-actions` (Claude Code), in review · Depends on: M17-04, M17-09 · Migration: no
 Steps: close account (`offboard-tenant`; the business admin's export confirmation still required), restore over a
 business, move (`restore-tenant`, `move-connections`); owner only, with reason, preview and the authenticator code again.
-- [ ] Refused for support and billing; the business's own confirmation step is not skipped.
-Reviewers: isolation-auditor.
+What was built: `src/platform/http/ops/close-routes.ts` runs the five steps of `tools/ops/offboard-tenant.ts` (request,
+freeze, export, confirm, delete), each refused until the one before is recorded. Confirm passes on the SHA-256 that the
+business admin computed and sent; the panel never makes it up. Moves: export-for-move and cancel-move of
+`tools/ops/restore-tenant.ts`; their own dry runs are the previews. Choice, left as commands on purpose (the panel shows
+where the business stands and the command line, ids only): the sign-ins nobody else uses (`identities`, which needs
+`crm_identity_remover`, never held by the API, M12-09); and the restore and move loads, because a load holds the whole
+export in memory, which the API process serving every business must not do. The same goes for read-unite,
+set-up-reminders, the move-connections steps, connect-unite, prepare-keys, unite-changes, check-leads and
+abandon-restore. Screens: `close-panel.tsx`, `move-panel.tsx`.
+- [x] Refused for support and billing; the business's own confirmation step is not skipped. Evidence:
+  `test/ops-business-actions.test.ts:182` (support and billing 403 on close and moves, logged), `:430` (without a fresh
+  step-up 403 `step_up_required`, logged; confirm and delete before their turn 409 `out_of_order`; a checksum before
+  the export is ready refused, the step stays at 3), `:511` (cancel-move answers the command's refusal).
+Reviewers: isolation-auditor, ui-reviewer.
 
 # Part C — Money
 
