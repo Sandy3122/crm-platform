@@ -13,10 +13,18 @@ import { buildPermissionCatalogue } from '../src/app/compose.ts';
 import { type OpsPlatformDeps, opsPlatformRoutes } from '../src/app/ops-platform-routes.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { recordingMailer } from '../src/platform/mail/index.ts';
-import { InMemorySecretStore, PLATFORM_SECRET_SCOPE, type SecretRef } from '../src/platform/secrets/index.ts';
-import { effectiveSignupDailyCap } from '../src/platform/settings/index.ts';
+import { runLoggedAction } from '../src/platform/ops/index.ts';
+import {
+  InMemorySecretStore,
+  PLATFORM_SECRET_SCOPE,
+  SecretError,
+  type SecretRef,
+  type SecretStore,
+} from '../src/platform/secrets/index.ts';
+import { effectiveSignupDailyCap, savePlatformKey } from '../src/platform/settings/index.ts';
+import { provisionTenant } from '../src/platform/tenancy/index.ts';
 import { type ApiHarness, makeSession, startApi } from './support/api.ts';
-import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { createTestDb, makeTenant, type TestDb, UAE_LOCATION } from './support/db.ts';
 import { OutboxMailer, testKeys } from './support/identity.ts';
 import { firstSignIn, makeOperator, OPS_HOST, OpsBrowser } from './support/ops.ts';
 import { codeAt } from './support/second-factor.ts';
@@ -126,9 +134,12 @@ describe('M17-20 platform settings', () => {
     expect(await secrets.reveal(ref, PLATFORM_SECRET_SCOPE)).toBe(next);
     expect((await root.query(`select count(*)::int as n from platform.platform_key`)).rows[0].n).toBe(1);
 
+    // the store is written outside the row's transaction, so each save is logged 'attempted' then 'done'
     expect(await rows(ownerId, 'platform_key.set')).toEqual([
       expect.objectContaining({ result: 'refused', result_code: 'step_up_required' }),
+      expect.objectContaining({ result: 'attempted', reason_code: 'key_rotation' }),
       expect.objectContaining({ result: 'done', reason_code: 'key_rotation' }),
+      expect.objectContaining({ result: 'attempted' }),
       expect.objectContaining({ result: 'done' }),
     ]);
     expect(await allLogText(ownerId)).not.toContain(KEY_VALUE);
@@ -137,6 +148,63 @@ describe('M17-20 platform settings', () => {
       (await owner.call('PUT', '/platform/keys/meta_app_secret', { ...body, value: 'short' })).status,
     ).toBe(422);
     expect((await owner.call('PUT', '/platform/keys/not_a_key', body)).status).toBe(404);
+  });
+
+  it('a business id never opens a platform key, erasing a business leaves them alone, and no business has the nil id', async () => {
+    const root = await t.raw('postgres');
+    const ref = (
+      await root.query(`select secret_ref from platform.platform_key where name = 'meta_app_secret'`)
+    ).rows[0].secret_ref as SecretRef;
+    const biz = (await makeTenant(t.db, 'Platform Key Scope')).tenantId;
+    await expect(secrets.reveal(ref, biz)).rejects.toMatchObject({ code: 'secret_of_other_business' });
+    await expect(secrets.rotate(ref, KEY_VALUE, biz)).rejects.toMatchObject({
+      code: 'secret_of_other_business',
+    });
+    await secrets.put(biz, 'test.scope', 'abcdefghijkl');
+    expect(await secrets.removeAllOf(biz)).toBe(1);
+    expect(await secrets.reveal(ref, PLATFORM_SECRET_SCOPE)).toMatch(/^[a-zA-Z]+$/);
+    // the platform scope is never "a business" for the calls that act on everything it holds
+    await expect(secrets.removeAllOf(PLATFORM_SECRET_SCOPE)).rejects.toMatchObject({ code: 'invalid' });
+    expect(await secrets.reveal(ref, PLATFORM_SECRET_SCOPE)).toMatch(/^[a-zA-Z]+$/);
+    // nor can a business be made with that id: provisioning refuses it, and so does the table
+    await expect(
+      provisionTenant(t.db, {
+        tenantId: PLATFORM_SECRET_SCOPE,
+        name: 'Nil Business',
+        countryCode: 'AE',
+        locations: [{ name: 'Nil main', ...UAE_LOCATION }],
+        firstAdmin: { issuer: 'https://id.test.invalid/realms/crm', subject: 'admin-of-nil' },
+      }),
+    ).rejects.toThrow(/nil uuid/);
+    await expect(
+      root.query(`update platform.tenant set id = '00000000-0000-0000-0000-000000000000' where id = $1`, [
+        biz,
+      ]),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('a new key whose value the store refuses leaves no row behind', async () => {
+    const refusing = {
+      putAt: async () => {
+        throw new SecretError('unavailable');
+      },
+    } as unknown as SecretStore;
+    await expect(
+      savePlatformKey(t.db, refusing, {
+        name: 'meta_verify_token',
+        value: KEY_VALUE,
+        operatorId: ownerId,
+        at: now(),
+      }),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    const root = await t.raw('postgres');
+    expect(
+      (
+        await root.query(
+          `select count(*)::int as n from platform.platform_key where name = 'meta_verify_token'`,
+        )
+      ).rows[0].n,
+    ).toBe(0);
   });
 
   it('the sign-up daily limit set here is the one sign-up uses', async () => {
@@ -276,6 +344,33 @@ describe('M17-20 maintenance', () => {
     expect(cfg.status).toBe(200);
     expect(cfg.body.settings).toContainEqual({ name: 'CRM_SMTP_PASSWORD', value: 'set' });
   });
+  it('a run that finished but where some businesses failed is logged failed / incomplete, never done', async () => {
+    const meta = { action: 'maintenance.renew_feed', reasonCode: 'routine_maintenance', ticket: null };
+    const actor = { operatorId: ownerId, role: 'owner' as const };
+    const someFailed = (o: { businesses: { failed: boolean }[] }) => o.businesses.some((b) => b.failed);
+    await runLoggedAction(
+      t.db,
+      clock,
+      actor,
+      meta,
+      async () => ({ businesses: [{ failed: false }, { failed: true }] }),
+      someFailed,
+    );
+    await runLoggedAction(
+      t.db,
+      clock,
+      actor,
+      meta,
+      async () => ({ businesses: [{ failed: false }] }),
+      someFailed,
+    );
+    expect((await rows(ownerId, 'maintenance.renew_feed')).slice(-4)).toEqual([
+      expect.objectContaining({ result: 'attempted' }),
+      expect.objectContaining({ result: 'failed', result_code: 'incomplete' }),
+      expect.objectContaining({ result: 'attempted' }),
+      expect.objectContaining({ result: 'done', result_code: null }),
+    ]);
+  });
 });
 
 describe('M17-21 e-mail', () => {
@@ -350,7 +445,23 @@ describe('M17-21 e-mail', () => {
       reason: 'delivery_question',
     });
     expect(wild).toMatchObject({ status: 200, body: { deliveries: [] } });
-    expect(await allLogText(ownerId)).not.toMatch(/someone|example\.test/i);
+    // a small budget per operator (ten a minute across the API copies): refused with 429, and the refusal is logged
+    let limited = 0;
+    for (let i = 0; i < 12 && limited === 0; i++) {
+      const r = await owner.call('POST', '/platform/email/lookup', {
+        address: 'nobody@example.test',
+        reason: 'delivery_question',
+      });
+      if (r.status === 429) limited = i + 1;
+      else expect(r.status).toBe(200);
+    }
+    expect(limited).toBeGreaterThan(0);
+    expect((await rows(ownerId, 'email.lookup')).at(-1)).toMatchObject({
+      result: 'refused',
+      result_code: 'rate_limited',
+    });
+    expect(await allLogText(ownerId)).not.toMatch(/someone|nobody|example\.test/i);
+    clock.advance(2 * 60_000);
   });
 });
 
