@@ -12,13 +12,15 @@ import { Icon } from '@/components/ui/icon';
 import { Switch } from '@/components/ui/switch';
 import { formatDateOnly, formatMoney } from '@/lib/format';
 import { t } from '@/records/t';
-import type { BillingBundle } from './billing-data';
+import type { Billing, BillingBundle } from './billing-data';
 import { useBillingOnline, usePay, useRenewal } from './billing-online-data';
-import { type BillingOnline, payableBundles, payStep, renewalOn } from './billing-online-rules';
+import { type BillingOnline, invoiceOf, payableBundles, payStep, renewalOn } from './billing-online-rules';
 import { lastDay } from './billing-rules';
 import { termWord } from './billing-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
+/** a value inside a sentence keeps its own direction (dates and amounts in right-to-left text) */
+const iso = (v: string) => `\u2068${v}\u2069`;
 const LINK =
   'inline-flex items-center gap-1 text-[length:var(--text-sm)] font-medium text-[var(--color-accent)] underline-offset-4 hover:underline';
 
@@ -59,7 +61,15 @@ const RENEWAL_WORDS = {
   failed: () => t('billing.renewal.failed', 'Could not be set up'),
 } satisfies Record<NonNullable<BillingOnline['renewal']>['state'], () => string>;
 
-function PayBundle({ bundle, online }: { bundle: BillingBundle; online: BillingOnline }) {
+function PayBundle({
+  bundle,
+  online,
+  invoices,
+}: {
+  bundle: BillingBundle;
+  online: BillingOnline;
+  invoices: Billing['invoices'];
+}) {
   const pay = usePay();
   const step = payStep(online, bundle.id);
   const open = useRef<HTMLAnchorElement>(null);
@@ -69,11 +79,18 @@ function PayBundle({ bundle, online }: { bundle: BillingBundle; online: BillingO
     if (step.kind === 'open' && was.current !== 'open') open.current?.focus();
     was.current = step.kind;
   }, [step.kind]);
-  const period = t('billing.pay.period', '{term}, {from} to {to}', {
-    term: termWord(bundle.term_months),
-    from: formatDateOnly(bundle.starts_on),
-    to: formatDateOnly(lastDay(bundle.ends_on)),
-  });
+  const invoice = invoiceOf(bundle, invoices);
+  const dates = {
+    term: iso(termWord(bundle.term_months)),
+    from: iso(formatDateOnly(bundle.starts_on)),
+    to: iso(formatDateOnly(lastDay(bundle.ends_on))),
+  };
+  const period = invoice
+    ? t('billing.pay.periodAmount', '{amount} for {term}, {from} to {to}', {
+        ...dates,
+        amount: iso(formatMoney(invoice.amount_minor, invoice.currency)),
+      })
+    : t('billing.pay.period', '{term}, {from} to {to}', dates);
   return (
     <li data-pay={bundle.id} className="flex flex-wrap items-center gap-3">
       <span className="text-[var(--color-ink)]">{period}</span>
@@ -131,8 +148,8 @@ function Renewal({ online }: { online: BillingOnline }) {
               {RENEWAL_WORDS[r.state]()}
             </Badge>
             {t('billing.renewal.terms', 'Every {term}, {amount}.', {
-              term: termWord(r.term_months),
-              amount: formatMoney(r.amount_minor, r.currency),
+              term: iso(termWord(r.term_months)),
+              amount: iso(formatMoney(r.amount_minor, r.currency)),
             })}
           </>
         ) : (
@@ -158,10 +175,31 @@ function Renewal({ online }: { online: BillingOnline }) {
   );
 }
 
-/** The whole "Pay online" section, or nothing when this person may not pay (403) or the read failed. */
-export function PayOnline({ current, next }: { current: BillingBundle | null; next: BillingBundle | null }) {
+/** The whole "Pay online" section; nothing when this person may not pay (403); any other failure says so, with Try again. */
+export function PayOnline({
+  current,
+  next,
+  invoices,
+}: {
+  current: BillingBundle | null;
+  next: BillingBundle | null;
+  invoices: Billing['invoices'];
+}) {
   const query = useBillingOnline();
   const online = query.data;
+  if (query.isError && !(query.error instanceof ApiError && query.error.status === 403))
+    return (
+      <RecordSection stacked title={t('billing.pay.title', 'Pay online')}>
+        <div className="flex flex-wrap items-center gap-3" data-state="error">
+          <p role="alert" className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
+            {t('billing.pay.readFailed', 'Online payment could not be loaded just now.')}
+          </p>
+          <Button size="sm" variant="outline" onPress={() => void query.refetch()}>
+            {t('billing.pay.retry', 'Try again')}
+          </Button>
+        </div>
+      </RecordSection>
+    );
   if (!online) return null;
   const due = payableBundles(current, next);
   return (
@@ -185,7 +223,7 @@ export function PayOnline({ current, next }: { current: BillingBundle | null; ne
       ) : (
         <ul className="flex flex-col gap-3">
           {due.map((b) => (
-            <PayBundle key={b.id} bundle={b} online={online} />
+            <PayBundle key={b.id} bundle={b} online={online} invoices={invoices} />
           ))}
         </ul>
       )}

@@ -228,7 +228,7 @@ function Body({ billing, readAt }: { billing: Billing; readAt: number }) {
           </p>
         </RecordSection>
       )}
-      <PayOnline current={billing.bundle} next={billing.next_bundle} />
+      <PayOnline current={billing.bundle} next={billing.next_bundle} invoices={billing.invoices} />
       <InvoiceSection invoices={billing.invoices} />
       <p className={QUIET}>
         {t('billing.asOf', 'Read at {time}', { time: formatDateTime(new Date(readAt).toISOString(), zone) })}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type BillingOnline, payableBundles, payStep, renewalOn, waiting } from './billing-online-rules';
+import { type BillingOnline, invoiceOf, payableBundles, payStep, renewalOn, waiting } from './billing-online-rules';
 
 const bundle = (id: string, payment_state: 'recorded_paid' | 'recorded_unpaid') => ({
   id,
@@ -54,5 +54,21 @@ describe('pay online', () => {
       });
     expect(renewalOn(r('active'))).toBe(true);
     expect(renewalOn(r('cancel_requested'))).toBe(false);
+  });
+});
+
+describe('the amount beside Pay now', () => {
+  it('is the issued invoice of the same period; a replaced one does not count', () => {
+    const inv = (state: 'issued' | 'void', amount_minor: number) => ({
+      number: 1,
+      period_start: '2026-12-01',
+      period_end: '2027-03-01',
+      amount_minor,
+      currency: 'AED',
+      state,
+      issued_at: '2026-11-28T09:00:00Z',
+    });
+    expect(invoiceOf(bundle('b', 'recorded_unpaid'), [inv('void', 1), inv('issued', 2)])?.amount_minor).toBe(2);
+    expect(invoiceOf(bundle('b', 'recorded_unpaid'), [inv('void', 1)])).toBeNull();
   });
 });

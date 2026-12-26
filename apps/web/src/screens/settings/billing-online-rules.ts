@@ -5,6 +5,7 @@ import type { components } from '@/api/schema.gen';
 export type BillingOnline = components['schemas']['BillingOnline'];
 export type OnlineLink = components['schemas']['BillingPaymentLink'];
 type Bundle = components['schemas']['BillingBundle'];
+type Invoice = components['schemas']['BillingInvoice'];
 
 /** The bundles that can be paid now: the current and the next one, each only while recorded unpaid. */
 export function payableBundles(current: Bundle | null, next: Bundle | null): Bundle[] {
@@ -30,3 +31,12 @@ export const renewalOn = (online: BillingOnline): boolean =>
 export const waiting = (online: BillingOnline | undefined): boolean =>
   online !== undefined &&
   (online.links.some((l) => l.state === 'requested') || online.renewal?.state === 'requested');
+
+/** The invoice that still counts for a bundle (same period, issued), for its amount; null when none is listed. */
+export function invoiceOf(bundle: Bundle, invoices: readonly Invoice[]): Invoice | null {
+  return (
+    invoices.find(
+      (i) => i.state === 'issued' && i.period_start === bundle.starts_on && i.period_end === bundle.ends_on,
+    ) ?? null
+  );
+}
