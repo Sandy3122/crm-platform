@@ -42,7 +42,8 @@ export const notOfferedWords = (): string =>
     { leads: leadsWord() },
   );
 
-export const errorTitle = (): string => t('ads.fill.error.title', 'We could not count the older leads');
+export const errorTitle = (): string =>
+  t('ads.fill.error.title', 'We could not count the older {leads}', { leads: leadsWord() });
 export const errorHelp = (): string =>
   t('ads.fill.error.help', 'Nothing was changed. Try again in a moment.');
 
@@ -107,7 +108,7 @@ export const willNot = (): string[] => [
   }),
   t(
     'ads.fill.not.quiet',
-    'No message is sent and no automation starts. The last activity of a {lead} stays as it was.',
+    'No message is sent and no automation starts. The time a {lead} was last worked on stays as it was.',
     {
       lead: lower1(),
     },

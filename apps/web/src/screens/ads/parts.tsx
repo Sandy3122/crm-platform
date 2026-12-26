@@ -48,7 +48,7 @@ export function AdsProblem({ error, onRetry }: { error: unknown; onRetry: () => 
         resource={t('ads.thisPage', 'ad tracking')}
         description={t(
           'ads.notPermitted.who',
-          'Only a role that has the right \u201cChange the websites, the URL values kept with a lead, their mappings and the source rules\u201d can set this up. Ask your administrator to add it to your role.',
+          'Only a role with the right to change the websites, the URL values, their mappings and the source rules can set this up. Ask your administrator to add it to your role.',
         )}
       />
     );
