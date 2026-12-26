@@ -471,3 +471,12 @@ whole proof.
 | A1, A3, A4, A10, A11 again on the changed code (M16-10, M16-15) | Passed, 2026-12-26 | GitHub run 51924137151, head of #356 (`9a107eeb`): the four proof shards, the privacy test and the release gates green. The browser jobs were skipped |
 | Full browser run | All four browser shards and the report passed, 2026-12-26; the run as a whole is red | GitHub run 51925985360 on `main` `734ac6fe`. Its secret scan stopped at three made-up values in `test/google-oauth-client.test.ts` (#358, open) |
 | The Meta paths end to end with planted click and visitor ids | 11 of 11 on the developer's machine, 2026-12-26; not yet on GitHub | `test/ad-meta-paths-end-to-end.test.ts` (commit `1dd5bf96`), run with `ad-google-end-to-end` (6) and `m16-part-a-end-to-end` (7): 24 of 24. The release-gate privacy scan does not look for click or visitor ids; these tests do |
+
+### M17-22 (not closed, 2026-12-26): A1 rows of the notice tables
+
+Run on `m17-22-notices`, PostgreSQL 18, `--maxWorkers=2`, one run. No label changes: A1 stays PARTIAL (its coverage closes at the M17 exit).
+
+| Check | Result | Evidence |
+|---|---|---|
+| A1, `platform.ops_notice` (a platform table: no `tenant_id`, the app's rights listed per column, no delete) and the two tenant tables `platform.ops_notice_dismissal`, `platform.ops_notice_mail` (forced RLS, the standard policy, `tenant_id` in every key, select and insert only, B cannot write for A) | 5 of 5 passed, 2026-12-26 | `test/proofs/a1-m17-notices.test.ts` |
+| The notice routes and banner isolation (by plan, country, chosen businesses; dismissal per person; roles; e-mail once) | 10 of 10 passed, 2026-12-26 | `test/notices.test.ts`; contract rows for `/v1/notices` in `test/proofs/a1-m12-contract.test.ts` (173 passed) |
