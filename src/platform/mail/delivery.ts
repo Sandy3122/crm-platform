@@ -2,7 +2,8 @@
 //  * `recordingMailer` wraps the process's one mailer: every send is noted (kind, result, an error code, the business when the
 //    mail names one, and the keyed hash of the address) in memory and written in batches by a timer started with the process,
 //    so a note is never written inside the caller's transaction (no nested transactions) and a slow database never slows a
-//    mail. Never the address, the code, the link or any words of the mail. Rows older than 90 days go at each write.
+//    mail. Never the address, the code, the link or any words of the mail. Rows older than 90 days are deleted by their own
+//    hourly timer, in their own transaction (`pruneMailDeliveries`), never inside a batch write.
 //  * Counts are per kind and per business, numbers only. A lookup takes ONE whole address, hashes it the same way and reads
 //    that hash's last rows: no partial search, no list of addresses (the table has none to list).
 //  * `bounced` is ready for a provider's bounce feed; none is connected yet, so it counts 0.
@@ -57,6 +58,8 @@ export function recordingMailer(
     /** an event code when a batch could not be written (the notes of that batch are dropped) */
     onWriteFailure?: (code: string) => void;
     flushEveryMs?: number;
+    /** the 90-day clean-up's period (default one hour) */
+    pruneEveryMs?: number;
     maxBuffered?: number;
   },
 ): MailDeliveryRecorder {
@@ -128,9 +131,9 @@ export function recordingMailer(
       const batch = notes;
       notes = [];
       try {
-        await deps.db.withPlatform(async ({ db }) => {
-          if (batch.length > 0)
-            await db
+        if (batch.length > 0)
+          await deps.db.withPlatform(({ db }) =>
+            db
               .insertInto('platform.mail_delivery')
               .values(
                 batch.map((n) => ({
@@ -142,12 +145,8 @@ export function recordingMailer(
                   address_hash: n.addressHash,
                 })),
               )
-              .execute();
-          await db
-            .deleteFrom('platform.mail_delivery')
-            .where('at', '<', new Date(deps.clock.now().getTime() - MAIL_DELIVERY_KEEP_DAYS * DAY_MS))
-            .execute();
-        });
+              .execute(),
+          );
       } catch {
         deps.onWriteFailure?.('mail_delivery_write_failed');
       }
@@ -157,7 +156,34 @@ export function recordingMailer(
   // started with the process, outside any request or transaction
   const timer = setInterval(() => void flush(), deps.flushEveryMs ?? 10_000);
   timer.unref();
-  return { mailer, flush, stop: () => clearInterval(timer) };
+  // the 90-day clean-up: hourly, in its own transaction, never in a batch write
+  const pruner = setInterval(
+    () =>
+      void pruneMailDeliveries(deps.db, deps.clock).catch(() =>
+        deps.onWriteFailure?.('mail_delivery_prune_failed'),
+      ),
+    deps.pruneEveryMs ?? 3_600_000,
+  );
+  pruner.unref();
+  return {
+    mailer,
+    flush,
+    stop: () => {
+      clearInterval(timer);
+      clearInterval(pruner);
+    },
+  };
+}
+
+/** Deletes the delivery rows older than MAIL_DELIVERY_KEEP_DAYS; answers how many went. */
+export async function pruneMailDeliveries(db: Pick<Database, 'withPlatform'>, clock: Clock): Promise<number> {
+  const r = await db.withPlatform(({ db: tx }) =>
+    tx
+      .deleteFrom('platform.mail_delivery')
+      .where('at', '<', new Date(clock.now().getTime() - MAIL_DELIVERY_KEEP_DAYS * DAY_MS))
+      .executeTakeFirst(),
+  );
+  return Number(r.numDeletedRows);
 }
 
 export interface DeliveryCount {

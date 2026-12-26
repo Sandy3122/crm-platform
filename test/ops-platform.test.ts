@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildPermissionCatalogue } from '../src/app/compose.ts';
 import { type OpsPlatformDeps, opsPlatformRoutes } from '../src/app/ops-platform-routes.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
-import { recordingMailer } from '../src/platform/mail/index.ts';
+import { pruneMailDeliveries, recordingMailer } from '../src/platform/mail/index.ts';
 import { runLoggedAction } from '../src/platform/ops/index.ts';
 import {
   InMemorySecretStore,
@@ -462,6 +462,20 @@ describe('M17-21 e-mail', () => {
     });
     expect(await allLogText(ownerId)).not.toMatch(/someone|nobody|example\.test/i);
     clock.advance(2 * 60_000);
+  });
+  it('the 90-day clean-up deletes a row of 91 days and keeps one of 89, in its own transaction', async () => {
+    const root = await t.raw('postgres');
+    const day = 86_400_000;
+    const ids = (
+      await root.query(
+        `insert into platform.mail_delivery (at, kind, result, address_hash) values
+           ($1, 'login_code', 'sent', $3), ($2, 'login_code', 'sent', $3) returning id`,
+        [new Date(now().getTime() - 91 * day), new Date(now().getTime() - 89 * day), randomBytes(32)],
+      )
+    ).rows.map((r) => r.id as string);
+    expect(await pruneMailDeliveries(t.db, clock)).toBeGreaterThanOrEqual(1);
+    const left = (await root.query(`select id from platform.mail_delivery where id = any($1)`, [ids])).rows;
+    expect(left.map((r) => r.id)).toEqual([ids[1]]);
   });
 });
 

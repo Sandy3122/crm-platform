@@ -50,6 +50,7 @@ export {
   type MailDeliveryRecorder,
   MailLookupRefused,
   mailAddressHash,
+  pruneMailDeliveries,
   recordingMailer,
 } from './delivery.ts';
 export { createSmtpMailer, type SmtpConfig, type SmtpMailerOptions, SmtpSendError } from './smtp.ts';
