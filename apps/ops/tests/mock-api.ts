@@ -65,6 +65,8 @@ export async function mockOpsApi(target: Page | BrowserContext, opts: MockOption
       signedIn = false;
       return route.fulfill({ status: 204 });
     }
+    // Home's Needs a decision list (M17-09): empty unless a spec mocks it (business-actions-mock.ts)
+    if (method === 'GET' && path === '/decision-due') return route.fulfill({ json: { items: [] } });
     return route.fulfill(problem(500, 'not_mocked'));
   });
   return sent;
