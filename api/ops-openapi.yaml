@@ -36,6 +36,10 @@ tags:
   - name: Money
     description: >
       Manual billing, payment links, automatic renewal and the payment providers (M17-11 to M17-13). No card data, ever.
+  - name: Notices
+    description: >
+      Notices to businesses (M17-22): plain text shown as a banner in the CRM to the businesses a notice is for, with an
+      optional e-mail to their admins. Owner and support.
 paths:
   /auth/start:
     get:
@@ -917,6 +921,146 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Problem' }
+  /notices:
+    get:
+      operationId: opsListNotices
+      tags: [Notices]
+      summary: The notices, newest first (at most 200), each with its state now
+      description: >
+        `state` is worked out from the platform clock: `scheduled` (starts later), `live` (shown now) or `ended` (its end
+        passed or it was ended early). Plan codes, country codes and business ids only: never a person.
+      x-ops-action: notice.read
+      responses:
+        '200':
+          description: The notices.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Notice' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: opsCreateNotice
+      tags: [Notices]
+      summary: Make a notice (shown in the CRM from its start to its end)
+      description: >
+        Plain text only: a title or text with an HTML tag is refused (`html_not_allowed`), and so are control characters
+        (new lines are allowed in the text). The end must be after the start (`before_start`) and still ahead (`in_past`).
+        The audience's plan codes, country codes or business ids must exist (`unknown`). With `emailAdmins`, the admins of
+        every business it is for get it by e-mail once, when it starts (queued at once when it already runs). 422
+        `validation_failed` with the fields and codes.
+      x-ops-action: notice.write
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody: { $ref: '#/components/requestBodies/NoticeWrite' }
+      responses:
+        '201': { $ref: '#/components/responses/OneNotice' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /notices/audience-count:
+    post:
+      operationId: opsCountNoticeAudience
+      tags: [Notices]
+      summary: How many businesses an audience reaches now (nothing is saved)
+      description: >
+        Counts the businesses that run (active or suspended). For plans and countries each business's own plan and country
+        are read; one that cannot be read just now is counted in `unreadable`. A read with a body (the chosen businesses'
+        ids can be many), so it carries the CSRF header like a write.
+      x-ops-action: notice.read
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NoticeAudience' }
+      responses:
+        '200':
+          description: The count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [businesses, unreadable]
+                additionalProperties: false
+                properties:
+                  businesses: { type: integer, minimum: 0 }
+                  unreadable: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /notices/{noticeId}:
+    get:
+      operationId: opsGetNotice
+      tags: [Notices]
+      summary: One notice
+      x-ops-action: notice.read
+      parameters:
+        - $ref: '#/components/parameters/NoticeId'
+      responses:
+        '200': { $ref: '#/components/responses/OneNotice' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: opsEditNotice
+      tags: [Notices]
+      summary: Change a notice that has not ended
+      description: >
+        The same checks as making one. 409 `conflict` with `notice_ended` once it ended. An e-mail already queued for a
+        business is not sent again.
+      x-ops-action: notice.write
+      parameters:
+        - $ref: '#/components/parameters/NoticeId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody: { $ref: '#/components/requestBodies/NoticeWrite' }
+      responses:
+        '200': { $ref: '#/components/responses/OneNotice' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /notices/{noticeId}/end:
+    post:
+      operationId: opsEndNotice
+      tags: [Notices]
+      summary: End a notice now (a scheduled one never shows)
+      description: The notice is kept (never deleted). 409 `conflict` with `notice_ended` when it already ended.
+      x-ops-action: notice.write
+      parameters:
+        - $ref: '#/components/parameters/NoticeId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+      responses:
+        '200': { $ref: '#/components/responses/OneNotice' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 components:
   securitySchemes:
     opsSession:
@@ -941,6 +1085,11 @@ components:
       in: path
       required: true
       schema: { type: string, enum: [razorpay, stripe] }
+    NoticeId:
+      name: noticeId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     Csrf:
       name: X-Ops-CSRF
       in: header
@@ -952,6 +1101,22 @@ components:
       description: An ops cookie (HttpOnly, Secure, SameSite=Strict, Path=/), or its removal.
       schema: { type: string }
   requestBodies:
+    NoticeWrite:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/NoticeAudience'
+              - type: object
+                required: [title, text, startsAt, endsAt, reason]
+                properties:
+                  title: { type: string, minLength: 1, maxLength: 120, description: 'Plain text, one line.' }
+                  text: { type: string, minLength: 1, maxLength: 2000, description: Plain text; new lines are kept. }
+                  startsAt: { type: string, format: date-time }
+                  endsAt: { type: string, format: date-time }
+                  emailAdmins: { type: boolean, default: false }
+                  reason: { $ref: '#/components/schemas/ReasonCode' }
     Code:
       required: true
       content:
@@ -963,6 +1128,16 @@ components:
             properties:
               code: { type: string, pattern: '^[0-9]{6}$' }
   responses:
+    OneNotice:
+      description: The notice.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [notice]
+            additionalProperties: false
+            properties:
+              notice: { $ref: '#/components/schemas/Notice' }
     TestBusiness:
       description: The test business (`made` false when it was already finished).
       content:
@@ -996,6 +1171,46 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    NoticeAudience:
+      type: object
+      required: [audience]
+      properties:
+        audience: { type: string, enum: [all, plan, country, businesses] }
+        planCodes:
+          type: array
+          maxItems: 50
+          items: { type: string, pattern: '^[a-z0-9_]{1,32}$' }
+          description: For `plan` only.
+        countryCodes:
+          type: array
+          maxItems: 250
+          items: { type: string, pattern: '^[A-Z]{2}$' }
+          description: For `country` only.
+        businessIds:
+          type: array
+          maxItems: 500
+          items: { type: string, format: uuid }
+          description: For `businesses` only.
+    Notice:
+      type: object
+      required: [id, title, text, startsAt, endsAt, audience, planCodes, countryCodes, businessIds, emailAdmins, state,
+                 createdAt, updatedAt, endedAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        text: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        audience: { type: string, enum: [all, plan, country, businesses] }
+        planCodes: { type: array, items: { type: string } }
+        countryCodes: { type: array, items: { type: string } }
+        businessIds: { type: array, items: { type: string, format: uuid } }
+        emailAdmins: { type: boolean }
+        state: { type: string, enum: [scheduled, live, ended] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        endedAt: { type: [string, 'null'], format: date-time }
     ReasonCode:
       type: string
       pattern: '^[a-z][a-z0-9_]{0,63}$'
