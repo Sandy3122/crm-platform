@@ -53,10 +53,7 @@ export const advancedStepWords = (): string => t('builder.step.advanced', 'Advan
 export const advancedConditionWords = (): string =>
   t('builder.condition.advanced', 'Advanced condition, kept as it is');
 export const advancedStepHint = (): string =>
-  t(
-    'builder.step.advancedHint',
-    'This screen cannot show it. It still runs, and it can be moved or removed.',
-  );
+  t('builder.step.advancedHint', 'This screen cannot show it. It still runs and can be moved or removed.');
 
 /** The name on a Setup's tab: "1 Google implants", or "Setup 1" when it has no title. */
 export function setupTabName(position: number, title: string): string {
@@ -124,7 +121,7 @@ export const announce = {
   mistakes: (count: number): string =>
     t(
       'builder.announce.mistakes',
-      '{count, plural, one {# thing needs} other {# things need}} fixing before this can be saved.',
+      '{count, plural, one {# thing needs} other {# things need}} fixing before saving.',
       { count },
     ),
 } as const;
@@ -267,7 +264,7 @@ export function pathErrorWords(reason: PathReadError): string {
     case 'not_a_path':
       return t(
         'builder.path.notAPath',
-        'This is not a path. Use small letters, digits and underscores, with dots between the parts: for example {example}.',
+        'This is not a path. Use small letters, digits and underscores, with dots between parts, such as {example}.',
         { example },
       );
   }
@@ -514,8 +511,16 @@ function missingPhrase(code: string): string | null {
     case 'not_for_this_record':
       return t(
         'builder.missing.notForRecord',
-        'remove it or change what starts this automation: it does not fit the record that starts it',
+        'remove it or change the start: it does not fit the record that starts this',
       );
+    case 'visit_only_values':
+      return t(
+        'builder.missing.visitOnly',
+        'take out the {booking} settings: buttons, recipients and values',
+        { booking: bookingWord() },
+      );
+    case 'marketing_only':
+      return t('builder.missing.marketingOnly', 'choose Marketing for this message');
     case 'action_unknown':
       return t('builder.missing.actionUnknown', 'remove it: the system does not know what it does');
     default:
@@ -582,6 +587,20 @@ export function warningWords(code: WarningCode): string {
       return t('builder.warning.retiredStage', 'This stage was retired.');
     case 'retired_option':
       return t('builder.warning.retiredOption', 'This option was retired.');
+    case 'no_steps_yet':
+      return t('builder.warning.noSteps', 'This does nothing yet. Add a step; this wait can stay or go.');
+    case 'ad_values_on_new_lead':
+      return t(
+        'builder.warning.adValuesNewLead',
+        'A {lead} from a WhatsApp chat gets ad values and the click only when someone links the chat. To act on them, start from "{start}".',
+        { lead: leadWord(), start: triggerWord('inquiry.stage_changed') },
+      );
+    case 'changed_while_waiting':
+      return t(
+        'builder.warning.changedWhileWaiting',
+        'The {lead} may change while this waits. Add "Continue only if" before the message.',
+        { lead: leadWord() },
+      );
   }
 }
 
@@ -595,36 +614,48 @@ export function checkWarningWords(code: string): string {
     case 'path_unknown':
       return t(
         'builder.check.pathUnknown',
-        'We do not know this value. When it is empty, the step is skipped and the field stays as it was.',
+        'We do not know this value. If it is empty, the step is skipped.',
       );
     case 'path_personal':
       return t(
         'builder.check.pathPersonal',
-        'This name usually holds a person. It is not read, so the step will be skipped.',
+        'This name usually holds a person. It is not read, so the step is skipped.',
       );
     case 'path_click_id_kept':
       return t(
         'builder.check.pathClickIdKept',
-        'The field keeps this click id for good. The click id itself is deleted after 90 days.',
+        'The field keeps this click id. The click id itself is deleted after 90 days.',
       );
     case 'path_never_fits':
       return t(
         'builder.check.pathNeverFits',
-        'This value never fits this field, so the step will always be skipped. Choose another field or another value.',
+        'This value never fits this field, so the step is always skipped. Choose another.',
       );
     case 'plain_number':
       return t(
         'builder.check.plainNumber',
-        'A long number is fine for an id, such as a campaign. A phone number typed here is not recognised, so do not type one.',
+        'A long number is fine for an id, such as a campaign. A phone number typed here is not recognised.',
       );
     case 'unique_field':
       return t(
         'builder.check.uniqueField',
-        'No two {lead} may hold the same value in this field. When one already does, the step is skipped.',
+        'No two {lead} may hold the same value in this field. If one does, the step is skipped.',
         { lead: leadWord() },
       );
     case 'marketing_within_hour':
       return warningWords('marketing_within_hour');
+    case 'first_name_may_be_unknown':
+      return t(
+        'builder.check.firstNameUnknown',
+        'With no first name known, a neutral word is used, never {lead}.',
+        { lead: leadWord() },
+      );
+    case 'may_message_twice':
+      return t(
+        'builder.check.messageTwice',
+        'A new {lead} also makes a new customer, so one person may get a message from this and another automation.',
+        { lead: leadWord() },
+      );
     default:
       return t('builder.check.other', 'The system has a note about this step: {code}.', {
         code: code.replace(/_/g, ' '),
@@ -650,7 +681,7 @@ function paramCodeWords(code: string): string | null {
     case 'path_invalid':
       return t(
         'builder.refusal.pathInvalid',
-        'A path must be one value in double braces, with no text around it and no formula.',
+        'A path is one value in double braces, with no text around it and no formula.',
       );
     case 'value_personal':
       return t(
@@ -692,6 +723,20 @@ function paramCodeWords(code: string): string | null {
       );
     case 'wrong_entity':
       return t('builder.refusal.wrongEntity', 'This does not fit the record that starts the automation.');
+    case 'answer_not_allowed':
+      return t('builder.refusal.answerNotAllowed', 'Choose Marketing for this message.');
+    case 'answer_too_late':
+      return t(
+        'builder.refusal.answerTooLate',
+        'An answer must go out within a day of the request. Shorten the waits, or choose Marketing.',
+      );
+    case 'field_not_for_lead':
+    case 'field_not_for_contact':
+      return t(
+        'builder.refusal.fieldNotForLead',
+        'A message to a {lead} or customer uses only the first name and the Location name, and has no buttons.',
+        { lead: leadWord() },
+      );
     default:
       return null;
   }
@@ -791,7 +836,7 @@ export function refusalWords(field: string, code: string): string {
     case 'allow_chained:forbidden':
       return t(
         'builder.refusal.chainedForbidden',
-        'Letting this automation start from another automation needs a right you do not have.',
+        'Starting this from another automation needs a right you do not have.',
       );
     case 'emits:cycle':
       return t(
@@ -821,7 +866,7 @@ export function refusalWords(field: string, code: string): string {
 export const setupIdReusedWords = (): string =>
   t(
     'builder.refusal.setupIdReused',
-    'This Setup was removed in an earlier version and cannot come back with different steps. Copy it, remove the original, then publish.',
+    'This Setup was removed in an earlier version and cannot come back changed. Copy it, remove the original, then publish.',
   );
 
 /** The refusal of a new name for an automation. */
@@ -872,11 +917,9 @@ export function pathGroupWords(group: string): string {
 
 /** The ready-made field "Working source" says what it is for (M16-08c). Shown beside it in a list of fields. */
 export const workingSourceHint = (): string =>
-  t(
-    'builder.workingSource.hint',
-    'A ready-made field for the source you work with. A step can set it from the {lead}, for example from a value of the web address.',
-    { lead: leadWord() },
-  );
+  t('builder.workingSource.hint', 'A ready-made field for the source you work with. A step can set it.', {
+    lead: leadWord(),
+  });
 
 /** The person in a pick list: the sign-in e-mail when the route gave one, else a short id. Never a guessed name. */
 export function personWords(label: string | null, id: string): string {
@@ -888,10 +931,7 @@ export function personWords(label: string | null, id: string): string {
 export const pathFieldWords = {
   label: (): string => t('builder.value.pathLabel', 'Value from the {lead}', { lead: leadWord() }),
   help: (): string =>
-    t(
-      'builder.value.pathHelp',
-      'Pick it from the list, or type its name between double braces. The step copies it when it runs.',
-    ),
+    t('builder.value.pathHelp', 'Pick it from the list, or type its name between double braces.'),
   nothingFound: (): string => t('builder.value.nothingFound', 'No value like that.'),
 } as const;
 
@@ -914,7 +954,7 @@ export const entryWords = {
   zone: (zone: string | null): string =>
     t(
       'builder.entry.zone',
-      'Typed on the clock of {zone}, the zone of your first Location. It is kept as one exact moment, the same for every Location. If the clock goes back and this time comes twice, the later one is used.',
+      "Typed on the clock of {zone}, your first Location's zone, and kept as one exact moment. If this time comes twice when the clock goes back, the later one is used.",
       { zone: zoneLabel(zone) },
     ),
   days: (): string => t('builder.entry.days', 'Enter a whole number of days, 0 or more.'),
@@ -923,7 +963,7 @@ export const entryWords = {
   list: (): string =>
     t(
       'builder.entry.listHelp',
-      'Separate the values with commas. Put a value that holds a comma in double quotes.',
+      'Separate values with commas. Put a value that holds a comma in double quotes.',
     ),
   length: (reason: 'not_a_number' | 'too_short' | 'too_long', min: string, max: string): string =>
     reason === 'not_a_number'
@@ -934,6 +974,6 @@ export const entryWords = {
   stillTyped: (): string =>
     t(
       'builder.entry.stillTyped',
-      'Some of what you typed cannot be read yet. Fix the fields that say so, then save.',
+      'Some of what you typed cannot be read yet. Fix the marked fields, then save.',
     ),
 } as const;

@@ -5,6 +5,7 @@
 // that can be moved and removed and is written back exactly as it came.
 
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
@@ -14,7 +15,7 @@ import { SelectField } from '@/records/form-fields';
 import { lower, t } from '@/records/t';
 import { TemplateFields } from '../settings/template-fields';
 import { ConditionRow } from './condition-row';
-import { EntryField, useAttempts, useEntry } from './entry';
+import { EntryField, useAttempts, useEntry, useHold } from './entry';
 import {
   isCalendarDate,
   lengthOf,
@@ -28,6 +29,7 @@ import { type Lookups, optionLabel, optionsOf } from './lookups';
 import {
   type ActionStep,
   actionsFor,
+  cleanVariableName,
   type EditorStep,
   PARAM_CHOICES,
   setActionKind,
@@ -36,9 +38,12 @@ import {
   setValueMode,
   type ValueMode,
   valueModeOf,
+  variableNameProblem,
+  visitOnlyValues,
   type WaitAnchorStep,
   type WaitEventStep,
   type WaitStep,
+  withoutVisitSettings,
 } from './model';
 import { RowCard, type RowNote } from './row-card';
 import {
@@ -47,6 +52,7 @@ import {
   DAY_MS,
   durationWords,
   guardWords,
+  LEAD_VARIABLE_FIELDS,
   MESSAGE_CATEGORIES,
   NOTICES,
   noticeWords,
@@ -539,22 +545,54 @@ function PickList({
 
 function MessageControls({
   step,
+  entity,
   onChange,
   disabled,
 }: {
   step: ActionStep;
+  /** the record the automation starts from: a visit's message has people and buttons, a lead's or a customer's has neither */
+  entity: string | undefined;
   onChange: (s: ActionStep) => void;
   disabled: boolean;
 }) {
   const variables = Object.entries(step.params).filter(([k]) => k.startsWith('var_'));
   const booking = lower(entityLabel('booking', 'one'));
+  const lead = lower(entityLabel('inquiry', 'one'));
+  const task = lower(entityLabel('task', 'one'));
+  const about = entity === 'inquiry' || entity === 'contact';
+  const record = lower(entityLabel(entity === 'contact' ? 'contact' : 'inquiry', 'one'));
+  // a customer is never answered: an answer exists only for a new lead
+  const kinds = entity === 'contact' ? (['marketing'] as const) : MESSAGE_CATEGORIES;
+  const fields = about ? LEAD_VARIABLE_FIELDS : APPROVED_VARIABLE_FIELDS;
+  const category = step.params.category ?? '';
+  const [draftName, setDraftName] = useState('');
+  const [draftField, setDraftField] = useState<string>(fields[0]);
+  const attempts = useAttempts();
+  // the field list changes with the start (a visit, a lead): a choice that is not on the new list falls back to the first
+  const field = (fields as readonly string[]).includes(draftField) ? draftField : fields[0];
+  const problem = variableNameProblem(draftName, step);
+  // a name typed and not added holds the save, like a text that does not read
+  useHold(
+    `${step.id}.new_variable`,
+    problem === 'empty' ? null : t('builder.message.notAdded', 'Add it or clear it.'),
+  );
+  const reason =
+    problem === 'invalid'
+      ? t('builder.message.variableInvalid', 'Use letters, digits and underscores only.')
+      : problem === 'taken'
+        ? t('builder.message.variableTaken', 'This name already has a value.')
+        : problem === null && attempts > 0
+          ? t('builder.message.variableNotAdded', 'Press "Add a value" to use it, or clear the field.')
+          : null;
+  const takeOut = about && visitOnlyValues(step.params);
   return (
     <fieldset disabled={disabled} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
       <TemplateFields
-        category={step.params.category === 'marketing' ? 'marketing' : 'transactional'}
+        category={category === 'marketing' ? 'marketing' : 'transactional'}
         name={`${step.id}.template`}
         template={step.params.template ?? ''}
         language={step.params.language ?? ''}
+        {...(about ? { about: record } : {})}
         onChange={(next) =>
           onChange(
             setParam(
@@ -569,53 +607,136 @@ function MessageControls({
         <SelectField
           name={`${step.id}.category`}
           label={t('builder.message.category', 'What kind of message')}
-          description={t(
-            'builder.message.categoryHelp',
-            'About a {booking}: it goes to anyone with a {booking}. Marketing: only to people who allow marketing.',
-            { booking },
-          )}
-          value={step.params.category ?? ''}
-          options={MESSAGE_CATEGORIES.map((c) => ({ id: c, label: categoryWords(c) }))}
+          description={
+            entity === 'contact'
+              ? t('builder.message.categoryHelpContact', 'Goes only to people who said yes.')
+              : about
+                ? t(
+                    'builder.message.categoryHelpLead',
+                    'An answer goes out within a day of the request. Marketing goes only to people who said yes.',
+                  )
+                : t(
+                    'builder.message.categoryHelp',
+                    'About a {booking}: goes to anyone with a {booking}. Marketing: only to people who allow it.',
+                    { booking },
+                  )
+          }
+          value={category}
+          options={kinds.map((c) => ({ id: c, label: capital(categoryWords(c, entity)) }))}
           onChange={(v) => {
             const next = setParam(step, 'category', v);
             // confirm buttons never ride on a marketing message (the server refuses it too)
             onChange(v === 'transactional' ? next : setParam(next, 'reply_buttons', undefined));
           }}
         />
-        <SelectField
-          name={`${step.id}.recipients`}
-          label={t('builder.message.recipients', 'Who it goes to')}
-          value={step.params.recipients ?? 'active'}
-          options={RECIPIENT_SETS.map((r) => ({ id: r, label: recipientWords(r) }))}
-          onChange={(v) => onChange(setParam(step, 'recipients', v))}
-        />
-      </div>
-      <Checkbox
-        isSelected={step.params.reply_buttons === 'yes'}
-        isDisabled={step.params.category !== 'transactional'}
-        onChange={(on) => onChange(setParam(step, 'reply_buttons', on ? 'yes' : undefined))}
-      >
-        {t(
-          'builder.message.replyButtons',
-          'Add Confirm and Need to change buttons (only on a message about a {booking})',
-          { booking },
+        {about ? null : (
+          <SelectField
+            name={`${step.id}.recipients`}
+            label={t('builder.message.recipients', 'Who it goes to')}
+            value={step.params.recipients ?? 'active'}
+            options={RECIPIENT_SETS.map((r) => ({ id: r, label: recipientWords(r) }))}
+            onChange={(v) => onChange(setParam(step, 'recipients', v))}
+          />
         )}
-      </Checkbox>
-      {variables.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <p className={QUIET}>{t('builder.message.variables', 'What the template is filled with')}</p>
-          {variables.map(([k, v]) => (
-            <SelectField
-              key={k}
-              name={`${step.id}.${k}`}
-              label={t('builder.message.variable', 'Value for {name}', { name: k.slice('var_'.length) })}
-              value={v}
-              options={APPROVED_VARIABLE_FIELDS.map((f) => ({ id: f, label: variableWords(f) }))}
-              onChange={(next) => onChange(setParam(step, k, next))}
-            />
-          ))}
+      </div>
+      {takeOut ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onPress={() => onChange(withoutVisitSettings(step))}>
+            {t('builder.message.takeOut', 'Take out the {booking} settings', { booking })}
+          </Button>
+          <span className={QUIET}>
+            {t(
+              'builder.message.takeOutHelp',
+              'Buttons, recipients and {booking} values. The template stays.',
+              {
+                booking,
+              },
+            )}
+          </span>
         </div>
       ) : null}
+      {about ? (
+        <p className={QUIET}>
+          {category === 'transactional'
+            ? t(
+                'builder.message.answerNote',
+                'If an answer cannot go out, staff get a follow-up {task} on the {lead}. Say on your form that you may answer by WhatsApp.',
+                { lead, task },
+              )
+            : t(
+                'builder.message.leadNote',
+                'Nothing is sent when the Location has no WhatsApp number or no template in its language.',
+              )}
+        </p>
+      ) : (
+        <Checkbox
+          isSelected={step.params.reply_buttons === 'yes'}
+          isDisabled={category !== 'transactional'}
+          onChange={(on) => onChange(setParam(step, 'reply_buttons', on ? 'yes' : undefined))}
+        >
+          {t(
+            'builder.message.replyButtons',
+            'Add Confirm and Need to change buttons (only on a message about a {booking})',
+            { booking },
+          )}
+        </Checkbox>
+      )}
+      <div className="flex flex-col gap-2">
+        <p className={QUIET}>{t('builder.message.variables', 'What the template is filled with')}</p>
+        {variables.map(([k, v]) => (
+          <div key={k} className="flex items-end gap-2">
+            <div className="min-w-0 flex-1">
+              <SelectField
+                name={`${step.id}.${k}`}
+                label={t('builder.message.variable', 'Value for {name}', { name: k.slice('var_'.length) })}
+                value={v}
+                options={fields.map((f) => ({ id: f, label: variableWords(f) }))}
+                onChange={(next) => onChange(setParam(step, k, next))}
+              />
+            </div>
+            <Button variant="outline" size="sm" onPress={() => onChange(setParam(step, k, undefined))}>
+              {t('builder.message.variableRemove', 'Remove')}
+              <span className="sr-only">
+                {t('builder.message.variableRemoveFor', 'the value for {name}', {
+                  name: k.slice('var_'.length),
+                })}
+              </span>
+            </Button>
+          </div>
+        ))}
+        <div className="flex flex-wrap items-end gap-2">
+          <Field
+            label={t('builder.message.variableName', 'Name in the template')}
+            description={t(
+              'builder.message.variableNameHelp',
+              'The name or number of the blank, such as 1 or name.',
+            )}
+            value={draftName}
+            onChange={setDraftName}
+            isInvalid={reason !== null}
+            errorMessage={reason ?? ''}
+          >
+            <Input />
+          </Field>
+          <SelectField
+            name={`${step.id}.new_variable`}
+            label={t('builder.message.variableFrom', 'Fill it with')}
+            value={field}
+            options={fields.map((f) => ({ id: f, label: variableWords(f) }))}
+            onChange={setDraftField}
+          />
+          <Button
+            variant="outline"
+            isDisabled={problem !== null}
+            onPress={() => {
+              onChange(setParam(step, `var_${cleanVariableName(draftName)}`, field));
+              setDraftName('');
+            }}
+          >
+            {t('builder.message.variableAdd', 'Add a value')}
+          </Button>
+        </div>
+      </div>
     </fieldset>
   );
 }
@@ -785,7 +906,7 @@ function ActionControls({
               step.params.due_in_working_days !== undefined
                 ? t(
                     'builder.task.dueDaysKept',
-                    'Due in {count} working days. That is kept as it is; hours cannot be added as well.',
+                    'Due in {count} working days, kept as it is. Hours cannot be added.',
                     { count: step.params.due_in_working_days },
                   )
                 : t('builder.task.dueHelp', 'Leave it empty when there is no due time.')
@@ -858,7 +979,7 @@ function ActionControls({
         </div>
       );
     case 'send_message':
-      return <MessageControls step={step} onChange={change} disabled={disabled} />;
+      return <MessageControls step={step} entity={lookups.entity} onChange={change} disabled={disabled} />;
     default:
       return null;
   }
@@ -983,7 +1104,9 @@ export function StepCard({
             isDisabled={readOnly}
             options={kindOptions.map((k) => ({ id: k, label: actionTitle(k) }))}
             // another action takes other settings: the old ones would be refused, so they go
-            onChange={(v) => onChange(setActionKind(row, v))}
+            onChange={(v) =>
+              onChange(setActionKind(row, v, { entity: lookups.entity, trigger: lookups.trigger }))
+            }
           />
           <ActionControls step={row} lookups={lookups} onChange={onChange} disabled={readOnly} />
           <GuardControls step={row} lookups={lookups} onChange={onChange} disabled={readOnly} />
