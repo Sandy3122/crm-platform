@@ -167,6 +167,8 @@ function FillBody({
     }
   };
 
+  // what the screen reader hears at each step: the headline only, in one small live region that stays mounted
+  let said = '';
   let body: React.ReactNode;
   let footer: React.ReactNode = (
     <Button variant="outline" onPress={onClose}>
@@ -174,9 +176,11 @@ function FillBody({
     </Button>
   );
   if (state.status === 'pending') {
+    said = checkingWords();
     body = <Busy>{checkingWords()}</Busy>;
   } else if (state.status === 'error' || (end === 'none' && check.status === 'error')) {
     const refused = isRefusal(state.error) || isRefusal(check.error);
+    said = refused ? notOfferedTitle() : errorTitle();
     body = refused ? (
       <Said title={notOfferedTitle()}>{notOfferedWords()}</Said>
     ) : (
@@ -194,6 +198,7 @@ function FillBody({
         </>
       );
   } else if (end === 'running') {
+    said = runningTitle();
     body = (
       <div className="flex flex-col gap-3">
         <Busy>{runningTitle()}</Busy>
@@ -201,8 +206,10 @@ function FillBody({
       </div>
     );
   } else if (end === 'done') {
+    said = doneTitle();
     body = <Said title={doneTitle()}>{doneWords(state.data?.finished_at ?? null)}</Said>;
   } else if (end === 'changed' || end === 'failed') {
+    said = end === 'changed' ? changedTitle() : failedTitle();
     body =
       end === 'changed' ? (
         <Said title={changedTitle()}>{changedWords()}</Said>
@@ -220,6 +227,7 @@ function FillBody({
   } else if (check.status === 'success' || seed) {
     const preview = check.status === 'success' ? check.data : (seed as Preview);
     if (previewOutcome(preview) === 'nothing') {
+      said = nothingTitle();
       body = (
         <div className="flex flex-col gap-4">
           {earlier ? <p className={WARN}>{earlierStopWords(earlier)}</p> : null}
@@ -228,6 +236,13 @@ function FillBody({
       );
     } else {
       const rows = fieldCounts(preview, labels);
+      said = [
+        stale ? staleNote() : '',
+        countHeadline(preview.would_fill, preview.complete),
+        write.message ?? '',
+      ]
+        .filter(Boolean)
+        .join(' ');
       body = (
         <div className="flex flex-col gap-4">
           {earlier ? <p className={WARN}>{earlierStopWords(earlier)}</p> : null}
@@ -272,6 +287,7 @@ function FillBody({
       );
     }
   } else {
+    said = checkingWords();
     body = <Busy>{checkingWords()}</Busy>;
   }
 
@@ -281,10 +297,11 @@ function FillBody({
         <DialogTitle>{fillTitle(afterSave)}</DialogTitle>
         <DialogDescription>{fillIntro(afterSave)}</DialogDescription>
       </DialogHeader>
-      {/* one live region for the whole dialog: only its text changes, so each step (the count, running, done) is read out */}
-      <div role="status" aria-live="polite" className="px-6 pt-4">
-        {body}
-      </div>
+      {/* one small live region that stays mounted: it says only the headline of each step; the body has no live role */}
+      <p role="status" className="sr-only">
+        {said}
+      </p>
+      <div className="px-6 pt-4">{body}</div>
       <DialogFooter>{footer}</DialogFooter>
     </>
   );
