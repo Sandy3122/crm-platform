@@ -10,8 +10,9 @@
 // page of ids comes from the dispatcher (state and a whole id narrowed in SQL) and only that page's businesses are opened.
 // A filter on plan, country, decision-due or a name part has to look inside each business: it walks the ids newest first,
 // a chunk at a time, and stops as soon as the page is full and one more match shows there is a next page (the total is
-// then unknown: null). A business that cannot be read never fails the list: it comes back as an "unreadable" row (id,
-// state, mode) and the route logs its id and error code. A read function across businesses would need a change to the
+// then unknown: null); one request opens at most MAX_OPENED businesses, then answers `more`. A business that cannot be
+// read never fails the list: it comes back as an "unreadable" row (id, state, mode) and the route logs its id and error
+// code. A read function across businesses would need a change to the
 // release gate (tools/checks/db-catalog.ts forbids SECURITY DEFINER functions): the owner's decision, not taken here.
 import { decisionDueOf } from '../billing/index.ts';
 import { effectiveBundles } from '../billing/read.ts';
@@ -225,6 +226,8 @@ async function tryRead(db: Database, id: string, now: Date): Promise<Read> {
 
 /** Businesses read per chunk while a filter looks inside each one. */
 const SCAN_CHUNK = 20;
+/** The most businesses one list request opens; past it the answer says there is more (`more`, total unknown). */
+export const MAX_OPENED = 500;
 
 /** The list of businesses, filtered, searched and paged on the server; the newest id first. */
 export async function listBusinesses(db: Database, now: Date, filter: BusinessFilter): Promise<BusinessPage> {
@@ -264,7 +267,12 @@ export async function listBusinesses(db: Database, now: Date, filter: BusinessFi
     (!needle || f.name.toLocaleLowerCase().includes(needle));
   const want = page * pageSize + 1;
   const found: BusinessRow[] = [];
+  let capped = false;
   for (let offset = 0; found.length < want; offset += SCAN_CHUNK) {
+    if (offset >= MAX_OPENED) {
+      capped = true;
+      break;
+    }
     const { rows } = await businessIdPage(db, { state: filter.state, id, offset, limit: SCAN_CHUNK });
     const reads = await mapLimited(rows, PARALLEL, (r) => tryRead(db, r.id, now));
     reads.forEach((read, i) => {
@@ -273,7 +281,7 @@ export async function listBusinesses(db: Database, now: Date, filter: BusinessFi
     });
     if (rows.length < SCAN_CHUNK) break;
   }
-  const more = found.length === want;
+  const more = found.length === want || capped;
   return {
     items: found.slice((page - 1) * pageSize, page * pageSize),
     total: more ? null : found.length,

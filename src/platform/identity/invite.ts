@@ -120,7 +120,6 @@ export function createInviteService(deps: InviteDeps): InviteService {
   };
 }
 
-/** The tenant a link points at, or null for anything that is not an invite link (checked before any query). */
 /**
  * The business's first admin, for the operator console's "send a new invite" (M17-07): the oldest active staff Membership
  * holding the system "Tenant admin" role, and whether an invite of theirs was ever used (then their own team invites from
@@ -155,6 +154,7 @@ export async function firstTenantAdmin(
   });
 }
 
+/** The tenant a link points at, or null for anything that is not an invite link (checked before any query). */
 export function inviteTenant(token: string): string | null {
   const m = LINK.exec(token);
   return m?.[1] && isUuid(m[1]) ? m[1] : null;
