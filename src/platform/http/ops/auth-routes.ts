@@ -105,18 +105,29 @@ function answerTotp(deps: OpsDeps, reply: FastifyReply, r: TotpOutcome) {
 }
 
 export function opsAuthRoutes(router: OpsRouter): void {
-  const { app, deps } = router;
+  const { deps } = router;
   const signIn = signInDeps(deps);
-  const pub = { config: { opsSignIn: true as const } };
+  // the pre-auth step is checked before the body is validated (401/403 before 422), and kept for the handler
+  const pres = new WeakMap<FastifyRequest, PreAuth>();
+  const withPre = {
+    preValidation: async (req: FastifyRequest) => {
+      pres.set(req, requirePre(deps, req));
+    },
+  };
+  const preOf = (req: FastifyRequest): PreAuth => {
+    const pre = pres.get(req);
+    if (!pre) throw new OpsProblem('session_required');
+    return pre;
+  };
 
-  app.get('/auth/start', pub, async (_req, reply) =>
+  router.publicRoute('GET', '/auth/start', {}, async (_req, reply) =>
     reply.code(200).send({ csrfToken: startToken(deps.keys.identity, deps.clock.now()) }),
   );
 
-  app.post<{ Body: { email: string } }>(
+  router.publicRoute<{ email: string }>(
+    'POST',
     '/auth/code-request',
     {
-      ...pub,
       preValidation: codeRouteGuard(deps),
       schema: {
         body: { type: 'object', required: ['email'], additionalProperties: false, properties: { email } },
@@ -137,10 +148,10 @@ export function opsAuthRoutes(router: OpsRouter): void {
     },
   );
 
-  app.post<{ Body: { email: string; code: string } }>(
+  router.publicRoute<{ email: string; code: string }>(
+    'POST',
     '/auth/code-verify',
     {
-      ...pub,
       preValidation: codeRouteGuard(deps),
       schema: {
         body: {
@@ -168,31 +179,30 @@ export function opsAuthRoutes(router: OpsRouter): void {
     },
   );
 
-  app.post('/auth/totp/enrol/start', pub, async (req, reply) => {
-    const pre = requirePre(deps, req);
-    const r = await beginOperatorEnrolment(signIn, pre);
+  router.publicRoute('POST', '/auth/totp/enrol/start', withPre, async (req, reply) => {
+    const r = await beginOperatorEnrolment(signIn, preOf(req));
     if (r.status === 'expired') throw new OpsProblem('session_required');
     if (r.status === 'already_enrolled') throw new OpsProblem('conflict');
     // the secret is answered once, here: never logged, never stored in plain text
     return reply.code(200).send({ otpauthUri: r.otpauthUri, manualKey: r.manualKey });
   });
 
-  app.post<{ Body: { code: string } }>(
+  router.publicRoute<{ code: string }>(
+    'POST',
     '/auth/totp/enrol/confirm',
-    { ...pub, schema: { body: codeBody } },
+    { ...withPre, schema: { body: codeBody } },
     async (req, reply) => {
-      const pre = requirePre(deps, req);
-      const r = await confirmOperatorEnrolment(signIn, pre, { code: req.body.code, source: req.ip });
+      const r = await confirmOperatorEnrolment(signIn, preOf(req), { code: req.body.code, source: req.ip });
       return answerTotp(deps, reply, r);
     },
   );
 
-  app.post<{ Body: { code: string } }>(
+  router.publicRoute<{ code: string }>(
+    'POST',
     '/auth/totp/verify',
-    { ...pub, schema: { body: codeBody } },
+    { ...withPre, schema: { body: codeBody } },
     async (req, reply) => {
-      const pre = requirePre(deps, req);
-      const r = await verifyOperatorTotp(signIn, pre, { code: req.body.code, source: req.ip });
+      const r = await verifyOperatorTotp(signIn, preOf(req), { code: req.body.code, source: req.ip });
       return answerTotp(deps, reply, r);
     },
   );
@@ -214,7 +224,7 @@ export function opsAuthRoutes(router: OpsRouter): void {
 
   // Sign-out always clears the cookies. A live session is ended (its CSRF token required) and logged; without one there
   // is nothing to end, and the answer is the same 204.
-  app.post('/auth/sign-out', { config: { opsAction: 'session.sign_out' } }, async (req, reply) => {
+  router.publicRoute('POST', '/auth/sign-out', { action: 'session.sign_out' }, async (req, reply) => {
     const current = await requireOperator(deps, req).catch(() => null);
     if (current) {
       const { principal, cookie } = current;
