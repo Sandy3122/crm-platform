@@ -252,6 +252,37 @@ describe('the first admin gets the invite and takes over', () => {
     expect(
       await as('owner').call('POST', `/businesses/${id}/invite`, { reason: 'invite_lost', ticket: 'OPS-44' }),
     ).toMatchObject({ status: 409, body: { code: 'conflict', errors: [{ code: 'invite_accepted' }] } });
+    // the resend is its own action in our log, and the business's audit names the operator as the actor
+    const resent = await root(
+      `select result from platform.operator_action where action = 'business.invite_resend' and business_id = $1 order by at, id`,
+      [id],
+    );
+    expect(resent.map((r) => r.result)).toEqual(['attempted', 'done', 'attempted', 'refused']);
+    const support = (await root(`select id from platform.operator where role = 'support' limit 1`))[0]?.id;
+    const invited = await root(
+      `select actor_type, actor_id from platform.audit_log where tenant_id = $1 and action = 'membership.invited' order by at, id`,
+      [id],
+    );
+    expect(invited.at(-1)).toMatchObject({ actor_type: 'operator', actor_id: support });
+  });
+
+  it('a business that is not being set up or active gets no new invite (409 business_state, nothing logged as tried)', async () => {
+    const address = 'suspended.admin@example.invalid';
+    const res = await as('owner').call('POST', '/businesses', newBusiness('Paused Invite Co', address));
+    const id = res.body.businessId as string;
+    await root(`update platform.tenant set state = 'suspended', suspended_at = now() where id = $1`, [id]);
+    expect(
+      await as('support').call('POST', `/businesses/${id}/invite`, {
+        reason: 'invite_lost',
+        ticket: 'OPS-45',
+      }),
+    ).toMatchObject({ status: 409, body: { code: 'conflict', errors: [{ code: 'business_state' }] } });
+    expect(
+      await root(
+        `select 1 from platform.operator_action where action = 'business.invite_resend' and business_id = $1`,
+        [id],
+      ),
+    ).toHaveLength(0);
   });
 });
 

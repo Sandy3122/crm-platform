@@ -2,13 +2,16 @@
 //   - the answers show platform data and counts only: every field is on an allow-list, and a customer made inside a
 //     business (a Contact with a marked name) never appears in the list or the page;
 //   - support and billing read the list and the page (all three roles); the actions they may not do are refused;
-//   - filters (state, plan, country, decision-due), search (part of the name, or the whole id) and paging on the server;
+//   - filters (state, plan, country, decision-due), search (part of the name, or the whole id, in a POST body: never in a
+//     URL) and paging on the server; the list pages first, and one unreadable business never fails it;
 //   - each route: works for the right role, refused with no session and with a CRM session; an unknown id is 404.
 // Synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
+import type { Database } from '../src/platform/db/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { setTenantPlan } from '../src/platform/limits/admin.ts';
+import { listBusinesses } from '../src/platform/ops/businesses.ts';
 import type { OperatorRole } from '../src/platform/ops/index.ts';
 import { type ApiHarness, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
@@ -41,6 +44,7 @@ const ROW_KEYS = [
   'mode',
   'name',
   'planCode',
+  'readable',
   'staffSeatsUsed',
   'state',
 ];
@@ -74,6 +78,9 @@ async function signedIn(role: OperatorRole): Promise<OpsBrowser> {
   return br;
 }
 const as = (role: OperatorRole) => browsers.get(role) as OpsBrowser;
+/** the list with search text: in the body, never in a URL */
+const search = (role: OperatorRole, body: Record<string, unknown>) =>
+  as(role).call('POST', '/businesses/search', body);
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -120,9 +127,10 @@ afterAll(async () => {
 
 describe('platform data and counts only', () => {
   it('list rows and the page carry only the allowed fields; a customer of the business never appears', async () => {
-    const list = await as('owner').call('GET', '/businesses?q=listco');
+    const list = await search('owner', { q: 'listco' });
     expect(list.status).toBe(200);
-    expect(list.body.total).toBe(4);
+    expect(list.body).toMatchObject({ total: 4, more: false });
+    expect(Object.keys(list.body).sort()).toEqual(['items', 'more', 'page', 'pageSize', 'total']);
     for (const row of list.body.items) expect(Object.keys(row).sort()).toEqual(ROW_KEYS);
     expect(JSON.stringify(list.body)).not.toContain(MARK);
     const alpha = list.body.items.find((r: { id: string }) => r.id === a.tenantId);
@@ -173,7 +181,8 @@ describe('platform data and counts only', () => {
 describe('roles', () => {
   it('support and billing read the list and the page; options too', async () => {
     for (const role of ['support', 'billing'] as const) {
-      expect((await as(role).call('GET', '/businesses?q=listco')).status, role).toBe(200);
+      expect((await search(role, { q: 'listco' })).status, role).toBe(200);
+      expect((await as(role).call('GET', '/businesses')).status, role).toBe(200);
       expect((await as(role).call('GET', `/businesses/${a.tenantId}`)).status, role).toBe(200);
       const opts = await as(role).call('GET', '/businesses/options');
       expect(opts.status).toBe(200);
@@ -220,7 +229,7 @@ describe('roles', () => {
     ).rows;
     expect(refused.map((r) => r.action)).toEqual([
       'business.create',
-      'business.create',
+      'business.invite_resend',
       'business.create_sandbox',
     ]);
     // without ports this server cannot make businesses: support passes the permission point, then 503 (nothing made)
@@ -232,10 +241,10 @@ describe('filters, search and paging', () => {
   const ids = (r: { body: { items: { id: string }[] } }) => r.body.items.map((x) => x.id).sort();
   it('state, plan, country and decision-due narrow the list; search by name part or whole id; pages', async () => {
     const o = as('owner');
-    expect(ids(await o.call('GET', '/businesses?q=listco&state=suspended'))).toEqual([c.tenantId]);
-    expect(ids(await o.call('GET', '/businesses?q=listco&plan=plan2'))).toEqual([b.tenantId]);
-    expect(ids(await o.call('GET', '/businesses?q=listco&country=IN'))).toEqual([b.tenantId]);
-    const due = await o.call('GET', '/businesses?q=listco&decisionDue=true');
+    expect(ids(await search('owner', { q: 'listco', state: 'suspended' }))).toEqual([c.tenantId]);
+    expect(ids(await search('owner', { q: 'listco', plan: 'plan2' }))).toEqual([b.tenantId]);
+    expect(ids(await search('owner', { q: 'listco', country: 'IN' }))).toEqual([b.tenantId]);
+    const due = await search('owner', { q: 'listco', decisionDue: true });
     expect(ids(due)).toEqual([c.tenantId]);
     expect(due.body.items[0]).toMatchObject({ decisionDue: true, state: 'suspended' });
     const page = await o.call('GET', `/businesses/${c.tenantId}`);
@@ -243,16 +252,57 @@ describe('filters, search and paging', () => {
       decisionDueReasons: ['suspension_due'],
       decisionDueOn: '2026-12-01',
     });
-    expect(ids(await o.call('GET', '/businesses?q=BETA'))).toEqual([b.tenantId]);
-    expect(ids(await o.call('GET', `/businesses?q=${a.tenantId.toUpperCase()}`))).toEqual([a.tenantId]);
-    const p1 = await o.call('GET', '/businesses?q=listco&pageSize=2&page=1');
-    const p2 = await o.call('GET', '/businesses?q=listco&pageSize=2&page=2');
-    expect(p1.body).toMatchObject({ total: 4, page: 1, pageSize: 2 });
-    expect(p1.body.items).toHaveLength(2);
-    expect(p2.body.items).toHaveLength(2);
-    expect(new Set([...ids(p1), ...ids(p2)]).size).toBe(4);
+    expect(ids(await search('owner', { q: 'BETA' }))).toEqual([b.tenantId]);
+    expect(ids(await search('owner', { q: a.tenantId.toUpperCase() }))).toEqual([a.tenantId]);
+    // a name search stops once the page is full and one more matches: the total is then unknown
+    const s1 = await search('owner', { q: 'listco', pageSize: 2, page: 1 });
+    const s2 = await search('owner', { q: 'listco', pageSize: 2, page: 2 });
+    expect(s1.body).toMatchObject({ total: null, more: true, page: 1, pageSize: 2 });
+    expect(s2.body).toMatchObject({ total: 4, more: false });
+    expect(new Set([...ids(s1), ...ids(s2)]).size).toBe(4);
+    // without search text the list pages first, by id: an exact total
+    const all = await o.call('GET', '/businesses?pageSize=100');
+    const p1 = await o.call('GET', '/businesses?pageSize=2&page=1');
+    const p2 = await o.call('GET', '/businesses?pageSize=2&page=2');
+    expect(p1.body).toMatchObject({ total: all.body.total, more: true, page: 1, pageSize: 2 });
+    expect(p1.body.items.map((x: { id: string }) => x.id)).toEqual(
+      all.body.items.slice(0, 2).map((x: { id: string }) => x.id),
+    );
+    expect(p2.body.items.map((x: { id: string }) => x.id)).toEqual(
+      all.body.items.slice(2, 4).map((x: { id: string }) => x.id),
+    );
+    expect(ids(await o.call('GET', '/businesses?state=suspended&pageSize=100'))).toContain(c.tenantId);
+    // search text in the address is not a search: it is dropped (the unfiltered first page comes back)
+    const typed = await o.call('GET', '/businesses?q=listco&pageSize=100');
+    expect(typed.body.total).toBe(all.body.total);
     expect((await o.call('GET', '/businesses?pageSize=500')).status).toBe(422);
     expect((await o.call('GET', '/businesses?state=gone')).status).toBe(422);
+  });
+
+  it('a business that cannot be read is an unreadable row (id, state, mode) with its error code; the list still answers', async () => {
+    const broken = new Proxy(t.db, {
+      get(target, prop, receiver) {
+        if (prop === 'withTenant')
+          return (id: string, fn: unknown) =>
+            id === b.tenantId
+              ? Promise.reject(Object.assign(new Error('boom'), { code: '57014' }))
+              : (target.withTenant as (i: string, f: unknown) => Promise<unknown>).call(target, id, fn);
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    }) as Database;
+    const res = await listBusinesses(broken, now(), { pageSize: 100 });
+    const row = res.items.find((r) => r.id === b.tenantId);
+    expect(row).toEqual({ readable: false, id: b.tenantId, state: 'active', mode: 'normal' });
+    expect(res.unreadable).toEqual([{ id: b.tenantId, code: '57014' }]);
+    expect(res.items.find((r) => r.id === a.tenantId)).toMatchObject({
+      readable: true,
+      name: 'Listco Alpha Dental',
+    });
+    // a filter inside each business skips it (logged), and still answers
+    const filtered = await listBusinesses(broken, now(), { q: 'listco' });
+    expect(filtered.items.map((r) => r.id)).not.toContain(b.tenantId);
+    expect(filtered.unreadable).toEqual([{ id: b.tenantId, code: '57014' }]);
   });
 });
 
@@ -261,6 +311,7 @@ describe('every business route refuses no session and a CRM session; unknown ids
   // valid bodies, so only the session decides (the router answers 401 before it reads a body)
   const routes: [method: 'GET' | 'POST', path: () => string, body?: unknown][] = [
     ['GET', () => '/businesses'],
+    ['POST', () => '/businesses/search', { q: 'listco' }],
     ['GET', () => '/businesses/options'],
     ['GET', () => `/businesses/${a.tenantId}`],
     [
