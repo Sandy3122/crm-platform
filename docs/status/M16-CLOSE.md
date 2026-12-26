@@ -82,6 +82,8 @@ The six screen boxes that were open (M16-08d three, M16-12b, M16-13a, M16-13b) w
 - Meta lead forms have no field-map screen in the web app, so the "sharing with ad platforms" choice is set only through the API there.
 - "Try it" is refused in maintenance and suspension, like a write.
 - The other low points are written at their task in the task file.
+- Low, open (final review): in a process with no sender for a platform, its `sending` and `checking` result rows never end.
+- Low, narrowed (final review): a "Send again" of a Meta result more than 47 hours after its first try is sent once; if that request gets no answer it ends unknown and is not repeated (the first try's time cannot be changed without a migration).
 - A closed branch (`m16-14a1-google-sign-in-client`, pull request #314) held made-up key-like values; a secret scan of every branch at the release may stop there. The owner chooses: remove the branch or name the lines.
 
 ## 8. Before M16 can close
