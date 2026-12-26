@@ -90,6 +90,7 @@ The six screen boxes that were open (M16-08d three, M16-12b, M16-13a, M16-13b) w
 
 ## 8. Before M16 can close
 
-1. The final independent review, and no high or medium finding open.
-2. The new Meta end-to-end test on GitHub, and a green full run (needs #358, the owner's yes).
-3. Then the release rule of `AGENTS.md`. Nothing is deployed; that stays the owner's action.
+1. Done 2026-12-26: the final review found two medium faults and four low ones; the two medium and two low ones are repaired with tests (#359), an audit of the repairs found nothing high or medium.
+2. Done 2026-12-26: the three Meta paths end to end are in `main` and green on GitHub.
+3. Open: a green full run on the final `main` (needs #358, the owner's yes).
+4. Then the release rule of `AGENTS.md`. Nothing is deployed; that stays the owner's action.
