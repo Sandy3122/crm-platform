@@ -299,6 +299,8 @@ export async function changeOperatorRole(
     .where('operator_id', '=', operatorId)
     .where('ended_at', 'is', null)
     .execute();
+  // M17-23: and every read-only window of theirs in the CRM (a look opened as an owner must not outlive the owner role)
+  await endViewsOfOperator(tx, operatorId, now);
   return true;
 }
 
@@ -544,6 +546,8 @@ export async function resetOperatorSecondFactor(
     .where('operator_id', '=', input.operatorId)
     .where('ended_at', 'is', null)
     .execute();
+  // M17-23: a reset means the authenticator may be in the wrong hands: its CRM windows end too
+  await endViewsOfOperator(tx, input.operatorId, now);
   return { credentialsRevoked: Number(r.numUpdatedRows) };
 }
 
@@ -618,6 +622,8 @@ export async function resetOperatorFactorBreakGlass(
       .where('operator_id', '=', op.id)
       .where('ended_at', 'is', null)
       .executeTakeFirst();
+    // M17-23: and every read-only window of theirs in the CRM
+    await endViewsOfOperator(tx, op.id, now);
     await recordOperatorAction(
       tx,
       {

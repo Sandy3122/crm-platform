@@ -19,6 +19,13 @@ import type { IdentityKeys } from '../identity/index.ts';
 import { isMembershipActive } from '../identity/index.ts';
 import { isUuid } from '../ids.ts';
 import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
+import { OPS_ACTIONS } from './policy.ts';
+
+/** M17-23: whether the operator's CURRENT role may open this kind of view (a founder look is owner-only), from the one table */
+const viewAllowedFor = (role: string, lookId: string | null): boolean =>
+  (
+    OPS_ACTIONS[lookId !== null ? 'founder_look.open' : 'support_access.open'].roles as readonly string[]
+  ).includes(role);
 
 /** the code is good for about 60 seconds (PADR-102 point 11); the table caps it at 2 minutes */
 export const HANDOFF_CODE_TTL_MS = 60_000;
@@ -120,6 +127,7 @@ export async function exchangeHandoff(
         'h.ended_at',
         'h.code_expires_at',
         'o.state as operator_state',
+        'o.role as operator_role',
         'o.identity_id',
         'l.expires_at as look_expires_at',
         'l.ended_at as look_ended_at',
@@ -146,7 +154,8 @@ export async function exchangeHandoff(
         row.look_operator_id === row.operator_id &&
         row.look_expires_at !== null &&
         new Date(row.look_expires_at).getTime() > now.getTime());
-    const usable = row.operator_state === 'active' && lookOpen;
+    const usable =
+      row.operator_state === 'active' && lookOpen && viewAllowedFor(row.operator_role, row.look_id);
     await tx
       .updateTable('platform.operator_handoff')
       .set(
@@ -279,6 +288,7 @@ export async function admitView(
         'h.used_at',
         'h.last_seen_at',
         'o.state as operator_state',
+        'o.role as operator_role',
         'l.expires_at as look_expires_at',
         'l.ended_at as look_ended_at',
       ])
@@ -290,6 +300,9 @@ export async function admitView(
   if (!found || found.used_at === null || found.last_seen_at === null) return null;
   const t = now.getTime();
   if (found.operator_state !== 'active') return null;
+  // M17-23: the operator's role NOW must still allow this kind of view (a look is owner-only), whatever it was at the start;
+  // a role change also ends the views (changeOperatorRole), this holds even if that end was missed
+  if (!viewAllowedFor(found.operator_role, found.look_id)) return null;
   if (t - new Date(found.last_seen_at).getTime() > VIEW_IDLE_MS) return null;
   if (
     found.look_id !== null &&
