@@ -4,7 +4,7 @@
 import { type Clock, systemClock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { findPack, insertSeededLocale } from '../locale/index.ts';
+import { findPack, insertSeededLocale, seedSettings } from '../locale/index.ts';
 import type { TenantKind } from './outside.ts';
 import { insertStartingPlan } from './plan.ts';
 
@@ -14,7 +14,14 @@ export interface ProvisionInput {
   name: string;
   countryCode: string;
   // timeZone and phoneCountry start from the Location country's pack when left out (the tenant edits them later)
-  locations: { name: string; countryCode: string; timeZone?: string; phoneCountry?: string }[];
+  // M17-07: currency, when given, replaces the pack's in the Location's starting locale settings (the operator console's form)
+  locations: {
+    name: string;
+    countryCode: string;
+    timeZone?: string;
+    phoneCountry?: string;
+    currency?: string;
+  }[];
   firstAdmin?: { issuer: string; subject: string };
   /**
    * M11-15: the new tenant's id when the caller chose it first (self-serve signup stores it on the used code before it
@@ -78,7 +85,14 @@ export async function provisionTenant(
     // Starting locale settings come from the country's pack; no pack (another country): the operator sets them up.
     for (const [i, l] of resolved.entries()) {
       const id = locationIds[i];
-      if (id && l.pack) await insertSeededLocale(tx, id, l.pack, clock);
+      if (id && l.pack)
+        await insertSeededLocale(
+          tx,
+          id,
+          l.pack,
+          clock,
+          l.currency ? { ...seedSettings(l.pack), currency: l.currency } : undefined,
+        );
     }
     await tx.insertInto('platform.feed_state').defaultValues().execute();
     // PADR-093 decision 3: a new tenant starts with new free-text custom fields defaulting to health (the only vertical

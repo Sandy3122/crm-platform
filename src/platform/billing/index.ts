@@ -41,6 +41,7 @@ export {
   billingKinds,
   type DecisionDue,
   decisionDueIn,
+  decisionDueOf,
   ensureBillingRenewalSweep,
   listDecisionDue,
   RENEWAL_OFFSETS_DAYS,
