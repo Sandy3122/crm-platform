@@ -303,6 +303,8 @@ async function fill(
   const resource = await one('select resource_id from platform.resource_working_hours where tenant_id = $1');
   const location = await one('select location_id from platform.location_opening_hours where tenant_id = $1');
   const workflow = await one('select id from platform.workflow where tenant_id = $1 order by id');
+  // M16-08d B6c: the Task names its automation, so GET /v1/tasks/{id}/automation answers with a record of the clinic
+  await root.query('update task.task set workflow_id = $2 where id = $1', [task, workflow]);
 
   const reason = await one('select id from inquiry.lost_reason where tenant_id = $1 order by id');
   const source = await one('select id from inquiry.source where tenant_id = $1 order by id');
