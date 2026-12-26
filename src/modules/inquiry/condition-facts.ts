@@ -20,7 +20,8 @@
 //    (`isPersonalUrlName`) offers only "is filled in" and "is empty". A name whose mapping points to a field with a right
 //    (`shutUrlNames`, read with no grants, as the paths of M16-08c) is no condition field: such a value never reaches a run;
 //  * `inquiry.click.<name>`: only "is there one" (the id is never compared, read or shown: click-kept.ts). "None" is
-//    answered only while none can have been deleted yet; else `blocked_value_expired`;
+//    answered only when none can have been deleted: the Lead never held that name (its mark, migration 000097), or, for a
+//    Lead without the mark, while it is young enough; else `blocked_value_expired`;
 //  * a URL name that is later ignored, removed or mapped to a field with a right is no longer declared: publish answers
 //    `unknown_field`, a run `blocked_unknown_field` (never "empty").
 import type {
@@ -322,8 +323,8 @@ async function readUrlFact(
   if (factId.startsWith(CLICK)) {
     const name = factId.slice(CLICK.length);
     if ((await clickIdsKept(tx, inquiryId)).some((c) => c.name === name)) return 'present';
-    // "none" only while none can have been deleted yet; without the clock's time nothing is known
-    if (!now || (await clickIdMayBeDeleted(tx, inquiryId, now))) return { blocked: 'blocked_value_expired' };
+    // "none" only when none can have been deleted: the Lead's mark of the names it held (000097), else the age rule
+    if (await clickIdMayBeDeleted(tx, inquiryId, name, now)) return { blocked: 'blocked_value_expired' };
     return null;
   }
   const which = factId.startsWith(LATEST) ? 'latest' : 'first';
@@ -348,6 +349,15 @@ export function inquiryConditionFacts(permissions: PermissionCatalogue): RecordF
     locationFact: 'inquiry.location',
     liveOptions: liveIds,
     choices: choicesOf,
+    // M16-08d B6: what a condition on a fact names, for the "used by" warning: a stage by id, a URL name by code
+    usesOf: (factId, values) => {
+      if (factId === `${ENTITY}.stage`)
+        return values.filter(isUuid).map((v) => ({ kind: 'stage' as const, id: v.toLowerCase() }));
+      if (factId.startsWith(LATEST)) return [{ kind: 'url_name', id: factId.slice(LATEST.length) }];
+      if (factId.startsWith(FIRST)) return [{ kind: 'url_name', id: factId.slice(FIRST.length) }];
+      if (factId.startsWith(CLICK)) return [{ kind: 'url_name', id: factId.slice(CLICK.length) }];
+      return [];
+    },
     read: async (tx, run, factId, at) => {
       if (run.entityType === ENTITY && isUrlFactId(factId)) {
         const lead = await leadOf(tx, run.entityId);
