@@ -101,14 +101,14 @@ variable "image_digests" {
   }
 }
 
-variable "bootstrap_image_digest" {
-  description = "The ops image of the bootstrap task. Only a person changes it, so a deployment never touches the task that gets the master user of the database. null: the ops image of image_digests, for the first steps only."
+variable "operator_image_digest" {
+  description = "The ops image of the two tasks a person starts (ops, bootstrap). Only a person changes it, so a deployment never touches them; migrate follows image_digests.ops. null: the ops image of image_digests, for the first steps only."
   type        = string
   default     = null
 
   validation {
-    condition     = !var.services_enabled || var.bootstrap_image_digest != null
-    error_message = "Fix bootstrap_image_digest before the programs run, or GitHub's deploy role is refused at the next version."
+    condition     = !var.services_enabled || var.operator_image_digest != null
+    error_message = "Fix operator_image_digest before the programs run, or GitHub's deploy role is refused at the next version."
   }
 }
 
