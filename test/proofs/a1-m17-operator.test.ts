@@ -132,7 +132,10 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
           [table],
         )
       ).rows[0].cols;
-    expect(await updatable('platform.operator')).toEqual(['disabled_at', 'role', 'state']);
+    // M17-18: invited_at (an invite sent again) joins the three
+    expect(await updatable('platform.operator')).toEqual(['disabled_at', 'invited_at', 'role', 'state']);
+    // M17-15: of the global identity, the application may change the sign-in block only (never the issuer or subject)
+    expect(await updatable('iam.identity')).toEqual(['sign_in_blocked_at']);
     expect(await updatable('platform.operator_session')).toEqual([
       'end_reason',
       'ended_at',

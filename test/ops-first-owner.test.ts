@@ -137,9 +137,10 @@ describe('createFirstOwner (the function)', () => {
     const root = await u.raw('postgres');
     // M17-18: a trigger refuses to disable the last active owner, so the state is made by hand with triggers off (a
     // superuser's session setting): the bootstrap must still refuse if such a state ever exists
-    await root.query(`set session_replication_role = replica`);
+    await root.query('begin');
+    await root.query('set local session_replication_role = replica');
     await root.query(`update platform.operator set state = 'disabled', disabled_at = now()`);
-    await root.query(`set session_replication_role = origin`);
+    await root.query('commit');
     await expect(createFirstOwner(u.db, keys, { email: 'third@ops.example.invalid' }, clock)).rejects.toThrow(
       FirstOwnerRefused,
     );
