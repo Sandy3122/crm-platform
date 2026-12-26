@@ -701,7 +701,8 @@ The console (`apps/ops`, PADR-102) imports this app's `components/ui`, `componen
 alias and copies none of them; dependency-cruiser keeps it from reaching anything else here, even through indirect
 imports (`ops-never-reaches-web-internals`). Its own components live in `apps/ops/src/components/` and are listed here,
 so one register holds every component the two apps ship. Bundle figures are the console's (`apps/ops`, `size-limit`,
-measured 2026-12-26): all JavaScript 157.9 of 175 kB gzip, CSS 10.2 of 15 kB. The CRM's bundle is checked to hold no
+measured 2026-12-26 after the review repairs): all JavaScript 165.3 of 175 kB gzip (157.9 before; the phone display
+menu brings in the popover and its positioning, about 7 kB), CSS 10.4 of 15 kB. The CRM's bundle is checked to hold no
 console code (`apps/ops/build/check-web-bundle.ts`).
 
 ### uqr (library, console only)

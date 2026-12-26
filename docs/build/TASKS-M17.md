@@ -236,11 +236,11 @@ Menu by role: Home and Businesses all roles, People owner and support, Money own
 Activity log owners only (the server's 403 stays the judge). QR code drawn in the page with `uqr` 0.1.3 (MIT, no
 dependencies). No service worker at all. Idle: warning at 28 minutes, sign-out at 30, activity shared across tabs.
 - [x] Builds separately; the CRM's bundle contains no ops code (size check). Evidence: `apps/ops/package.json` scripts
-  and `size-limit` (all JavaScript 175 kB, measured 157.9 kB gzip; CSS 15 kB, measured 10.2 kB); CI job `ops`
+  and `size-limit` (all JavaScript 175 kB, measured 165.3 kB gzip after the review repairs; CSS 15 kB, measured 10.4 kB); CI job `ops`
   (`.github/workflows/ci.yml:183`) and the web job's step `apps/ops/build/check-web-bundle.ts` (`ci.yml:181`; local run:
   "155 files, no operator-console code"; the same script on the ops build finds its marks); dependency-cruiser rules
-  `web-never-imports-ops`, `ops-shares-only-the-web-ui-kit` (`.dependency-cruiser.cjs:79,93`); storage rule
-  `ops-storage-only-display-choices` (`tools/checks/repo-rules.ts:50`, `test/repo-rules.test.ts`). Fetch client:
+  `web-never-imports-ops`, `ops-shares-only-the-web-ui-kit` (`.dependency-cruiser.cjs:79,93,102`); storage rule
+  `ops-storage-only-display-choices` (`tools/checks/repo-rules.ts:52`, `test/repo-rules.test.ts`). Fetch client:
   `apps/ops/src/api/client.test.ts:52-75` (CSRF), `:83-118` (one repeat after step-up), `:126-138` (401 -> sign-in);
   menu by role `apps/ops/src/nav/menu.test.ts:9-34`.
 - Review repairs (ui-reviewer, isolation-auditor, 2026-12-26): signing out (by hand, at the idle limit or on a 401)
