@@ -7,11 +7,20 @@ const keys = (role: unknown) => menuFor(role).map((e) => e.key);
 
 describe('ops menu by role', () => {
   it('owner sees every entry, in menu order', () => {
-    expect(keys('owner')).toEqual(['home', 'businesses', 'people', 'money', 'team', 'platform', 'activity']);
+    expect(keys('owner')).toEqual([
+      'home',
+      'businesses',
+      'people',
+      'money',
+      'team',
+      'platform',
+      'health',
+      'activity',
+    ]);
   });
 
-  it('support: businesses and people, no money, team, platform or activity log', () => {
-    expect(keys('support')).toEqual(['home', 'businesses', 'people']);
+  it('support: businesses, people and system health, no money, team, platform or activity log', () => {
+    expect(keys('support')).toEqual(['home', 'businesses', 'people', 'health']);
   });
 
   it('billing: businesses and money, no people, team, platform or activity log', () => {
@@ -27,6 +36,7 @@ describe('ops menu by role', () => {
     expect(canOpen('support', 'money')).toBe(false);
     expect(canOpen('billing', 'people')).toBe(false);
     expect(canOpen('billing', 'team')).toBe(false);
+    expect(canOpen('billing', 'health')).toBe(false);
     expect(canOpen('support', 'activity')).toBe(false);
     expect(canOpen('owner', 'activity')).toBe(true);
   });

@@ -52,6 +52,10 @@ tags:
     description: The terminal commands of operations, each with a preview and a run (M17-20).
   - name: E-mail
     description: The mail sender, the system e-mails, delivery counts and the exact-address lookup (M17-21).
+  - name: Health
+    description: >
+      System health (M17-19): failed and stuck background tasks, failing partner deliveries, broken connections and held
+      messages, per business and in total. Codes, counts and the age of the oldest only.
 paths:
   /auth/start:
     get:
@@ -1706,6 +1710,46 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Problem' }
+  /health:
+    get:
+      operationId: opsSystemHealth
+      tags: [Health]
+      summary: What is in trouble, per business and in total (counts and ages only)
+      description: >
+        The work queue is counted for every business in one statement; the rest inside each business's own transaction. The
+        businesses with work in trouble are read first, then the others, newest first, at most 500 per call: `complete` is
+        false when some were not read (`notOpened`) or could not be read (`unreadable`). Only businesses with at least one
+        thing in trouble are listed. No payload, error text, phone number, page or person's name; the business's own name
+        only, never in an address. Reads write no activity-log row.
+      x-ops-action: health.read
+      responses:
+        '200':
+          description: System health.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemHealth' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/health:
+    get:
+      operationId: opsBusinessHealth
+      tags: [Health]
+      summary: One business's health (every code, zeros included)
+      x-ops-action: health.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The business's health.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OneBusinessHealth' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /businesses/{businessId}/support-access:
     get:
       operationId: opsListSupportAccess
@@ -2027,6 +2071,77 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    HealthCode:
+      type: string
+      enum:
+        - work_dead
+        - work_outcome_unknown
+        - work_expired
+        - work_stuck_lease
+        - webhook_endpoint_failing
+        - webhook_delivery_dead
+        - whatsapp_broken
+        - meta_page_broken
+        - meta_ads_broken
+        - google_ads_broken
+        - unite_broken
+        - messages_held
+      description: >
+        work_dead: background tasks that gave up (age from their last try); work_outcome_unknown: tasks whose outcome must be
+        found out (last try); work_expired: tasks still waiting after their expiry (from the expiry); work_stuck_lease: tasks
+        whose worker went away (from the end of the lease); webhook_endpoint_failing: partner endpoints failing, paused or
+        disabled (since failing); webhook_delivery_dead: partner deliveries that gave up; whatsapp_broken, meta_page_broken,
+        meta_ads_broken, google_ads_broken, unite_broken: connections that need a look (since their last good contact or
+        health change); messages_held: sends still queued an hour after they were asked for.
+    HealthEntry:
+      type: object
+      required: [code, count, oldestSeconds]
+      additionalProperties: false
+      properties:
+        code: { $ref: '#/components/schemas/HealthCode' }
+        count: { type: integer, minimum: 0 }
+        oldestSeconds: { type: [integer, 'null'], minimum: 0, description: Age of the oldest in whole seconds; null when unknown or none. }
+    BusinessHealthRow:
+      type: object
+      required: [id, name, state, mode, signals]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: The business's own name. }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        mode: { type: string, enum: [normal, maintenance] }
+        signals:
+          type: array
+          description: The codes with a count above zero.
+          items: { $ref: '#/components/schemas/HealthEntry' }
+    SystemHealth:
+      type: object
+      required: [checkedAt, totals, businesses, opened, notOpened, unreadable, complete]
+      additionalProperties: false
+      properties:
+        checkedAt: { type: string, format: date-time }
+        totals:
+          type: array
+          description: Every code, zeros included, over the businesses read.
+          items: { $ref: '#/components/schemas/HealthEntry' }
+        businesses:
+          type: array
+          items: { $ref: '#/components/schemas/BusinessHealthRow' }
+        opened: { type: integer, minimum: 0 }
+        notOpened: { type: integer, minimum: 0 }
+        unreadable: { type: integer, minimum: 0 }
+        complete: { type: boolean }
+    OneBusinessHealth:
+      type: object
+      required: [checkedAt, businessId, signals]
+      additionalProperties: false
+      properties:
+        checkedAt: { type: string, format: date-time }
+        businessId: { type: string, format: uuid }
+        signals:
+          type: array
+          description: Every code, zeros included.
+          items: { $ref: '#/components/schemas/HealthEntry' }
     ReasonCode:
       type: string
       pattern: '^[a-z][a-z0-9_]{0,63}$'

@@ -5,7 +5,15 @@
 export const ROLES = ['owner', 'support', 'billing'] as const;
 export type OpsRole = (typeof ROLES)[number];
 
-export type MenuKey = 'home' | 'businesses' | 'people' | 'money' | 'team' | 'platform' | 'activity';
+export type MenuKey =
+  | 'home'
+  | 'businesses'
+  | 'people'
+  | 'money'
+  | 'team'
+  | 'platform'
+  | 'health'
+  | 'activity';
 
 export interface MenuEntry {
   key: MenuKey;
@@ -29,6 +37,8 @@ export const MENU: readonly MenuEntry[] = [
   { key: 'team', path: '/team', roles: ['owner'] },
   // settings, keys, maintenance, health, notices
   { key: 'platform', path: '/platform', roles: ['owner'] },
+  // M17-19: failed and stuck background tasks, failing deliveries, broken connections, held messages (counts only)
+  { key: 'health', path: '/health', roles: ['owner', 'support'] },
   // our team's activity log and its download
   { key: 'activity', path: '/activity', roles: ['owner'] },
 ];

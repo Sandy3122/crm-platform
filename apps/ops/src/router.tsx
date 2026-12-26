@@ -22,6 +22,8 @@ import { LoadingState } from '@/components/patterns/states';
 // M17-11 to M17-13: the money pages load on first visit (the console's bundle stays small)
 const MoneyPage = lazy(() => import('@ops/pages/money'));
 const PlatformPaymentsPage = lazy(() => import('@ops/pages/platform-payments'));
+// M17-19: system health, loaded on first visit
+const HealthPage = lazy(() => import('@ops/pages/health'));
 const later = (page: ReactNode) => (
   <Suspense fallback={<LoadingState variant="table" rows={6} />}>{page}</Suspense>
 );
@@ -47,6 +49,7 @@ export const router = createBrowserRouter([
       { path: 'platform/maintenance', element: <PlatformMaintenancePage /> },
       { path: 'platform/email', element: <PlatformEmailPage /> },
       { path: 'platform/payments', element: later(<PlatformPaymentsPage />) },
+      { path: 'health', element: later(<HealthPage />) },
       { path: 'activity', element: <ActivityPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
