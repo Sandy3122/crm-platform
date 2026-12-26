@@ -128,7 +128,11 @@ afterAll(async () => {
 
 describe('M17-11 manual billing: the same function as record-bundle', () => {
   it('the dry run writes nothing and logs a preview row; the confirmed entry issues the next number of the one sequence', async () => {
-    const dry = await as('billing').call('POST', `${billingOf(inr.tenantId)}/bundles`, bundle({ confirm: false }));
+    const dry = await as('billing').call(
+      'POST',
+      `${billingOf(inr.tenantId)}/bundles`,
+      bundle({ confirm: false }),
+    );
     expect(dry.status).toBe(200);
     expect(dry.body).toEqual({
       applied: false,
@@ -161,7 +165,7 @@ describe('M17-11 manual billing: the same function as record-bundle', () => {
       `${billingOf(aed.tenantId)}/bundles`,
       bundle({ startsOn: '2027-07-01', currency: 'AED', paid: true, ticket: 'OPS-1711' }),
     );
-    expect(next.body.invoiceNumber).toBe(cmd.invoiceNumber + 1);
+    expect(next.body.invoiceNumber).toBe((cmd.invoiceNumber ?? 0) + 1);
     // one clock time: the order of the rows is not asserted, only what they are
     expect((await actions('bundle.record', inr.tenantId)).map((r) => r.result).sort()).toEqual([
       'attempted',
@@ -171,7 +175,11 @@ describe('M17-11 manual billing: the same function as record-bundle', () => {
   });
 
   it('the same refusals as the command: a bad term is 422, an overlap 409, both logged with the function code', async () => {
-    const bad = await as('billing').call('POST', `${billingOf(inr.tenantId)}/bundles`, bundle({ termMonths: 4 }));
+    const bad = await as('billing').call(
+      'POST',
+      `${billingOf(inr.tenantId)}/bundles`,
+      bundle({ termMonths: 4 }),
+    );
     expect(bad).toMatchObject({
       status: 422,
       body: { code: 'validation_failed', errors: [{ field: 'termMonths', code: 'bad_term' }] },
@@ -191,10 +199,12 @@ describe('M17-11 manual billing: the same function as record-bundle', () => {
     const overlap = await as('billing').call('POST', `${billingOf(inr.tenantId)}/bundles`, bundle());
     expect(overlap).toMatchObject({ status: 409, body: { errors: [{ code: 'overlapping_bundle' }] } });
     const rows = await actions('bundle.record', inr.tenantId);
-    expect(rows.filter((r) => r.result === 'refused').map((r) => r.result_code).sort()).toEqual([
-      'bad_term',
-      'overlapping_bundle',
-    ]);
+    expect(
+      rows
+        .filter((r) => r.result === 'refused')
+        .map((r) => r.result_code)
+        .sort(),
+    ).toEqual(['bad_term', 'overlapping_bundle']);
   });
 
   it('a correction is a new entry: the old bundle reads void and its invoice is replaced, not changed', async () => {
@@ -218,7 +228,9 @@ describe('M17-11 manual billing: the same function as record-bundle', () => {
 
   it('a payment is recorded once: a second is 409 already_paid', async () => {
     const page = await as('billing').call('GET', billingOf(inr.tenantId));
-    const current = page.body.bundles.find((b: { paymentState: string }) => b.paymentState === 'recorded_unpaid');
+    const current = page.body.bundles.find(
+      (b: { paymentState: string }) => b.paymentState === 'recorded_unpaid',
+    );
     const body = { bundleId: current.id, confirm: true, reason: 'bank_transfer' };
     const dry = await as('billing').call('POST', `${billingOf(inr.tenantId)}/payments`, {
       ...body,
@@ -239,8 +251,8 @@ describe('M17-11 manual billing: the same function as record-bundle', () => {
     expect((await as('support').call('GET', '/billing/invoices')).status).toBe(403);
     expect((await as('support').call('GET', billingOf(inr.tenantId))).status).toBe(403);
     expect(
-      (await as('support').call('POST', `${billingOf(inr.tenantId)}/bundles`, bundle({ confirm: false }))).body
-        .code,
+      (await as('support').call('POST', `${billingOf(inr.tenantId)}/bundles`, bundle({ confirm: false })))
+        .body.code,
     ).toBe('role_forbidden');
     expect((await as('owner').call('GET', billingOf(uuidv7()))).status).toBe(404);
     expect((await as('owner').call('GET', billingOf('not-an-id'))).status).toBe(404);
@@ -282,11 +294,14 @@ describe('M17-12 providers, keys and payment links', () => {
     // the sign-in's authenticator code holds 10 minutes; after that the owner enters it again
     clock.advance(11 * 60_000);
     expect((await as('owner').call('POST', path, body)).body.code).toBe('step_up_required');
-    expect((await as('owner').call('POST', '/auth/step-up', { code: codeAt(ownerSecret, now()) })).status).toBe(
-      200,
-    );
+    expect(
+      (await as('owner').call('POST', '/auth/step-up', { code: codeAt(ownerSecret, now()) })).status,
+    ).toBe(200);
     const stored = await as('owner').call('POST', path, body);
-    expect(stored).toMatchObject({ status: 200, body: { provider: 'razorpay', keysEntered: true, mode: 'test' } });
+    expect(stored).toMatchObject({
+      status: 200,
+      body: { provider: 'razorpay', keysEntered: true, mode: 'test' },
+    });
     const wrong = await as('owner').call('POST', path, { ...body, mode: 'live' });
     expect(wrong).toMatchObject({ status: 422, body: { errors: [{ code: 'mode_mismatch' }] } });
     const on = await as('owner').call('POST', '/platform/payments/razorpay/enabled', {
@@ -297,13 +312,17 @@ describe('M17-12 providers, keys and payment links', () => {
     const read = await as('billing').call('GET', '/platform/payments');
     expect(read.status).toBe(200);
     const text = JSON.stringify([stored.body, on.body, read.body]);
-    for (const secret of [RZP_KEYS.keyId, RZP_KEYS.keySecret, RZP_KEYS.hookSecret]) expect(text).not.toContain(secret);
+    for (const secret of [RZP_KEYS.keyId, RZP_KEYS.keySecret, RZP_KEYS.hookSecret])
+      expect(text).not.toContain(secret);
     expect((await actions('provider.keys_set', null)).map((r) => r.result_code)).toContain('mode_mismatch');
   });
 
   it('the production flag reaches the key call: production refuses test-mode keys', async () => {
     await prodOwner.call('POST', '/auth/step-up', { code: codeAt(prodOwnerSecret, now()) });
-    const r = await prodOwner.call('POST', '/platform/payments/razorpay/keys', { ...RZP_KEYS, reason: 'keys' });
+    const r = await prodOwner.call('POST', '/platform/payments/razorpay/keys', {
+      ...RZP_KEYS,
+      reason: 'keys',
+    });
     expect(r).toMatchObject({ status: 409, body: { errors: [{ code: 'test_keys_in_production' }] } });
     const p = await prodOwner.call('GET', '/platform/payments');
     expect(p.body.production).toBe(true);
@@ -341,7 +360,9 @@ describe('M17-13 automatic renewal and payment matters', () => {
     expect(twice).toMatchObject({ status: 409, body: { errors: [{ code: 'renewal_on' }] } });
     const page = await as('billing').call('GET', billingOf(aed.tenantId));
     expect(page.body.renewal).toMatchObject({ state: 'requested', termMonths: 3 });
-    const off = await as('billing').call('POST', `${billingOf(aed.tenantId)}/renewal/stop`, { reason: 'customer_asked' });
+    const off = await as('billing').call('POST', `${billingOf(aed.tenantId)}/renewal/stop`, {
+      reason: 'customer_asked',
+    });
     expect(off).toMatchObject({ status: 202, body: { state: 'cancel_requested' } });
     const offAgain = await as('billing').call('POST', `${billingOf(aed.tenantId)}/renewal/stop`, {
       reason: 'customer_asked',
@@ -381,7 +402,11 @@ describe('no session and a CRM session are refused on every money route', () => 
     ['POST', () => `${billingOf(id())}/payments`, { bundleId: uuidv7(), confirm: false, reason: 'x' }],
     ['POST', () => `${billingOf(id())}/provider`, { provider: 'stripe', reason: 'x' }],
     ['POST', () => `${billingOf(id())}/links`, { bundleId: uuidv7(), reason: 'x' }],
-    ['POST', () => `${billingOf(id())}/renewal`, { termMonths: 3, amountMinor: 1, currency: 'AED', reason: 'x' }],
+    [
+      'POST',
+      () => `${billingOf(id())}/renewal`,
+      { termMonths: 3, amountMinor: 1, currency: 'AED', reason: 'x' },
+    ],
     ['POST', () => `${billingOf(id())}/renewal/stop`, { reason: 'x' }],
     ['GET', () => '/billing/invoices'],
     ['GET', () => '/billing/attention'],

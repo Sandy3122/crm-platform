@@ -9,11 +9,7 @@
 //   - no card data and no key in any answer.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recordBundle } from '../src/platform/billing/admin.ts';
-import {
-  onlinePaymentKinds,
-  setProviderEnabled,
-  storeProviderKeys,
-} from '../src/platform/billing/index.ts';
+import { onlinePaymentKinds, setProviderEnabled, storeProviderKeys } from '../src/platform/billing/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
@@ -36,8 +32,8 @@ let api: ApiHarness;
 let payer = '';
 let viewer = '';
 let other = '';
-let mine: { tenantId: string };
-let theirs: { tenantId: string };
+let mine: Awaited<ReturnType<typeof makeTenant>>;
+let theirs: Awaited<ReturnType<typeof makeTenant>>;
 let dueBundle = '';
 let theirBundle = '';
 
@@ -83,21 +79,16 @@ beforeAll(async () => {
   mine = await makeTenant(t.db, 'Payco Own Business', 'AE');
   theirs = await makeTenant(t.db, 'Payco Other Business', 'AE');
   const now = clock.now();
-  payer = await makeSession(t.db, mine.tenantId, (mine as { adminMembershipId: string }).adminMembershipId, now, [
+  payer = await makeSession(t.db, mine.tenantId, mine.adminMembershipId as string, now, [
     'billing.view',
     'billing.pay',
   ]);
   const m2 = await makeTenant(t.db, 'Payco Viewer Business', 'AE');
-  viewer = await makeSession(t.db, m2.tenantId, (m2 as { adminMembershipId: string }).adminMembershipId, now, [
+  viewer = await makeSession(t.db, m2.tenantId, m2.adminMembershipId as string, now, ['billing.view']);
+  other = await makeSession(t.db, theirs.tenantId, theirs.adminMembershipId as string, now, [
     'billing.view',
+    'billing.pay',
   ]);
-  other = await makeSession(
-    t.db,
-    theirs.tenantId,
-    (theirs as { adminMembershipId: string }).adminMembershipId,
-    now,
-    ['billing.view', 'billing.pay'],
-  );
   dueBundle = await unpaid(mine.tenantId, '2026-12-01');
   theirBundle = await unpaid(theirs.tenantId, '2026-12-01');
   await storeProviderKeys(t.db, secrets, clock, {
@@ -130,7 +121,10 @@ describe('billing.pay at the one permission point', () => {
 describe('Pay now', () => {
   it('with the provider off: 409 payment_refused provider_off, nothing queued', async () => {
     const r = await json(await post(`/v1/billing/bundles/${dueBundle}/pay`, payer));
-    expect(r).toMatchObject({ status: 409, body: { code: 'payment_refused', errors: [{ code: 'provider_off' }] } });
+    expect(r).toMatchObject({
+      status: 409,
+      body: { code: 'payment_refused', errors: [{ code: 'provider_off' }] },
+    });
     expect((await json(await get('/v1/billing/online', payer))).body.links).toEqual([]);
   });
 
@@ -145,7 +139,10 @@ describe('Pay now', () => {
   it('queues a link for the due bundle (202), and the repeat answers the same link (200); no key in the answer', async () => {
     const first = await post(`/v1/billing/bundles/${dueBundle}/pay`, payer);
     const a = await json(first);
-    expect(a).toMatchObject({ status: 202, body: { link: { bundle_id: dueBundle, state: 'requested', url: null } } });
+    expect(a).toMatchObject({
+      status: 202,
+      body: { link: { bundle_id: dueBundle, state: 'requested', url: null } },
+    });
     const b = await json(await post(`/v1/billing/bundles/${dueBundle}/pay`, payer));
     expect(b).toMatchObject({ status: 200, body: { link: { id: a.body.link.id } } });
     const view = await json(await get('/v1/billing/online', payer));
@@ -165,7 +162,10 @@ describe('automatic renewal from the business', () => {
       body: { renewal: { state: 'requested', term_months: 3, amount_minor: 75_000, currency: 'AED' } },
     });
     const twice = await json(await post('/v1/billing/renewal', payer));
-    expect(twice).toMatchObject({ status: 409, body: { code: 'payment_refused', errors: [{ code: 'renewal_on' }] } });
+    expect(twice).toMatchObject({
+      status: 409,
+      body: { code: 'payment_refused', errors: [{ code: 'renewal_on' }] },
+    });
     const off = await json(await post('/v1/billing/renewal/cancel', payer));
     expect(off).toMatchObject({ status: 202, body: { renewal: { state: 'cancel_requested' } } });
     // cancelling twice is the same cancel (no second provider call)
@@ -173,12 +173,18 @@ describe('automatic renewal from the business', () => {
     expect(offAgain).toMatchObject({ status: 202, body: { renewal: { state: 'cancel_requested' } } });
     // a business that never switched it on: 409 renewal_off
     const never = await json(await post('/v1/billing/renewal/cancel', other));
-    expect(never).toMatchObject({ status: 409, body: { code: 'payment_refused', errors: [{ code: 'renewal_off' }] } });
+    expect(never).toMatchObject({
+      status: 409,
+      body: { code: 'payment_refused', errors: [{ code: 'renewal_off' }] },
+    });
   });
 
   it('with the provider off, renewal cannot start but the business could still cancel above', async () => {
     await enable(false);
     const r = await json(await post('/v1/billing/renewal', other));
-    expect(r).toMatchObject({ status: 409, body: { code: 'payment_refused', errors: [{ code: 'provider_off' }] } });
+    expect(r).toMatchObject({
+      status: 409,
+      body: { code: 'payment_refused', errors: [{ code: 'provider_off' }] },
+    });
   });
 });
