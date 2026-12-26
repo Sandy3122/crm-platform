@@ -531,6 +531,49 @@ export async function fingerprintKeysFit(
   return unproven.rows[0]?.n === 0 ? 'fit' : 'wrong';
 }
 
+/**
+ * Per erasure (M12-20-F2, re-check of the rights audit): of the newest `latestPerKey` erasures of each configured key version and
+ * key owner in the caller's tenant, how many these keys prove (`fit`) and how many they do not (`unfit`); and the key versions
+ * erasures were written with that these keys do not have (they cannot be checked, so they count in neither). An erasure from
+ * before M12-04 has no check row and cannot be told from a wrong key: it counts as unfit (none exists in production).
+ */
+export async function erasureKeyFitCounts(
+  tx: TenantTx,
+  keys: FingerprintKeys,
+  latestPerKey: number,
+): Promise<{ fit: number; unfit: number; missingVersions: number[] }> {
+  const used = await erasureKeyVersionsUsed(tx);
+  const missingVersions = used.filter((v) => !keys.versions.includes(v));
+  const groups = await sql<{ ledger_id: string; key_version: number; key_owner: string | null }>`
+    select ledger_id, key_version, key_owner from (
+      select d.*, row_number() over (partition by key_version, key_owner order by ledger_id desc) as n
+        from (select distinct ledger_id, key_version, key_owner from platform.erasure_fingerprint
+               where key_version = any(${[...keys.versions]}::smallint[])) d) x
+     where n <= ${latestPerKey}`.execute(tx.db);
+  if (groups.rows.length === 0) return { fit: 0, unfit: 0, missingVersions };
+  const checks = groups.rows.map((x) => ({
+    ledger: x.ledger_id,
+    version: x.key_version,
+    owner: x.key_owner,
+    print: fingerprint(
+      keys.forTenant(x.key_owner ?? tx.tenantId, x.key_version),
+      'phone',
+      keyCheckValue(x.ledger_id),
+    ).toString('hex'),
+  }));
+  const r = await sql<{ fit: number; total: number }>`
+    select count(*) filter (where exists (select 1 from platform.erasure_fingerprint f
+                                           where f.kind = 'phone' and f.key_version = c.version and f.ledger_id = c.ledger
+                                             and f.key_owner is not distinct from c.owner
+                                             and f.fingerprint = decode(c.print, 'hex')))::int as fit,
+           count(*)::int as total
+      from jsonb_to_recordset(${JSON.stringify(checks)}::jsonb) as c(ledger uuid, version smallint, owner uuid, print text)`.execute(
+    tx.db,
+  );
+  const fit = r.rows[0]?.fit ?? 0;
+  return { fit, unfit: (r.rows[0]?.total ?? 0) - fit, missingVersions };
+}
+
 /** The key versions the erasures of the caller's tenant were written with (M12-20-F2: a dropped version is named at start). */
 export async function erasureKeyVersionsUsed(tx: TenantTx): Promise<number[]> {
   const r = await sql<{ v: number }>`
