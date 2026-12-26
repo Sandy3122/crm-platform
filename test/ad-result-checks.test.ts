@@ -427,18 +427,25 @@ describe('the id a platform counts a lead by', () => {
     expect(chooseClickId('meta', 'main', ids({ metaLeadId: 'ml', fbc: 'fb.1.1.x', gclid: 'g' }))?.kind).toBe(
       'meta_lead_id',
     );
-    expect(chooseClickId('meta', 'main', ids({ fbc: 'fb.1.1.x', fbclid: 'x' }))).toMatchObject({
+    // M16-13c: a website lead's Meta click only with the business's switch on
+    const web = { phone: false, email: false, website: true };
+    expect(chooseClickId('meta', 'main', ids({ fbc: 'fb.1.1.x', fbclid: 'x' }), web)).toMatchObject({
       kind: 'fbc',
       value: 'fb.1.1.x',
     });
-    expect(chooseClickId('meta', 'main', ids({ fbclid: 'abc', clickedAt: at }))).toMatchObject({
+    expect(chooseClickId('meta', 'main', ids({ fbclid: 'abc', clickedAt: at }), web)).toMatchObject({
       kind: 'fbc',
       value: `fb.1.${at.getTime()}.abc`,
     });
     expect(
-      chooseClickId('meta', 'main', ids({ fbclid: 'abc' })),
+      chooseClickId('meta', 'main', ids({ fbclid: 'abc' }), web),
       'no click time: no fbc can be made',
     ).toBeNull();
+    expect(
+      chooseClickId('meta', 'main', ids({ fbc: 'fb.1.1.x', fbclid: 'x', clickedAt: at })),
+      'website leads switched off (the default): no fbc',
+    ).toBeNull();
+    expect(chooseClickId('meta', 'main', ids({ fbc: 'fb.1.1.x' }), { ...web, website: false })).toBeNull();
     expect(
       chooseClickId('meta', 'whatsapp', ids({ ctwaClid: 'w', metaLeadId: 'ml', waClickedAt: at })),
     ).toMatchObject({
