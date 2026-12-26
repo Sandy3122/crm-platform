@@ -34,7 +34,14 @@ import {
   valuesOfRule,
   WHATSAPP_EVENTS,
 } from './results-rules';
-import { channelName, eventHelp, eventName, fieldWords, platformName } from './results-words';
+import {
+  channelName,
+  eventHelp,
+  eventName,
+  fieldWords,
+  platformName,
+  whatsappEventsWhy,
+} from './results-words';
 
 type Create = components['schemas']['AdResultRuleCreate'];
 type Change = components['schemas']['AdResultRuleChange'];
@@ -196,6 +203,11 @@ export function RuleForm({
             <Radio value="main">{channelName('main')}</Radio>
             <Radio value="whatsapp">{channelName('whatsapp')}</Radio>
           </RadioGroup>
+          {values.channel === 'whatsapp' ? (
+            <p className={QUIET} data-hint="whatsapp-events">
+              {whatsappEventsWhy()}
+            </p>
+          ) : null}
         </div>
       ) : null}
       <FormField
