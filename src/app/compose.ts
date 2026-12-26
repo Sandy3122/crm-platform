@@ -151,6 +151,7 @@ import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { createMessageErasure } from './message-erasure.ts';
+import { opsPlatformDepsOf, opsPlatformRoutes } from './ops-platform-routes.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { remindNew } from './restore-reminders.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
@@ -583,7 +584,15 @@ export function composeApi(deps: {
     },
     // M17-03/04 (PADR-102): the operator console's API on its own address (CRM_OPS_HOST), with the identity keys and the mailer
     ...(config.identity && deps.mailer && config.http.opsHost
-      ? { ops: { host: config.http.opsHost, identityKeys: config.identity, mailer: deps.mailer } }
+      ? {
+          ops: {
+            host: config.http.opsHost,
+            identityKeys: config.identity,
+            mailer: deps.mailer,
+            // M17-20/21: the Platform pages (settings, maintenance, e-mail)
+            routes: [opsPlatformRoutes(opsPlatformDepsOf(config, deps.secrets, permissions))],
+          },
+        }
       : {}),
     // M10-04c (PADR-091): the one platform-wide passkey site; absent outside production = the development one
     ...(config.webauthn ? { webauthn: config.webauthn } : {}),
