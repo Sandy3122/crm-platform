@@ -89,7 +89,10 @@ class SendPortError extends Error {
 
 const OUTBOX_DEFAULT_MS = 7 * 24 * 3_600_000;
 
-/** The key of the recipient hash, derived from the fingerprint root key (purpose-separated by its label). */
+/**
+ * The platform key of the recipient hash, derived from the fingerprint root key (purpose-separated by its label). The send path
+ * derives one key per business from it (M12-06b-F2), so equal numbers in two businesses give different codes.
+ */
 export function sendRecipientKey(fingerprintRootKey: Buffer | undefined): string | undefined {
   if (!fingerprintRootKey) return undefined;
   return createHmac('sha256', fingerprintRootKey).update('messaging.recipient_hash.v1').digest('hex');
