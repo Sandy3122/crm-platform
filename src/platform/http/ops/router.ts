@@ -24,12 +24,15 @@ import {
   csrfMatches,
   decideOps,
   isOpsAction,
+  OPS_ACTIONS,
   OPS_CSRF_HEADER,
   OPS_SESSION_COOKIE,
   type OperatorPrincipal,
+  type OpsActionRule,
   type OpsActor,
   type OpsKeys,
   recordOpsRefusal,
+  stepUpOperator,
 } from '../../ops/index.ts';
 import { rejectQueryCredentials } from '../auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
@@ -122,6 +125,8 @@ export interface OpsDeps {
   host: string;
   keys: OpsKeys;
   mailer: Mailer;
+  /** M17-16/17: the CRM's web address (the staff app's origin), where a hand-off code is exchanged */
+  crmOrigin?: string;
 }
 
 /** What an ops route with an action gets: the signed-in operator, the checked reason and ticket, the log's actor. */
@@ -343,6 +348,39 @@ export function registerOps(
                 if (decision.code === 'step_up_required')
                   throw new OpsProblem('step_up_required', { stepUpRequired: true });
                 throw new OpsProblem('role_forbidden');
+              }
+              // M17-17: an action that needs the authenticator code at this moment (founder_look.start) checks it here, after
+              // the table allowed it and before the handler; a wrong code is logged by stepUpOperator and as this action's refusal
+              const rule: OpsActionRule = OPS_ACTIONS[action as keyof typeof OPS_ACTIONS];
+              if (rule.codeNow) {
+                const code = (body as { code?: unknown }).code;
+                const refuse = (refusal: string) =>
+                  recordOpsRefusal(
+                    deps.db,
+                    deps.clock,
+                    actor,
+                    { action, reasonCode: decision.reason },
+                    refusal,
+                  );
+                if (typeof code !== 'string' || !/^[0-9]{6}$/.test(code)) {
+                  await refuse('validation_failed');
+                  throw new OpsProblem('validation_failed', {
+                    errors: [{ field: 'code', code: 'required' }],
+                  });
+                }
+                const checked = await stepUpOperator(
+                  { db: deps.db, clock: deps.clock, mailer: deps.mailer, keys: deps.keys },
+                  principal,
+                  { code, source: req.ip },
+                );
+                if (checked.status === 'rate_limited') {
+                  await refuse('rate_limited');
+                  throw new OpsProblem('rate_limited', { retryAfterSeconds: checked.retryAfterSeconds });
+                }
+                if (checked.status !== 'stepped_up') {
+                  await refuse('totp_invalid');
+                  throw new OpsProblem('totp_invalid');
+                }
               }
               return handler(req as FastifyRequest<{ Body: never }>, reply, {
                 principal,
