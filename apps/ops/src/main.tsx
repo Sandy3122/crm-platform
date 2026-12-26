@@ -1,12 +1,11 @@
 import { I18nProvider, useLingui } from '@lingui/react';
 import { StepUpDialog } from '@ops/components/step-up-dialog';
 import { i18n, ready } from '@ops/lib/i18n';
-import { router } from '@ops/router';
+import { AppRouter } from '@ops/router';
 import { boot } from '@ops/session/boot';
 import { StrictMode } from 'react';
 import { I18nProvider as AriaLocale } from 'react-aria-components';
 import { createRoot } from 'react-dom/client';
-import { RouterProvider } from 'react-router';
 import { initTheme } from '@/lib/theme';
 import './index.css';
 
@@ -28,7 +27,7 @@ void ready.then(() =>
     <StrictMode>
       <I18nProvider i18n={i18n}>
         <AriaLanguage>
-          <RouterProvider router={router} />
+          <AppRouter />
           <StepUpDialog />
         </AriaLanguage>
       </I18nProvider>
