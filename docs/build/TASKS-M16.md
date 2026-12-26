@@ -755,6 +755,7 @@ Size, gzip, against the build before this repair (measured 2026-12-25): all Java
 - [x] A message function is recognised by where it comes from, not by its name. (unit tests of the same file)
 - [x] A translated catalogue with uncompiled texts is compiled in the build, one that is not readable stops it. (unit tests of the same file)
 - [x] Built and looked at in a browser after the last change: `production-build.spec.ts` 4 of 4 on the final build, and the contacts list and the report table looked at in screenshots.
+Short ids (added 2026-12-26, build only, `apps/web/build/messages.ts`): the earlier shortening was dropped because a translation could be missed silently and every release would rename ids. Now the code is the start of a hash of the id (3 characters or more, one more only for ids that start alike), so the same id keeps its code; source files, `lingui extract`, tests and the development server keep the long ids. The build stops on two ids with one code, on a computed id that is not listed in `COMPUTED_IDS`, on an id in a catalogue that no message of the code has, and on a long id left in the built files. Ids that are also a key of something else (a `{ id, message }` object: the tenant's own words are found by it) or a plain string elsewhere stay long (150 of 4,822). Size (gzip, sum): 694.60 to 688.97 kB (-5.6); first load 235.16 to 234.83 kB. Proof: `production-messages.test.ts` (made-up Arabic and Hindi catalogues, every message equal to development) and the built app looked at in en, ar and hi.
 Reviewers: independent-reviewer.
 
 ---
