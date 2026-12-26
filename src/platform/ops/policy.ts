@@ -76,6 +76,10 @@ export const OPS_ACTIONS = {
   'settings.change': { roles: OWNER, reason: true },
   'maintenance.run': { roles: OWNER, reason: true },
   'notice.send': { roles: OWNER, reason: true },
+  // M17-22: notices to businesses, owner and support (the support team tells businesses about planned work); the list, one
+  // notice and the audience count are reads; making, changing and ending one take a reason
+  'notice.read': { roles: OWNER_SUPPORT },
+  'notice.write': { roles: OWNER_SUPPORT, reason: true },
 } as const satisfies Record<string, OpsActionRule>;
 
 export type OpsAction = keyof typeof OPS_ACTIONS;
