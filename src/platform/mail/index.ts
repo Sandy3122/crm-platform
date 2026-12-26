@@ -17,6 +17,7 @@ export type {
   Mailer,
   OperatorInviteMail,
   OperatorSignInMail,
+  OpsDecisionDueMail,
   PaymentNoticeKind,
   RenewalNoticeFacts,
   RenewalNoticeKind,
@@ -40,6 +41,7 @@ export const unconfiguredMailer: Mailer = {
   sendAdminNotice: () => Promise.reject(new Error('no mail sender configured')),
   sendOperatorCode: () => Promise.reject(new Error('no mail sender configured')),
   sendOperatorSignIn: () => Promise.reject(new Error('no mail sender configured')),
+  sendOpsDecisionDue: () => Promise.reject(new Error('no mail sender configured')),
   sendTestMessage: () => Promise.reject(new Error('no mail sender configured')),
   sendOperatorInvite: () => Promise.reject(new Error('no mail sender configured')),
 };

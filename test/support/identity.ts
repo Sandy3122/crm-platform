@@ -12,6 +12,7 @@ import type {
   Mailer,
   OperatorInviteMail,
   OperatorSignInMail,
+  OpsDecisionDueMail,
   SecondFactorChangedMail,
   TestMail,
 } from '../../src/platform/mail/index.ts';
@@ -54,6 +55,10 @@ export class OutboxMailer implements Mailer {
   }
   async sendOperatorSignIn(mail: OperatorSignInMail): Promise<void> {
     this.operatorSignIns.push(mail);
+  }
+  readonly opsDecisionDue: OpsDecisionDueMail[] = [];
+  async sendOpsDecisionDue(mail: OpsDecisionDueMail): Promise<void> {
+    this.opsDecisionDue.push(mail);
   }
   /** M17-21: the operator console's test sends */
   readonly testMessages: TestMail[] = [];

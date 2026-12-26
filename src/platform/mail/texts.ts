@@ -9,6 +9,7 @@ import type {
   LoginCodeMail,
   OperatorInviteMail,
   OperatorSignInMail,
+  OpsDecisionDueMail,
   SecondFactorChangedMail,
   TestMail,
 } from './types.ts';
@@ -34,6 +35,7 @@ export type SystemMail =
   | ({ kind: 'operator_sign_in' } & OperatorSignInMail)
   | ({ kind: 'operator_invite' } & OperatorInviteMail)
   | ({ kind: 'test_message' } & TestMail)
+  | ({ kind: 'ops_decision_due' } & OpsDecisionDueMail)
   | AdminNoticeMail;
 
 export type SystemMailKind =
@@ -45,6 +47,7 @@ export type SystemMailKind =
   | 'operator_sign_in'
   | 'operator_invite'
   | 'test_message'
+  | 'ops_decision_due'
   | AdminNoticeKind;
 
 export function systemMailText(mail: SystemMail, product = PRODUCT): { subject: string; text: string } {
@@ -93,6 +96,18 @@ export function systemMailText(mail: SystemMail, product = PRODUCT): { subject: 
         subject: `${product}: test e-mail`,
         text: `This is a test e-mail from the ${product} operator console, sent at ${mail.at.toISOString().slice(0, 16).replace('T', ' ')} UTC.\n\nNothing needs to be done.\n`,
       };
+    // M17-09 (PADR-102): the daily list for our owners; counts and the console's link only, never a business's name or id
+    case 'ops_decision_due': {
+      const n = mail.businesses;
+      const word = `business${n === 1 ? '' : 'es'}`;
+      return {
+        subject: `${product}: ${n} ${word} need a decision`,
+        text:
+          `${n} ${word} need a decision today.\n\n` +
+          `Bundle ended with no renewal: ${mail.bundleEnded}\nSuspension reached its decision day: ${mail.suspensionDue}\n\n` +
+          `Nothing changes by itself. See the list in the operator console:\n${mail.link}\n`,
+      };
+    }
     default:
       // M11-04 and later: an administrator notice; the words come from facts that hold no tenant or personal data
       return adminNoticeText(product, mail);
@@ -204,6 +219,18 @@ export const SYSTEM_MAILS: readonly { kind: SystemMailKind; group: SystemMailGro
     kind: 'test_message',
     group: 'operators',
     sample: { kind: 'test_message', to: SAMPLE_TO, at: new Date('2027-01-01T09:30:00Z') },
+  },
+  {
+    kind: 'ops_decision_due',
+    group: 'operators',
+    sample: {
+      kind: 'ops_decision_due',
+      to: SAMPLE_TO,
+      businesses: 3,
+      bundleEnded: 2,
+      suspensionDue: 1,
+      link: 'https://ops.example.test/',
+    },
   },
 ];
 

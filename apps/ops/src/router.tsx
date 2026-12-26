@@ -4,14 +4,15 @@ import { Layout } from '@ops/components/layout';
 import { ActivityPage } from '@ops/pages/activity';
 import { BusinessPage } from '@ops/pages/business';
 import { BusinessesPage } from '@ops/pages/businesses';
+import { HomePage } from '@ops/pages/home';
 import { NewBusinessPage } from '@ops/pages/new-business';
 import { NewTestBusinessPage } from '@ops/pages/new-test-business';
 import { NotFoundPage } from '@ops/pages/not-found';
+import { PeoplePage } from '@ops/pages/people';
 import { PlatformEmailPage } from '@ops/pages/platform/email';
 import { PlatformIndexPage } from '@ops/pages/platform/index';
 import { PlatformMaintenancePage } from '@ops/pages/platform/maintenance';
 import { PlatformSettingsPage } from '@ops/pages/platform/settings';
-import { PeoplePage } from '@ops/pages/people';
 import { SectionPage } from '@ops/pages/section';
 import { SignInPage } from '@ops/pages/sign-in';
 import { TeamPage } from '@ops/pages/team';
@@ -28,13 +29,17 @@ const later = (page: ReactNode) => (
   <Suspense fallback={<LoadingState variant="table" rows={6} />}>{page}</Suspense>
 );
 
+// The plan editor is for the owner only and is opened rarely: it loads when it is opened, not with the first page.
+const PlansPage = lazy(() => import('@ops/pages/plans').then((m) => ({ default: m.PlansPage })));
+
 export const router = createBrowserRouter([
   { path: '/sign-in', element: <SignInPage /> },
   {
     path: '/',
     element: <Layout />,
     children: [
-      { index: true, element: <SectionPage section="home" key="home" /> },
+      // Needs a decision (M17-09): every role
+      { index: true, element: <HomePage /> },
       // the business's id in the address, never its name
       { path: 'businesses', element: <BusinessesPage /> },
       { path: 'businesses/new', element: <NewBusinessPage /> },
@@ -48,6 +53,8 @@ export const router = createBrowserRouter([
       { path: 'platform/settings', element: <PlatformSettingsPage /> },
       { path: 'platform/maintenance', element: <PlatformMaintenancePage /> },
       { path: 'platform/email', element: <PlatformEmailPage /> },
+      // the plan editor (M17-08): owner only, under Platform
+      { path: 'platform/plans', element: later(<PlansPage />) },
       { path: 'platform/payments', element: later(<PlatformPaymentsPage />) },
       { path: 'health', element: later(<HealthPage />) },
       { path: 'activity', element: <ActivityPage /> },

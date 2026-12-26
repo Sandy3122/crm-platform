@@ -157,6 +157,7 @@ import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { createMessageErasure } from './message-erasure.ts';
+import { opsActionPorts } from './ops-business-actions.ts';
 import { opsPlatformDepsOf, opsPlatformRoutes } from './ops-platform-routes.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { remindNew } from './restore-reminders.ts';
@@ -609,6 +610,15 @@ export function composeApi(deps: {
             routes: [opsPlatformRoutes(opsPlatformDepsOf(config, deps.secrets, permissions))],
             // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
             ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
+            // M17-09/10: State and Close account call the commands' functions with the commands' pieces
+            actions: opsActionPorts({
+              db,
+              clock,
+              config,
+              runtime,
+              secrets: deps.secrets,
+              permissions: buildPermissionCatalogue(),
+            }),
             // M17-11 to M17-13: provider keys go into the secret store; production refuses test-mode keys
             billing: {
               ...(deps.secrets ? { secrets: deps.secrets } : {}),

@@ -134,6 +134,10 @@ export async function mockOpsApi(target: Page | BrowserContext, opts: MockOption
       signedIn = false;
       return route.fulfill({ status: 204 });
     }
+    // Home's Needs a decision list (M17-09): empty unless a spec mocks it (business-actions-mock.ts)
+    if (method === 'GET' && path === '/decision-due') return route.fulfill({ json: { items: [] } });
+    // and its payment matters (M17-13): none unless a spec mocks them
+    if (method === 'GET' && path === '/billing/attention') return route.fulfill({ json: { items: [] } });
     // M17-15: People
     if (method === 'POST' && path === '/staff-users/lookup') {
       const body = req.postDataJSON() as { email?: string };

@@ -2,7 +2,7 @@
 // payment providers, notices) add their link here.
 
 import { t } from '@ops/lib/t';
-import { ChevronRight, Mail, Settings, Wrench } from 'lucide-react';
+import { ChevronRight, Gauge, Mail, Settings, Wrench } from 'lucide-react';
 import { Link } from 'react-router';
 import { Icon } from '@/components/ui/icon';
 import { PlatformFrame } from './parts';
@@ -34,6 +34,17 @@ export function PlatformIndexPage() {
       text: t(
         'ops.platform.index.email',
         'Mail sender, system e-mails, delivery counts and the lookup of one address.',
+      ),
+    },
+    // M17-08: the plan catalogue and its limits
+    {
+      to: '/platform/plans',
+      icon: Gauge,
+      name: 'Gauge',
+      title: t('ops.plans.open', 'Plans and limits'),
+      text: t(
+        'ops.platform.index.plans',
+        'Each plan’s limits and how far a business may be moved from them.',
       ),
     },
   ];

@@ -127,6 +127,10 @@ export function recordingMailer(
       () => 'operator_invite',
       (m) => inner.sendOperatorInvite(m),
     ),
+    sendOpsDecisionDue: wrap(
+      () => 'ops_decision_due',
+      (m) => inner.sendOpsDecisionDue(m),
+    ),
   };
 
   let writing: Promise<void> = Promise.resolve();

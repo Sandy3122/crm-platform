@@ -14,6 +14,7 @@ import type {
   Mailer,
   OperatorInviteMail,
   OperatorSignInMail,
+  OpsDecisionDueMail,
   SecondFactorChangedMail,
   TestMail,
 } from './types.ts';
@@ -103,5 +104,6 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
     sendOperatorSignIn: (m: OperatorSignInMail) => sendText({ kind: 'operator_sign_in', ...m }),
     sendTestMessage: (m: TestMail) => sendText({ kind: 'test_message', ...m }),
     sendOperatorInvite: (m: OperatorInviteMail) => sendText({ kind: 'operator_invite', ...m }),
+    sendOpsDecisionDue: (m: OpsDecisionDueMail) => sendText({ kind: 'ops_decision_due', ...m }),
   };
 }

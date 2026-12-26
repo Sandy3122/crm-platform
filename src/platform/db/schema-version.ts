@@ -109,7 +109,9 @@
 // M17-16/17: both move to 104. The hand-off exchange, the view gate, the support and look routes, the hourly view sweep
 // and the offboarding step read and write platform.founder_look, operator_handoff and operator_look_read, which schema 103
 // does not have (42P01 on 103).
-export const SUPPORTED_SCHEMA = { min: 104, latest: 104 } as const;
+// M17-08/09/10: both move to 105. The worker's daily decision mail reads and writes platform.ops_daily_mail (42P01 on 104),
+// and the plan editor writes platform.plan as crm_provisioner, which has no write grant on 104 (42501 on 104).
+export const SUPPORTED_SCHEMA = { min: 105, latest: 105 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

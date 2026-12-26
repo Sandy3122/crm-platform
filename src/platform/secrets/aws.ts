@@ -46,8 +46,8 @@ import {
 } from '@aws-sdk/client-secrets-manager';
 import { withDeadline } from '../deadline.ts';
 import {
-  checkRef,
   checkBusiness,
+  checkRef,
   checkTenant,
   checkValue,
   isSecretRef,

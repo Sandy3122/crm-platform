@@ -90,6 +90,7 @@ import {
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { type DecisionDueMailDeps, sendDecisionDueMail } from '../platform/ops/decision-due-mail.ts';
 import { sweepOperatorViews } from '../platform/ops/index.ts';
 import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
 import { type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
@@ -557,6 +558,11 @@ export interface HourlySweeps {
   files?: Files | undefined;
   /** M12-20-F2 (review M3): the erasure keys, checked against each business's erasures (absent: development, not checked) */
   erasureKeys?: FingerprintKeys | undefined;
+  /**
+   * M17-09: the daily "Needs a decision" mail to our active owners (src/platform/ops/decision-due-mail.ts). Absent (no mailer,
+   * no identity keys or no operator console address): not sent; the daily log line stays.
+   */
+  opsMail?: Omit<DecisionDueMailDeps, 'db' | 'clock'> | undefined;
 }
 
 /** The checks the worker makes at its start and every hour. Answers the timer, for the stop of the process. */
@@ -564,7 +570,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
   // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
   // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
   // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
-  const { db, registry, catalogue, clock, log, baseLog, secrets, files, erasureKeys } = o;
+  const { db, registry, catalogue, clock, log, baseLog, secrets, files, erasureKeys, opsMail } = o;
   const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
   const errorCode = (e: unknown): string => {
     const c = (e as { code?: unknown }).code;
@@ -803,6 +809,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         log.warn('billing.decision_due_failed', { error_code: errorCode(e) });
       }
     }
+    // M17-09: the same list to our active owners by e-mail, once a day whatever the number of worker copies (counts only)
+    if (opsMail)
+      try {
+        const sent = await sendDecisionDueMail({ db, clock, ...opsMail });
+        if (sent.status === 'sent') log.info('ops.decision_due_mailed', { count: sent.recipients });
+      } catch (e) {
+        log.warn('ops.decision_due_mail_failed', { error_code: errorCode(e) });
+      }
     // M17-16/17: founder looks whose time is over get their end row in our log; unused codes and idle view sessions end
     try {
       await sweepOperatorViews(db, clock);
@@ -915,6 +929,15 @@ if (import.meta.main) {
         baseLog: createLogger({ clock: systemClock }),
         secrets,
         files: filesFromConfig(config),
+        ...(config.identity && config.http.opsHost
+          ? {
+              opsMail: {
+                mailer: recorded.mailer,
+                keys: config.identity,
+                consoleOrigin: `https://${config.http.opsHost}`,
+              },
+            }
+          : {}),
         ...(config.retention.fingerprintRootKey
           ? { erasureKeys: fingerprintKeys(config.retention.fingerprintRootKey) }
           : {}),

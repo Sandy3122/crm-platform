@@ -14,6 +14,7 @@ import type { SignupService } from '../identity/signup.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Mailer } from '../mail/index.ts';
+import type { OpsActionPorts } from '../ops/action-ports.ts';
 import type { OpsBusinessPorts } from '../ops/business-ports.ts';
 import { admitView } from '../ops/handoff.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
@@ -40,9 +41,12 @@ import { opsAccessRoutes } from './ops/access-routes.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
 import { opsBillingRoutes } from './ops/billing-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
+import { opsCloseRoutes } from './ops/close-routes.ts';
 import { type OpsHealthDeps, opsHealthRoutes } from './ops/health-routes.ts';
 import { opsPeopleRoutes } from './ops/people-routes.ts';
+import { opsPlanRoutes } from './ops/plan-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
+import { opsStateRoutes } from './ops/state-routes.ts';
 import { opsTeamRoutes } from './ops/team-routes.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
@@ -223,6 +227,8 @@ export function buildServer(deps: {
     routes?: readonly OpsRoutes[];
     /** M17-07: the shared functions of create-tenant and create-sandbox, and the invite; without them those routes answer 503 */
     businesses?: OpsBusinessPorts;
+    /** M17-09/10: what State and Close account need from the application; without them those routes answer 503 */
+    actions?: OpsActionPorts;
     /**
      * M17-11 to M17-13: the money routes' secret store (provider keys; absent: keys and switches answer 503) and the
      * deployment's production flag (absent: the environment's), passed to every provider key and switch call
@@ -535,6 +541,10 @@ export function buildServer(deps: {
         [
           opsAuthRoutes,
           opsBusinessRoutes(deps.ops.businesses),
+          // M17-08 to M17-10: plans and limits, state and decision-due, close account and moves
+          opsPlanRoutes,
+          opsStateRoutes(deps.ops.actions),
+          opsCloseRoutes(deps.ops.actions),
           opsAccessRoutes(),
           opsBillingRoutes({
             secrets: deps.ops.billing?.secrets,

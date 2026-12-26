@@ -467,7 +467,9 @@ describe('every bundle write takes one path: the business lock, then the check, 
     const holder = await t.raw('postgres');
     try {
       await holder.query('begin');
-      await holder.query(`select pg_advisory_xact_lock(hashtextextended('tenant_bundle:' || $1, 0))`, [b.tenantId]);
+      await holder.query(`select pg_advisory_xact_lock(hashtextextended('tenant_bundle:' || $1, 0))`, [
+        b.tenantId,
+      ]);
       const waiting = entry(t.db, b.tenantId, '2027-05-01');
       for (let i = 0; i < 100; i++) {
         const r = await root.query(

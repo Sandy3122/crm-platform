@@ -85,7 +85,6 @@ export {
   adResultRestoreSinks,
 } from './export-sources.ts';
 export { GOOGLE_LISTS_DAY_BUDGET, GoogleListsQuota } from './google-lists-quota.ts';
-export { adResultHealthSource } from './health.ts';
 export {
   beginGooglePick,
   endGooglePicks,
@@ -104,6 +103,7 @@ export {
   startGoogleSignIn,
   useGoogleSignIn,
 } from './google-sign-in.ts';
+export { adResultHealthSource } from './health.ts';
 // M16-12b: the log, "Send again", the rights, the routes and the warnings
 export {
   AD_RESULT_LOG_DEFAULT,

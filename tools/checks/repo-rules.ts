@@ -106,7 +106,8 @@ export const RULES: Rule[] = [
     appliesTo: /^src\/.*\.ts$/,
     allowIn: /^src\/platform\/(db\/index|tenancy\/billing)\.ts$/,
     pattern: /\bwithProvisionerChecked\s*\(/,
-    message: 'only src/platform/tenancy/billing.ts opens a checked provisioning write (the one nested transaction)',
+    message:
+      'only src/platform/tenancy/billing.ts opens a checked provisioning write (the one nested transaction)',
   },
   {
     id: 'migrations-never-weaken-rls',

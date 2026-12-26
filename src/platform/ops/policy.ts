@@ -44,7 +44,14 @@ export const OPS_ACTIONS = {
   'business.create_sandbox': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'business.invite_resend': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'business.connections': { roles: OWNER_SUPPORT, reason: true },
-  // plans, state, close, restore, move (M17-08 to M17-10)
+  // plans, state, close, restore, move (M17-08 to M17-10). The commands' ticket is required by these routes' body schema
+  // (it goes into the business's own audit row), so the rules below keep reason only.
+  // M17-08: the plan catalogue and a business's plan and limits are platform data: every role reads them
+  'plan.read': { roles: ALL },
+  // M17-08: Platform -> Plans, the plan editor (limits and their bounds; add a plan)
+  'plan.edit': { roles: OWNER, reason: true },
+  // M17-08 to M17-10: the dry run of an owner-only action (plan, state, close, restore, move); reads only, logged as 'preview'
+  'owner.preview': { roles: OWNER },
   'plan.set': { roles: OWNER, reason: true },
   'business.state_change': { roles: OWNER, reason: true },
   'business.close': { roles: OWNER, reason: true, stepUp: true },
