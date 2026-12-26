@@ -145,6 +145,28 @@ export function healthSentence(code: HealthCode, count: number): string {
   }
 }
 
+/**
+ * The age said the way each source counts it, with `{age}` where the age goes: a connection's age is since it was last
+ * heard from or last worked, a failing endpoint's since it started failing, the rest since the oldest one.
+ */
+export function ageSentence(code: HealthCode): string {
+  const age = '{age}';
+  switch (code) {
+    case 'webhook_endpoint_failing':
+      return t('ops.health.age.failingFor', 'failing for {age}', { age });
+    case 'whatsapp_broken':
+      return t('ops.health.age.lastHeard', 'last heard {age} ago', { age });
+    case 'meta_page_broken':
+    case 'unite_broken':
+      return t('ops.health.age.lastWorked', 'last worked {age} ago', { age });
+    case 'meta_ads_broken':
+    case 'google_ads_broken':
+      return t('ops.health.age.brokenFor', 'broken for {age}', { age });
+    default:
+      return t('ops.health.age.oldest', 'oldest {age} ago', { age });
+  }
+}
+
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;

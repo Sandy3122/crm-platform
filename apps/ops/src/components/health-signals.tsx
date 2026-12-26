@@ -1,18 +1,13 @@
-// What is in trouble inside one business, one line per code: the count as a sentence and the age of the oldest. Used in the
+// What is in trouble inside one business, one line per code: the count as a sentence and its age said as its source counts it. Used in the
 // System health table and in the section on a business's page. Counts and ages only (the server sends nothing else).
 
-import type { HealthEntry } from '@ops/api/health';
-import { ageWord, healthSentence } from '@ops/lib/health-words';
-import { t } from '@ops/lib/t';
+import type { HealthCode, HealthEntry } from '@ops/api/health';
+import { ageSentence, ageWord, healthSentence } from '@ops/lib/health-words';
 
-/** "oldest 3 hours ago" (or "3 hours ago" under an Oldest heading), the age isolated from the sentence's direction. */
-export function OldestAge({ seconds, bare = false }: { seconds: number | null; bare?: boolean }) {
+/** "oldest 3 hours ago", "last heard 2 days ago"...: the sentence translated whole, the age in its own <bdi>. */
+export function AgeOf({ code, seconds }: { code: HealthCode; seconds: number | null }) {
   if (seconds === null) return null;
-  // the sentence is translated whole; the age goes in as its own <bdi>
-  const words = bare
-    ? t('ops.health.ago', '{age} ago', { age: '\u0000' })
-    : t('ops.health.oldest', 'oldest {age} ago', { age: '\u0000' });
-  const [before, after] = words.split('\u0000');
+  const [before, after] = ageSentence(code).split('{age}');
   return (
     <span className="text-[var(--color-muted)]">
       {before}
@@ -30,7 +25,7 @@ export function HealthSignals({ signals }: { signals: readonly HealthEntry[] }) 
           <span>{healthSentence(s.code, s.count)}</span>
           {s.oldestSeconds !== null ? (
             <span className="text-[length:var(--text-sm)]">
-              <OldestAge seconds={s.oldestSeconds} />
+              <AgeOf code={s.code} seconds={s.oldestSeconds} />
             </span>
           ) : null}
         </li>
