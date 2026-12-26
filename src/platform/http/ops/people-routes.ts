@@ -8,7 +8,6 @@ import {
   findStaffUser,
   isStaffUser,
   noticeSecondFactorReset,
-  OPERATOR_ISSUER,
   type OpsActionMeta,
   runAcrossBusinesses,
   StaffActionIncomplete,
@@ -161,9 +160,7 @@ export function opsPeopleRoutes(router: OpsRouter): void {
       reasonCode: i.reason,
       now: i.now,
       correlationId: i.correlationId,
-      // the session already proved an active console operator (crm-ops); 05f section 50 keeps crm-ops out of
-      // CRM_OPERATOR_ISSUERS, so it is named here for this call only
-      operatorIssuers: [OPERATOR_ISSUER],
+      // an active console operator (crm-ops) is accepted by isPlatformOperator itself (M17-03)
     });
     if (result.failedTenantIds.length > 0) throw new StaffActionIncomplete(result.failedTenantIds);
     // no address or no sender: the person is told on the ticket, as with the command (nothing about it is logged)
