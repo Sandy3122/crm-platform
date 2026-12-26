@@ -89,7 +89,9 @@
 // M16 C0: both move to 93. The export, the restore, the move, the offboarding and the hourly clean-up read adresult.connection and
 // adresult.setting.send_website_leads, which schema 92 does not have (42P01, 42703 on 92).
 // M16-08f1: only latest moves to 95 (an index and its check). The code reads nothing new: the cap by number runs on 93 too, slower.
-export const SUPPORTED_SCHEMA = { min: 93, latest: 95 } as const;
+// M16-08f F2a: both move to 96. Lead intake writes inquiry.first_touch.request_channel, and the export, the restore and the move
+// read it, which schema 95 does not have (42703 on 95).
+export const SUPPORTED_SCHEMA = { min: 96, latest: 96 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

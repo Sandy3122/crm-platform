@@ -43,6 +43,8 @@ export const inquiryHistorySources: readonly ExportSource[] = [
       'wa_source_type',
       'first_touch_at',
       'captured_at',
+      // M16-08f F2a (format 16): how the request came in; an older export loads it as null (no automatic answer)
+      'request_channel',
     ],
     key: BY_INQUIRY,
   }),

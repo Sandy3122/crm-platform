@@ -653,7 +653,12 @@ export type LeadSourceWarning =
   /** the id field was not in the last test: every delivery may count as new */
   | 'id_field_not_in_test'
   /** switched on without a test */
-  | 'no_test_received';
+  | 'no_test_received'
+  /**
+   * M16-08f F2a: no path is mapped as "submitted at": every delivery is dated by its arrival, so leads a tool sends late or in
+   * bulk count as new requests (an automatic answer may go to them)
+   */
+  | 'submitted_at_not_mapped';
 
 const CONTACT_POINTS = new Set(['phone', 'email']);
 const isContactPoint = (t: MapTarget | undefined) =>
@@ -701,6 +706,8 @@ export async function leadSourceWarnings(
     }
     if (s.status === 'active' && s.tests_received === 0 && s.last_test_at === null)
       w.push('no_test_received');
+    if (![...own.values()].some((t) => t.kind === 'visit' && t.part === 'submitted_at'))
+      w.push('submitted_at_not_mapped');
     out.set(s.id, w);
   }
   return out;
