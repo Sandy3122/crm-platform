@@ -2239,6 +2239,23 @@ export interface InquiryUrlValueMapTable {
   updated_at: Date;
 }
 
+/** M16-16: what an ad campaign cost per whole month, typed by the business (one row per field option, month and currency). */
+export interface InquiryCampaignCostTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  field_id: ColumnType<string, string, never>;
+  option_id: ColumnType<string, string, never>;
+  /** a first-of-month date, read as 'YYYY-MM-DD' text */
+  month: ColumnType<string, string, never>;
+  currency: ColumnType<string, string, never>;
+  /** bigint: pg returns it as text; the code turns it into a safe integer */
+  amount_minor: ColumnType<string, number, number>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date, never>;
+  updated_at: Date;
+  updated_by: string | null;
+}
+
 export interface InquirySourceRuleTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
@@ -2648,6 +2665,7 @@ export interface DB {
   'inquiry.url_value': InquiryUrlValueTable;
   'inquiry.url_name_seen': InquiryUrlNameSeenTable;
   'inquiry.url_value_map': InquiryUrlValueMapTable;
+  'inquiry.campaign_cost': InquiryCampaignCostTable;
   'inquiry.source_rule': InquirySourceRuleTable;
   'inquiry.stage_change': InquiryStageChangeTable;
   'inquiry.referrer_change': InquiryReferrerChangeTable;
