@@ -2,6 +2,16 @@
 // and the simulator. The Meta and Google adapters plug in behind the same port (M16-13a, M16-14b).
 export { AdResultsError, type AdResultsErrorCode, isAdResultsError, safeRefusalCode } from './errors.ts';
 export {
+  Concealed,
+  createGoogleOAuthClient,
+  DATAMANAGER_SCOPE,
+  type GoogleExchangeAnswer,
+  type GoogleOAuthClient,
+  type GoogleOAuthOptions,
+  type GoogleRefreshAnswer,
+  type GoogleSignInStart,
+} from './google-oauth.ts';
+export {
   checkMetaToken,
   createMetaSender,
   META_API_VERSION,

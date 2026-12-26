@@ -137,7 +137,7 @@ import type { SecretStore } from '../platform/secrets/index.ts';
 import { platformKeySet } from '../platform/security/jwt.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { registerWebhookKeySweep } from '../platform/webhooks/index.ts';
-import { registerAdResults } from './ad-results.ts';
+import { googleOAuthClientOf, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { feedRules } from './feed-rules.ts';
@@ -690,6 +690,9 @@ export function composeApi(deps: {
     sendingAvailable: (platform) => simulated || (production && platform === 'meta'),
     wake: adSender ? adResultWakeOf(() => registry, clock) : undefined,
     checkMetaToken: production ? (o) => checkMetaToken({ ...o, clock }) : undefined,
+    // M16-14a part 2: Google sign-in only with the OAuth client AND the public address (the return address is registered at
+    // Google exactly). Its token call reaches Google's real host from production only (google-oauth.ts)
+    google: googleOAuthClientOf(config, clock),
   });
   // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
   // contact-time windows; a connect's key pair only in the secret store, the webhook address from the public base URL
