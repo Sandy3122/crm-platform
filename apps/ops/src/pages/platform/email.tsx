@@ -23,7 +23,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { PlatformFrame, Result, Section, useLoad, useReasonFields, when } from './parts';
+import {
+  ActionButton,
+  PlatformFrame,
+  Result,
+  ScrollRegion,
+  Section,
+  useLoad,
+  useReasonFields,
+  When,
+} from './parts';
 
 function mailLabel(kind: string): string {
   switch (kind) {
@@ -42,7 +51,29 @@ function mailLabel(kind: string): string {
     case 'test_message':
       return t('ops.email.kind.testMessage', 'Test e-mail');
     default:
-      return kind.replaceAll('_', ' ');
+      return t('ops.email.kind.other', 'Another system e-mail');
+  }
+}
+
+/** The mail server's error code of a failed delivery, in words; a code we do not know gets one neutral sentence. */
+function deliveryErrorWords(code: string): string {
+  switch (code) {
+    case 'ETLS':
+      return t('ops.email.error.tls', 'The secure connection to the mail server failed.');
+    case 'EAUTH':
+      return t('ops.email.error.auth', 'The mail server refused our sign-in.');
+    case 'ESOCKET':
+    case 'ECONNECTION':
+    case 'ETIMEDOUT':
+    case 'EDNS':
+      return t('ops.email.error.connection', 'We could not reach the mail server.');
+    case 'EENVELOPE':
+    case 'EADDRESS':
+      return t('ops.email.error.address', 'The mail server did not accept the address.');
+    case 'EMESSAGE':
+      return t('ops.email.error.message', 'The mail server did not accept the e-mail.');
+    default:
+      return t('ops.email.error.other', 'The e-mail was not sent.');
   }
 }
 
@@ -81,11 +112,13 @@ function Sender({ sender }: { sender: { from: string; server: string; tls: strin
   const [out, setOut] = useState<{ tone: 'ok' | 'problem'; text: string } | null>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const body = why.check();
     const bad = !isWholeAddress(to);
     setToInvalid(bad);
     if (!body || bad) return;
     setBusy(true);
+    setOut(null);
     try {
       await platform.testSend(to.trim(), body);
       setOut({
@@ -121,20 +154,20 @@ function Sender({ sender }: { sender: { from: string; server: string; tls: strin
           <dt className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
             {t('ops.email.sender.from', 'From')}
           </dt>
-          <dd dir="ltr" className="text-start">
-            {sender.from}
+          <dd>
+            <bdi>{sender.from}</bdi>
           </dd>
           <dt className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
             {t('ops.email.sender.server', 'Mail server')}
           </dt>
-          <dd dir="ltr" className="text-start">
-            {sender.server}
+          <dd>
+            <bdi>{sender.server}</bdi>
           </dd>
           <dt className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
             {t('ops.email.sender.tls', 'Encryption')}
           </dt>
-          <dd dir="ltr" className="text-start">
-            {sender.tls}
+          <dd>
+            <bdi>{sender.tls}</bdi>
           </dd>
         </dl>
       ) : (
@@ -169,11 +202,15 @@ function Sender({ sender }: { sender: { from: string; server: string; tls: strin
           <Input dir="ltr" autoComplete="off" inputMode="email" spellCheck={false} />
         </FormField>
         {why.fields('test')}
-        {out && <Result tone={out.tone}>{out.text}</Result>}
+        {out && (
+          <Result tone={out.tone} focusKey={out}>
+            {out.text}
+          </Result>
+        )}
         <div>
-          <Button type="submit" isDisabled={busy || !sender}>
+          <ActionButton type="submit" busy={busy} isDisabled={!sender}>
             {t('ops.email.test.send', 'Send test e-mail')}
-          </Button>
+          </ActionButton>
         </div>
       </form>
     </Section>
@@ -286,7 +323,9 @@ function Counts() {
         >
           {DAYS.map((d) => (
             <SelectItem key={d} id={String(d)}>
-              {t('ops.email.counts.lastDays', 'Last {count} day(s)', { count: d })}
+              {t('ops.email.counts.lastDays', '{count, plural, one {Last day} other {Last # days}}', {
+                count: d,
+              })}
             </SelectItem>
           ))}
         </Select>
@@ -300,7 +339,7 @@ function Counts() {
           </p>
         ) : (
           <div className="grid gap-6 lg:grid-cols-2">
-            <div className="overflow-x-auto">
+            <ScrollRegion label={t('ops.email.counts.byKind', 'Per kind')}>
               <Table>
                 <TableCaption>{t('ops.email.counts.byKind', 'Per kind')}</TableCaption>
                 <TableHeader>
@@ -318,8 +357,8 @@ function Counts() {
                   ))}
                 </TableBody>
               </Table>
-            </div>
-            <div className="overflow-x-auto">
+            </ScrollRegion>
+            <ScrollRegion label={t('ops.email.counts.byBusiness', 'Per business')}>
               <Table>
                 <TableCaption>{t('ops.email.counts.byBusiness', 'Per business')}</TableCaption>
                 <TableHeader>
@@ -342,11 +381,22 @@ function Counts() {
                   ))}
                 </TableBody>
               </Table>
-            </div>
+            </ScrollRegion>
           </div>
         ))}
     </Section>
   );
+}
+
+/** The rows have no id of their own: a key from their values, with a count for rows that are the same in every value. */
+function keyed(rows: Delivery[]): { d: Delivery; key: string }[] {
+  const seen = new Map<string, number>();
+  return rows.map((d) => {
+    const base = `${d.at}|${d.kind}|${d.result}|${d.businessId ?? ''}|${d.errorCode ?? ''}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { d, key: `${base}|${n}` };
+  });
 }
 
 function resultBadge(r: Delivery['result']) {
@@ -364,12 +414,14 @@ function Lookup() {
   const [failure, setFailure] = useState<string | null>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const body = why.check();
     const bad = !isWholeAddress(address);
     setInvalid(bad);
     if (!body || bad) return;
     setBusy(true);
     setFailure(null);
+    setFound(null);
     try {
       setFound((await platform.lookup(address.trim(), body)).deliveries);
     } catch (err) {
@@ -400,6 +452,9 @@ function Lookup() {
           onChange={(v) => {
             setAddress(v);
             setInvalid(false);
+            // the results belong to the address they were found for: a changed address clears them
+            setFound(null);
+            setFailure(null);
           }}
           isRequired
           validationBehavior="aria"
@@ -410,19 +465,23 @@ function Lookup() {
         </FormField>
         {why.fields('lookup')}
         <div>
-          <Button type="submit" variant="outline" isDisabled={busy}>
+          <ActionButton type="submit" variant="outline" busy={busy}>
             {t('ops.email.lookup.find', 'Find deliveries')}
-          </Button>
+          </ActionButton>
         </div>
       </form>
-      {failure && <Result tone="problem">{failure}</Result>}
+      {failure && (
+        <Result tone="problem" focusKey={failure}>
+          {failure}
+        </Result>
+      )}
       {found &&
         (found.length === 0 ? (
-          <Result tone="ok">
+          <Result tone="ok" focusKey={found}>
             {t('ops.email.lookup.none', 'No system e-mail went to this address in the last 90 days.')}
           </Result>
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollRegion label={t('ops.email.lookup.results', 'Deliveries found')} focusKey={found}>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -433,19 +492,18 @@ function Lookup() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {found.map((d) => (
-                  <TableRow key={`${d.at}-${d.kind}`}>
-                    <TableCell>{when(d.at)}</TableCell>
+                {keyed(found).map(({ d, key }) => (
+                  <TableRow key={key}>
+                    <TableCell>
+                      <When iso={d.at} />
+                    </TableCell>
                     <TableCell>{mailLabel(d.kind)}</TableCell>
                     <TableCell>
                       <span className="inline-flex items-center gap-2">
                         {resultBadge(d.result)}
                         {d.errorCode && (
-                          <span
-                            dir="ltr"
-                            className="font-mono text-[length:var(--text-sm)] text-[var(--color-muted)]"
-                          >
-                            {d.errorCode}
+                          <span className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+                            {deliveryErrorWords(d.errorCode)}
                           </span>
                         )}
                       </span>
@@ -457,7 +515,7 @@ function Lookup() {
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </ScrollRegion>
         ))}
     </Section>
   );

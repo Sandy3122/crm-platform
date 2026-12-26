@@ -29,7 +29,18 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { PlatformFrame, ReasonFields, Result, Section, useLoad, when } from './parts';
+import {
+  ActionButton,
+  PlatformFrame,
+  ReasonFields,
+  Result,
+  ScrollRegion,
+  Section,
+  useFocusOn,
+  useLoad,
+  When,
+  whenInText,
+} from './parts';
 
 function keyLabel(name: string): string {
   switch (name) {
@@ -85,6 +96,7 @@ function SignupLimit({ data, onSaved }: { data: PlatformSettings; onSaved: () =>
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const n = parseSignupLimit(value);
     const p = { ...checkReason({ reason, ticket }, false), ...(n === null ? { value: true } : {}) };
     setProblems(p);
@@ -116,7 +128,7 @@ function SignupLimit({ data, onSaved }: { data: PlatformSettings; onSaved: () =>
       <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
         {current.changedAt
           ? t('ops.platform.signup.changed', 'Last changed {date}. The deployment default is {value}.', {
-              date: when(current.changedAt),
+              date: whenInText(current.changedAt),
               value: current.deploymentValue,
             })
           : t('ops.platform.signup.default', 'Using the deployment default of {value}.', {
@@ -151,11 +163,15 @@ function SignupLimit({ data, onSaved }: { data: PlatformSettings; onSaved: () =>
           onTicket={setTicket}
           problems={problems}
         />
-        {result && <Result tone={result.tone}>{result.text}</Result>}
+        {result && (
+          <Result tone={result.tone} focusKey={result}>
+            {result.text}
+          </Result>
+        )}
         <div>
-          <Button type="submit" isDisabled={busy}>
+          <ActionButton type="submit" busy={busy}>
             {t('ops.platform.signup.save', 'Save limit')}
-          </Button>
+          </ActionButton>
         </div>
       </form>
     </Section>
@@ -181,8 +197,12 @@ function Keys({ data, onSaved }: { data: PlatformSettings; onSaved: () => void }
           )}
         </Result>
       )}
-      {saved && <Result tone="ok">{saved}</Result>}
-      <div className="overflow-x-auto" tabIndex={-1}>
+      {saved && (
+        <Result tone="ok" focusKey={saved}>
+          {saved}
+        </Result>
+      )}
+      <ScrollRegion label={t('ops.platform.keys.title', 'Platform app keys')}>
         <Table>
           <TableHeader>
             <TableRow>
@@ -210,7 +230,7 @@ function Keys({ data, onSaved }: { data: PlatformSettings; onSaved: () => void }
                     )}
                   </div>
                 </TableCell>
-                <TableCell>{k.set ? when(k.changedAt) : '—'}</TableCell>
+                <TableCell>{k.set ? <When iso={k.changedAt} /> : '—'}</TableCell>
                 <TableCell className="text-end">
                   <Button
                     variant="outline"
@@ -233,7 +253,7 @@ function Keys({ data, onSaved }: { data: PlatformSettings; onSaved: () => void }
             ))}
           </TableBody>
         </Table>
-      </div>
+      </ScrollRegion>
       {editing && (
         <KeyDialog
           k={editing}
@@ -259,7 +279,7 @@ function KeyDialog({
   onSaved: () => void;
 }) {
   const [value, setValue] = useState('');
-  const [reason, setReason] = useState('key_rotation');
+  const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
   const [problems, setProblems] = useState<ReasonProblems & { value?: boolean }>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -267,6 +287,7 @@ function KeyDialog({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const p = { ...checkReason({ reason, ticket }, false), ...(isKeyValue(value) ? {} : { value: true }) };
     setProblems(p);
     if (Object.keys(p).length > 0) return;
@@ -302,7 +323,11 @@ function KeyDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4 px-6 pt-4">
-          {failure && <Result tone="problem">{failure}</Result>}
+          {failure && (
+            <Result tone="problem" focusKey={failure}>
+              {failure}
+            </Result>
+          )}
           <FormField
             name="key-value"
             label={t('ops.platform.keys.value', 'New key')}
@@ -339,9 +364,9 @@ function KeyDialog({
           <Button variant="outline" onPress={onClose} isDisabled={busy}>
             {t('ops.platform.cancel', 'Cancel')}
           </Button>
-          <Button type="submit" isDisabled={busy}>
+          <ActionButton type="submit" busy={busy}>
             {t('ops.platform.keys.save', 'Save key')}
-          </Button>
+          </ActionButton>
         </DialogFooter>
       </form>
     </DialogContent>
@@ -374,9 +399,11 @@ function Switches() {
   const [failure, setFailure] = useState<string | null>(null);
   const [change, setChange] = useState<{ platform: 'meta' | 'google'; mode: 'stop' | 'resume' } | null>(null);
   const [busy, setBusy] = useState(false);
+  const foundRef = useFocusOn<HTMLUListElement>(found);
 
   const look = async (e?: FormEvent) => {
     e?.preventDefault();
+    if (busy) return;
     if (!isBusinessId(id)) {
       setIdError(true);
       return;
@@ -424,13 +451,22 @@ function Switches() {
         >
           <Input dir="ltr" autoComplete="off" spellCheck={false} />
         </FormField>
-        <Button type="submit" variant="outline" isDisabled={busy}>
+        <ActionButton type="submit" variant="outline" busy={busy}>
           {t('ops.platform.switch.look', 'Show switches')}
-        </Button>
+        </ActionButton>
       </form>
-      {failure && <Result tone="problem">{failure}</Result>}
+      {failure && (
+        <Result tone="problem" focusKey={failure}>
+          {failure}
+        </Result>
+      )}
       {found && (
-        <ul className="flex flex-col divide-y divide-[var(--color-line)]">
+        <ul
+          ref={foundRef}
+          tabIndex={-1}
+          aria-label={t('ops.platform.switch.listLabel', 'Switches of this business')}
+          className="flex flex-col divide-y divide-[var(--color-line)] rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus)]"
+        >
           {(
             [
               ['meta', t('ops.platform.switch.meta', 'Ad results to Meta'), found.meta],
@@ -497,10 +533,12 @@ function SwitchDialog({
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const p = checkReason({ reason, ticket }, false);
     setProblems(p);
     if (Object.keys(p).length > 0) return;
     setBusy(true);
+    setFailure(null);
     try {
       await platform.adResultsStop(
         {
@@ -541,7 +579,11 @@ function SwitchDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4 px-6 pt-4">
-          {failure && <Result tone="problem">{failure}</Result>}
+          {failure && (
+            <Result tone="problem" focusKey={failure}>
+              {failure}
+            </Result>
+          )}
           <ReasonFields
             name="switch"
             reason={reason}
@@ -555,11 +597,11 @@ function SwitchDialog({
           <Button variant="outline" onPress={onClose} isDisabled={busy}>
             {t('ops.platform.cancel', 'Cancel')}
           </Button>
-          <Button type="submit" variant={mode === 'stop' ? 'destructive' : 'default'} isDisabled={busy}>
+          <ActionButton type="submit" variant={mode === 'stop' ? 'destructive' : 'default'} busy={busy}>
             {mode === 'stop'
               ? t('ops.platform.switch.stop', 'Stop')
               : t('ops.platform.switch.resume', 'Resume')}
-          </Button>
+          </ActionButton>
         </DialogFooter>
       </form>
     </DialogContent>
