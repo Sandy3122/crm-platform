@@ -224,7 +224,7 @@ check `src/platform/ops/policy.ts` (action → roles, step-up); the one log help
 Reviewers: isolation-auditor.
 
 ## M17-05 Ops web app shell
-Status: built 2026-12-26 (Claude Code), branch `m17-05-ops-shell`, waits for ui-reviewer · Depends on: M17-04 (built in parallel against `.local/m17-plans/ops-api-contract.md`) · Migration: no
+Status: built 2026-12-26 (Claude Code), branch `m17-05-ops-shell`, review findings repaired · Depends on: M17-04 (built in parallel against `.local/m17-plans/ops-api-contract.md`) · Migration: no
 Steps: `apps/ops` (Vite, Tailwind 4, shared components and tokens), sign-in and TOTP enrolment screens, layout and
 menu (Home, Businesses, People, Money, Our team, Platform, Activity log), the four states, i18n, its own build and size
 limit, no service-worker caching of answers, nothing personal in the browser's storage. CI builds it (`.github/`,
@@ -243,6 +243,15 @@ dependencies). No service worker at all. Idle: warning at 28 minutes, sign-out a
   `ops-storage-only-display-choices` (`tools/checks/repo-rules.ts:50`, `test/repo-rules.test.ts`). Fetch client:
   `apps/ops/src/api/client.test.ts:52-75` (CSRF), `:83-118` (one repeat after step-up), `:126-138` (401 -> sign-in);
   menu by role `apps/ops/src/nav/menu.test.ts:9-34`.
+- Review repairs (ui-reviewer, isolation-auditor, 2026-12-26): signing out (by hand, at the idle limit or on a 401)
+  closes the step-up prompt and signs out every open tab (`apps/ops/src/session/tabs.ts`, `store.ts`;
+  `apps/ops/src/session/store.test.ts`); keys and clicks do not close the idle warning; focus goes to the set-up
+  heading; skip link; display menu at phone width; state titles in heading order; the console's components and `uqr`
+  in `apps/web/COMPONENTS.md`; the boundary rule follows indirect imports (`ops-never-reaches-web-internals`; the
+  standing words moved to `apps/web/src/lib/standing-words.ts` so `states.tsx` no longer pulls in the API client) and
+  the storage rule also scans the staff UI's shared kit. The dev proxy sends `Host: ops.localhost:3000`
+  (`CRM_OPS_HOST`). For the server and infra (M17-04, M15): the console's host sends `Content-Security-Policy:
+  frame-ancestors 'none'` and `X-Frame-Options: DENY` as response headers and serves no `.map` files.
 - [x] Sign-in flow works in the browser (one browser spec). Evidence: `apps/ops/tests/sign-in.spec.ts:11` (enrolment:
   CSRF on every call, QR drawn in the page, address not in URL, title or storage, only display keys stored, no other
   origin, sign-out) and `:92` (support role, wrong code, menu, typed address shows no permission). Written for the
