@@ -136,7 +136,11 @@ const headersOf = (method: string, o: Send) => ({
   ...(o.body === undefined ? {} : { 'content-type': 'application/json' }),
 });
 
-export async function startRig(): Promise<Rig> {
+/**
+ * `production`: the API is composed as production composes it (config.production, with a secret store): the routes then get Meta's
+ * token check (M16-13a part 2). The test must make the check reach the fake (support/ad-meta-product.ts), never the network.
+ */
+export async function startRig(o: { production?: boolean } = {}): Promise<Rig> {
   const t = await createTestDb({ appPoolSize: 12 });
   const dir = mkdtempSync(join(tmpdir(), 'crm-ad-routes-'));
   const clock = new TestClock('2032-03-01T08:00:00Z');
@@ -160,6 +164,9 @@ export async function startRig(): Promise<Rig> {
     log: logger.with({ tenantId: 'platform', correlationId: 'test' }),
     config: {
       ...loaded,
+      ...(o.production
+        ? { production: true, webauthn: { origin: 'https://app.example.invalid', rpId: 'example.invalid' } }
+        : {}),
       identity: keys,
       http: { ...loaded.http, rateLimit: many, webhookParkKey: 'p'.repeat(48) },
       files: { root: join(dir, 'files'), encryptionKey: randomBytes(32) },
