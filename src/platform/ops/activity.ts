@@ -161,7 +161,9 @@ export async function recordOpsPreview(
 /**
  * M17-20: an ops action that opens its own transactions (a maintenance job over one or many businesses, a mail send), so it
  * cannot share one with its log row: the 'attempted' row first (the action does not run without it), then the action, then a
- * row with its result ('done', or 'refused' / 'failed' when it threw), as `runBusinessAction` does for one business.
+ * row with its result ('done', or 'refused' / 'failed' when it threw), as `runBusinessAction` does for one business. A job
+ * over many businesses that finished but where some businesses failed (`incomplete` answers true) is logged 'failed' with the
+ * code 'incomplete', never 'done'.
  */
 export async function runLoggedAction<T>(
   db: Database,
@@ -169,6 +171,7 @@ export async function runLoggedAction<T>(
   actor: OpsActor,
   meta: OpsActionMeta,
   fn: () => Promise<T>,
+  incomplete?: (out: T) => boolean,
 ): Promise<T> {
   const correlationId = actor.correlationId ?? uuidv7();
   try {
@@ -184,6 +187,9 @@ export async function runLoggedAction<T>(
     await db.withPlatform((tx) => write(tx, clock, actor, meta, result, code, correlationId));
     throw e;
   }
-  await db.withPlatform((tx) => write(tx, clock, actor, meta, 'done', null, correlationId));
+  const partial = incomplete?.(out) === true;
+  await db.withPlatform((tx) =>
+    write(tx, clock, actor, meta, partial ? 'failed' : 'done', partial ? 'incomplete' : null, correlationId),
+  );
   return out;
 }

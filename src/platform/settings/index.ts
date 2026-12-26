@@ -5,7 +5,7 @@
 //  * a platform app key (the Meta app secret, the Google sign-in secret, ...) goes into the secret store at the platform scope;
 //    the database keeps the store's opaque reference and the change time, never the value, and nothing here ever reads a value
 //    back (the store's `reveal` is not called): the console shows "set / not set" and the date only.
-import type { PlatformTx, Tx } from '../db/index.ts';
+import type { Database, PlatformTx, Tx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import { newSecretRef, PLATFORM_SECRET_SCOPE, type SecretRef, type SecretStore } from '../secrets/index.ts';
 
@@ -114,44 +114,64 @@ export function checkPlatformKeyValue(name: PlatformKeyName, value: unknown): va
 }
 
 /**
- * Puts a key into the secret store at the platform scope, inside the caller's platform transaction: a new key gets a new
- * reference (its row first, then the value, so a failed store write rolls the row back), a known key gets the value replaced
- * behind its reference (`rotate`). Answers the state only. The value is never logged, returned or stored in the database.
+ * Puts a key into the secret store at the platform scope. The store is written OUTSIDE any database transaction, so a rolled-back
+ * transaction can never leave a value in the store that no row names (the orphan report only looks at businesses):
+ *  * a new key: its row with a new reference first (committed), then the value at that reference; when the store refuses, the
+ *    row is removed again, so the console never shows "set" for a key that is not in the store;
+ *  * a known key: the value replaced behind its reference (`rotate`) first, then the change time.
+ * Answers the state only. The value is never logged, returned or stored in the database.
  */
 export async function savePlatformKey(
-  tx: PlatformTx,
+  db: Pick<Database, 'withPlatform'>,
   store: SecretStore,
   input: { name: PlatformKeyName; value: string; operatorId: string; at: Date },
 ): Promise<{ name: PlatformKeyName; set: true; changedAt: string }> {
   if (!isPlatformKeyName(input.name)) throw new PlatformSettingInputError('name');
   if (!checkPlatformKeyValue(input.name, input.value)) throw new PlatformSettingInputError('value');
   if (!isUuid(input.operatorId)) throw new PlatformSettingInputError('operator');
-  const known = await tx.db
-    .selectFrom('platform.platform_key')
-    .select('secret_ref')
-    .where('name', '=', input.name)
-    .forUpdate()
-    .executeTakeFirst();
-  if (known) {
-    await tx.db
-      .updateTable('platform.platform_key')
-      .set({ changed_at: input.at, changed_by: input.operatorId })
+  const known = await db.withPlatform(({ db: tx }) =>
+    tx
+      .selectFrom('platform.platform_key')
+      .select('secret_ref')
       .where('name', '=', input.name)
-      .execute();
+      .executeTakeFirst(),
+  );
+  if (known) {
     await store.rotate(known.secret_ref as SecretRef, input.value, PLATFORM_SECRET_SCOPE);
+    await db.withPlatform(({ db: tx }) =>
+      tx
+        .updateTable('platform.platform_key')
+        .set({ changed_at: input.at, changed_by: input.operatorId })
+        .where('name', '=', input.name)
+        .execute(),
+    );
   } else {
     const ref = newSecretRef(`platform_key.${input.name}`);
-    await tx.db
-      .insertInto('platform.platform_key')
-      .values({
-        name: input.name,
-        secret_ref: ref,
-        created_at: input.at,
-        changed_at: input.at,
-        changed_by: input.operatorId,
-      })
-      .execute();
-    await store.putAt(PLATFORM_SECRET_SCOPE, ref, input.value);
+    // a second owner saving the same new key at once fails here (primary key), before anything reaches the store
+    await db.withPlatform(({ db: tx }) =>
+      tx
+        .insertInto('platform.platform_key')
+        .values({
+          name: input.name,
+          secret_ref: ref,
+          created_at: input.at,
+          changed_at: input.at,
+          changed_by: input.operatorId,
+        })
+        .execute(),
+    );
+    try {
+      await store.putAt(PLATFORM_SECRET_SCOPE, ref, input.value);
+    } catch (e) {
+      await db.withPlatform(({ db: tx }) =>
+        tx
+          .deleteFrom('platform.platform_key')
+          .where('name', '=', input.name)
+          .where('secret_ref', '=', ref)
+          .execute(),
+      );
+      throw e;
+    }
   }
   return { name: input.name, set: true, changedAt: input.at.toISOString() };
 }
