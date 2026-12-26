@@ -49,7 +49,12 @@ export function AppShell() {
         {t('shell.skipToContent', 'Skip to content')}
       </a>
       <TopBar onCommandPaletteOpen={() => setOpen(true)} />
-      {session?.operatorView ? <OperatorViewBanner kind={session.operatorView} /> : null}
+      {/* M17-16/17: the live region is always mounted, so its content is announced when an operator view starts */}
+      <div role="status" aria-live="polite">
+        {session?.operatorView ? (
+          <OperatorViewBanner kind={session.operatorView} expiresAt={session.expiresAt} />
+        ) : null}
+      </div>
       {sandbox ? <SandboxBanner /> : null}
       {standing === 'suspended' ? <SuspendedTenantBanner /> : null}
       {standing === 'maintenance' ? <MaintenanceBanner /> : null}

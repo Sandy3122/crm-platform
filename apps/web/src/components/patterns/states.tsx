@@ -5,11 +5,12 @@ import {
   Check,
   Clock,
   Copy,
-  Eye,
   FlaskConical,
+  Headset,
   Lock,
   type LucideProps,
   RefreshCw,
+  ScanEye,
   WifiOff,
   Wrench,
 } from 'lucide-react';
@@ -462,32 +463,68 @@ export function SandboxBanner({ className }: { className?: string }) {
   );
 }
 
+/** "14:30 GMT+4": the hour the operator's session ends, with its zone, in the active language. Empty if unreadable. */
+function untilWords(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat(i18n.locale || 'en', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short',
+  }).format(d);
+}
+
 /**
  * M17-16/17: a read-only session of one of the platform's operators. `support`: a support access this business approved;
- * `look`: a founder look. Shown on every page of that window, above the content; it never goes away while the session lasts.
+ * `look`: a founder look. Shown on every page of that window, above the content; it never goes away while the session
+ * lasts. It is deliberately NOT a business Banner: a solid bar in the operator console's own colours (ink for a founder
+ * look, accent for a support view), its own label and icon, so nobody takes it for a message from the business. The
+ * shell mounts the live region before this content, so a screen reader announces it when it appears.
  */
-export function OperatorViewBanner({ kind, className }: { kind: 'support' | 'look'; className?: string }) {
+export function OperatorViewBanner({
+  kind,
+  expiresAt,
+  className,
+}: {
+  kind: 'support' | 'look';
+  expiresAt?: string;
+  className?: string;
+}) {
+  const until = expiresAt ? untilWords(expiresAt) : '';
+  const look = kind === 'look';
   return (
-    <Banner
-      tone="warning"
-      icon={Eye}
-      iconName="Eye"
-      role="status"
-      state={`operator-${kind}`}
-      className={className}
+    <div
+      data-state={`operator-${kind}`}
+      className={cn(
+        'flex flex-wrap items-center gap-x-3 gap-y-1 border-b-4 px-4 py-2 text-[length:var(--text-sm)]',
+        look
+          ? 'border-[color:var(--color-accent)] bg-[var(--color-ink)] text-[color:var(--color-canvas)]'
+          : 'border-[color:var(--color-ink)] bg-[var(--color-accent)] text-[color:var(--color-on-accent)]',
+        className,
+      )}
     >
-      <p>
-        <strong className="font-medium">
-          {kind === 'look'
-            ? t('states.operatorView.look.title', 'Founder look')
-            : t('states.operatorView.support.title', 'Support view')}
-        </strong>{' '}
+      <Icon icon={look ? ScanEye : Headset} name={look ? 'ScanEye' : 'Headset'} className="size-4 shrink-0" />
+      <span className="rounded-[var(--radius-control)] border border-current px-1.5 text-[length:var(--text-xs)] font-semibold uppercase tracking-wide">
+        {t('states.operatorView.label', 'Operator console')}
+      </span>
+      <strong className="font-semibold">
+        {look
+          ? t('states.operatorView.look.title', 'Founder look')
+          : t('states.operatorView.support.title', 'Support view')}
+      </strong>
+      <span>
         {t(
           'states.operatorView.description',
           'Read only. Nothing can be changed, sent or downloaded from this window, and it closes when the access ends.',
         )}
-      </p>
-    </Banner>
+      </span>
+      {until ? (
+        <span className="ms-auto font-medium tabular-nums">
+          {t('states.operatorView.until', 'Until')} <bdi>{until}</bdi>
+        </span>
+      ) : null}
+    </div>
   );
 }
 
