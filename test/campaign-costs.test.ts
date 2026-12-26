@@ -2,6 +2,7 @@
 // Real PostgreSQL 18, the real HTTP routes; synthetic data only; time from the TestClock.
 //
 // What it proves:
+//   Another tenant (tenant B) against tenant A's field and cost. Routes: GET and PUT /v1/reports/campaigns/costs, DELETE /v1/reports/campaigns/costs/:id
 //   1 isolation: another business's field reads as `omitted`, a write naming it or another business's cost id is 404, and
 //     nothing of the other business changes; each business reads its own amounts only;
 //   2 rights: reading needs `reports.view` at every Location (some Locations, or none, is 403); writing needs
