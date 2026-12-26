@@ -455,8 +455,10 @@ the business's log.
 - [x] The look is in our activity log; the business's log has no entry. Evidence: `test/ops-founder-look.test.ts` (start
   and end rows with `duration_minutes`, no audit row, each read in `platform.operator_look_read` first, a read whose log
   row fails is refused 503); A1 rows of the 3 new tables in `test/proofs/a1-m17-founder-look.test.ts` (6). Where the look
-  is hidden from the business is listed in `.local/m17-plans/M17-16-notes.md` (member list, seats, assignees, export,
-  sessions, audit; two fixes: the conversation assign check and the memberships export).
+  is hidden from the business is listed in `.local/m17-plans/M17-16-notes.md`. Review round 1 (2026-12-26): a look touches no
+  Membership at all (authorised from the look row; the read-only template at the one permission point), the view's business
+  transaction is read only, files are refused by what the answer is, one look at a time, the hourly sweep ends looks and idle
+  codes, offboarding empties the read rows' ids; tests in `test/operator-view-guards.test.ts`, the look and support tests.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M17-18 Our team and the activity log
