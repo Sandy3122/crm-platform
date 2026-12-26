@@ -11,9 +11,10 @@
 --    when the mail names one, and the keyed hash of the address (HMAC, the identity key; never the address). Never rewritten;
 --    rows older than 90 days are deleted by the recorder, so crm_app may delete but never update.
 --  * platform.tenant gets a check that its id is never the nil uuid: the secret store keeps platform app keys at that scope
---    (PLATFORM_SECRET_SCOPE), so no business may ever have it as its id. Added NOT VALID under an ACCESS EXCLUSIVE lock that
---    is held for a moment only and waited for at most 1 s (lock_timeout), then validated under SHARE UPDATE EXCLUSIVE, which
---    lets reads and writes of platform.tenant go on while every row is checked.
+--    (PLATFORM_SECRET_SCOPE), so no business may ever have it as its id. Added NOT VALID, which takes an ACCESS EXCLUSIVE lock
+--    on platform.tenant that is held until this migration commits (the wait for it is capped at 1 s by lock_timeout, so a
+--    long transaction makes the migration fail and be retried instead of queueing every request behind it); then validated.
+--    Keep the rest of this migration short for that reason: platform.tenant is read on every request.
 -- Expand only: new tables and one check every existing row already meets; nothing reads the tables in the previous release.
 set local lock_timeout = '5s';
 

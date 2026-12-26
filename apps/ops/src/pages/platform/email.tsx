@@ -116,7 +116,10 @@ function Sender({ sender }: { sender: { from: string; server: string; tls: strin
     const body = why.check();
     const bad = !isWholeAddress(to);
     setToInvalid(bad);
-    if (!body || bad) return;
+    if (!body || bad) {
+      why.refuse();
+      return;
+    }
     setBusy(true);
     setOut(null);
     try {
@@ -178,7 +181,7 @@ function Sender({ sender }: { sender: { from: string; server: string; tls: strin
           )}
         </Result>
       )}
-      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+      <form ref={why.formRef} className="flex flex-col gap-4" onSubmit={submit} noValidate>
         <h3 className="text-[length:var(--text-base)] font-semibold">
           {t('ops.email.test.title', 'Send a test e-mail')}
         </h3>
@@ -418,7 +421,10 @@ function Lookup() {
     const body = why.check();
     const bad = !isWholeAddress(address);
     setInvalid(bad);
-    if (!body || bad) return;
+    if (!body || bad) {
+      why.refuse();
+      return;
+    }
     setBusy(true);
     setFailure(null);
     setFound(null);
@@ -443,7 +449,7 @@ function Lookup() {
         'The last system e-mails sent to one address, for example when someone says a code never arrived. Type the whole address: a part of an address finds nothing. Kept 90 days.',
       )}
     >
-      <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+      <form ref={why.formRef} className="flex flex-col gap-4" onSubmit={submit} noValidate>
         <FormField
           name="lookup-address"
           label={t('ops.email.lookup.address', 'E-mail address')}

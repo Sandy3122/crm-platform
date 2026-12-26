@@ -32,6 +32,8 @@ test.describe('Platform settings', () => {
     // no reason is chosen for the owner: the save asks for one first
     await dialog.getByRole('button', { name: 'Save key' }).click();
     await expect(dialog.getByText('Choose why you are doing this. It goes in the activity log.')).toBeVisible();
+    // the focus goes to the first field with an error
+    await expect(dialog.getByRole('button', { name: /reason/i }).first()).toBeFocused();
     await chooseReason(page, dialog);
     await dialog.getByRole('button', { name: 'Save key' }).click();
     await expect(page.getByText('Meta app secret saved.')).toBeVisible();
@@ -48,6 +50,7 @@ test.describe('Platform settings', () => {
     await page.getByLabel('Sign-ups per day').fill('100001');
     await page.getByRole('button', { name: 'Save limit' }).click();
     await expect(page.getByText('Enter a whole number from 0 to 100000.')).toBeVisible();
+    await expect(page.getByLabel('Sign-ups per day')).toBeFocused();
     expect(sent.filter((r) => r.method() === 'PUT')).toHaveLength(0);
   });
 
