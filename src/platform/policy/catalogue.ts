@@ -165,5 +165,8 @@ export function platformPermissions(): PermissionCatalogue {
     'billing.view',
     'See the subscription bundle, its end date and the invoices, and get the renewal reminders',
   );
+  // M17-14 (PADR-097 amendment 1 point 5): pay a due bundle on the provider's page and switch automatic renewal on or off;
+  // Tenant admin only through the sync. No card data passes through the CRM: the provider's own page takes it
+  p('billing.pay', 'Pay a due bundle online and switch automatic renewal on or off');
   return c;
 }
