@@ -282,9 +282,7 @@ function assertCountsOnly(value: unknown, key = ''): void {
   }
   if (typeof value === 'string') {
     const rule = STRING_RULES[key];
-    expect(rule && rule(value), `${key}: a string that is not an id, a time, a code or a business name`).toBe(
-      true,
-    );
+    expect(rule?.(value), `${key}: a string that is not an id, a time, a code or a business name`).toBe(true);
     return;
   }
   expect(value === null || typeof value === 'number' || typeof value === 'boolean', key).toBe(true);

@@ -38,7 +38,7 @@ test.describe('system health page', () => {
     await expect(list.getByRole('rowheader', { name: 'Northgate Fitness' })).toBeVisible();
     await expect(list).toContainText('5 background tasks failed and gave up');
     await expect(list).toContainText('1 WhatsApp connection needs a look');
-    await expect(list).toContainText('oldest 3 hours ago');
+    await expect(list).toContainText('last heard 3 hours ago');
     await noAxeViolations(page);
   });
 
@@ -59,6 +59,14 @@ test.describe('system health page', () => {
     await expect(page.getByRole('status')).toContainText('Nothing needs a look');
     await expect(page.getByText('Every business is running smoothly')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  });
+
+  test('a partial read says Partly checked, never that every business is fine', async ({ page }) => {
+    await open(page, 'owner', '/health', { system: { ...CALM, complete: false, opened: 500, notOpened: 3 } });
+    await expect(page.getByRole('status')).toContainText('Partly checked');
+    await expect(page.getByText('No business that was checked needs a look').first()).toBeVisible();
+    await expect(page.getByText('Every business is running smoothly')).toHaveCount(0);
+    await expect(page.getByText('3 more businesses were not checked this time.')).toBeVisible();
   });
 
   test('the server fails: an error with Try again, the focus on it, not the empty state', async ({ page }) => {
@@ -90,7 +98,7 @@ test.describe('health section on a business page', () => {
     const section = page.getByRole('region', { name: 'System health' });
     await expect(section).toContainText('6 messages have been held for over an hour');
     await expect(section).toContainText('Checked at');
-    await expect(section.getByRole('link', { name: 'All businesses' })).toHaveAttribute('href', '/health');
+    await expect(section.getByRole('link', { name: 'Open System health' })).toHaveAttribute('href', '/health');
   });
 
   test('billing does not get the section', async ({ page }) => {
