@@ -221,6 +221,12 @@ const REASONS: Record<string, () => string> = {
 };
 
 /** One line for a run: its state, and why when the run says why. */
+/** A reason code as words (the run history's own list); a code this list does not know is shown readable. */
+export function reasonWords(code: string): string {
+  const known = REASONS[code];
+  return known ? known() : readable(code);
+}
+
 export function runLine(run: { state: RunState; reason: string | null }): string {
   const state = runStateWord(run.state);
   if (!run.reason) return state;
