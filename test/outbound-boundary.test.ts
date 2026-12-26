@@ -11,6 +11,7 @@ import { expect, it } from 'vitest';
 const ALLOWED = [
   'src/modules/integration/unite-kinds.ts', // Unite
   'src/platform/adresults/google-oauth.ts', // Google sign-in (accounts.google.com, oauth2.googleapis.com)
+  'src/platform/adresults/meta.ts', // Meta Conversions API (M16-13a): one fixed host, the test address only through test seams
   'src/platform/leadads/graph.ts', // Meta
   'src/platform/messaging/gallabox.ts', // Gallabox
 ];

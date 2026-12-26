@@ -2,6 +2,20 @@
 // and the simulator. The Meta and Google adapters plug in behind the same port (M16-13a, M16-14b).
 export { AdResultsError, type AdResultsErrorCode, isAdResultsError, safeRefusalCode } from './errors.ts';
 export {
+  checkMetaToken,
+  createMetaSender,
+  META_API_VERSION,
+  META_GRAPH_HOST,
+  META_LIMITS,
+  type MetaAccount,
+  type MetaConnectionPurpose,
+  type MetaSenderOptions,
+  type MetaTestSeams,
+  type MetaTokenCheck,
+  metaEventJson,
+} from './meta.ts';
+export { classifyMetaError, type MetaErrorClass, metaAnswerOf, metaRetryAt } from './meta-errors.ts';
+export {
   afterNoAnswer,
   BUSY_FIRST_MS,
   BUSY_MAX_MS,
