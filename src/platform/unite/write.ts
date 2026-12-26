@@ -81,7 +81,7 @@ export interface WriteAttention {
 
 export interface WriteDeps {
   clock: Clock;
-  apiFor(conn: UniteConnectionRef): UniteApi;
+  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi;
   /** the PIN, name and mobile for a Contact at a clinic; null when the person cannot be found (the write then needs a person) */
   patientOf(
     tx: TenantTx,
@@ -397,7 +397,7 @@ export function uniteWriteKind(deps: WriteDeps): WorkKind {
         return { status: 'reschedule', notBefore: new Date(now.getTime() + HOLD_RETRY_MS) };
       let api: UniteApi;
       try {
-        api = deps.apiFor(c.conn);
+        api = deps.apiFor(c.conn, ctx.item.tenantId);
       } catch (e) {
         if (e instanceof UniteNotConfigured)
           return { status: 'reschedule', notBefore: new Date(now.getTime() + HOLD_RETRY_MS) };
