@@ -18,13 +18,14 @@ import { audit } from '../../audit/index.ts';
 import {
   OnlinePaymentRefused,
   onlineBillingIn,
+  renewalTermsIn,
   requestPaymentLinkIn,
   startAutoRenewalIn,
   stopAutoRenewalIn,
 } from '../../billing/online.ts';
 import { readBilling } from '../../billing/read.ts';
 import type { Clock } from '../../clock/index.ts';
-import { sql, type TenantTx } from '../../db/index.ts';
+import type { TenantTx } from '../../db/index.ts';
 import { isUuid } from '../../ids.ts';
 import type { WorkRegistry } from '../../work/index.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
@@ -141,24 +142,13 @@ export function registerBillingRoutes(
       if (!registry) throw new ProblemError('database_unavailable');
       const tenantId = p.principal.tenantId;
       // renewal repeats the current bundle: its term, and the amount and currency of its invoice
-      const current = (await readBilling(p.tx, clock.now())).bundle;
-      const invoice = current
-        ? (
-            await sql<{ amount_minor: string; currency: string }>`
-              select i.amount_minor::text as amount_minor, i.currency from platform.tenant_invoice i
-               where i.bundle_id = ${current.id}
-                 and not exists (select 1 from platform.tenant_invoice r
-                                  where r.tenant_id = i.tenant_id and r.replaces_id = i.id)`.execute(p.tx.db)
-          ).rows[0]
-        : undefined;
-      if (!current || !invoice)
+      const terms = await renewalTermsIn(p.tx, clock.now());
+      if (!terms)
         throw new ProblemError('payment_refused', { errors: [{ field: 'request', code: 'no_bundle' }] });
       try {
         const made = await startAutoRenewalIn(p.tx, registry, clock, {
           tenantId,
-          termMonths: current.term_months,
-          amountMinor: Number(invoice.amount_minor),
-          currency: invoice.currency,
+          ...terms,
         });
         await audit(p.tx, {
           actorType: p.principal.kind,
@@ -167,7 +157,7 @@ export function registerBillingRoutes(
           entityType: 'payment_subscription',
           entityId: made.subscriptionId,
           correlationId: String(req.id),
-          data: { provider: made.provider, term_months: current.term_months },
+          data: { provider: made.provider, term_months: terms.termMonths },
         });
       } catch (e) {
         refused(e);

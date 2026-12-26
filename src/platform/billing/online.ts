@@ -12,6 +12,7 @@
 //  * Anything that is not a clean payment (a failed charge, a wrong amount, a payment twice) goes on the decision-due list
 //    (platform.payment_attention); nothing here ever changes a business's state (point 8, PADR-031).
 // No card data: provider ids, amounts, currencies, states and times only.
+
 import type { Clock } from '../clock/index.ts';
 import { type Database, type PlatformTx, sql, type TenantTx } from '../db/index.ts';
 import type { PaymentAttentionReason, PaymentEventKind, PaymentSubscriptionState } from '../db/schema.ts';
@@ -22,7 +23,7 @@ import { enqueue, type WorkRegistry } from '../work/index.ts';
 import { BUNDLE_TERMS } from './admin.ts';
 import { isPaymentProvider, type PaymentProviderName, type ProviderEvent } from './provider-http.ts';
 import { providerKeysStored } from './provider-keys.ts';
-import { DAY_MS } from './read.ts';
+import { DAY_MS, readBilling } from './read.ts';
 
 export const PROVIDER_CALL_KIND = 'billing.provider_call';
 export const PROVIDER_EVENT_KIND = 'billing.provider_event';
@@ -308,7 +309,8 @@ export async function requestPaymentLinkIn(
     .where('state', 'in', ['requested', 'open'])
     .executeTakeFirst();
   if (open) throw new OnlinePaymentRefused('link_open');
-  await tx.db
+  // a racing second request inside its own transaction meets the unique index: no row, the same refusal (never a 500)
+  const made = await tx.db
     .insertInto('platform.payment_link')
     .values({
       id: linkId,
@@ -321,7 +323,10 @@ export async function requestPaymentLinkIn(
       created_by: operatorOf(input.operatorId),
       updated_at: now,
     })
-    .execute();
+    .onConflict((oc) => oc.doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (!made) throw new OnlinePaymentRefused('link_open');
   await enqueue(tx, registry, clock, {
     kind: PROVIDER_CALL_KIND,
     correlationId: uuidv7(),
@@ -412,11 +417,39 @@ export async function startAutoRenewal(
 }
 
 function checkRenewalTerms(input: { termMonths: number; amountMinor: number; currency: string }): void {
-  if (!(BUNDLE_TERMS as readonly number[]).includes(input.termMonths)) throw new OnlinePaymentRefused('bad_term');
+  if (!(BUNDLE_TERMS as readonly number[]).includes(input.termMonths))
+    throw new OnlinePaymentRefused('bad_term');
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0)
     throw new OnlinePaymentRefused('bad_amount');
   if (typeof input.currency !== 'string' || !/^[A-Z]{3}$/.test(input.currency))
     throw new OnlinePaymentRefused('bad_currency');
+}
+
+/**
+ * What automatic renewal repeats for a business, inside its own transaction: the bundle the CRM's Billing screen shows as
+ * current (running today, else the one that ended last, else the next one; readBilling) with its term, and the amount and
+ * currency of its invoice that still counts (a replaced invoice does not). Null when there is none.
+ */
+export async function renewalTermsIn(
+  tx: TenantTx,
+  now: Date,
+): Promise<{ termMonths: number; amountMinor: number; currency: string } | null> {
+  const current = (await readBilling(tx, now)).bundle;
+  if (!current) return null;
+  const invoice = (
+    await sql<{ amount_minor: string; currency: string }>`
+      select i.amount_minor::text as amount_minor, i.currency from platform.tenant_invoice i
+       where i.bundle_id = ${current.id}
+         and not exists (select 1 from platform.tenant_invoice r
+                          where r.tenant_id = i.tenant_id and r.replaces_id = i.id)`.execute(tx.db)
+  ).rows[0];
+  return invoice
+    ? {
+        termMonths: current.term_months,
+        amountMinor: Number(invoice.amount_minor),
+        currency: invoice.currency,
+      }
+    : null;
 }
 
 /**
@@ -458,7 +491,8 @@ export async function startAutoRenewalIn(
     .where('state', 'in', LIVE)
     .executeTakeFirst();
   if (live) throw new OnlinePaymentRefused('renewal_on');
-  await tx.db
+  // a racing second switch-on meets the unique index: no row, the same refusal (never a 500)
+  const made = await tx.db
     .insertInto('platform.payment_subscription')
     .values({
       id,
@@ -471,7 +505,10 @@ export async function startAutoRenewalIn(
       created_by: operatorOf(input.operatorId),
       updated_at: now,
     })
-    .execute();
+    .onConflict((oc) => oc.doNothing())
+    .returning('id')
+    .executeTakeFirst();
+  if (!made) throw new OnlinePaymentRefused('renewal_on');
   await enqueue(tx, registry, clock, {
     kind: PROVIDER_CALL_KIND,
     correlationId: uuidv7(),
@@ -563,7 +600,13 @@ export interface OnlineBillingView {
   /** the provider for the business's current currency and whether an owner has switched it on */
   provider: { name: PaymentProviderName; enabled: boolean } | null;
   /** links being made or open (the hosted page once the provider answered), the newest first; ids and states only */
-  links: { id: string; bundleId: string; state: 'requested' | 'open'; url: string | null; createdAt: string }[];
+  links: {
+    id: string;
+    bundleId: string;
+    state: 'requested' | 'open';
+    url: string | null;
+    createdAt: string;
+  }[];
   renewal: Pick<
     AutoRenewalView,
     'state' | 'termMonths' | 'amountMinor' | 'currency' | 'url' | 'lastChargedAt' | 'cancelledAt'

@@ -188,3 +188,62 @@ describe('automatic renewal from the business', () => {
     });
   });
 });
+
+describe('review fixes: races and a suspended business', () => {
+  let race = '';
+  let raceTenant = '';
+  let raceBundle = '';
+  beforeAll(async () => {
+    await enable(true);
+    const b = await makeTenant(t.db, 'Payco Race Business', 'AE');
+    raceTenant = b.tenantId;
+    // roles.manage makes the session admin-tier: only a tenant admin gets into a suspended business at all (M11-07)
+    race = await makeSession(t.db, b.tenantId, b.adminMembershipId as string, clock.now(), [
+      'billing.view',
+      'billing.pay',
+      'roles.manage',
+    ]);
+    raceBundle = await unpaid(b.tenantId, '2026-12-01');
+  });
+
+  it('two Pay now at the same moment: one link made (202), the other answers it (200), never a 500', async () => {
+    const [a, b] = await Promise.all([
+      json(await post(`/v1/billing/bundles/${raceBundle}/pay`, race)),
+      json(await post(`/v1/billing/bundles/${raceBundle}/pay`, race)),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 202]);
+    expect(a.body.link.id).toBe(b.body.link.id);
+    expect((await json(await get('/v1/billing/online', race))).body.links).toHaveLength(1);
+  });
+
+  it('two switch-ons at the same moment: one renewal (202), the other 409 renewal_on, never a 500', async () => {
+    const both = await Promise.all([
+      json(await post('/v1/billing/renewal', race)),
+      json(await post('/v1/billing/renewal', race)),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual([202, 409]);
+    expect(both.find((r) => r.status === 409)?.body.errors).toEqual([
+      { field: 'request', code: 'renewal_on' },
+    ]);
+  });
+
+  it('a suspended business can still pay and cancel renewal; starting renewal and other writes are 403 tenant_suspended', async () => {
+    const root = await t.raw('postgres');
+    try {
+      await root.query(
+        "update platform.tenant set state = 'suspended', suspended_at = $1, state_changed_at = $1 where id = $2",
+        [clock.now(), raceTenant],
+      );
+      const pay = await json(await post(`/v1/billing/bundles/${raceBundle}/pay`, race));
+      expect(pay).toMatchObject({ status: 200, body: { link: { bundle_id: raceBundle } } });
+      const cancel = await json(await post('/v1/billing/renewal/cancel', race));
+      expect(cancel).toMatchObject({ status: 202, body: { renewal: { state: 'cancel_requested' } } });
+      const start = await json(await post('/v1/billing/renewal', race));
+      expect(start).toMatchObject({ status: 403, body: { code: 'tenant_suspended' } });
+      const other = await json(await post('/v1/locations', race));
+      expect(other).toMatchObject({ status: 403, body: { code: 'tenant_suspended' } });
+    } finally {
+      await root.end();
+    }
+  });
+});
