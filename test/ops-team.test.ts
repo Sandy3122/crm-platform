@@ -330,7 +330,14 @@ describe('the activity log', () => {
   it('no route can change or remove an entry, and the database refuses the application role', async () => {
     await api.server.app.ready();
     const routes = api.server.opsRoutes;
-    expect(routes.filter((r) => ['PUT', 'PATCH', 'DELETE'].includes(r.method))).toEqual([]);
+    // no route of the console deletes or patches anything; the PUT routes edit settings, keys and plans (M17-08, M17-20),
+    // never the log
+    expect(routes.filter((r) => ['PATCH', 'DELETE'].includes(r.method))).toEqual([]);
+    expect(
+      routes.filter(
+        (r) => r.method === 'PUT' && (r.url.includes('activity') || r.action?.startsWith('activity.')),
+      ),
+    ).toEqual([]);
     expect(routes.filter((r) => r.url.startsWith('/ops/v1/activity')).map((r) => r.method)).toEqual([
       'GET',
       'GET',
