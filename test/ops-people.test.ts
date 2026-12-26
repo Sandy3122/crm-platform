@@ -287,3 +287,55 @@ describe('helping a staff user', () => {
     });
   });
 });
+
+describe('the links, the block rule and the lookup limit (M17-15 review)', () => {
+  it("a business's first admin (made by provisioning) has a sign-in link, so an action reaches that business", async () => {
+    const root = await t.raw('postgres');
+    const admin = (
+      await root.query(
+        `select i.id from iam.identity i join iam.identity_tenant l on l.identity_id = i.id and l.sign_in_tenant = $1
+          where i.subject = 'admin-of-People Alpha'`,
+        [A.tenantId],
+      )
+    ).rows[0];
+    expect(admin?.id).toBeTruthy();
+    const r = await owner.call('POST', `/staff-users/${admin.id}/sign-out-everywhere`, GOOD);
+    expect(r).toMatchObject({ status: 200 });
+    expect(r.body.businesses.map((x: { businessId: string }) => x.businessId)).toEqual([A.tenantId]);
+    const rows = await auditRows(A.tenantId, 'auth.sessions_ended_by_operator');
+    expect(rows.some((x: { entity_id: string }) => x.entity_id === admin.id)).toBe(true);
+  });
+
+  it('the sign-in block cannot be changed under a business context (42501), only by a platform transaction', async () => {
+    const app = await t.raw('crm_app');
+    await app.query('begin');
+    await app.query(`select set_config('app.tenant_id', $1, true)`, [A.tenantId]);
+    const err = await app
+      .query('update iam.identity set sign_in_blocked_at = now() where id = $1', [staff.identityId])
+      .then(
+        () => 'none',
+        (e: { code?: string }) => e.code,
+      );
+    await app.query('rollback');
+    expect(err).toBe('42501');
+  });
+
+  it('staff lookups are limited per operator: over the limit is 429 rate_limited (logged as refused)', async () => {
+    const root = await t.raw('postgres');
+    for (let i = 0; i < 30; i++)
+      await root.query(
+        `insert into platform.operator_action
+           (at, operator_id, operator_role, action, reason_code, ticket, result, correlation_id)
+         values ($1, $2, 'support', 'staff.read', 'locked_out', 'OPS-4101', 'attempted', $3)`,
+        [new Date(now().getTime() - 60_000), ids.support, crypto.randomUUID()],
+      );
+    const r = await support.call('POST', '/staff-users/lookup', { email: STAFF, ...GOOD });
+    expect(r).toMatchObject({ status: 429, body: { code: 'rate_limited' } });
+    expect((await logRows(ids.support as string, 'staff.read')).at(-1)).toMatchObject({
+      result: 'refused',
+      result_code: 'rate_limited',
+    });
+    // the owner has their own count
+    expect((await owner.call('POST', '/staff-users/lookup', { email: STAFF, ...GOOD })).status).toBe(200);
+  });
+});

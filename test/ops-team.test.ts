@@ -14,6 +14,7 @@ import {
   ACTIVITY_CSV_COLUMNS,
   csvField,
   disableOperator,
+  isLastOwnerTrigger,
   LastOwnerRefused,
 } from '../src/platform/ops/index.ts';
 import { type ApiHarness, makeSession, startApi } from './support/api.ts';
@@ -226,6 +227,55 @@ describe('our team', () => {
         role,
       ).toBe('23514');
     }
+    // the trigger's refusal is recognised as the same rule (a race the code's check missed answers 409 last_owner too)
+    const app = await t.raw('crm_app');
+    const raw = await app
+      .query(`update platform.operator set role = 'support' where id = $1`, [ids.ownerA])
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(isLastOwnerTrigger(raw)).toBe(true);
+  });
+
+  it('the database guard with a single owner: no other owner row at all; an invited owner does not block other changes', async () => {
+    const u = await createTestDb();
+    try {
+      const invitedOwner = await makeOperator(u.db, keys, {
+        email: 'only.owner@solo.example.invalid',
+        role: 'owner',
+        state: 'invited',
+        at: now(),
+      });
+      const helper = await makeOperator(u.db, keys, {
+        email: 'helper@solo.example.invalid',
+        role: 'support',
+        at: now(),
+      });
+      const app = await u.raw('crm_app');
+      // the only owner is still invited: a support operator can be disabled, the invited owner's role changed back
+      await app.query(`update platform.operator set state = 'disabled', disabled_at = now() where id = $1`, [
+        helper.operatorId,
+      ]);
+      await app.query(`update platform.operator set role = 'billing' where id = $1`, [
+        invitedOwner.operatorId,
+      ]);
+      await app.query(`update platform.operator set role = 'owner' where id = $1`, [invitedOwner.operatorId]);
+      // the invited owner becomes the one active owner (no other owner row exists): they cannot be demoted or disabled
+      await app.query(`update platform.operator set state = 'active' where id = $1`, [
+        invitedOwner.operatorId,
+      ]);
+      for (const sqlText of [
+        `update platform.operator set role = 'support' where id = $1`,
+        `update platform.operator set state = 'disabled', disabled_at = now() where id = $1`,
+      ])
+        expect(await codeOfError(app.query(sqlText, [invitedOwner.operatorId])), sqlText).toBe('23514');
+      await expect(
+        u.db.withPlatform((tx) => disableOperator(tx, invitedOwner.operatorId, now())),
+      ).rejects.toBeInstanceOf(LastOwnerRefused);
+    } finally {
+      await u.dispose();
+    }
   });
 });
 
@@ -297,5 +347,55 @@ describe('the activity log', () => {
     expect(
       await codeOfError(t.db.withPlatform((tx) => sql`delete from platform.operator_action`.execute(tx.db))),
     ).toBe('42501');
+  });
+});
+
+describe('an invite that is still open, and one that ran out', () => {
+  it('an invited address can be sent again (200, role updated); after 7 days the invite stops working until it is sent again', async () => {
+    const LATER = 'later.person@team.example.invalid';
+    const first = await owner().call('POST', '/operators', {
+      email: LATER,
+      role: 'billing',
+      reason: 'new_hire',
+    });
+    expect(first).toMatchObject({ status: 201, body: { state: 'invited', role: 'billing' } });
+    expect(Date.parse(first.body.inviteExpiresAt)).toBe(now().getTime() + 7 * 86_400_000);
+    const again = await owner().call('POST', '/operators', {
+      email: LATER,
+      role: 'support',
+      reason: 'new_hire',
+    });
+    expect(again).toMatchObject({
+      status: 200,
+      body: { operatorId: first.body.operatorId, role: 'support' },
+    });
+    expect(mailer.operatorInvites.filter((m) => m.to === LATER)).toHaveLength(2);
+
+    clock.advance(8 * 86_400_000);
+    // the owner's own session has ended by now: a fresh owner signs in for the rest
+    const fresh = browser();
+    const email = 'owner.later@ops.example.invalid';
+    await makeOperator(t.db, keys, { email, role: 'owner', at: now() });
+    await firstSignIn(fresh, email, codeOf, now);
+    const listed = (await fresh.call('GET', '/operators')).body.items.find(
+      (o: { operatorId: string }) => o.operatorId === first.body.operatorId,
+    );
+    expect(Date.parse(listed.inviteExpiresAt)).toBeLessThan(now().getTime());
+    // the ran-out invite: a code request answers the same as for anyone, but no code is sent
+    const before = mailer.operatorCodes.filter((m) => m.to === LATER).length;
+    const late = browser();
+    await late.start();
+    expect((await late.codeRequest(LATER)).status).toBe(202);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mailer.operatorCodes.filter((m) => m.to === LATER)).toHaveLength(before);
+    // sent again: it works for 7 more days and the person can sign in
+    expect(
+      (await fresh.call('POST', '/operators', { email: LATER, role: 'support', reason: 'new_hire' })).status,
+    ).toBe(200);
+    await firstSignIn(browser(), LATER, codeOf, now);
+    const after = (await fresh.call('GET', '/operators')).body.items.find(
+      (o: { operatorId: string }) => o.operatorId === first.body.operatorId,
+    );
+    expect(after).toMatchObject({ state: 'active', inviteExpiresAt: null });
   });
 });
