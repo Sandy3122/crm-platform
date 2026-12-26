@@ -44,6 +44,9 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'server-side operator sessions (PADR-102, M17-02): the HMAC of the cookie secret, times and an end reason; no tenant',
   'platform.operator_action':
     'the add-only activity log of operator actions (PADR-102, M17-02): codes, ids and times only, never personal data',
+  // M17-09 (PADR-102): the daily operator mail runs once a day whatever the number of worker copies
+  'platform.ops_daily_mail':
+    'one row per daily operator mail and day (PADR-102, M17-09): a code, a date, counts and times; no tenant data',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).

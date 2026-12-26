@@ -1,1 +1,83 @@
 -- Write the migration here. Expand/contract only (PADR-025).
+--
+-- M17-08 / M17-09 (PADR-097, PADR-102, the operator console). Number given at db:commit. Expand only: grants, one trigger
+-- and one new platform table; an older release neither writes the plan catalogue nor reads the new table.
+--
+-- 1. The plan editor (Platform -> Plans, owner only): the console writes platform.plan as crm_app (src/platform/limits
+--    plan-editor.ts, in one transaction with its activity-log row). Until now only migrations wrote it. crm_app may insert
+--    a plan and change its limits and bounds; never its code, never delete one (tenant_plan refers to it).
+--    A guard trigger refuses a catalogue row the override check of platform.tenant_plan could not live with: every limit a
+--    whole number >= 0, a bounds entry for each limit and none other, min and max whole numbers with
+--    0 <= min <= value <= max. The message names no value. (Whether a business's override still fits new bounds is asked
+--    by the console before the write, per business: crm_app sees no tenant_plan row without a tenant.)
+-- 2. platform.ops_daily_mail: one row per (mail, day), so the daily "Needs a decision" mail to our owners goes once a day
+--    however many worker copies run (the worker's hourly scheduler claims the row; tries counted, sent_at set after the
+--    send; a try holds the row for 50 minutes). Codes, a date, counts and times only. No tenant_id (approved in tools/checks/db-catalog.ts): platform-wide.
+set local lock_timeout = '5s';
+
+do $m17_08$
+begin
+  -- re-runnable: graphile-migrate applies current.sql again on every watch
+  if to_regclass('platform.ops_daily_mail') is null then
+    create table platform.ops_daily_mail (
+      kind        text not null check (kind ~ '^[a-z][a-z0-9_]{0,63}$'),
+      day         date not null,
+      tries       integer not null default 0 check (tries between 0 and 10),
+      tried_at    timestamptz,
+      sent_at     timestamptz,
+      recipients  integer check (recipients between 0 and 1000),
+      primary key (kind, day)
+    );
+    comment on table platform.ops_daily_mail is
+      'M17-09/PADR-102: one row per daily operator mail and day (claimed by the worker so it goes once); codes, a date, counts and times only.';
+    grant select, insert on platform.ops_daily_mail to crm_app;
+    grant update (tries, tried_at, sent_at, recipients) on platform.ops_daily_mail to crm_app;
+  end if;
+end
+$m17_08$;
+
+grant insert (code, limits, bounds) on platform.plan to crm_app;
+grant update (limits, bounds) on platform.plan to crm_app;
+
+-- The catalogue check. Its own statement (create or replace), so a change is re-applied on every watch. Runs as the writer.
+create or replace function platform.plan_guard() returns trigger
+  language plpgsql set search_path = pg_catalog as $$
+declare
+  k text;
+  v jsonb;
+  b jsonb;
+begin
+  for k, v in select e.key, e.value from jsonb_each(new.limits) as e loop
+    if k !~ '^[a-z][a-z0-9_]{0,63}$' or jsonb_typeof(v) <> 'number' then
+      raise exception 'plan limit is not a whole number of at least 0'
+        using errcode = '23514', constraint = 'plan_catalogue_shape';
+    end if;
+    if (v #>> '{}')::numeric <> trunc((v #>> '{}')::numeric) or (v #>> '{}')::numeric < 0 then
+      raise exception 'plan limit is not a whole number of at least 0'
+        using errcode = '23514', constraint = 'plan_catalogue_shape';
+    end if;
+    b := new.bounds -> k;
+    if b is null or jsonb_typeof(b) <> 'object'
+       or jsonb_typeof(b -> 'min') is distinct from 'number' or jsonb_typeof(b -> 'max') is distinct from 'number' then
+      raise exception 'plan limit has no bounds'
+        using errcode = '23514', constraint = 'plan_catalogue_shape';
+    end if;
+    if (b ->> 'min')::numeric <> trunc((b ->> 'min')::numeric)
+       or (b ->> 'max')::numeric <> trunc((b ->> 'max')::numeric)
+       or (b ->> 'min')::numeric < 0
+       or (b ->> 'min')::numeric > (v #>> '{}')::numeric
+       or (v #>> '{}')::numeric > (b ->> 'max')::numeric then
+      raise exception 'plan limit is outside its bounds'
+        using errcode = '23514', constraint = 'plan_catalogue_shape';
+    end if;
+  end loop;
+  if exists (select 1 from jsonb_object_keys(new.bounds) as x(k) where not (new.limits ? x.k)) then
+    raise exception 'plan bounds name a limit the plan does not have'
+      using errcode = '23514', constraint = 'plan_catalogue_shape';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists plan_guard on platform.plan;
+create trigger plan_guard before insert or update of limits, bounds on platform.plan
+  for each row execute function platform.plan_guard();
