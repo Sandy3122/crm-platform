@@ -5,12 +5,10 @@
 import { t } from '@ops/lib/t';
 import type { ReactNode } from 'react';
 import { ErrorState, LoadingState, NotPermittedState } from '@/components/patterns/states';
-import {
-  EmptyState,
-  EmptyStateDescription,
-  EmptyStateIcon,
-  EmptyStateTitle,
-} from '@/components/ui/empty-state';
+import { EmptyState, EmptyStateDescription, EmptyStateIcon } from '@/components/ui/empty-state';
+
+/** The look of the kit's EmptyStateTitle, at the heading level the console's page needs. */
+export const EMPTY_TITLE = 'text-lg font-semibold text-[var(--color-ink)]';
 
 export type PageState =
   | { kind: 'loading' }
@@ -26,7 +24,8 @@ export function PageStates({ state }: { state: PageState }) {
       return (
         <EmptyState data-state="empty">
           <EmptyStateIcon>{state.icon}</EmptyStateIcon>
-          <EmptyStateTitle>{state.title}</EmptyStateTitle>
+          {/* the page's h1 is above, so the state's title is the next level (the kit's title is an h3) */}
+          <h2 className={EMPTY_TITLE}>{state.title}</h2>
           <EmptyStateDescription>{state.description}</EmptyStateDescription>
         </EmptyState>
       );
