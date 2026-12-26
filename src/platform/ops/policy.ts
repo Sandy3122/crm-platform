@@ -53,6 +53,12 @@ export const OPS_ACTIONS = {
   'payment_link.create': { roles: OWNER_BILLING, reason: true },
   'provider.keys_set': { roles: OWNER, reason: true, stepUp: true },
   'provider.enable': { roles: OWNER, reason: true, stepUp: true },
+  // M17-12/13 (05f §51 points 4 and 6): an owner changes one business's provider; owner or billing switches its automatic
+  // renewal on or off and clears a payment matter on the decision-due list (money, so billing may; support may not)
+  'provider.business_set': { roles: OWNER, reason: true },
+  'renewal.start': { roles: OWNER_BILLING, reason: true },
+  'renewal.stop': { roles: OWNER_BILLING, reason: true },
+  'payment_attention.clear': { roles: OWNER_BILLING, reason: true },
   // staff of a business, support access, the founder look (M17-15 to M17-17)
   'staff.second_factor_reset': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'staff.ip_allowlist_clear': { roles: OWNER_SUPPORT, reason: true, ticket: true },
