@@ -316,6 +316,9 @@ const APPEND_ONLY = [
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
   'platform.tenant_offboarding_event', // M11-14: the record of each offboarding step, never rewritten
   'platform.operator_action', // M17-02 (PADR-102): the operator activity log; a trigger also refuses every role
+  // M17-12: the payment callback log; no table UPDATE or DELETE (its work item writes the outcome once through a column
+  // grant, and a trigger refuses every other change and every delete, whatever the role)
+  'platform.payment_provider_event',
 ];
 
 // Never rewritten (no UPDATE for crm_app) but deleted by a retention pruner, so DELETE is allowed (PADR-084).

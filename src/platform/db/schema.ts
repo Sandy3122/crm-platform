@@ -970,7 +970,9 @@ export type PaymentAttentionReason =
   | 'amount_mismatch'
   | 'paid_twice'
   | 'charge_after_cancel'
-  | 'bundle_changed';
+  | 'bundle_changed'
+  | 'unmatched_payment'
+  | 'mode_mismatch';
 /** a payment that needs a person's decision (the decision-due list); cleared, never deleted */
 export interface PaymentAttentionTable {
   id: ColumnType<string, string, never>;

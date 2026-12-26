@@ -28,8 +28,9 @@ begin
       provider      text primary key check (provider in ('razorpay', 'stripe')),
       enabled       boolean not null default false,
       mode          text not null default 'test' check (mode in ('test', 'live')),
-      -- references into the secret store, never a value (the code checks their exact form; a CHECK against that form
-      -- would put these columns in the per-business orphan census)
+      -- references into the secret store, never a value. This CHECK is deliberately loose (lower-case letters, digits,
+      -- dots and underscores): the exact reference form is checked in src/platform/billing/provider-keys.ts, because a CHECK
+      -- naming that form would put these platform columns in the per-business secret orphan census
       api_key_ref   text check (api_key_ref ~ '^[a-z0-9_.]{20,120}$'),
       hook_key_ref  text check (hook_key_ref ~ '^[a-z0-9_.]{20,120}$'),
       changed_at    timestamptz not null,
@@ -76,7 +77,9 @@ begin
       created_by        uuid references platform.operator (id),
       updated_at        timestamptz not null,
       paid_at           timestamptz,
-      constraint payment_link_open_has_id check (state in ('requested', 'failed') or provider_link_id is not null)
+      constraint payment_link_open_has_id check (state in ('requested', 'failed') or provider_link_id is not null),
+      -- a paid time exactly when money arrived on it (paid, or a wrong amount kept for a person)
+      constraint payment_link_paid_when check ((state in ('paid', 'mismatch')) = (paid_at is not null))
     );
     create unique index payment_link_provider_id on platform.payment_link (provider, provider_link_id)
       where provider_link_id is not null;
@@ -151,6 +154,13 @@ begin
     );
     create index payment_provider_event_business on platform.payment_provider_event (business_id, received_at desc)
       where business_id is not null;
+    -- one payment is one event, whatever event id it arrives under (Razorpay's event id travels in a header the signature
+    -- does not cover; Stripe sends a payment as more than one event type)
+    create unique index payment_provider_event_one_payment on platform.payment_provider_event (provider, kind, payment_id)
+      where kind in ('link_paid', 'charge_paid') and payment_id is not null;
+    create index payment_provider_event_link on platform.payment_provider_event (link_id) where link_id is not null;
+    create index payment_provider_event_subscription on platform.payment_provider_event (subscription_id)
+      where subscription_id is not null;
     comment on table platform.payment_provider_event is
       'M17-12/PADR-097 amendment 1 point 7: each signed provider callback once per provider event id; ids and amount only';
     grant select, insert on platform.payment_provider_event to crm_app;
@@ -162,7 +172,8 @@ begin
       id               uuid primary key default uuidv7(),
       business_id      uuid not null references platform.tenant (id),
       reason           text not null check (reason in ('charge_failed', 'amount_mismatch', 'paid_twice',
-                                                       'charge_after_cancel', 'bundle_changed')),
+                                                       'charge_after_cancel', 'bundle_changed', 'unmatched_payment',
+                                                       'mode_mismatch')),
       provider         text not null check (provider in ('razorpay', 'stripe')),
       event_id         uuid references platform.payment_provider_event (id),
       subscription_id  uuid references platform.payment_subscription (id),
@@ -174,6 +185,9 @@ begin
       constraint payment_attention_clear_has_code check ((cleared_at is null) = (clear_code is null))
     );
     create index payment_attention_open on platform.payment_attention (business_id) where cleared_at is null;
+    create index payment_attention_event on platform.payment_attention (event_id) where event_id is not null;
+    create index payment_attention_subscription on platform.payment_attention (subscription_id) where subscription_id is not null;
+    create index payment_attention_link on platform.payment_attention (link_id) where link_id is not null;
     -- one open failed-charge entry per subscription (a second failure does not mail again)
     create unique index payment_attention_one_failed on platform.payment_attention (subscription_id)
       where cleared_at is null and reason = 'charge_failed';
@@ -198,6 +212,10 @@ begin
   if old.processed_at is not null then
     raise exception 'a provider event is recorded once' using errcode = '23514';
   end if;
+  -- the outcome and its time are the only columns that ever change
+  if (to_jsonb(new) - 'outcome' - 'processed_at') is distinct from (to_jsonb(old) - 'outcome' - 'processed_at') then
+    raise exception 'a provider event is recorded once' using errcode = '23514';
+  end if;
   return new;
 end
 $$;
@@ -207,5 +225,10 @@ create trigger payment_provider_event_guard before update or delete on platform.
 drop trigger if exists payment_provider_event_no_truncate on platform.payment_provider_event;
 create trigger payment_provider_event_no_truncate before truncate on platform.payment_provider_event
   for each statement execute function platform.payment_provider_event_guard();
+
+-- One online payment records one renewal bundle, whatever happens to the work items (the recorder names the provider and its
+-- payment id). Partial, so the manual recorders (an operator's handle) are untouched. A small table: a short lock.
+create unique index if not exists tenant_bundle_one_online_payment on platform.tenant_bundle (tenant_id, recorded_by)
+  where recorded_by ~ '^(razorpay|stripe):';
 
 -- Schema number: assigned at db:commit by the orchestrator (platform.schema_version() and SUPPORTED_SCHEMA move then).
