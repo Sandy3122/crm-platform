@@ -405,7 +405,7 @@ export function composeRuntime(
   // the workflow `visit` condition (M6-04b): a person's visits, read from platform.rv_contact_visit; the worker the same
   registerWorkflowVisits(automation);
   // the workflow `fact` condition (M16-08b): what a lead's facts say; the worker the same
-  registerWorkflowFacts(automation);
+  registerWorkflowFacts(automation, buildPermissionCatalogue());
   // M16-08e: who may try a lead automation with which lead ("try it"); the API only, the worker never tries
   automation.registerRecordTry(inquiryTryPort());
   // M16-08b: which Contacts a run is about, for the erasure check before every condition; the worker the same

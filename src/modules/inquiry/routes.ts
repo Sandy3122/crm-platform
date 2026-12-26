@@ -42,6 +42,7 @@ import {
 import { bothLocations, createdWindow } from './breakdown.ts';
 import { getBulkJob, listBulkItems, parseBulkStage, previewBulkStage, startBulkStage } from './bulk.ts';
 import { registerCampaignReportRoutes } from './campaign-routes.ts';
+import { CLICK_IDS_KEPT_HEADER, clickIdsKept, clickIdsKeptHeader } from './click-kept.ts';
 import {
   createInquiry,
   createReferrer,
@@ -986,7 +987,7 @@ export function registerInquiryRoutes(
     '/v1/inquiries/:id/visit',
     { schema: { response: { 200: visitSchema } } },
     async (req, reply) => {
-      const body = await pipeline.run(req, async (p) => {
+      const { body, kept } = await pipeline.run(req, async (p) => {
         const rec = await visible(p, req, req.params.id);
         // the values behind a field the reader may not read are left out (visitShownTo, the one rule)
         const v = await visitShownTo(p.tx, await readVisit(p.tx, rec.id), {
@@ -994,8 +995,13 @@ export function registerInquiryRoutes(
           permissions,
           locationId: rec.locationId,
         });
-        return { first: presentTouch(v.first), latest: presentTouch(v.latest) };
+        return {
+          body: { first: presentTouch(v.first), latest: presentTouch(v.latest) },
+          kept: await clickIdsKept(p.tx, rec.id),
+        };
       });
+      // M16-08b part 2: which click ids are kept and until which day, never an id (a header: the answer's schema is closed)
+      if (kept.length > 0) reply.header(CLICK_IDS_KEPT_HEADER, clickIdsKeptHeader(kept));
       return reply.header('cache-control', 'no-store').send(body);
     },
   );
