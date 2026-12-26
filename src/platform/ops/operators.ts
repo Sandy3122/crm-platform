@@ -237,3 +237,56 @@ export async function createFirstOwner(
     return { operatorId, identityId };
   });
 }
+
+/**
+ * M17-03 (PADR-102 point 5): disables an operator and ends every live session of theirs, in the caller's platform
+ * transaction, so a disabled operator is out at once (the session check also refuses any operator that is not active, so a
+ * session missed here still ends at its next request). False when the operator was already disabled (nothing changed).
+ * The route that calls this (M17-18) checks the last owner and writes the activity-log entry in the same transaction.
+ */
+export async function disableOperator(tx: PlatformTx, operatorId: string, now: Date): Promise<boolean> {
+  if (!isUuid(operatorId)) return false;
+  const r = await tx.db
+    .updateTable('platform.operator')
+    .set({ state: 'disabled', disabled_at: now })
+    .where('id', '=', operatorId)
+    .where('state', '!=', 'disabled')
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) return false;
+  await tx.db
+    .updateTable('platform.operator_session')
+    .set({ ended_at: now, end_reason: 'disabled' })
+    .where('operator_id', '=', operatorId)
+    .where('ended_at', 'is', null)
+    .execute();
+  return true;
+}
+
+/**
+ * M17-03 (PADR-102 point 5): changes an operator's role and ends every live session of theirs (reason role_changed), in the
+ * caller's platform transaction, so the new role holds from the next sign-in. False when nothing changed (no such operator,
+ * disabled, or the same role). The route (M17-18) checks the last owner and writes the activity-log entry.
+ */
+export async function changeOperatorRole(
+  tx: PlatformTx,
+  operatorId: string,
+  role: OperatorRole,
+  now: Date,
+): Promise<boolean> {
+  if (!isUuid(operatorId) || !(OPERATOR_ROLES as readonly string[]).includes(role)) return false;
+  const r = await tx.db
+    .updateTable('platform.operator')
+    .set({ role })
+    .where('id', '=', operatorId)
+    .where('state', '!=', 'disabled')
+    .where('role', '!=', role)
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) return false;
+  await tx.db
+    .updateTable('platform.operator_session')
+    .set({ ended_at: now, end_reason: 'role_changed' })
+    .where('operator_id', '=', operatorId)
+    .where('ended_at', 'is', null)
+    .execute();
+  return true;
+}
