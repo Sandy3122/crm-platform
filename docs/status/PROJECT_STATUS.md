@@ -76,7 +76,7 @@ The first free migration number is 000097.
 | M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
 | M16-12a, 12b | The sending engine and its screens (off by default) | 12a done 2026-12-26: the sender with its limits, emergency stop and notices, on the simulator only; 12b part 1 (the routes behind the screens) done 2026-12-26; the screens follow |
 | M16-13a to 13c | Results to Meta | 13a done 2026-12-26 (connected to the product, tested on a made-up Meta only; calls to the real Meta happen in production only); 13b (WhatsApp ads) and 13c (website leads) to do |
-| M16-14a to 14c | Results to Google | To do |
+| M16-14a to 14c | Results to Google | The sign-in helper (14a) and the piece that speaks to Google (14b), each part 1, done 2026-12-26, tested on a made-up Google only; not connected to the product yet; the rest to do |
 | M16-15 | Exit of M16 | To do |
 
 M12, the last closed milestone: task file `docs/build/TASKS-M12.md`, close note `docs/status/M12-CLOSE.md` (what was built, what is not proven, every follow-up with its date).
