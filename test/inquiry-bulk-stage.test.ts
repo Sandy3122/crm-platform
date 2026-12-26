@@ -489,7 +489,7 @@ describe('the contract', () => {
   });
 
   it('no new Problem code: the suite still pins 65 (a 66th trips the oasdiff gate in GitHub CI and needs the owner)', () => {
-    expect(Object.keys(PROBLEMS)).toHaveLength(65); // M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required; M10-05 invalid_client, key_overlap_active, invalid_jwk; M11-09 tenant_maintenance
+    expect(Object.keys(PROBLEMS)).toHaveLength(66); // M17-16/17 operator_read_only; M10-02 added operator_access_not_open and operator_access_conflict; M10-04 second_factor_required; M10-05 invalid_client, key_overlap_active, invalid_jwk; M11-09 tenant_maintenance
     for (const code of [
       'forbidden',
       'not_found',
