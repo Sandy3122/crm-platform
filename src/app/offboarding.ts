@@ -9,6 +9,8 @@
 //             row that names it
 //   ad_result_connections (M16 C0) the token of every connection to Meta and Google: secret first, then the reference. No
 //             call to Meta or Google: the business ends its access there itself (the report says so)
+//   operator_views (M17-16/17) our own view sessions of the business end and its look-read rows lose their record ids (who
+//             looked, when and why stay in our logs). No outside system: platform tables that name the business by id
 //   setup_requests (M12-07, always last) the key pair or Page token of a WhatsApp or Meta setup that never finished: only
 //             the request names it. Secret first, then the request is ended and names none; a stopped run goes on there.
 //             Last, because a half-made connection may hold the same secret and needs it to be removed at its provider
