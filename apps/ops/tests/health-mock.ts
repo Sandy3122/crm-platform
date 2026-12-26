@@ -19,7 +19,7 @@ const CODES = [
 ] as const;
 type Code = (typeof CODES)[number];
 
-const entries = (counts: Partial<Record<Code, [count: number, oldestSeconds: number]>>) =>
+const entries = (counts: Partial<Record<Code, readonly [count: number, oldestSeconds: number]>>) =>
   CODES.map((code) => {
     const c = counts[code];
     return { code, count: c?.[0] ?? 0, oldestSeconds: c ? c[1] : null };
