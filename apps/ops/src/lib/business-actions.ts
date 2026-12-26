@@ -153,6 +153,28 @@ export function checkPlanDraft(
   const outBounds: LimitBounds = {};
   for (const { name, overridable } of limits) {
     const row = draft.rows[name] ?? { value: '', min: '', max: '' };
+    if (!overridable) {
+      // a plan-only limit (a rate) asks for its value only: no business may override it, so its range is kept as it was,
+      // widened to hold the value (or the value alone for a new plan)
+      if (row.value.trim() === '') {
+        problems.push({ field: `${name}.value`, code: 'required' });
+        continue;
+      }
+      const value = wholeOf(row.value);
+      if (value === null) {
+        problems.push({ field: `${name}.value`, code: 'not_whole_number' });
+        continue;
+      }
+      const lo = wholeOf(row.min);
+      const hi = wholeOf(row.max);
+      outLimits[name] = value;
+      outBounds[name] = {
+        min: lo === null || (hi !== null && lo > hi) ? value : Math.min(lo, value),
+        max: hi === null || (lo !== null && lo > hi) ? value : Math.max(hi, value),
+        overridable: false,
+      };
+      continue;
+    }
     const parts = { value: row.value, min: row.min, max: row.max };
     const nums: Partial<Record<keyof PlanDraftRow, number>> = {};
     for (const key of ['value', 'min', 'max'] as const) {
