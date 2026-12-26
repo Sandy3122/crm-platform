@@ -21,10 +21,14 @@ export {
   listLooks,
   openLook,
   startLook,
+  sweepOperatorViews,
 } from './founder-look.ts';
 export {
   admitView,
+  endViewsOfOperator,
   exchangeHandoff,
+  expireHandoffs,
+  forgetOperatorViewsOf,
   HANDOFF_CODE_TTL_MS,
   type ViewKind,
 } from './handoff.ts';

@@ -2,8 +2,10 @@
 // (PADR-023) or one founder look (05f section 49), /ops/v1 mints a one-time code: random, single use, valid 60 seconds,
 // bound to that grant or look, stored only as an HMAC (platform.operator_handoff). The operator's browser exchanges it on
 // the CRM address (POST /v1/auth/handoff) for a tenant-bound, read-only session: the cookie `__Host-crm_session` holds
-// `h1.<business id>.<secret>`, and the SAME row keeps the HMAC of that secret. The session carries the grant's or look's
-// temporary operator Membership and ends when the grant or look ends (checked on every request, here and in the pipeline).
+// `h1.<business id>.<secret>`, and the SAME row keeps the HMAC of that secret. A support view carries the grant's temporary
+// operator Membership (PADR-023); a founder look touches NO Membership and nothing else in the business: its session is
+// authorised from the look row itself, with the fixed read-only template applied at the one permission point
+// (policy/grants.ts). Either ends when the grant or look ends (checked on every request, here and in the pipeline).
 //
 // Every request of such a session is admitted here BEFORE the business's transaction opens: the live view session is found,
 // its operator must still be active, a look must still be open, and the read is written FIRST to platform.operator_look_read
@@ -11,7 +13,7 @@
 // Ids, codes, route templates and times only; never a value the request carried other than path uuids.
 import { randomBytes } from 'node:crypto';
 import { audit } from '../audit/index.ts';
-import type { Database, PlatformTx } from '../db/index.ts';
+import { type Database, type PlatformTx, sql } from '../db/index.ts';
 import { mac } from '../identity/codes.ts';
 import type { IdentityKeys } from '../identity/index.ts';
 import { isMembershipActive } from '../identity/index.ts';
@@ -48,7 +50,14 @@ export type HandoffTarget = { kind: 'support'; grantId: string } | { kind: 'look
 export async function mintHandoff(
   tx: PlatformTx,
   keys: HmacKeys,
-  input: { operatorId: string; businessId: string; membershipId: string; target: HandoffTarget; now: Date },
+  input: {
+    operatorId: string;
+    businessId: string;
+    /** the grant's operator Membership; null for a look */
+    membershipId: string | null;
+    target: HandoffTarget;
+    now: Date;
+  },
 ): Promise<{ code: string; expiresAt: Date }> {
   const code = randomBytes(32).toString('base64url');
   const expiresAt = new Date(input.now.getTime() + HANDOFF_CODE_TTL_MS);
@@ -58,7 +67,7 @@ export async function mintHandoff(
       code_hash: codeHashOf(keys, code),
       operator_id: input.operatorId,
       business_id: input.businessId,
-      membership_id: input.membershipId,
+      membership_id: input.target.kind === 'support' ? input.membershipId : null,
       look_id: input.target.kind === 'look' ? input.target.lookId : null,
       grant_id: input.target.kind === 'support' ? input.target.grantId : null,
       created_at: input.now,
@@ -83,8 +92,9 @@ export interface ExchangedView {
  * Exchanges a code for a view session (POST /v1/auth/handoff). Single use: the code is spent in the same statement that
  * finds it, so of two exchanges at once exactly one wins. Refused (null, one answer for every reason): an unknown, used or
  * expired code; an operator who is no longer active; a look that has ended; a grant that is no longer approved and live, or
- * a Membership that has ended. A spent code that is then refused ends its row ('refused'). A support view writes one row
- * in the business's own audit (support access is visible to the business, PADR-023); a founder look writes nothing there.
+ * a Membership that has ended. A spent code that is then refused ends its row ('refused'); a used code presented again ends
+ * the session it made (a copied code is a stolen code). A support view writes one row in the business's own audit (support
+ * access is visible to the business, PADR-023); a founder look never opens the business's transaction at all.
  */
 export async function exchangeHandoff(
   db: Database,
@@ -101,6 +111,7 @@ export async function exchangeHandoff(
       .leftJoin('platform.founder_look as l', 'l.id', 'h.look_id')
       .select([
         'h.id',
+        'h.operator_id',
         'h.business_id',
         'h.membership_id',
         'h.look_id',
@@ -112,15 +123,27 @@ export async function exchangeHandoff(
         'o.identity_id',
         'l.expires_at as look_expires_at',
         'l.ended_at as look_ended_at',
+        'l.operator_id as look_operator_id',
       ])
       .where('h.code_hash', '=', codeHashOf(keys, input.code))
       .forUpdate('h')
       .executeTakeFirst();
-    if (!row || row.used_at !== null || row.ended_at !== null) return null;
+    if (!row || row.ended_at !== null) return null;
+    if (row.used_at !== null) {
+      // replayed: the session this code made ends now
+      await tx
+        .updateTable('platform.operator_handoff')
+        .set({ ended_at: now, end_reason: 'refused' })
+        .where('id', '=', row.id)
+        .where('ended_at', 'is', null)
+        .execute();
+      return null;
+    }
     if (new Date(row.code_expires_at).getTime() <= now.getTime()) return null;
     const lookOpen =
       row.look_id === null ||
       (row.look_ended_at === null &&
+        row.look_operator_id === row.operator_id &&
         row.look_expires_at !== null &&
         new Date(row.look_expires_at).getTime() > now.getTime());
     const usable = row.operator_state === 'active' && lookOpen;
@@ -138,45 +161,49 @@ export async function exchangeHandoff(
   if (!spent) return null;
 
   const businessId = spent.business_id;
-  const endsAt = await db.withTenant(businessId, async (tx) => {
-    if (!(await isMembershipActive(tx, spent.membership_id, now))) return null;
-    const m = await tx.db
-      .selectFrom('iam.membership')
-      .select(['kind', 'expires_at', 'identity_id'])
-      .where('id', '=', spent.membership_id)
-      .executeTakeFirst();
-    if (!m || m.kind !== 'operator' || m.expires_at === null || m.identity_id !== spent.identity_id)
-      return null;
-    if (spent.grant_id !== null) {
-      const grant = await tx.db
-        .selectFrom('iam.operator_access_request')
-        .select(['status', 'expires_at', 'membership_id'])
-        .where('id', '=', spent.grant_id)
+  // a founder look: its window is the look row's, checked above in the platform transaction; nothing in the business is read
+  // or written
+  const lookEndsAt = spent.look_id !== null ? new Date(spent.look_expires_at as Date) : null;
+  const endsAt =
+    lookEndsAt ??
+    (await db.withTenant(businessId, async (tx) => {
+      const membershipId = spent.membership_id;
+      if (membershipId === null || spent.grant_id === null) return null;
+      if (!(await isMembershipActive(tx, membershipId, now))) return null;
+      const m = await tx.db
+        .selectFrom('iam.membership')
+        .select(['kind', 'expires_at', 'identity_id'])
+        .where('id', '=', membershipId)
         .executeTakeFirst();
-      if (
-        !grant ||
-        grant.status !== 'approved' ||
-        grant.membership_id !== spent.membership_id ||
-        grant.expires_at === null ||
-        new Date(grant.expires_at).getTime() <= now.getTime()
-      )
+      if (!m || m.kind !== 'operator' || m.expires_at === null || m.identity_id !== spent.identity_id)
         return null;
-      // M12-02d: a write to the business holds its lifecycle lock (shared), as every write request does
-      await lifecycleLock(tx, businessId, 'shared');
-      await audit(tx, {
-        actorType: 'operator',
-        actorId: spent.identity_id,
-        action: 'operator_access.opened',
-        entityType: 'operator_access_request',
-        entityId: spent.grant_id,
-        correlationId: input.correlationId,
-      });
-      return new Date(Math.min(new Date(grant.expires_at).getTime(), new Date(m.expires_at).getTime()));
-    }
-    // a founder look: read only here, nothing is written in the business
-    const lookEnds = new Date(spent.look_expires_at as Date).getTime();
-    return new Date(Math.min(lookEnds, new Date(m.expires_at).getTime()));
-  });
+      {
+        const grant = await tx.db
+          .selectFrom('iam.operator_access_request')
+          .select(['status', 'expires_at', 'membership_id'])
+          .where('id', '=', spent.grant_id)
+          .executeTakeFirst();
+        if (
+          !grant ||
+          grant.status !== 'approved' ||
+          grant.membership_id !== membershipId ||
+          grant.expires_at === null ||
+          new Date(grant.expires_at).getTime() <= now.getTime()
+        )
+          return null;
+        // M12-02d: a write to the business holds its lifecycle lock (shared), as every write request does
+        await lifecycleLock(tx, businessId, 'shared');
+        await audit(tx, {
+          actorType: 'operator',
+          actorId: spent.identity_id,
+          action: 'operator_access.opened',
+          entityType: 'operator_access_request',
+          entityId: spent.grant_id,
+          correlationId: input.correlationId,
+        });
+        return new Date(Math.min(new Date(grant.expires_at).getTime(), new Date(m.expires_at).getTime()));
+      }
+    }));
   if (!endsAt) {
     await db.withPlatform(({ db: tx }) =>
       tx
@@ -201,7 +228,8 @@ export async function exchangeHandoff(
 export interface ViewAdmission {
   handoffId: string;
   operatorId: string;
-  membershipId: string;
+  /** the grant's operator Membership; null for a look */
+  membershipId: string | null;
   kind: ViewKind;
   lookId: string | null;
   grantId: string | null;
@@ -337,4 +365,62 @@ export async function endViewsOf(tx: PlatformTx, target: HandoffTarget, now: Dat
       ? q.where('look_id', '=', target.lookId)
       : q.where('grant_id', '=', target.grantId);
   await q.execute();
+}
+
+/** Ends every view session of one operator (their console sign-out, or the operator is disabled), in the caller's transaction. */
+export async function endViewsOfOperator(tx: PlatformTx, operatorId: string, now: Date): Promise<void> {
+  await tx.db
+    .updateTable('platform.operator_handoff')
+    .set({ ended_at: now, end_reason: 'ended' })
+    .where('operator_id', '=', operatorId)
+    .where('ended_at', 'is', null)
+    .execute();
+}
+
+/**
+ * The hourly sweep: a code never exchanged once it expired, and a view session idle for 30 minutes, are ended 'expired' (no
+ * row is deleted: the read log names them). Answers how many.
+ */
+export async function expireHandoffs(tx: PlatformTx, now: Date): Promise<number> {
+  const idleSince = new Date(now.getTime() - VIEW_IDLE_MS);
+  const r = await tx.db
+    .updateTable('platform.operator_handoff')
+    .set({ ended_at: now, end_reason: 'expired' })
+    .where('ended_at', 'is', null)
+    .where((eb) =>
+      eb.or([
+        eb.and([eb('used_at', 'is', null), eb('code_expires_at', '<=', now)]),
+        eb.and([eb('used_at', 'is not', null), eb('last_seen_at', '<=', idleSince)]),
+      ]),
+    )
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows ?? 0n);
+}
+
+/**
+ * M11-14 offboarding (the step 'operator_views'): the business is being deleted (step 5). Its live hand-off rows end, and its
+ * read rows lose their record ids (the trigger allows exactly this, and only now). Who looked, when, why and which route
+ * stay in our logs (add-only, like platform.operator_action). Safe to run again. Answers how many sessions ended.
+ */
+export async function forgetOperatorViewsOf(db: Database, businessId: string, now: Date): Promise<number> {
+  if (!isUuid(businessId)) return 0;
+  const ended = await db.withPlatform(async ({ db: tx }) => {
+    const r = await tx
+      .updateTable('platform.operator_handoff')
+      .set({ ended_at: now, end_reason: 'ended' })
+      .where('business_id', '=', businessId)
+      .where('ended_at', 'is', null)
+      .executeTakeFirst();
+    return Number(r.numUpdatedRows ?? 0n);
+  });
+  // in the business's own context: the trigger reads its tenant row (offboarding, step 5)
+  await db.withTenant(businessId, ({ db: tx }) =>
+    tx
+      .updateTable('platform.operator_look_read')
+      .set({ path_ids: [] })
+      .where('business_id', '=', businessId)
+      .where(sql<boolean>`cardinality(path_ids) > 0`)
+      .execute(),
+  );
+  return ended;
 }
