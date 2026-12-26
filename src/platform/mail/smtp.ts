@@ -6,7 +6,7 @@
 import { rootCertificates } from 'node:tls';
 import { createTransport } from 'nodemailer';
 import { isPlainAddress } from './address.ts';
-import { adminNoticeText } from './notice-text.ts';
+import { PRODUCT, type SystemMail, systemMailText } from './texts.ts';
 import type {
   AdminNoticeMail,
   InviteMail,
@@ -14,6 +14,7 @@ import type {
   Mailer,
   OperatorSignInMail,
   SecondFactorChangedMail,
+  TestMail,
 } from './types.ts';
 
 /** The deployment's one SMTP sender (from CRM_SMTP_*; see `src/platform/config`). */
@@ -33,9 +34,6 @@ export interface SmtpMailerOptions {
   tlsCa?: string;
 }
 
-/** The product name in every mail (the web app's title). Never a tenant's name. */
-const PRODUCT = 'CRM Platform';
-
 /** A failed send: the message and fields hold an event code only, never an address, a user name or a password. */
 export class SmtpSendError extends Error {
   readonly code: string;
@@ -51,14 +49,6 @@ function safeCode(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
   return typeof code === 'string' && /^E[A-Z]{2,20}$/.test(code) ? code : 'EUNKNOWN';
 }
-
-const CHANGE_TEXT: Record<SecondFactorChangedMail['change'], string> = {
-  enrolled: 'A second sign-in factor was added to your account.',
-  removed: 'A second sign-in factor was removed from your account.',
-  reset_by_operator:
-    'Support reset the second sign-in factors of your account. Sign in again and set up a new one.',
-};
-const NOT_YOU = 'If this was not you, contact your clinic administrator.';
 
 export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions = {}): Mailer {
   const transport = createTransport({
@@ -96,46 +86,20 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
     }
   };
 
+  // M17-21: the words of every mail come from texts.ts, so the operator console's preview shows exactly what is sent
+  const sendText = (mail: SystemMail): Promise<void> => {
+    const { subject, text } = systemMailText(mail, PRODUCT);
+    return send(mail.to, subject, text);
+  };
   return {
-    sendLoginCode: ({ to, code }: LoginCodeMail) =>
-      send(
-        to,
-        `Your ${PRODUCT} sign-in code`,
-        `Your ${PRODUCT} sign-in code is ${code}\n\nIt works once and expires in a few minutes. If you did not ask for it, ignore this e-mail.\n`,
-      ),
-    // M11-15: the signup code; no clinic name, country or other request data, only the code and the product
-    sendSignupCode: ({ to, code }: LoginCodeMail) =>
-      send(
-        to,
-        `Your ${PRODUCT} signup code`,
-        `Your code to create your ${PRODUCT} workspace is ${code}\n\nIt works once and expires in a few minutes. If you did not ask for it, ignore this e-mail.\n`,
-      ),
-    sendInvite: ({ to, link }: InviteMail) =>
-      send(
-        to,
-        `You are invited to ${PRODUCT}`,
-        `You are invited to ${PRODUCT}. Open this link to accept:\n\n${link}\n\nThe link works once. If you did not expect it, ignore this e-mail.\n`,
-      ),
-    sendSecondFactorChanged: ({ to, change }: SecondFactorChangedMail) =>
-      send(to, `${PRODUCT}: your sign-in settings changed`, `${CHANGE_TEXT[change]}\n\n${NOT_YOU}\n`),
-    // M11-04: an administrator notice (usage; M11-06 renewal); the words come from facts that hold no tenant or
-    // personal data
-    sendAdminNotice: (mail: AdminNoticeMail) => {
-      const { subject, text } = adminNoticeText(PRODUCT, mail);
-      return send(mail.to, subject, text);
-    },
-    // M17-03 (PADR-102): the operator console's own texts; the code and the product only, then the time only
-    sendOperatorCode: ({ to, code }: LoginCodeMail) =>
-      send(
-        to,
-        `Your ${PRODUCT} operator console code`,
-        `Your ${PRODUCT} operator console sign-in code is ${code}\n\nIt works once and expires in 10 minutes. You will also need your authenticator app. If you did not ask for it, tell another owner of the operator console now\n`,
-      ),
-    sendOperatorSignIn: ({ to, at }: OperatorSignInMail) =>
-      send(
-        to,
-        `${PRODUCT}: new sign-in to the operator console`,
-        `Your operator account signed in to the ${PRODUCT} operator console at ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC.\n\nIf this was not you, tell another owner of the console now, so they can disable the account.\n`,
-      ),
+    sendLoginCode: (m: LoginCodeMail) => sendText({ kind: 'login_code', ...m }),
+    sendSignupCode: (m: LoginCodeMail) => sendText({ kind: 'signup_code', ...m }),
+    sendInvite: (m: InviteMail) => sendText({ kind: 'invite', ...m }),
+    sendSecondFactorChanged: (m: SecondFactorChangedMail) =>
+      sendText({ kind: 'second_factor_changed', ...m }),
+    sendAdminNotice: (m: AdminNoticeMail) => sendText(m),
+    sendOperatorCode: (m: LoginCodeMail) => sendText({ kind: 'operator_code', ...m }),
+    sendOperatorSignIn: (m: OperatorSignInMail) => sendText({ kind: 'operator_sign_in', ...m }),
+    sendTestMessage: (m: TestMail) => sendText({ kind: 'test_message', ...m }),
   };
 }
