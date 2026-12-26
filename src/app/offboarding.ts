@@ -9,6 +9,8 @@
 //             row that names it
 //   ad_result_connections (M16 C0) the token of every connection to Meta and Google: secret first, then the reference. No
 //             call to Meta or Google: the business ends its access there itself (the report says so)
+//   payment_subscriptions (M17-13) every automatic renewal the provider may still charge is cancelled at Razorpay or Stripe,
+//             and our row ends cancelled (also done at the freeze by tools/ops/offboard-tenant.ts; here again, to be sure)
 //   setup_requests (M12-07, always last) the key pair or Page token of a WhatsApp or Meta setup that never finished: only
 //             the request names it. Secret first, then the request is ended and names none; a stopped run goes on there.
 //             Last, because a half-made connection may hold the same secret and needs it to be removed at its provider
@@ -17,6 +19,7 @@
 // `outside_failed`, so a connection is never silently left behind; one with none passes. Routing entries the removals
 // leave (and any other) go with the tenant's tables, so a later notification for that Page or number is parked.
 import { type ConnectionRun, endEveryAdConnection, finishGooglePicks } from '../modules/adresult/index.ts';
+import { endAutoRenewalNow, PAYMENT_SUBSCRIPTIONS } from '../platform/billing/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { isUuid } from '../platform/ids.ts';
@@ -59,6 +62,8 @@ export interface OffboardingOutsideOptions {
   gallaboxBaseUrl?: string | undefined;
   /** the Meta app (config `meta`); absent = Pages cannot be unsubscribed from this process */
   meta?: { appId: string; graphVersion: string } | undefined;
+  /** tests only: the payment providers' HTTP (a mock) */
+  paymentsFetch?: typeof fetch | undefined;
 }
 
 class Unreachable extends Error {
@@ -199,6 +204,15 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         const run: ConnectionRun = (fn) => db.withTenant(tenantId, fn);
         const picks = await finishGooglePicks({ run, secrets, clock }, { all: true });
         return picks + (await endEveryAdConnection({ run, secrets, clock }));
+      },
+    },
+    {
+      system: PAYMENT_SUBSCRIPTIONS,
+      async run(tenantId) {
+        return endAutoRenewalNow(
+          { db, clock, secrets, ...(o.paymentsFetch ? { fetch: o.paymentsFetch } : {}) },
+          tenantId,
+        );
       },
     },
     {
