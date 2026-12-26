@@ -1,0 +1,386 @@
+# Tasks — M17 Operator console (our own admin panel)
+
+Status: **APPROVED 2026-12-26 by the owner ("Approved, start M17").** Planned from the owner's
+answers of 2026-12-26 (recorded below). One task = one branch from the latest `main` = one pull request.
+Format follows `docs/build/TASKS-M12.md`. M17 is a new milestone, not in `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`.
+
+## What M17 is
+
+A separate, locked web panel for **our own team** (the company that runs the CRM). Every job our team does today with
+a terminal command in `tools/ops/` moves into the panel, so we see all businesses in one place, act on them with
+buttons, and every action is logged with who, what, when and why. It also adds online payments (Razorpay and Stripe),
+platform settings, system health, e-mail settings and notices to businesses.
+
+Businesses keep using the normal CRM. Once our team creates a business in the panel, its first admin gets an invite
+and takes over from there.
+
+## Exit criteria
+
+1. Every command in `tools/ops/` that our team runs in normal work has a panel action with the same checks, preview,
+   reason and log entry (list in "Ops commands and where they go"). Only the very first owner account is created from
+   the terminal (bootstrap).
+2. Our team signs in with an e-mail code plus an authenticator-app code; roles owner, support and billing are enforced
+   on every action at ONE enforcement point; every action lands in the operator activity log.
+3. A business can be created, planned, billed (manual, Razorpay or Stripe), suspended, reactivated, put in maintenance,
+   offboarded, restored and moved from the panel, with the same human gates as today.
+4. Razorpay and Stripe work end to end in their test modes: payment link per bundle, optional automatic renewal,
+   signed provider callbacks, one payment recorded once. Both stay OFF until an owner switches them on.
+5. Isolation and security tests green (new platform tables, the ops routes, the founder look being read-only, the ops
+   session never reaching `/v1`, a tenant session never reaching `/ops/v1`).
+6. Independent review passed; status files and `docs/status/PROJECT_STATUS.md` updated.
+
+## Readiness (PADR-073)
+
+M16's code is in `main`; `release/M16` waits for the owner's yes on #358 (and #355 infra). Every list (a) proof is
+PARTIAL with its gaps tied to milestones (`docs/status/PROOFS.md:11-29`); none fails. M17 needs no AWS to build, so it
+can start once this plan is approved. Live payments and the ops web address need AWS (M15) before go-live.
+
+## Owner's answers (2026-12-26)
+
+| Question | Answer |
+|---|---|
+| Who uses the panel | Our team, with roles: **owner** (founders, everything), **support** (help businesses, reset logins, no money or plans), **billing** (payments and invoices only) |
+| How our team signs in | **E-mail one-time code + authenticator-app code** |
+| Seeing inside a business | **Founders (owner role) may look without asking.** Read only, and **not shown to the business** |
+| Payments | **Manual entry first, plus Razorpay and Stripe.** Payment link per bundle now, automatic renewal as an option. Stripe account is live, Razorpay exists; providers are switched on later from the panel |
+| Founder look safeguards | **All except the e-mail alert** to the other owners |
+| Two owners for risky actions | **No, one owner is enough** (reason, preview and the authenticator code again still apply) |
+| Extra scope | System health, platform settings, notices to businesses, our team's activity log, other settings, sending e-mails, **creating new customer accounts** (the business takes over after), and **everything in `tools/ops/` from the panel** |
+
+## Owner points (answered 2026-12-26 unless marked open)
+
+1. **Changing accepted decisions** (never silently). M17-01 records them:
+   - **PADR-102 (new)**: the operator console, its own web address, platform-wide operator sessions, roles, the
+     operator activity log.
+   - **Amendment to PADR-023**: owners may open a business read-only without its approval, hidden from the business.
+     Today's rule is "no standing super-admin; access only with the business's approval".
+   - **Amendment to PADR-091 / M10-14**: operators may sign in with our e-mail code under a separate operator issuer
+     (`crm-ops`), with an authenticator code always required. Today the e-mail issuer can never be an operator.
+   - **Amendment to PADR-097**: Razorpay and Stripe adapters behind the existing payment port; closes Q-052.
+2. **Warning about the hidden founder look** (security, not legal), given 2026-12-26: if a founder's account is
+   stolen, someone can read every business's customers and messages, and the businesses would never see it. Kept by
+   the owner: the authenticator code again to start each look; a reason and a ticket; it ends by itself after 2 hours
+   (8 hours at most); read only (no edits, exports, downloads or sends); recorded in our activity log, which no one can
+   edit or delete. Declined by the owner: the e-mail alert to the other owners. Whether businesses must be told in
+   their contract is for the owner's legal team.
+3. **Two owners for risky actions**: declined by the owner, one owner is enough. Warning recorded: one person or one
+   stolen owner account can close a business or change live payment keys alone. Kept: owner role only, reason,
+   preview, the authenticator code again within 10 minutes, and the activity log.
+4. **(open, recommended)** **The panel's web address**: its own address, for example `ops.<your domain>`, separate from the CRM's. Optional
+   office or VPN internet-address limit in front of it (set up in M15 infrastructure). Recommended: own address now,
+   address limit on.
+5. **(open, recommended)** **Which provider for which business**: Razorpay for businesses billed in Indian rupees, Stripe for every other
+   currency (for example AED). The owner can change the provider per business. Recommended: yes.
+6. **(open, recommended)** **Session lengths for our team**: signed out after 30 minutes idle and 8 hours at most; the authenticator code again
+   for sensitive actions if it was last entered over 10 minutes ago. Recommended: yes.
+7. **Tax details on invoices** (GST, VAT numbers, tax lines) belong to your finance and legal team. M17 keeps invoices as
+   today (amount and currency) unless you give the rules.
+8. **Protected paths this milestone must change** (owner approval each time): `tools/checks/db-catalog.ts` (new platform
+   tables and policies), `.github/` (build and test the new `apps/ops` app), `infra/` (the ops web address, later).
+9. **Supplied at bootstrap, not stored in the repository**: the founders' e-mail addresses for the first owner accounts,
+   Razorpay and Stripe keys (entered in the panel into the locked safe for passwords).
+
+## Decisions this milestone carries out
+
+- PADR-023 operator access (`docs/knowledge/claude/05b_CRM_DECISIONS_019-034.md:128-160`, consolidated
+  `05e_CRM_DECISIONS_STAGE15-16.md:103`): support access with the business's approval stays for the support role.
+  Amended for owners (M17-01).
+- PADR-031 lifecycle and the human gate (`05b:364-390`): the panel never automates suspend or offboard.
+- PADR-071 e-mail code sign-in behind the identity seam (`docs/decisions/05f_CRM_DECISIONS_STAGE17-.md:185-300`).
+- PADR-091 second factor (`05f:2314-2386`): amended for operators (M17-01).
+- PADR-097 billing (`05f:2998-3052`): a bundle's end never suspends by itself; invoice numbers never reused; no card
+  data; amended for Razorpay and Stripe.
+- PADR-098 suspension safety (`05f:3097-3136`).
+- PADR-090 (`05f:2212-2290`): a cross-tenant platform view needs its own decision, given by PADR-102.
+
+## What already exists (do not rebuild)
+
+- Ops commands with their checks, previews and audit: `tools/ops/*.ts` (list below). The panel calls the SAME functions
+  in `src/platform/*`; the commands stay as a fallback and for tests.
+- Operator identities and access requests: `src/platform/identity/index.ts:586-622,741-763`; reset second factor
+  `src/platform/identity/second-factor.ts:790-810`; operator issuers `src/platform/config/index.ts:707-769`.
+- TOTP: `src/platform/identity/second-factor.ts`. E-mail codes: `src/platform/mail/` (texts are code).
+- Plans, bundles, invoices, decision-due: `src/platform/billing`, `platform.plan`, `platform.tenant_plan`,
+  `platform.tenant_bundle`, `platform.tenant_invoice`, `platform.tenant_bundle_payment`.
+- Lifecycle: `src/platform/tenancy/lifecycle.ts`. Export, restore, move, offboard: `src/platform/export`,
+  `src/platform/restore`, `tools/ops/offboard-tenant.ts`.
+- Secrets store, runtime writes (put, rotate, remove): `src/platform/secrets/index.ts:46-91`, AWS Secrets Manager adapter.
+- Staff UI components and design system: `apps/web/src/components`, `docs/ui/DESIGN_SYSTEM.md`.
+
+## Ops commands and where they go
+
+| Command (`tools/ops/`) | Panel place | Role | Gate |
+|---|---|---|---|
+| `create-tenant` | Businesses → New business | owner, support | reason |
+| `create-sandbox` | Businesses → New test business | owner, support | reason |
+| `set-plan` | Business → Plan and limits | owner | reason, preview |
+| `record-bundle` | Business → Billing | owner, billing | reason, dry run preview |
+| `decision-due` | Home → Needs a decision | all | read only |
+| `tenant-lifecycle` | Business → State | owner | reason, impact preview |
+| `offboard-tenant` | Business → Close account | owner | reason, preview, step-up; business's export confirmation stays |
+| `restore-tenant`, `move-connections` | Business → Restore or move | owner | reason, preview, step-up |
+| `reset-second-factor` | People → Staff user | owner, support | reason, ticket |
+| `request-operator-access` | Business → Support access | support, owner | business approves |
+| `create-operator-identity` | Our team → Invite | owner | reason, step-up |
+| `clear-ip-allowlist` | Business → Security | owner, support | reason, ticket |
+| `secret-orphans` | Platform → Maintenance | owner | preview |
+| `renew-feed`, `ad-results-stop`, `lead-lines` | Business → Connections | owner, support | reason |
+| `clear-erased-messages`, `backfill-role-templates` | Platform → Maintenance | owner | preview |
+| `register-client.mjs`, `ops-config` | Platform → Settings | owner | reason |
+
+## Design in short
+
+- **Separate app, separate address, separate session.** New Vite app `apps/ops` (reuses the design system and
+  components; the CRM's own bundle never contains panel code). API routes under `/ops/v1`, answered only on the ops
+  address, with their own OpenAPI file `api/ops-openapi.yaml` (not public). Own cookie `__Host-crm_ops_session`,
+  platform-wide session stored server-side in `platform.operator_session`. A CRM session is refused on `/ops/v1` and an
+  ops session is refused on `/v1`.
+- **Operator accounts** in `platform.operator` (role, state, e-mail kept encrypted, issuer `crm-ops`); TOTP required at
+  every sign-in; passkeys when M10-04c lands.
+- **One permission check** for ops routes (`src/platform/ops/policy.ts`), the same way tenant routes have one.
+- **One activity-log helper**: every ops action writes `platform.operator_action` (operator, role, action code,
+  business id, reason code, ticket, result, time; never personal data). Add-only: the app role cannot update or delete.
+- **Cross-business views show platform data and counts only** (state, plan, usage counts, bundle dates, health counts)
+  through approved read functions; no customer data, no names of customers.
+- **Founder look** reuses the temporary-Membership machinery of PADR-023 with a read-only template, an owner approver
+  in place of the business, and entries written to our activity log in place of the business's log.
+- **Payments**: the existing payment port gets `razorpay` and `stripe` adapters next to `manual`. Keys live in the
+  locked safe (platform scope). Provider callbacks arrive at `/ops-hooks/razorpay` and `/ops-hooks/stripe`, are checked
+  by signature, and are recorded once by provider event id. A failed or missing payment never suspends: it puts the
+  business on the decision-due list.
+
+## Rules for every task
+
+- New tables: tenant tables get ENABLE + FORCE row security and the standard policy; platform tables are listed in
+  `tools/checks/db-catalog.ts` (owner approval). Unique constraints include `tenant_id` where it exists.
+- All SQL through `src/platform/db`. Ops reads of platform tables through `withPlatform`; actions on one business
+  through the existing helpers with that business as the context.
+- No personal data in URLs, page titles, logs, the activity log or browser storage. Business ids in URLs, never names.
+- One migration task at a time; `migration-reviewer` before `db:commit`; a migration task raises `SUPPORTED_SCHEMA.min`.
+  First free migration number: 000100 (check git first).
+- Every ops route: two tests (works for the right role, refused for the wrong role and for a CRM session). Money,
+  sign-in, the founder look and isolation get full tests (AGENTS.md "Always test").
+- New screens: loading, empty, error and no-permission states; at most 10 browser tests per screen, run at the
+  milestone close. All text through i18n, in plain sentence case.
+- Reviewers: `isolation-auditor` on every task that touches data access, sessions or routes; `migration-reviewer` on
+  migrations; `ui-reviewer` on `apps/ops` and `apps/web` changes.
+
+## Task order
+
+Part A must come first, in order. After M17-05, parts B, C, D and E can run one task at a time in any order, except
+where "Depends on" says otherwise. Part F closes.
+
+# Part A — Foundation
+
+## M17-01 Own-words check and decision records
+Status: todo · Depends on: plan approved · Migration: no · gate: own-words operator console
+Steps: own-words check (sessions and the founder look). `decision-recorder` drafts PADR-102 and the three amendments
+(PADR-023, PADR-091, PADR-097) in `docs/decisions/05f_*.md` with the owner's answers above, the warning about the hidden
+look, and the safeguards; add them to the owner-decision list in `docs/status/STAGE17.md`; close Q-052.
+- [ ] Four records written in the required structure, owner's answers quoted, on the owner-decision list.
+Reviewers: independent-reviewer.
+
+## M17-02 Operator accounts, roles and the activity log (data)
+Status: todo · Depends on: M17-01 · Migration: yes
+Steps: `platform.operator` (id, issuer `crm-ops`, encrypted e-mail plus a keyed lookup value, role owner|support|billing,
+state active|disabled, created, disabled_at); `platform.operator_session`; `platform.operator_action` (add-only). Grants: the app role
+inserts actions and never updates or deletes them. Catalog entries (owner approval). Bootstrap command
+`tools/ops/create-first-owner.ts` that works only while no owner exists.
+- [ ] The app role cannot update or delete `operator_action` (real SQLSTATE).
+- [ ] The bootstrap command refuses once an owner exists.
+- [ ] No e-mail address readable in plain text in the table or the log.
+Reviewers: migration-reviewer, isolation-auditor.
+
+## M17-03 Operator sign-in: e-mail code and authenticator code
+Status: todo · Depends on: M17-02 · Migration: maybe (session columns)
+Steps: issuer `crm-ops` behind the identity seam; code only to an active operator's address (unknown address answers
+the same as a known one); TOTP enrolment forced at first sign-in, TOTP at every sign-in; session cookie
+`__Host-crm_ops_session` (HttpOnly, Secure, SameSite=Strict), 30 min idle, 8 h max; CSRF; step-up (TOTP within 10 min)
+for sensitive actions; rate limits on code requests and attempts; e-mail to the operator on every new sign-in;
+`CRM_OPERATOR_ISSUERS` accepts `crm-ops`.
+- [ ] Sign-in fails without the TOTP code; a disabled operator cannot sign in; old sessions end when disabled.
+- [ ] An ops session is refused on `/v1`; a CRM session is refused on `/ops/v1`.
+- [ ] Brute force: attempts limited per address and per internet address.
+Reviewers: isolation-auditor.
+
+## M17-04 Ops API skeleton: routes, roles, log
+Status: todo · Depends on: M17-03 · Migration: no
+Steps: `/ops/v1` router served only for the ops host; `api/ops-openapi.yaml` and its generated client; the one role
+check `src/platform/ops/policy.ts` (action → roles, step-up); the one log helper writing
+`operator_action` in the same transaction as the action.
+- [ ] Every ops route is in the policy table (a check fails the build if one is missing).
+- [ ] An action and its log row are saved together or not at all.
+- [ ] A sensitive action without a recent authenticator code is refused.
+Reviewers: isolation-auditor.
+
+## M17-05 Ops web app shell
+Status: todo · Depends on: M17-04 · Migration: no
+Steps: `apps/ops` (Vite, Tailwind 4, shared components and tokens), sign-in and TOTP enrolment screens, layout and
+menu (Home, Businesses, People, Money, Our team, Platform, Activity log), the four states, i18n, its own build and size
+limit, no service-worker caching of answers, nothing personal in the browser's storage. CI builds it (`.github/`,
+owner approval).
+- [ ] Builds separately; the CRM's bundle contains no ops code (size check).
+- [ ] Sign-in flow works in the browser (one browser spec).
+Reviewers: ui-reviewer.
+
+# Part B — Businesses
+
+## M17-06 Business list and business page
+Status: todo · Depends on: M17-05 · Migration: maybe (read functions)
+Steps: list of businesses (name of the business, country, state, mode, plan, staff seats used, locations used, bundle
+end, decision-due flag, created); filters by state, plan, country, decision-due; search by business name or id;
+business page with the same facts plus recent ops actions. Counts through approved platform read functions.
+- [ ] Shows no customer data; counts only (test).
+- [ ] Support and billing roles see the list; actions they may not do are not shown.
+Reviewers: isolation-auditor, ui-reviewer.
+
+## M17-07 Create a business from the panel
+Status: todo · Depends on: M17-06 · Migration: no
+Steps: "New business" form (business name, country, time zone, currency, plan, first admin's e-mail) → the
+`create-tenant` function plus the first admin's invite; resend the invite; "New test business" (`create-sandbox`).
+- [ ] A business created in the panel equals one created by the command (same rows, same audit).
+- [ ] The first admin gets the invite and can sign in to the CRM.
+Reviewers: isolation-auditor.
+
+## M17-08 Plans and limits
+Status: todo · Depends on: M17-06 · Migration: maybe
+Steps: business → plan and per-business limits within bounds (`set-plan`, preview, reason); Platform → plan editor
+(limits and their bounds for plan 1 and plan 2; add a plan), owner only.
+- [ ] Out-of-bounds values refused by the panel and by the database trigger.
+Reviewers: isolation-auditor, migration-reviewer if needed.
+
+## M17-09 State: suspend, reactivate, extend, maintenance, decision-due
+Status: todo · Depends on: M17-06 · Migration: no
+Steps: business → State with the impact preview (counts only) and the allowed actions (`tenant-lifecycle`); Home →
+"Needs a decision" (`decision-due`); daily e-mail to owners listing it.
+- [ ] Illegal changes are refused exactly as the command refuses them.
+- [ ] Nothing changes by itself at day 30 (PADR-098 kept).
+Reviewers: isolation-auditor.
+
+## M17-10 Close, restore and move a business
+Status: todo · Depends on: M17-04, M17-09 · Migration: no
+Steps: close account (`offboard-tenant`; the business admin's export confirmation still required), restore over a
+business, move (`restore-tenant`, `move-connections`); owner only, with reason, preview and the authenticator code again.
+- [ ] Refused for support and billing; the business's own confirmation step is not skipped.
+Reviewers: isolation-auditor.
+
+# Part C — Money
+
+## M17-11 Manual billing in the panel
+Status: todo · Depends on: M17-06 · Migration: no
+Steps: business → Billing: record a bundle (3, 6, 12 months), a payment, a correction (add-only, as today); invoice
+list per business and for all businesses; billing role allowed.
+- [ ] Same rules as `record-bundle` (one invoice number sequence, no reuse, add-only corrections).
+Reviewers: isolation-auditor.
+
+## M17-12 Razorpay and Stripe: payment links
+Status: todo · Depends on: M17-11 · Migration: yes
+Steps: `razorpay` and `stripe` adapters on the payment port; Platform → Payments: an owner enters keys (into the
+locked safe, never shown again), switches each provider on or off (owner, authenticator code again); provider per business
+(rupees → Razorpay, else Stripe, changeable); "Send payment link" for a due bundle; provider callbacks at
+`/ops-hooks/razorpay` and `/ops-hooks/stripe` with signature check; payment recorded once per provider event id;
+invoice issued as today. Test modes only in CI. No card data stored.
+- [ ] A forged or replayed callback records nothing.
+- [ ] The same payment event twice records one payment.
+- [ ] Providers off: no link can be made; manual billing still works.
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M17-13 Automatic renewal (optional per business)
+Status: todo · Depends on: M17-12 · Migration: yes
+Steps: Stripe subscriptions and Razorpay subscriptions (card, UPI AutoPay mandate); switch per business; each
+successful charge records the next bundle and invoice; a failed charge e-mails the business admin and puts the
+business on the decision-due list, never suspends; cancel from the panel or the business.
+- [ ] A failed charge never changes the business's state.
+- [ ] Cancelling stops the next charge.
+Reviewers: isolation-auditor, migration-reviewer.
+
+## M17-14 Paying from inside the CRM
+Status: todo · Depends on: M17-12 · Migration: no
+Steps: the CRM's Billing screen shows "Pay now" for a due bundle and the automatic-renewal switch, for a new permission
+`billing.pay` (tenant admin by default).
+- [ ] Refused without `billing.pay`; another business's bundle answers not found.
+Reviewers: isolation-auditor, ui-reviewer.
+
+# Part D — People and access
+
+## M17-15 Staff users across businesses
+Status: todo · Depends on: M17-06 · Migration: no
+Steps: People → find a staff user by their exact e-mail (no partial search, no browsing list); see their businesses and
+roles; reset their second factor (`reset-second-factor`), sign them out everywhere, block or unblock sign-in; reason and
+ticket each time.
+- [ ] Partial e-mail search is refused; each action is logged.
+Reviewers: isolation-auditor.
+
+## M17-16 Support access with the business's approval
+Status: todo · Depends on: M17-06 · Migration: no
+Steps: business → Support access: request read-only access for N minutes (`request-operator-access`), see pending,
+approved, ended; open the business read-only once approved, in a new window with a clear "support view" banner.
+- [ ] Without approval nothing opens; access ends by itself.
+Reviewers: isolation-auditor.
+
+## M17-17 Founder look (owners only, hidden from the business)
+Status: todo · Depends on: M17-01, M17-16 · Migration: yes
+Steps: business → Look inside: TOTP again, reason and ticket, 2 h default (8 h max); opens the business read-only with
+a banner; no edits, exports, downloads or sends; entries go to our activity log and not to
+the business's log.
+- [ ] Every write route refuses a look session (proof covering all write routes).
+- [ ] Support and billing roles cannot start a look.
+- [ ] The look is in our activity log; the business's log has no entry.
+Reviewers: isolation-auditor, independent-reviewer.
+
+## M17-18 Our team and the activity log
+Status: todo · Depends on: M17-04 · Migration: no
+Steps: Our team → invite an operator, set role, disable, reset their sign-in (owner, authenticator code again);
+Activity log screen with filters (operator, action, business, date) and a CSV download for owners.
+- [ ] The last owner cannot be disabled or demoted.
+- [ ] The log cannot be edited from any screen or route.
+Reviewers: isolation-auditor, ui-reviewer.
+
+# Part E — Platform
+
+## M17-19 System health
+Status: todo · Depends on: M17-06 · Migration: maybe (read functions)
+Steps: per business and in total: failed and stuck background tasks, failing partner deliveries, broken WhatsApp,
+Meta, Google and Unite connections, held messages; counts and ages only; link to the business page.
+- [ ] Counts only, no customer data (test).
+Reviewers: isolation-auditor.
+
+## M17-20 Platform settings and maintenance tools
+Status: todo · Depends on: M17-06 · Migration: maybe
+Steps: sign-up daily limit; platform app keys (Meta app, Google Ads, other providers) into the locked safe; feature
+switches per business; Maintenance page with the remaining commands (`secret-orphans`, `clear-erased-messages`,
+`backfill-role-templates`, `renew-feed`, `ad-results-stop`, `lead-lines`, `clear-ip-allowlist`, `register-client`)
+each with its preview.
+- [ ] Key values are never shown back after saving.
+Reviewers: isolation-auditor.
+
+## M17-21 E-mail settings and delivery
+Status: todo · Depends on: M17-05 · Migration: maybe
+Steps: sender settings and a test send; list of system e-mails (sign-in code, invite, renewal, usage, lifecycle...)
+with a preview of each; delivery counts (sent, failed, bounced) per kind and per business; look up one address's last
+deliveries by exact address.
+- [ ] No full addresses in lists; exact lookup only; each lookup logged.
+Reviewers: isolation-auditor.
+
+## M17-22 Notices to businesses
+Status: todo · Depends on: M17-05 · Migration: yes
+Steps: create a notice (title, text, start and end time, who: all, by plan, by country, chosen businesses), shown as a
+banner in the CRM, optional e-mail to business admins; staff can dismiss it.
+- [ ] A notice for some businesses never shows in others (isolation test).
+Reviewers: isolation-auditor, migration-reviewer, ui-reviewer.
+
+# Part F — Close
+
+## M17-23 Security and isolation review
+Status: todo · Depends on: all above
+Steps: A1 proof extended to the new tables; tests that an ops session never reaches tenant data except through a look
+or approved support access; a pass over logs, URLs and storage for personal data; `isolation-auditor` and
+`independent-reviewer` on the whole milestone.
+- [ ] No open high or medium finding.
+
+## M17-24 Exit
+Status: todo · Depends on: M17-23
+Steps: browser tests for the new screens (at most 10 per screen) in the milestone-close run; close note
+`docs/status/M17-CLOSE.md`; `docs/status/PROJECT_STATUS.md`, `STAGE17.md`, `PROOFS.md` updated; release to `prod`
+after the owner's yes.
+- [ ] Exit criteria 1 to 6 met, each with evidence.
