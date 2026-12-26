@@ -4864,5 +4864,9 @@
   "ads.results.conn.expired.google": "3r2",
   "ads.results.conn.expired.googleNoPermission": "3r3",
   "ads.results.conn.needsSignIn.say": "3r4",
-  "ads.results.warn.googleNotSetUp": "3r5"
+  "ads.results.warn.googleNotSetUp": "3r5",
+  "ads.google.list.choose": "3r6",
+  "ads.google.list.kind.call": "3r7",
+  "ads.google.list.kind.clicks": "3r8",
+  "ads.google.list.typeNumbers": "3r9"
 }
