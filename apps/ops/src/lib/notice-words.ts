@@ -1,6 +1,7 @@
 // The words of the notices screen (M17-22), from codes (the server sends codes only). Plain sentence case; "business" and
 // "customer", never one industry's words.
 
+import { i18n } from '@lingui/core';
 import { OpsError } from '@ops/api/client';
 import type { Notice, NoticeState } from '@ops/api/notices';
 import { countryName, planWord } from '@ops/lib/business-words';
@@ -98,3 +99,13 @@ export function noticeProblemWords(e: unknown): string {
     return t('ops.notices.problem.notFound', 'This notice no longer exists. Reload the list.');
   return problemWords(e);
 }
+
+/** A moment in the operator's own zone without the zone's name (the table says the zone once, in its column heading). */
+export const noticeTimeWord = (iso: string): string =>
+  new Intl.DateTimeFormat(i18n.locale || 'en', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(iso));

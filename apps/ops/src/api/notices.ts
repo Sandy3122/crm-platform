@@ -40,6 +40,11 @@ export interface NoticeInput extends Audience {
 
 export const notices = {
   list: () => ops.get<{ items: Notice[] }>('/notices'),
+  /** one notice, with the names of its chosen businesses (for the edit form) */
+  get: (id: string) =>
+    ops.get<{ notice: Notice; businessNames?: { id: string; name: string }[] }>(
+      `/notices/${encodeURIComponent(id)}`,
+    ),
   count: (a: Audience) => ops.post<{ businesses: number; unreadable: number }>('/notices/audience-count', a),
   create: (input: NoticeInput) => ops.post<{ notice: Notice }>('/notices', input),
   edit: (id: string, input: NoticeInput) =>

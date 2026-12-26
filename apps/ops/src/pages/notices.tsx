@@ -11,7 +11,7 @@ import { type Notice, notices } from '@ops/api/notices';
 import { LabelledSelect, useFocusFirstError, useFocusOnFailure } from '@ops/components/business-form-parts';
 import { PageStates } from '@ops/components/page-states';
 import { NO_FILTERS } from '@ops/lib/business-filters';
-import { countryName, dateTimeWord, planWord } from '@ops/lib/business-words';
+import { countryName, planWord } from '@ops/lib/business-words';
 import { useLocale } from '@ops/lib/display';
 import {
   audienceOf,
@@ -31,17 +31,19 @@ import {
   noticeReasons,
   noticeStateTone,
   noticeStateWord,
+  noticeTimeWord,
 } from '@ops/lib/notice-words';
 import { t } from '@ops/lib/t';
 import { useTitle } from '@ops/lib/use-title';
 import { canOpen } from '@ops/nav/menu';
 import { session } from '@ops/session/store';
-import { Megaphone } from 'lucide-react';
+import { CircleAlert, Megaphone } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { FieldError } from '@/components/ui/field';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Radio, RadioGroup } from '@/components/ui/radio-group';
@@ -185,6 +187,8 @@ function NoticeTable({
   editingId: string | null;
   onEdit: (n: Notice) => void;
 }) {
+  const zone = zoneName(useLocale());
+  const sticky = 'sticky end-0 bg-[var(--color-surface)]';
   return (
     <section
       aria-labelledby="notices-caption"
@@ -203,10 +207,10 @@ function NoticeTable({
             <TableHead scope="col">{t('ops.notices.col.notice', 'Notice')}</TableHead>
             <TableHead scope="col">{t('ops.notices.col.state', 'State')}</TableHead>
             <TableHead scope="col">{t('ops.notices.col.audience', 'Shown to')}</TableHead>
-            <TableHead scope="col">{t('ops.notices.col.starts', 'Starts')}</TableHead>
-            <TableHead scope="col">{t('ops.notices.col.ends', 'Ends')}</TableHead>
+            <TableHead scope="col">{t('ops.notices.col.startsZone', 'Starts ({zone})', { zone })}</TableHead>
+            <TableHead scope="col">{t('ops.notices.col.endsZone', 'Ends ({zone})', { zone })}</TableHead>
             <TableHead scope="col">{t('ops.notices.col.email', 'E-mail to admins')}</TableHead>
-            <TableHead scope="col">
+            <TableHead scope="col" className={sticky}>
               <span className="sr-only">{t('ops.notices.col.actions', 'Actions')}</span>
             </TableHead>
           </TableRow>
@@ -214,27 +218,21 @@ function NoticeTable({
         <TableBody>
           {items.map((n) => (
             <TableRow key={n.id} data-notice={n.id}>
-              <th
-                scope="row"
-                className="max-w-80 border-b border-[var(--color-line)] px-3 py-2 text-start font-medium"
-              >
-                <span className="block truncate">{n.title}</span>
-                <span className="block truncate text-xs font-normal text-[var(--color-muted)]">{n.text}</span>
-              </th>
+              <NoticeCell notice={n} />
               <TableCell>
                 <Badge variant={noticeStateTone(n.state)}>{noticeStateWord(n.state)}</Badge>
               </TableCell>
-              <TableCell>{audienceWords(n)}</TableCell>
-              <TableCell className="whitespace-nowrap">
-                <bdi>{dateTimeWord(n.startsAt)}</bdi>
+              <TableCell className="min-w-28 whitespace-normal">{audienceWords(n)}</TableCell>
+              <TableCell className="min-w-32 whitespace-normal">
+                <bdi>{noticeTimeWord(n.startsAt)}</bdi>
               </TableCell>
-              <TableCell className="whitespace-nowrap">
-                <bdi>{dateTimeWord(n.endedAt ?? n.endsAt)}</bdi>
+              <TableCell className="min-w-32 whitespace-normal">
+                <bdi>{noticeTimeWord(n.endedAt ?? n.endsAt)}</bdi>
               </TableCell>
               <TableCell>
                 {n.emailAdmins ? t('ops.notices.email.yes', 'Yes') : t('ops.notices.email.no', 'No')}
               </TableCell>
-              <TableCell className="text-end">
+              <TableCell className={`text-end ${sticky}`}>
                 {n.state === 'ended' ? null : (
                   <Button
                     variant="outline"
@@ -252,6 +250,56 @@ function NoticeTable({
         </TableBody>
       </Table>
     </section>
+  );
+}
+
+/** The title and the text, cut to two lines; "Show all" opens the whole text in place. */
+function NoticeCell({ notice }: { notice: Notice }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <th
+      scope="row"
+      className="min-w-56 max-w-96 border-b border-[var(--color-line)] px-3 py-2 text-start align-top font-medium"
+    >
+      <bdi dir="auto" className="block">
+        {notice.title}
+      </bdi>
+      <span
+        id={id}
+        dir="auto"
+        className={`block whitespace-pre-line text-xs font-normal text-[var(--color-muted)] ${open ? '' : 'line-clamp-2'}`}
+      >
+        {notice.text}
+      </span>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={
+          open
+            ? t('ops.notices.hideTextNamed', 'Hide the text of {title}', { title: notice.title })
+            : t('ops.notices.showTextNamed', 'Show all the text of {title}', { title: notice.title })
+        }
+        onClick={() => setOpen((o) => !o)}
+        className="mt-1 text-xs font-medium text-[var(--color-accent)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-focus)]"
+      >
+        {open ? t('ops.notices.hideText', 'Show less') : t('ops.notices.showText', 'Show all')}
+      </button>
+    </th>
+  );
+}
+
+/** A field problem with its icon, in the look of the form fields' own errors (for groups that are not one field). */
+function Problem({ id, children }: { id: string; children: string }) {
+  return (
+    <p
+      id={id}
+      className="flex items-start gap-1 text-[length:var(--text-sm)] text-[color:var(--color-danger)]"
+    >
+      <Icon icon={CircleAlert} name="CircleAlert" className="mt-0.5 size-4 shrink-0" />
+      <span>{children}</span>
+    </p>
   );
 }
 
@@ -290,6 +338,23 @@ function NoticeForm({
   useEffect(() => {
     form.current?.querySelector<HTMLElement>('input, textarea')?.focus();
   }, []);
+  // the chosen businesses' names, for a notice being changed (the list holds their ids only)
+  useEffect(() => {
+    if (!notice || notice.businessIds.length === 0) return;
+    let live = true;
+    notices.get(notice.id).then(
+      (r) =>
+        live &&
+        setNames((was) => ({
+          ...Object.fromEntries((r.businessNames ?? []).map((b) => [b.id, b.name])),
+          ...was,
+        })),
+      () => undefined, // the ids still show
+    );
+    return () => {
+      live = false;
+    };
+  }, [notice]);
   useEffect(() => {
     let live = true;
     businesses.options().then(
@@ -465,31 +530,24 @@ function NoticeForm({
         </div>
       </div>
 
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1 text-[length:var(--text-base)] font-medium">
+      <div className="flex flex-col gap-3">
+        <h3 id={`${ids}-who`} className="text-[length:var(--text-base)] font-medium">
           {t('ops.notices.who', 'Who sees it')}
-        </legend>
+        </h3>
         <div data-field="audience">
           <RadioGroup
-            aria-label={t('ops.notices.who', 'Who sees it')}
+            aria-labelledby={`${ids}-who`}
             value={draft.audience || null}
             onChange={(v) => set('audience', v as NoticeDraft['audience'])}
             isInvalid={Boolean(errors.audience)}
-            {...(errors.audience ? { 'aria-describedby': `${ids}-audience-error` } : {})}
+            validationBehavior="aria"
           >
             <Radio value="all">{t('ops.notices.audience.all', 'Every business')}</Radio>
             <Radio value="plan">{t('ops.notices.audience.plan', 'Businesses on some plans')}</Radio>
             <Radio value="country">{t('ops.notices.audience.country', 'Businesses in some countries')}</Radio>
             <Radio value="businesses">{t('ops.notices.audience.businesses', 'Chosen businesses')}</Radio>
+            <FieldError>{word('audience')}</FieldError>
           </RadioGroup>
-          {errors.audience ? (
-            <p
-              id={`${ids}-audience-error`}
-              className="mt-1 text-[length:var(--text-sm)] text-[var(--color-danger)]"
-            >
-              {word('audience')}
-            </p>
-          ) : null}
         </div>
 
         {draft.audience === 'plan' || draft.audience === 'country' ? (
@@ -558,7 +616,7 @@ function NoticeForm({
                   }`
                 : ''}
         </p>
-      </fieldset>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div data-field="emailAdmins" className="sm:col-span-2">
@@ -653,11 +711,7 @@ function CodeChoices({
           </Checkbox>
         ))}
       </div>
-      {error ? (
-        <p id={`${id}-error`} className="text-[length:var(--text-sm)] text-[var(--color-danger)]">
-          {error}
-        </p>
-      ) : null}
+      {error ? <Problem id={`${id}-error`}>{error}</Problem> : null}
     </fieldset>
   );
 }
@@ -678,6 +732,19 @@ function BusinessPicker({
   const [q, setQ] = useState('');
   const [found, setFound] = useState<BusinessRow[] | null | 'error' | 'searching'>(null);
   const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  // after Remove: focus the Remove of the business that took its place (or the one before), else the search field
+  const remove = (bid: string) => {
+    const at = chosen.indexOf(bid);
+    const next = chosen[at + 1] ?? chosen[at - 1];
+    onRemove(bid);
+    requestAnimationFrame(() => {
+      const target =
+        (next ? box.current?.querySelector<HTMLElement>(`[data-remove="${next}"]`) : null) ??
+        box.current?.querySelector<HTMLElement>('input[name="businessSearch"]');
+      target?.focus();
+    });
+  };
   const search = async () => {
     if (!q.trim() || found === 'searching') return;
     setFound('searching');
@@ -689,7 +756,7 @@ function BusinessPicker({
     }
   };
   return (
-    <div data-field="businessIds" className="flex flex-col gap-3">
+    <div ref={box} data-field="businessIds" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-64 flex-1">
           <FormField
@@ -733,7 +800,11 @@ function BusinessPicker({
                 variant="outline"
                 size="sm"
                 aria-disabled={chosen.includes(b.id) || undefined}
-                aria-label={t('ops.notices.addNamed', 'Add {name}', { name: b.name })}
+                aria-label={
+                  chosen.includes(b.id)
+                    ? t('ops.notices.addedNamed', 'Added: {name}', { name: b.name })
+                    : t('ops.notices.addNamed', 'Add {name}', { name: b.name })
+                }
                 onPress={() => !chosen.includes(b.id) && onAdd(b)}
               >
                 {chosen.includes(b.id) ? t('ops.notices.added', 'Added') : t('ops.notices.add', 'Add')}
@@ -763,10 +834,11 @@ function BusinessPicker({
                 <Button
                   variant="outline"
                   size="sm"
+                  data-remove={bid}
                   aria-label={t('ops.notices.removeNamed', 'Remove {name}', {
                     name: names[bid] ?? shortId(bid),
                   })}
-                  onPress={() => onRemove(bid)}
+                  onPress={() => remove(bid)}
                 >
                   {t('ops.notices.remove', 'Remove')}
                 </Button>
