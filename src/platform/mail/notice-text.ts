@@ -118,7 +118,7 @@ const AD_RESULT: Record<AdResultNoticeKind, (product: string) => { subject: stri
 
 // M17-22 (PADR-102): a notice our team wrote in the operator console. The title and text are ours (checked in
 // src/platform/notices: plain text, no HTML, no control characters); the subject keeps one line whatever arrives.
-// NOTE for the merge with M17-21: every mail text moves to src/platform/mail/texts.ts; this one moves with them.
+// Listed with the other system e-mails in src/platform/mail/texts.ts (SYSTEM_MAILS), like every admin notice.
 function platformNoticeText(product: string, facts: PlatformNoticeFacts): { subject: string; text: string } {
   // a header line never carries a control character
   const title = [...facts.title]
