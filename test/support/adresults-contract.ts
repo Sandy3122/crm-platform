@@ -40,6 +40,10 @@ export interface AdResultsHarness {
   lastId(): string | null;
   counted(target: string, eventId: string, mode?: SendMode): number;
   requests(): number;
+  /** the code a refusal with free text becomes (default `unreadable`; an adapter that reads numbers only says `http_<status>`) */
+  unreadableRefusal?: string;
+  /** id kinds that have no test way at all: the case "test mode is never counted live" skips them (the sender must refuse them) */
+  noTestMode?: readonly PlatformIdKind[];
 }
 
 export interface AdResultsCase {
@@ -173,7 +177,7 @@ export const adResultsContract: AdResultsCase[] = [
   {
     name: 'test mode is never counted live',
     async run(h) {
-      for (const kind of kindsOf(h.sender)) {
+      for (const kind of kindsOf(h.sender).filter((k) => !h.noTestMode?.includes(k))) {
         const eventId = `ev_test_${kind}_000000000`;
         const answer = await h.sender.send(message(h, kind, { eventId }), {
           mode: 'test',
@@ -182,6 +186,20 @@ export const adResultsContract: AdResultsCase[] = [
         expect(answer).toEqual({ kind: 'accepted' });
         expect(h.counted(h.target, eventId, 'live')).toBe(0);
         expect(h.counted(h.target, eventId, 'test')).toBe(1);
+      }
+      for (const kind of h.noTestMode ?? []) {
+        const before = h.requests();
+        const code = await h.sender
+          .send(message(h, kind, { eventId: `ev_notest_${kind}_00000000` }), {
+            mode: 'test',
+            signal: new AbortController().signal,
+          })
+          .then(
+            () => 'answered',
+            (e: unknown) => (e instanceof AdResultsError ? e.code : 'other_error'),
+          );
+        expect(['not_supported', 'unusable']).toContain(code);
+        expect(h.requests()).toBe(before);
       }
     },
   },
@@ -306,7 +324,10 @@ export const adResultsContract: AdResultsCase[] = [
       if (!kind) throw new Error('no kind');
       h.will({ kind: 'refuse', code: '100' }, { kind: 'refuse', code: `Invalid phone ${PLANTED.phone}` });
       expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'refused', code: '100' });
-      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'refused', code: 'unreadable' });
+      expect(await h.sender.send(message(h, kind), live())).toEqual({
+        kind: 'refused',
+        code: h.unreadableRefusal ?? 'unreadable',
+      });
       expect(h.counted(h.target, EVENT_ID)).toBe(0);
     },
   },
