@@ -80,6 +80,7 @@ import {
   taskErasureHook,
   taskMergeMover,
 } from '../modules/task/index.ts';
+import { checkMetaToken } from '../platform/adresults/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
 import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
@@ -673,13 +674,17 @@ export function composeApi(deps: {
   // Unite connections (M3-05): add, bind Locations, visit-type map, health; credentials only in the secret store
   registerIntegrationRoutes(server.app, server.pipeline, { clock, registry, secrets: deps.secrets, bus });
   // M16-12b: the ad platforms, what is sent to them, the log and "Send again"
-  // the worker sends (outside production against the simulator; in production nothing until M16-13a): the same configuration here
-  const adSender = deps.config.adResultsSimulator !== undefined;
+  // the worker sends (outside production against the simulator; M16-13a part 2: in production Meta, Google from M16-14b): the
+  // same configuration here. Meta's token check of a Connect runs in production only (never a real call from development or tests)
+  const production = deps.config.production === true && deps.secrets !== undefined;
+  const simulated = deps.config.adResultsSimulator !== undefined;
+  const adSender = production || simulated;
   registerAdResultRoutes(server.app, server.pipeline, {
     clock,
     secrets: deps.secrets,
-    sendingAvailable: () => adSender,
+    sendingAvailable: (platform) => simulated || (production && platform === 'meta'),
     wake: adSender ? adResultWakeOf(() => registry, clock) : undefined,
+    checkMetaToken: production ? (o) => checkMetaToken({ ...o, clock }) : undefined,
   });
   // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
   // contact-time windows; a connect's key pair only in the secret store, the webhook address from the public base URL

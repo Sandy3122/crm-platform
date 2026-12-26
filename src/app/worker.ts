@@ -104,7 +104,7 @@ import {
   webhookKeySweepAlert,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
-import { adResultOps, registerAdResults } from './ad-results.ts';
+import { adResultOps, metaAdSenders, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
@@ -290,7 +290,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     appOrigin: passkeySite(config.webauthn, config.production).origin,
   });
   // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same).
-  // M16-12a: the sender runs here; outside production against the simulator only, in production not at all until M16-13a.
+  // M16-12a: the sender runs here; outside production against the simulator only. M16-13a part 2: in production the Meta adapter,
+  // one per business (no secret store: no sender, results wait); never outside production.
   registerAdResults(runtime, {
     clock,
     catalogue: buildPermissionCatalogue(),
@@ -298,6 +299,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
     simulator: config.adResultsSimulator,
+    senders: config.production && secrets ? { meta: metaAdSenders({ db, secrets, clock }) } : undefined,
     stopped: config.adResultsStopped,
     ops: adResultOps(rootLogger, new MetricsRegistry()),
   });
