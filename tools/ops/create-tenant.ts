@@ -2,7 +2,7 @@
 // on an operations host with the API's database settings and identity keys.
 //
 //   npm run ops:create-tenant -- --operator <your handle> --ticket <OPS-1234> --name <tenant name> --country <AE|IN> \
-//     --location <Location name> [--location <Location name> ...]
+//     --location <Location name> [--location <Location name> ...] [--time-zone <IANA zone>] [--currency <ISO 4217>] [--plan <code>]
 //       then type the first admin's sign-in e-mail address as one line on STDIN (never a flag: argv shows in the
 //       process list and the shell history). A DRY RUN: checks everything and says what it would make; changes nothing.
 //   ... the same with --yes
@@ -13,6 +13,9 @@
 //       repairs a tenant whose run stopped half way: the same admin steps again (the address on stdin; an existing
 //       Membership is reused, an existing role or template is never touched). Makes no second tenant.
 //
+// M17-07: the operator console's "New business" calls the same function (createBusiness, src/app/provision.ts). --time-zone and
+// --currency set every Location's (the country pack's when left out); --plan other than plan1 is set right after
+// (setTenantPlan, its own audit row `tenant.plan_set`). The console adds the admin's invite e-mail; this command does not.
 // The tenant's sign-in policy is left at its default, e-mail code only (PADR-095): no policy row is written. Handle and
 // ticket are short codes (letters, digits, . _ : -), never a name or an e-mail address: they are stored in the audit log.
 // The address is never printed, logged or stored in the clear (only as the identity's hash and sealed value).
@@ -30,9 +33,9 @@ import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import {
   assertResumable,
+  createBusiness,
   ProvisioningIncomplete,
   ProvisioningRefused,
-  provisionTenantForEmailAdmin,
   resumeTenantForEmailAdmin,
 } from '../../src/app/provision.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
@@ -40,11 +43,11 @@ import type { Config } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { normalizeEmail } from '../../src/platform/identity/index.ts';
 import { isUuid, uuidv7 } from '../../src/platform/ids.ts';
-import { findPack } from '../../src/platform/locale/index.ts';
+import { findPack, isCurrencyCode, isTimeZone } from '../../src/platform/locale/index.ts';
 import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
-  'usage: npm run ops:create-tenant -- --operator <handle> --ticket <OPS-1234> (--name <tenant name> --country <code> --location <name> [--location <name> ...] | --resume <tenant uuid>) [--yes]   (the admin e-mail address on stdin)';
+  'usage: npm run ops:create-tenant -- --operator <handle> --ticket <OPS-1234> (--name <tenant name> --country <code> --location <name> [--location <name> ...] [--time-zone <zone>] [--currency <code>] [--plan <code>] | --resume <tenant uuid>) [--yes]   (the admin e-mail address on stdin)';
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const COUNTRY = /^[A-Z]{2}$/;
 const MAX_NAME = 200;
@@ -61,6 +64,9 @@ let args: {
   name?: string;
   country?: string;
   location?: string[];
+  'time-zone'?: string;
+  currency?: string;
+  plan?: string;
   resume?: string;
   yes?: boolean;
 };
@@ -72,6 +78,9 @@ try {
       name: { type: 'string' },
       country: { type: 'string' },
       location: { type: 'string', multiple: true },
+      'time-zone': { type: 'string' },
+      currency: { type: 'string' },
+      plan: { type: 'string' },
       resume: { type: 'string' },
       yes: { type: 'boolean', default: false },
     },
@@ -95,8 +104,17 @@ const country = args.country?.trim() ?? '';
 const locations = (args.location ?? []).map((l) => l.trim());
 if (resume !== undefined) {
   if (!isUuid(resume)) fail('--resume must be one tenant id (a uuid)');
-  if (args.name !== undefined || args.country !== undefined || args.location !== undefined)
-    fail('--resume takes no --name, --country or --location (the tenant already has them)');
+  if (
+    args.name !== undefined ||
+    args.country !== undefined ||
+    args.location !== undefined ||
+    args['time-zone'] !== undefined ||
+    args.currency !== undefined ||
+    args.plan !== undefined
+  )
+    fail(
+      '--resume takes no --name, --country, --location, --time-zone, --currency or --plan (the tenant already has them)',
+    );
 } else {
   if (!name) fail('--name is required (the tenant name)');
   if (name.length > MAX_NAME) fail(`--name is longer than ${MAX_NAME} characters`);
@@ -107,6 +125,11 @@ if (resume !== undefined) {
   if (locations.length === 0) fail('--location is required at least once (a Location name)');
   if (locations.some((l) => !l || l.length > MAX_NAME))
     fail(`each --location must be a name of 1 to ${MAX_NAME} characters`);
+  if (args['time-zone'] !== undefined && !isTimeZone(args['time-zone']))
+    fail('--time-zone must be an IANA time zone such as Asia/Dubai');
+  if (args.currency !== undefined && !isCurrencyCode(args.currency))
+    fail('--currency must be an ISO 4217 code such as AED or INR');
+  if (args.plan !== undefined && !CODE.test(args.plan)) fail('--plan must be a plan code such as plan2');
 }
 
 // the settings come only from the environment it is given (the API's), never from a local file
@@ -173,15 +196,16 @@ try {
       `Dry run: would make one tenant (${country}) with ${locations.length} Location(s), the admin by e-mail with "Tenant admin", the role templates and the starter workflows; sign-in policy left at e-mail code. Nothing changed. Run again with --yes to write.`,
     );
   } else {
-    const out = await provisionTenantForEmailAdmin(
+    const out = await createBusiness(
       db,
       keys,
       {
-        tenant: {
-          name,
-          countryCode: country,
-          locations: locations.map((l) => ({ name: l, countryCode: country })),
-        },
+        name,
+        countryCode: country,
+        locations,
+        timeZone: args['time-zone'],
+        currency: args.currency,
+        planCode: args.plan,
         adminEmail,
         by,
       },
