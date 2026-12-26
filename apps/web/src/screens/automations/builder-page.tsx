@@ -46,6 +46,7 @@ import { choiceLabelOf, fieldLabelOf, type Lookups, retiredIds } from './lookups
 import {
   addRow,
   addSetup,
+  addStepDroppingPlaceholder,
   canRemoveSetup,
   conditionFieldsFor,
   copySetup,
@@ -349,7 +350,10 @@ export function BuilderPage(props: BuilderPageProps) {
       else row = newWaitForEvent(doc, '');
       if (!row) return;
       const added = row;
-      change((d) => addRow(d, setupId, 'steps', added, env));
+      // the first step of an empty automation takes the placeholder wait out; "Undo" puts it back
+      const made = addStepDroppingPlaceholder(doc, setupId, added, env);
+      change(() => made.doc);
+      if (made.dropped) setRemoved({ setupId, section: 'steps', ...made.dropped });
       touch(added.id);
       say(t('builder.announce.stepAdded', 'Step added.'));
       focusLater(`#body-${added.id} button, #body-${added.id} input`, 120);

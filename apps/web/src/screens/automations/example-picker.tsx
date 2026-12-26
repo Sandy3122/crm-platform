@@ -5,7 +5,7 @@
 // "Answer a new lead" sends the business's own message, so the dialog asks for its template and language first and puts them
 // into the step before the copy is made. Nothing typed here is kept: the name and the choices live in this dialog.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, unwrap } from '@/api/client';
 import { ApiError, problemMessage } from '@/api/errors';
@@ -130,6 +130,16 @@ export default function ExamplePicker({ onClose }: { onClose: () => void }) {
         )
       ).examples as Example[],
   });
+  const heading = useId();
+  const nameBox = useRef<HTMLDivElement>(null);
+  const templateBox = useRef<HTMLDivElement>(null);
+  // a refusal puts the focus on what has to change, after the message has been drawn
+  const focusIn = (box: React.RefObject<HTMLDivElement | null>) =>
+    requestAnimationFrame(() => {
+      const target = box.current?.querySelector<HTMLElement>('input, button');
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'center' });
+    });
   const [key, setKey] = useState<string>(BLANK);
   const [start, setStart] = useState(DEFAULT_START);
   const catalogue = useCatalogue();
@@ -159,10 +169,12 @@ export default function ExamplePicker({ onClose }: { onClose: () => void }) {
     const trimmed = name.trim();
     if (trimmed === '') {
       setNameError(t('example.name.required', 'Give the automation a name.'));
+      focusIn(nameBox);
       return;
     }
     if (chosen && needsTemplate && (picked.template === '' || picked.language === '')) {
       setMessage(t('example.template.required', 'Pick the template this message uses first.'));
+      focusIn(templateBox);
       return;
     }
     setMessage(null);
@@ -196,6 +208,7 @@ export default function ExamplePicker({ onClose }: { onClose: () => void }) {
           ? t('example.name.reserved', 'This name is kept for the platform. Choose another.')
           : t('example.name.taken', 'An automation already has this name. Choose another.'),
       );
+      focusIn(nameBox);
     } else
       setMessage(
         error instanceof ApiError
@@ -222,12 +235,25 @@ export default function ExamplePicker({ onClose }: { onClose: () => void }) {
       </DialogHeader>
       <div className="flex flex-col gap-4 px-6 pt-4">
         <FormErrorSummary message={message} />
-        <RadioGroup
-          aria-label={t('example.list', 'How to start')}
-          value={key}
-          onChange={choose}
-          className="flex flex-col gap-2"
-        >
+        <div ref={nameBox}>
+          <Field
+            label={t('example.name', 'Name of the new automation')}
+            value={name}
+            onChange={(v) => {
+              setName(v);
+              setNameError(null);
+            }}
+            isInvalid={nameError !== null}
+            errorMessage={nameError ?? ''}
+            maxLength={NAME_MAX}
+          >
+            <Input />
+          </Field>
+        </div>
+        <h3 id={heading} className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
+          {t('example.list', 'How to start')}
+        </h3>
+        <RadioGroup aria-labelledby={heading} value={key} onChange={choose} className="flex flex-col gap-2">
           <Radio value={BLANK} className={CARD}>
             <span className="flex flex-col gap-0.5">
               <span className="font-medium text-[var(--color-ink)]">{t('example.blank', 'Start empty')}</span>
@@ -248,6 +274,30 @@ export default function ExamplePicker({ onClose }: { onClose: () => void }) {
             );
           })}
         </RadioGroup>
+        {blank ? (
+          <SelectField
+            name="start"
+            label={t('example.start', 'What starts it')}
+            value={start}
+            isDisabled={catalogue.status !== 'success'}
+            options={(catalogue.data?.triggers ?? [{ event_type: start }]).map((x) => ({
+              id: x.event_type,
+              label: triggerWord(x.event_type),
+            }))}
+            onChange={setStart}
+          />
+        ) : null}
+        {needsTemplate ? (
+          <div ref={templateBox}>
+            <TemplateFields
+              category="transactional"
+              about={lead}
+              template={picked.template}
+              language={picked.language}
+              onChange={setPicked}
+            />
+          </div>
+        ) : null}
         {list.status === 'pending' ? (
           <div aria-hidden="true" className="flex flex-col gap-2">
             {['a', 'b'].map((k) => (
@@ -256,45 +306,6 @@ export default function ExamplePicker({ onClose }: { onClose: () => void }) {
           </div>
         ) : list.status === 'error' ? (
           <RecordProblem error={list.error} onRetry={() => void list.refetch()} />
-        ) : null}
-        {chosen || blank ? (
-          <>
-            <Field
-              label={t('example.name', 'Name of the new automation')}
-              value={name}
-              onChange={(v) => {
-                setName(v);
-                setNameError(null);
-              }}
-              isInvalid={nameError !== null}
-              errorMessage={nameError ?? ''}
-              maxLength={NAME_MAX}
-            >
-              <Input />
-            </Field>
-            {blank ? (
-              <SelectField
-                name="start"
-                label={t('example.start', 'What starts it')}
-                value={start}
-                isDisabled={catalogue.status !== 'success'}
-                options={(catalogue.data?.triggers ?? [{ event_type: start }]).map((x) => ({
-                  id: x.event_type,
-                  label: triggerWord(x.event_type),
-                }))}
-                onChange={setStart}
-              />
-            ) : null}
-            {needsTemplate ? (
-              <TemplateFields
-                category="transactional"
-                about={lead}
-                template={picked.template}
-                language={picked.language}
-                onChange={setPicked}
-              />
-            ) : null}
-          </>
         ) : null}
       </div>
       <DialogFooter>

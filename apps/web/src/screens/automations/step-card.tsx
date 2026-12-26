@@ -647,7 +647,7 @@ function MessageControls({
           <span className={QUIET}>
             {t(
               'builder.message.takeOutHelp',
-              'Buttons, recipients and {booking} values. The template stays.',
+              'Buttons, who it goes to and the {booking} values. Fill those template values again.',
               {
                 booking,
               },
