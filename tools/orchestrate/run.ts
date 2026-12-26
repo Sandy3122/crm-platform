@@ -98,7 +98,7 @@ export function reviewersFromPaths(paths: string[], taskText = ''): ReviewerNeed
   if (any(iso)) out.push({ reviewer: 'isolation-auditor', why: only(iso) });
   const mig = /^migrations\/(current\.sql|committed\/)/;
   if (any(mig)) out.push({ reviewer: 'migration-reviewer', why: only(mig) });
-  const ui = /^apps\/web\/src\/(?!.*\.gen\.ts$)/;
+  const ui = /^apps\/(web|ops)\/src\/(?!.*\.gen\.ts$)/;
   if (any(ui)) out.push({ reviewer: 'ui-reviewer', why: only(ui) });
   if (
     /\bproof [AB]\d+\b.*\bPASS\b|\bPASS\b.*\bproof [AB]\d+\b|milestone done|stage complete/is.test(taskText)
