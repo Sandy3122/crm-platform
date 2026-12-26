@@ -118,15 +118,22 @@ export interface SendOptions {
 export const ACCESS_PROBLEMS = ['expired', 'no_permission', 'not_found'] as const;
 export type AccessProblem = (typeof ACCESS_PROBLEMS)[number];
 
+/** Whose daily limit a `daily_limit` answer is about (see `AdResultAnswer`). */
+export const DAILY_LIMIT_SCOPES = ['app', 'account'] as const;
+export type DailyLimitScope = (typeof DAILY_LIMIT_SCOPES)[number];
+
 /** What the platform answered. Never an error: errors are only our own faults (errors.ts). */
 export type AdResultAnswer =
   | { readonly kind: 'accepted' }
   /**
-   * M16-12a part 2b: the platform's daily limit is used up, and it certainly did not count this request (an adapter that is
-   * not sure says `busy` with `taken: 'maybe'`). Nothing is sent to this platform from this process until the next midnight in
-   * Los Angeles; the attempt is given back.
+   * M16-12a part 2b: a daily limit is used up, and the platform certainly did not count this request (an adapter that is not sure
+   * says `busy` with `taken: 'maybe'`). The attempt is given back and the row waits for the next midnight in Los Angeles.
+   * `scope` says whose limit it is (the adapter reads it from the platform's error):
+   *   app:     our whole app's (Google Data Manager: per Google Cloud project, ErrorInfo `metadata.quota_limit` ...PerDayPerProject):
+   *            nothing is sent to this platform from this process, for any business, until then; one operations alert.
+   *   account: this business's account only: only this business's pace (`slow_until`) waits until then.
    */
-  | { readonly kind: 'daily_limit' }
+  | { readonly kind: 'daily_limit'; readonly scope: DailyLimitScope }
   /** Taken; the result comes later and is asked for with `check` (Google, M16-14b). */
   | { readonly kind: 'taken'; readonly requestId: string }
   /** Final, with the platform's code made safe by `safeRefusalCode`. */

@@ -15,6 +15,7 @@ import {
   type AdResultMessage,
   type AdResultSender,
   checkAdResultMessage,
+  type DailyLimitScope,
   MATCH_KEY_KINDS,
   type MatchKeyKind,
   type PlatformIdKind,
@@ -77,8 +78,8 @@ export type SimBehaviour =
   | { readonly kind: 'lose' }
   /** received and counted; the answer waits for `release` (then `accepted`) or for the signal (then `no_answer`) */
   | { readonly kind: 'hang' }
-  /** M16-12a part 2b: the daily limit is used up; certainly not counted */
-  | { readonly kind: 'daily_limit' };
+  /** M16-12a part 2b: a daily limit is used up (`scope` default `app`, as Google's is); certainly not counted */
+  | { readonly kind: 'daily_limit'; readonly scope?: DailyLimitScope };
 
 /** How the simulated platform answers the next `check` of a taken request (instead of `taken` or `accepted`). */
 export type SimCheckBehaviour =
@@ -234,7 +235,7 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
         case 'later':
           return { kind: 'later', retryAt: new Date(b.retryAt.getTime()) };
         case 'daily_limit':
-          return { kind: 'daily_limit' };
+          return { kind: 'daily_limit', scope: b.scope ?? 'app' };
         case 'accept':
           arrive(m, o.mode, rule);
           return { kind: 'accepted' };

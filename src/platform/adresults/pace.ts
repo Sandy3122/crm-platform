@@ -235,9 +235,15 @@ export function nextPacificMidnight(now: Date): Date {
 export class DailyPause {
   readonly #until = new Map<AdPlatform, number>();
 
-  /** Pauses a platform until `until`; a later time already set is kept. */
-  set(platform: AdPlatform, until: Date): void {
-    this.#until.set(platform, Math.max(this.#until.get(platform) ?? 0, until.getTime()));
+  /**
+   * Pauses a platform until `until`; a later time already set is kept. Answers whether this moved the pause on (true once per
+   * platform and Pacific day in this process: the caller raises its one operations alert then).
+   */
+  set(platform: AdPlatform, until: Date): boolean {
+    const before = this.#until.get(platform) ?? 0;
+    if (until.getTime() <= before) return false;
+    this.#until.set(platform, until.getTime());
+    return true;
   }
 
   /** When the pause of this platform ends, or null when it is not paused at `now`. */

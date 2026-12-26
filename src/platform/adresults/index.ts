@@ -50,6 +50,8 @@ export {
   adResultMessageProblem,
   channelOf,
   checkAdResultMessage,
+  DAILY_LIMIT_SCOPES,
+  type DailyLimitScope,
   MATCH_KEY_KINDS,
   type MatchKeyKind,
   PLATFORM_ID_KINDS,
