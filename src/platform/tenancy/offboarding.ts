@@ -68,6 +68,8 @@ export const KEPT_TABLES: readonly string[] = [
 export const SETUP_REQUESTS = 'setup_requests';
 /** M12-12b: the outside step that removes the signing keys of webhook endpoints, each with its row. */
 export const WEBHOOK_KEYS = 'webhook_keys';
+/** M16 C0: the outside step that removes the token of every connection to Meta and Google, secret first, then the reference. */
+export const AD_RESULT_CONNECTIONS = 'ad_result_connections';
 /** M12-06c: named when the secret store fails at the last call, the one that removes everything it holds for the tenant. */
 export const SECRET_STORE = 'secret_store';
 /**
@@ -78,6 +80,7 @@ const NAMES_A_SECRET: ReadonlyMap<string, string> = new Map([
   ['inbound.connection_request', SETUP_REQUESTS],
   ['inbound.meta_page_request', SETUP_REQUESTS],
   ['platform.webhook_key', WEBHOOK_KEYS],
+  ['adresult.connection', AD_RESULT_CONNECTIONS],
 ]);
 /** Looked at again just before the tombstone: a worker that stood still can write these after their table was emptied. */
 const WRITTEN_LATE = [
@@ -86,6 +89,7 @@ const WRITTEN_LATE = [
   ['inbound.whatsapp_connection', 'whatsapp'],
   ['inbound.meta_page_connection', 'meta_pages'],
   ['platform.webhook_key', WEBHOOK_KEYS],
+  ['adresult.connection', AD_RESULT_CONNECTIONS],
 ] as const;
 
 export type OffboardingRefusal =

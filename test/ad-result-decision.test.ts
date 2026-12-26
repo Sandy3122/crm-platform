@@ -25,6 +25,7 @@ const setting = (o: Partial<AdResultSetting> = {}): AdResultSetting => ({
   automationStages: false,
   sendPhoneHash: false,
   sendEmailHash: false,
+  sendWebsiteLeads: false,
   slowUntil: null,
   nextSendAt: null,
   lastAcceptedAt: null,

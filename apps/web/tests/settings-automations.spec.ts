@@ -1,16 +1,19 @@
 // M6-16 and M6-17: Settings > Automations in a real browser against a mocked API. The list (what starts each
 // automation, its state in words, the version, the safety-limit banner), one automation (facts, the steps in plain
-// words, the published versions, the run history with its step outcomes), pause and archive, the step editor (add,
-// reorder with the keyboard, remove) and the publish dialog with the permissions, the checks and the real limits.
+// words, the published versions, the run history with its step outcomes), pause and archive and the publish dialog with
+// the permissions, the checks and the real limits. The builder (Setups, conditions, steps, paths) has its own spec:
+// settings-automation-builder.spec.ts.
 // Synthetic data only; no patient name, number or message text anywhere, and the specs assert that too.
 import { byMethod, expect, expectWrite, recordWrites, test } from './fixtures';
 import {
   automationsApi,
+  builderReads,
   CATALOGUE,
   detail,
+  draftApi,
+  draftView,
   run,
   VERSIONS,
-  whatsappReads,
   wid,
   workflow,
 } from './support/automations';
@@ -46,13 +49,9 @@ const detailMocks = (api: ReturnType<typeof oneApi>) => ({
   '/v1/workflows/:id/pause': api,
   '/v1/workflows/:id/resume': api,
   '/v1/workflows/:id/archive': api,
-  '/v1/workflows/:id/draft': api,
   '/v1/workflows/:id/publish': api,
+  ...builderReads(draftApi(draftView())),
 });
-
-/** The one line the editor says out loud after a reorder or a removal. */
-// (the search box in the top bar has a status line of its own, which appears when it has loaded: only the editor's is meant)
-const said = (page: import('@playwright/test').Page) => page.locator('p[role="status"][aria-live="polite"]');
 
 test.describe('the list', () => {
   test('says what starts each automation, its state and its version', async ({ page }) => {
@@ -101,11 +100,10 @@ test.describe('the list', () => {
 });
 
 test.describe('one automation', () => {
-  test('shows the steps in plain words, the versions and the run history', async ({ page }) => {
+  test('shows the builder, the versions and the run history', async ({ page }) => {
     await mockApi(page, detailMocks(oneApi()));
     await page.goto(ONE);
-    await expect(page.getByText('Wait until 1 day before the booking starts')).toBeVisible();
-    await expect(page.getByText('Open a "Follow up" activity, due in 24 hours')).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Setup 1/ })).toBeVisible();
     await expect(page.getByText('Stopped early: a condition was not true')).toBeVisible();
     await expect(
       page.getByText('Stuck: the person this is about could not be worked out'),
@@ -130,11 +128,25 @@ test.describe('one automation', () => {
     expectWrite(api.sent[0], { method: 'POST', path: `/v1/workflows/${wid(1)}/pause` });
   });
 
+  test('turning back on names the version that will run, read fresh, and sends one POST', async ({ page }) => {
+    const api = oneApi({ status: 'paused', pause_reason: 'manual', version: 4 });
+    await mockApi(page, detailMocks(api));
+    await page.goto(ONE);
+    await page.getByRole('button', { name: 'Turn back on' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('Version 4 runs again.');
+    await dialog.getByRole('button', { name: 'Turn back on' }).click();
+    await expect.poll(() => api.sent.length).toBe(1);
+    expectWrite(api.sent[0], { method: 'POST', path: `/v1/workflows/${wid(1)}/resume` });
+  });
+
   test('archive asks first and says there is no way back', async ({ page }) => {
     const api = oneApi();
     await mockApi(page, detailMocks(api));
     await page.goto(ONE);
-    await page.getByRole('button', { name: 'Archive', exact: true }).click();
+    // Archive is not a button of its own: it stands in the menu of more actions
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: 'Archive' }).click();
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('there is no way back');
     await dialog.getByRole('button', { name: 'Archive automation' }).click();
@@ -155,134 +167,7 @@ test.describe('one automation', () => {
     await page.goto(ONE);
     await expect(page.getByText('Standard messages page').first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Pause' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Change what it does' })).toHaveCount(0);
-  });
-});
-
-test.describe('the step editor', () => {
-  test('a step is added and saved as a draft of codes only', async ({ page }) => {
-    const api = oneApi();
-    await mockApi(page, detailMocks(api));
-    await page.goto(ONE);
-    await page.getByRole('button', { name: 'Change what it does' }).click();
-    await page.getByRole('button', { name: 'Add step' }).click();
-    await expect(page.getByText('Step 3 of 3')).toBeVisible();
-    await page.getByRole('button', { name: 'Save draft' }).click();
-    await expect.poll(() => api.sent.length).toBe(1);
-    const sent = api.sent[0];
-    expect(`${sent?.method} ${sent?.path}`).toBe(`PUT /v1/workflows/${wid(1)}/draft`);
-    const body = sent?.body as { definition: { steps: { type: string }[] } };
-    expect(body.definition.steps).toHaveLength(3);
-    expect(body.definition.steps[2]?.type).toBe('action');
-    expect(JSON.stringify(body)).not.toMatch(/Test automation/);
-  });
-
-  test('the order is changed from the keyboard, announced, and focus stays on the step', async ({ page }) => {
-    await mockApi(page, detailMocks(oneApi()));
-    await page.goto(ONE);
-    await page.getByRole('button', { name: 'Change what it does' }).click();
-    await page.getByRole('button', { name: 'Move step 1 down' }).focus();
-    await page.keyboard.press('Enter');
-    await expect(said(page)).toContainText('Step moved to 2 of 2');
-    // the task step is now first, and focus is still on a button of the step that moved
-    await expect(page.locator('[data-step]').first()).toContainText('Open a "Follow up" activity');
-    await expect(page.getByRole('button', { name: 'Move step 2 up' })).toBeFocused();
-  });
-
-  test('a step is removed and a refused draft is said in words', async ({ page }) => {
-    const refusal: Answer = (route) =>
-      route.fulfill({
-        status: 400,
-        contentType: 'application/problem+json',
-        body: JSON.stringify({
-          status: 400,
-          code: 'bad_request',
-          title: 'Invalid definition',
-          errors: [{ field: 'steps.params', code: 'template_required' }],
-        }),
-      });
-    await mockApi(page, detailMocks(oneApi({}, refusal)));
-    await page.goto(ONE);
-    await page.getByRole('button', { name: 'Change what it does' }).click();
-    await page.getByRole('button', { name: 'Remove step 2' }).click();
-    await expect(said(page)).toContainText('Step removed');
-    // the last step is gone: focus goes to the remove button of the one before it, never to the page
-    await expect(page.getByRole('button', { name: 'Remove step 1' })).toBeFocused();
-    await page.getByRole('button', { name: 'Save draft' }).click();
-    await expect(page.getByRole('alert')).toContainText('A message step needs a template');
-    // the draft is still in the editor: nothing was thrown away by the refusal
-    await expect(page.getByRole('button', { name: 'Save draft' })).toBeVisible();
-  });
-});
-
-test.describe('what the editor shows people', () => {
-  test('a new activity step says the kind is not chosen, and the kind is picked from words', async ({
-    page,
-  }) => {
-    await mockApi(page, detailMocks(oneApi()));
-    await page.goto(ONE);
-    await page.getByRole('button', { name: 'Change what it does' }).click();
-    await page.getByRole('button', { name: 'Add step' }).click();
-    await expect(page.locator('[data-step]').last()).toContainText(
-      'Open a staff activity (kind not chosen yet)',
-    );
-    await expect(page.getByText('Activity type code')).toHaveCount(0);
-    await page
-      .locator('[data-step]')
-      .last()
-      .getByRole('button', { name: /Kind of activity/ })
-      .click();
-    await page.getByRole('option', { name: 'Call to rebook' }).click();
-    await expect(page.locator('[data-step]').last()).toContainText('Open a "Call to rebook" activity');
-  });
-
-  test('removing a middle step moves focus to the next step, and the last one to Add step', async ({
-    page,
-  }) => {
-    await mockApi(page, detailMocks(oneApi()));
-    await page.goto(ONE);
-    await page.getByRole('button', { name: 'Change what it does' }).click();
-    await page.getByRole('button', { name: 'Remove step 1' }).focus();
-    await page.keyboard.press('Enter');
-    // the task step is first now and holds the focus
-    await expect(page.getByRole('button', { name: 'Remove step 1' })).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('button', { name: 'Add step' })).toBeFocused();
-  });
-
-  test('stopping with unsaved changes says the changes are discarded', async ({ page }) => {
-    await mockApi(page, detailMocks(oneApi()));
-    await page.goto(ONE);
-    await page.getByRole('button', { name: 'Change what it does' }).click();
-    await expect(page.getByRole('button', { name: 'Stop editing' })).toBeVisible();
-    await page.getByRole('button', { name: 'Add step' }).click();
-    await page.getByRole('button', { name: 'Discard changes' }).click();
-    await expect(page.getByText('Changes discarded')).toBeVisible();
-  });
-
-  test('a message step picks its template from the approved ones', async ({ page }) => {
-    const api = oneApi({
-      definition: {
-        steps: [
-          {
-            id: 'send',
-            type: 'action',
-            action: 'send_message',
-            params: { template: 'test_visit_reminder', language: 'en', category: 'transactional' },
-          },
-        ],
-      },
-    });
-    await mockApi(page, { ...detailMocks(api), ...whatsappReads() });
-    await page.goto(ONE);
-    await page.getByRole('button', { name: 'Change what it does' }).click();
-    await page
-      .locator('[data-step]')
-      .first()
-      .getByRole('button', { name: /Template/ })
-      .click();
-    await expect(page.getByRole('option', { name: 'test_visit_reminder (Arabic)' })).toBeVisible();
-    await expect(page.getByRole('option', { name: /test_offer_news/ })).toHaveCount(0);
+    await expect(page.getByRole('tab')).toHaveCount(0);
   });
 });
 
@@ -291,7 +176,7 @@ test.describe('publishing', () => {
     const api = oneApi({ status: 'draft', version: 0, has_draft: true });
     await mockApi(page, detailMocks(api));
     await page.goto(ONE);
-    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    await page.getByRole('button', { name: 'Publish and turn on' }).click();
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('Publishing needs permission to manage activities.');
     await expect(dialog).not.toContainText('tasks.manage');
@@ -308,6 +193,8 @@ test.describe('publishing', () => {
     expectWrite(api.sent[0], {
       method: 'POST',
       path: `/v1/workflows/${wid(1)}/publish`,
+      // the version of the draft on the screen goes with the publish: somebody saving in between makes it a 412
+      ifMatch: '"3"',
       body: { cancel_in_flight: false },
     });
   });
@@ -320,7 +207,7 @@ test.describe('publishing', () => {
       ),
     );
     await page.goto(ONE);
-    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    await page.getByRole('button', { name: 'Publish and turn on' }).click();
     const dialog = page.getByRole('alertdialog');
     await dialog.getByRole('button', { name: 'Publish and turn on' }).click();
     await expect(dialog).toContainText('do not have permission');
@@ -341,9 +228,8 @@ for (const scheme of SCHEMES) {
       await expect(page.getByRole('heading', { name: 'Test automation 1', level: 1 })).toBeVisible();
       await shot(page, `automations-detail-${scheme}-${dir}`);
       await expectNoSeriousViolations(page);
-      await page.getByRole('button', { name: 'Change what it does' }).click();
-      await expect(page.locator('[data-step]').first()).toBeVisible();
-      await shot(page, `automations-editor-${scheme}-${dir}`);
+      await expect(page.getByRole('tab', { name: /Setup 1/ })).toBeVisible();
+      await shot(page, `automations-builder-${scheme}-${dir}`);
       await expectNoSeriousViolations(page);
       await context.close();
     });

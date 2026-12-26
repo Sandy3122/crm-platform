@@ -9,6 +9,7 @@
 // and a search box above 20 rows. A name, a label and a value are never in the web address, the title or browser storage.
 import { Plus } from 'lucide-react';
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { ApiError, isForbidden } from '@/api/errors';
 import { DataAsOf } from '@/components/patterns/dashboard-section';
 import { RecordSection } from '@/components/patterns/record-page';
@@ -27,6 +28,7 @@ import {
 import { toast } from '@/components/ui/toast';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet } from '@/records/form-sheet';
+import { textLink } from '@/records/link-style';
 import { num, t } from '@/records/t';
 import { SettingsPage } from '../settings/frame';
 import {
@@ -40,7 +42,7 @@ import {
   useValueWrite,
 } from './data';
 import { AdsProblem, NoMatch, QUIET, QueryBody, Region, SearchBox, SectionProblem } from './parts';
-import { hasWarning, matching, needsSearch, otherState } from './rules';
+import { hasWarning, MEANING_PATH, matching, needsSearch, otherState } from './rules';
 import { ValueForm } from './url-value-form';
 import {
   clickIdBadge,
@@ -477,7 +479,16 @@ export function Component() {
         'A web address can carry values, like which campaign a link belongs to. Choose which ones are saved with a {lead}.',
         { lead: leadWord() },
       )}
-      {...(add ? { actions: add } : {})}
+      actions={
+        <>
+          {refused ? null : (
+            <Link to={MEANING_PATH} className={textLink}>
+              {t('ads.values.meaningLink', 'Give values a meaning')}
+            </Link>
+          )}
+          {add}
+        </>
+      }
     >
       {refused ? (
         <AdsProblem error={values.error} onRetry={() => void values.refetch()} />

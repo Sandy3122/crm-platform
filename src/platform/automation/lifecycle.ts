@@ -27,6 +27,7 @@ import {
 } from './publish-check.ts';
 import { endWaitingRuns } from './records.ts';
 import type { AutomationRegistry } from './registry.ts';
+import { assertSetupIdsNotReused } from './setup-ids.ts';
 import {
   assertDefinitionReadable,
   assertSetupsPublishable,
@@ -269,6 +270,8 @@ export async function renameWorkflow(
       .set({ name })
       .where('id', '=', workflowId)
       .where(stillAt(row))
+      // archive is final: one that committed after the row was read is not renamed either (412, like any change between)
+      .where('status', '<>', 'archived')
       .returning(['name', 'version', 'draft_updated_at'])
       .executeTakeFirst();
     if (!written) throw new ProblemError('precondition_failed');
@@ -285,13 +288,16 @@ export async function renameWorkflow(
 /** Publishes the current draft: validates it, requires the publish permission(s), runs the cycle check against
  *  every other live `active` workflow, writes one immutable `workflow_version` row, then copies that version onto
  *  the live columns and bumps `workflow.version`. A `draft` workflow becomes `active`; `active` or `paused` stay
- *  as they are (pause/resume are independent of publish, M6-03 design note). Refuses an empty or archived draft. */
+ *  as they are (pause/resume are independent of publish, M6-03 design note). Refuses an empty or archived draft.
+ *  `expectedEtag` (M16-08d, independent review): the version the editor read (`workflowEtagOf`). Another one is 412 and
+ *  nothing goes live, checked again in the UPDATE that fences the publish (compare-and-set), so a draft another person
+ *  saved after the editor read it is never published for them. Without it the stored draft is published, as before. */
 export async function publishDraft(
   tx: TenantTx,
   deps: LifecycleDeps,
   workflowId: string,
-  opts: { cancelInFlight?: boolean } = {},
-): Promise<{ id: string; version: number; cancelledRuns: number }> {
+  opts: { cancelInFlight?: boolean; expectedEtag?: string } = {},
+): Promise<{ id: string; version: number; cancelledRuns: number; etag: string }> {
   const row = await tx.db
     .selectFrom('platform.workflow')
     .select([
@@ -308,6 +314,20 @@ export async function publishDraft(
     .executeTakeFirst();
   if (!row) throw new ProblemError('not_found');
   await assertNotSystem(tx, workflowId);
+  const draftStamp = row.draft_stamp === null ? null : new Date(row.draft_stamp);
+  const expectedEtag = opts.expectedEtag;
+  if (expectedEtag !== undefined) {
+    // the permission first, so a caller who may not publish learns nothing more than a plain 403; then the version,
+    // before the draft's own state: a draft another person published or emptied in between is 412 too
+    await deps.access.require('workflows.publish');
+    if (expectedEtag !== workflowEtagOf({ name: row.name, version: row.version, draftUpdatedAt: draftStamp }))
+      throw new ProblemError('precondition_failed');
+  }
+  // what a refused fence answers: 412 for an editor who sent the version it read, else the older 400 `stale`
+  const stale = () =>
+    expectedEtag !== undefined
+      ? new ProblemError('precondition_failed')
+      : new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
   if (row.status === 'archived')
     throw new ProblemError('bad_request', { errors: [{ field: 'status', code: 'archived' }] });
   if (row.draft_definition === null || row.draft_trigger_event === null)
@@ -332,6 +352,8 @@ export async function publishDraft(
       { name: row.name, triggerEvent, definition },
       { id: workflowId },
     );
+  // M16-08d B4: a Setup id a later version dropped does not come back as another Setup while runs of it are kept
+  await assertSetupIdsNotReused(tx, workflowId, definition);
   // M16-08a1: last, so a draft that is wrong in another way is told that first
   assertSetupsPublishable(definition);
 
@@ -356,12 +378,11 @@ export async function publishDraft(
     // Two publishes of the same draft racing: the loser's unique(workflow_id, version) insert fails. The
     // version number was read from a stale row; the caller should retry (optimistic concurrency, no lock
     // held across the whole publish — matches how `publishWorkflow`'s duplicate-name race is handled).
-    if ((e as { code?: string })?.code === '23505')
-      throw new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
+    if ((e as { code?: string })?.code === '23505') throw stale();
     throw e;
   }
 
-  const updated = await tx.db
+  let fence = tx.db
     .updateTable('platform.workflow')
     .set({
       definition: serialized,
@@ -376,6 +397,9 @@ export async function publishDraft(
     })
     .where('id', '=', workflowId)
     .where('version', '=', row.version) // fenced: refuses if another publish already moved the version on
+    // and if a pause, an archive or the circuit breaker's pause committed after the row was read: the status written is
+    // judged from the one read, so it is never undone (an archived or paused automation does not become active again)
+    .where('status', '=', row.status)
     // M16-08d (audit): and if a draft save committed after the draft was read, so the newer draft is never cleared for
     // the older one. No lock is taken for it: the workflow row is still locked once, by this UPDATE (which waits for a
     // save, rename or pause in progress and then judges the row they left), then the waiting runs, as before, so the
@@ -383,11 +407,15 @@ export async function publishDraft(
     .where(
       sql`date_trunc('milliseconds', draft_updated_at)`,
       'is not distinct from',
-      sql`${row.draft_stamp === null ? null : new Date(row.draft_stamp)}::timestamptz`,
-    )
-    .executeTakeFirst();
-  if (updated.numUpdatedRows !== 1n)
-    throw new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] });
+      sql`${draftStamp}::timestamptz`,
+    );
+  // with a version: everything it was made of must still hold when the row is written (the name as well; the published
+  // version and the draft stamp are fenced above), the same compare-and-set as a draft save (`stillAt`)
+  if (expectedEtag !== undefined)
+    fence = fence.where(stillAt({ name: row.name, version: row.version, draftUpdatedAt: draftStamp }));
+  // the row as this publish left it: its version is the ETag of the answer, so the editor's next save sends exactly it
+  const written = await fence.returning(['name', 'version', 'draft_updated_at']).executeTakeFirst();
+  if (!written) throw stale();
 
   // "Cancel in-flight runs" (PADR-051 `05d` 82), the admin's choice at publish: every waiting run still pinned to an
   // older version stops now, its remaining steps dropped and logged on the run. Without the flag they carry on, each
@@ -410,7 +438,7 @@ export async function publishDraft(
     steps: stepCountOf(definition),
     ...(opts.cancelInFlight === true ? { cancelled_runs: cancelledRuns } : {}),
   });
-  return { id: workflowId, version: nextVersion, cancelledRuns };
+  return { id: workflowId, version: nextVersion, cancelledRuns, etag: etagOfWritten(written) };
 }
 
 /** A fixed, auditable set of pause reasons — never free text (isolation-auditor, 2026-11-28): a route that let
@@ -454,7 +482,7 @@ export async function resumeWorkflow(
   await assertNotSystem(tx, workflowId);
   const live = await tx.db
     .selectFrom('platform.workflow')
-    .select(['name', 'definition', 'trigger_event', 'allow_chained'])
+    .select(['name', 'definition', 'trigger_event', 'allow_chained', 'version', 'pause_reason'])
     .where('id', '=', workflowId)
     .where('status', '=', 'paused')
     .executeTakeFirst();
@@ -490,8 +518,22 @@ export async function resumeWorkflow(
     .set({ status: 'active', pause_reason: null })
     .where('id', '=', workflowId)
     .where('status', '=', 'paused')
+    // the pause and the version the checks above judged: a pause that came after the read (another resume, then the
+    // circuit breaker) or a publish in between is not resumed for them; an archive in between finds nothing (404)
+    .where('pause_reason', 'is not distinct from', live.pause_reason)
+    .where('version', '=', live.version)
     .executeTakeFirst();
-  if (r.numUpdatedRows !== 1n) throw new ProblemError('not_found');
+  if (r.numUpdatedRows !== 1n) {
+    const still = await tx.db
+      .selectFrom('platform.workflow')
+      .select('id')
+      .where('id', '=', workflowId)
+      .where('status', '=', 'paused')
+      .executeTakeFirst();
+    throw still
+      ? new ProblemError('bad_request', { errors: [{ field: 'version', code: 'stale' }] })
+      : new ProblemError('not_found');
+  }
   // Wake every run the pause held (they stayed `waiting`). Each tick re-reads its record: a wait not yet due sleeps
   // again until its time; a step whose deadline passed during the pause is dropped and logged on the run, never
   // sent late; one that is due and still valid goes now, once (the execution key makes a repeat harmless).

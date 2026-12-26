@@ -210,6 +210,7 @@ seconds, everything else up to 0.2 seconds. The Mac was busy, so these times are
 |---|---|---|
 | `canceling statement due to lock timeout` | The migration waited 5 seconds for a lock and gave up, on purpose, so that the clinics do not wait longer. The migration it stopped in changed nothing. Those before it are done and stay | Not an emergency: the old release goes on working. Go back to B5, find the long transaction, then run the same command again: it goes on where it stopped [Mac: gave up at 72, the second run reached 82]. After three times: stop, take another hour |
 | `m16-05a: inbound.inbox_lead_source is missing or invalid` (migration 88) | Migration 87 builds an index beside the running system and gives up when any transaction in the database is open for more than 5 seconds. An unfinished index stays behind. Nothing is lost. First check that no transaction is older than a few seconds (`select pid, now() - xact_start from pg_stat_activity where xact_start is not null order by 2 desc limit 5`), then do what the message says: remove the index, run the SQL of migration 87 by hand, and the migration command again |
+| `m16-08f1: inbound.message_attempt_recipient_recent is missing or invalid` (migration 95) | The same as the row above, for migration 94: the index was not finished because a transaction was open for more than 5 seconds. No message is lost or held up. Before this migrate, look for old transactions in `pg_stat_activity`. Then, as `crm_owner` and outside a transaction, run `drop index concurrently if exists inbound.message_attempt_recipient_recent;`, run the SQL of migration 94 by hand, and the migration command again |
 | `role crm_… is missing` | B4 was left out | B4, then the same command again [Mac: stopped at 78, no old row changed, then reached 82] |
 | anything else | Unknown | Stop. Start no new copy. The old release goes on. Keep the output and ask the developers. Never repair the schema by hand |
 
@@ -273,6 +274,18 @@ until that exists. Exit code 3 and maintenance: as in B11.
 Before `--yes`, look at the API keys the dry run counts per role ("N people, M API keys would gain ..."): with the business, check each such key under API clients
 (the screen of `service_clients.manage`); a key that should not manage tracking gets another role first, then run the dry run again.
 After a restore or a move of a business that brought back roles from before this release, run the backfill again for it (dry run first): it is safe to repeat.
+
+**B11b. The rights `ad_results.view` and `ad_results.manage` for older businesses (M16-12b).** [never] Once, after B10, when the new worker has started: the worker
+gives each Tenant admin role the two new rights first. Run the same backfill as in B11 and B11a (dry run, read it, then `--yes`; one run does all of them). It adds
+both rights to the roles "Marketing" and "Clinic admin" of every older business, as a new last wave: a role that got the earlier waves gains these too. The dry run
+names the roles it leaves alone ("differs from the template: NOT changed"); do not change those yourself, tell the business. Both rights count only for the
+whole business: a person whose role is given at one Location only gains nothing from them (no screen, no route); give the role for the whole business if they
+should run ad results. Before `--yes`, look at the API keys
+the dry run counts per role: a key that should not connect ad platforms or change what is sent to them gets another role first. The notices about ad results now
+go to the holders of `ad_results.manage` (before: `integrations.manage`). Until the worker's first hourly run (which gives it to the
+Tenant admin) or this backfill, nobody holds it: a notice then still makes its admin Task, but no e-mail goes. Run this step soon
+after B10. Exit code 3 and maintenance: as in
+B11. After a restore or a move that brought back older roles, run it again for that business (dry run first).
 
 **B12. Watch for one hour.** [never] Sign in once, read one clinic's calendar, look for `work.item_never_saved`, `work.poll_failed` and `work.outcome_not_saved`
 (`docs/runbooks/work-queue.md`). After a start many small jobs are due at once, and an export can wait behind them: [Mac] with 2,000 made-up clinics it was still waiting after

@@ -9,6 +9,7 @@ export { callListLines } from './call-list.ts';
 export { type CancelMoveInput, type CancelMoveResult, cancelMove } from './cancel-move.ts';
 export { checkLines, screenOnlyLines } from './check-list.ts';
 export * from './core.ts';
+export { keepingOut } from './keep-out.ts';
 export { refuseUnfitKeys } from './key-fit.ts';
 export {
   applyDataMigration,

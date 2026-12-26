@@ -8,6 +8,7 @@ import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
 import { getLocationLocale, patientText } from '../locale/index.ts';
 import type { ContactRef } from '../messaging/types.ts';
+import { saidStopAnywhere } from './index.ts';
 import type { InboundIdentityPort } from './port.ts';
 
 export const HOLDING_REPLY_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -43,7 +44,9 @@ export type HoldingReplyResult =
   | 'recently_sent'
   | 'no_location'
   | 'not_wired'
-  | 'refused';
+  | 'refused'
+  /** M16-08f (the audit): the message was a STOP, or the sender said STOP to a number of this business: no answer */
+  | 'opted_out';
 
 class Refused extends Error {}
 
@@ -66,8 +69,13 @@ export async function maybeHoldingReply(
     registry: Parameters<InboundIdentityPort['resolveThread']>[0]['registry'];
     port: InboundIdentityPort;
     send: HoldingReplySender | undefined;
+    /** the message itself was the STOP keyword (whatever the dated consent record made of it) */
+    stopKeyword?: boolean;
   },
 ): Promise<HoldingReplyResult> {
+  // a STOP is never answered with an automatic message, nor is anyone who said STOP to any number of this business (the
+  // same reading as an automated message without a booking, `saidStopAnywhere`)
+  if (a.stopKeyword === true || (await saidStopAnywhere(tx, a.senderKey))) return 'opted_out';
   if (a.clinicPhone === null) return 'no_clinic_phone';
   const now = a.clock.now();
   if (now.getTime() >= a.windowExpiresAt.getTime()) return 'window_closed';
