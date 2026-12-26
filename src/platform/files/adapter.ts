@@ -3,11 +3,8 @@
 //
 // Two places, one interface:
 //  * LocalDiskAdapter (here): a folder on the local disk, for development and tests (FILES_ROOT).
-//  * The S3 seam (NOT built; infrastructure is the owner's, a go-live item): an `S3Adapter implements FilesAdapter` with
-//    the same object names as S3 keys in one private bucket (Mumbai, with server-side encryption on top of ours), write =
-//    one PutObject / multipart upload (atomic by nature), read = GetObject body, remove = DeleteObject (idempotent),
-//    list = ListObjectsV2 with the prefix, removeTenant = every object version under `<tenantId>/` and every unfinished
-//    multipart upload there. Only this folder may talk to it, as only this folder touches the disk.
+//  * S3FilesAdapter (s3.ts, M15 C2): the same object names as S3 keys in one private bucket (CRM_FILES_S3_BUCKET). Only this
+//    folder talks to it, as only this folder touches the disk. The deployment picks one in src/app/stores.ts.
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, type Dirent } from 'node:fs';
 import { lstat, mkdir, readdir, realpath, rename, rm, unlink } from 'node:fs/promises';
