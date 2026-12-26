@@ -1,5 +1,9 @@
-# The programs on ECS Fargate (M15-D7, PADR-055): api, web, worker, and two one-off tasks: ops (migration, operator commands)
-# and bootstrap (makes the database and its roles; the only one that gets the master user of the database).
+# The programs on ECS Fargate (M15-D7, PADR-055): api, web, worker, and three one-off tasks:
+#  * migrate    the migration of a release, as the owner of the tables. The only one-off task a deployment starts;
+#  * ops        operator commands, with the application roles. Started by a person only;
+#  * bootstrap  makes the database and its roles, with the master user of the database. Started by a person only.
+# The password of the owner (crm_owner) goes to migrate and bootstrap, to nothing else: whoever has it can switch off row security.
+# No command in tools/ops signs in as the owner (read 2026-12-26: all use loadConfig, which knows the application roles only).
 #
 # Every task has two roles of its own: the execution role starts it (image, log, exactly its secrets), the task role is what the
 # program itself may do. All root file systems are read-only.
@@ -14,16 +18,21 @@ locals {
   region    = data.aws_region.current.region
   origin    = "https://${var.domain_name}"
 
-  images = { for name in ["app", "web", "ops"] : name => "${var.repository_urls[name]}@${var.image_digests[name]}" }
-  # apart from ops: a normal deployment must not make a new version of the task that holds the master user
-  bootstrap_image = "${var.repository_urls["ops"]}@${coalesce(var.bootstrap_image_digest, var.image_digests.ops)}"
+  images = {
+    app = "${var.repository_urls["app"]}@${var.image_digests.app}"
+    web = "${var.repository_urls["web"]}@${var.image_digests.web}"
+    # migrate goes with the release; ops and bootstrap do not, so a deployment makes no new version of a task a person starts
+    ops      = "${var.repository_urls["ops"]}@${var.image_digests.ops}"
+    operator = "${var.repository_urls["ops"]}@${coalesce(var.operator_image_digest, var.image_digests.ops)}"
+  }
 
   tasks = {
-    api       = { image = "app", cpu = 512, memory = 1024, log = "api" }
-    web       = { image = "web", cpu = 256, memory = 512, log = "web" }
-    worker    = { image = "app", cpu = 512, memory = 1024, log = "worker" }
-    ops       = { image = "ops", cpu = 512, memory = 1024, log = "ops" }
-    bootstrap = { image = "ops", cpu = 256, memory = 512, log = "ops" }
+    api       = { image = "app", repository = "app", cpu = 512, memory = 1024, log = "api" }
+    web       = { image = "web", repository = "web", cpu = 256, memory = 512, log = "web" }
+    worker    = { image = "app", repository = "app", cpu = 512, memory = 1024, log = "worker" }
+    migrate   = { image = "ops", repository = "ops", cpu = 512, memory = 1024, log = "migrate" }
+    ops       = { image = "operator", repository = "ops", cpu = 512, memory = 1024, log = "ops" }
+    bootstrap = { image = "operator", repository = "ops", cpu = 256, memory = 512, log = "ops" }
   }
 
   # --- settings that are no secret -------------------------------------------------------------------------------------------
@@ -68,10 +77,15 @@ locals {
     api    = merge(local.program_environment, local.api_environment)
     web    = {}
     worker = merge(local.program_environment, { CRM_WORKER_STOP_GRACE_MS = "100000" })
-    # the operator commands read the same settings as the API; the migration connects as crm_owner, its password is PGPASSWORD
-    ops = merge(local.program_environment, local.api_environment, {
-      DATABASE_URL = "postgres://crm_owner@${var.database_address}:${var.database_port}/${var.database_name}"
-    })
+    # the operator commands read the same settings as the API
+    ops = merge(local.program_environment, local.api_environment)
+    # the address holds no password: the database package takes it from PGPASSWORD (runbook A3)
+    migrate = {
+      NODE_ENV            = local.database_environment.NODE_ENV
+      PGSSLMODE           = local.database_environment.PGSSLMODE
+      NODE_EXTRA_CA_CERTS = local.database_environment.NODE_EXTRA_CA_CERTS
+      DATABASE_URL        = "postgres://crm_owner@${var.database_address}:${var.database_port}/${var.database_name}"
+    }
     # the master user and its password come as PGUSER and PGPASSWORD from the secret RDS made
     bootstrap = merge(local.database_environment, {
       ROOT_DATABASE_URL = "postgres://${var.database_address}:${var.database_port}/postgres"
@@ -99,9 +113,13 @@ locals {
     ops = merge({ for n in concat(local.api_secret_names, tolist(var.optional_secret_names)) : n => var.secret_arns[n] }, local.smtp_secrets, {
       # never for api or worker: this role can remove the identity of a person
       CRM_DB_IDENTITY_REMOVER_PASSWORD = var.secret_arns["CRM_DB_IDENTITY_REMOVER_PASSWORD"]
-      PGPASSWORD                       = var.secret_arns["CRM_DB_PASSWORD"]
     })
+    migrate = {
+      PGPASSWORD = var.secret_arns["CRM_DB_OWNER_PASSWORD"]
+    }
+    # it sets the passwords of all roles, so it needs all of them
     bootstrap = {
+      CRM_DB_OWNER_PASSWORD            = var.secret_arns["CRM_DB_OWNER_PASSWORD"]
       CRM_DB_PASSWORD                  = var.secret_arns["CRM_DB_PASSWORD"]
       CRM_DB_IDENTITY_REMOVER_PASSWORD = var.secret_arns["CRM_DB_IDENTITY_REMOVER_PASSWORD"]
       PGUSER                           = "${var.master_secret_arn}:username::"
@@ -190,14 +208,20 @@ locals {
       }),
     ]
 
-    # The command is given when it is run, for example ["node_modules/.bin/graphile-migrate", "migrate"]. Alone it does nothing.
+    # The whole command stands in entryPoint: who starts a task can replace its command, never its entry point.
+    migrate = [merge(local.base_container.migrate, {
+      entryPoint  = ["node", "node_modules/.bin/graphile-migrate", "migrate"]
+      command     = []
+      stopTimeout = 120
+    })]
+
+    # The command is given when it is run, for example ["tools/ops/create-tenant.ts", ...]. Alone it does nothing.
     ops = [merge(local.base_container.ops, {
       command     = ["--version"]
       stopTimeout = 120
     })]
 
     bootstrap = [merge(local.base_container.bootstrap, {
-      image       = local.bootstrap_image
       command     = ["tools/db/bootstrap.ts"]
       stopTimeout = 120
     })]

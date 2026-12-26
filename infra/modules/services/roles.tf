@@ -94,7 +94,7 @@ locals {
     Condition = { StringEquals = { "secretsmanager:ResourceTag/crm:deployment" = var.deployment_id } }
   }
 
-  # web and bootstrap call no AWS service: their task role has no right at all
+  # web, migrate and bootstrap call no AWS service: their task role has no right at all
   task_policies = {
     api    = jsonencode({ Version = "2012-10-17", Statement = local.store_statements })
     worker = jsonencode({ Version = "2012-10-17", Statement = local.store_statements })
@@ -109,7 +109,7 @@ locals {
         Sid      = "PullItsImage"
         Effect   = "Allow"
         Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
-        Resource = [var.repository_arns[t.image]]
+        Resource = [var.repository_arns[t.repository]]
       },
       { Sid = "WriteItsLog", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = [local.log_group_arns[name]] },
     ],

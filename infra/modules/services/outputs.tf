@@ -14,6 +14,11 @@ output "ops_task_definition_arn" {
   value = aws_ecs_task_definition.this["ops"].arn
 }
 
+output "migrate_task_definition_arn" {
+  description = "The only one-off task a deployment starts. ops and bootstrap are started by a person."
+  value       = aws_ecs_task_definition.this["migrate"].arn
+}
+
 output "bootstrap_task_definition_arn" {
   description = "The only task that gets the master user of the database. After each use its password is rotated (runbook A2)."
   value       = aws_ecs_task_definition.this["bootstrap"].arn
@@ -24,6 +29,6 @@ output "task_role_arns" {
 }
 
 output "execution_role_arns" {
-  description = "The deploy role needs iam:PassRole on these and on task_role_arns, and on nothing else."
+  description = "The deploy role may pass these and task_role_arns of migrate, api, web and worker only, never of ops or bootstrap."
   value       = { for name, r in aws_iam_role.execution : name => r.arn }
 }
