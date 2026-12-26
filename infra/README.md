@@ -37,11 +37,14 @@ sh infra/lock.sh                   # only after a change of the provider version
    An empty answer means: not offered. Then choose another size in `database_instance_class`.
 3. Ask GitHub how it names this repository in its tokens (`github_subject_prefix`). It carries numbers, so nobody can take the name over later:
    `gh api repos/<owner>/<name>/actions/oidc/customization/sub`
-4. In GitHub, protected environments called exactly `nonproduction` and `production`, with an approver, open to `release/*` tags (and `main` for the role that only compares).
+4. In GitHub (owner's items 11 and 12): protected environments called exactly `nonproduction` and `production`, both with an approver, open to `release/*` tags and to `main` only (`main` is for the role that compares);
+   and a tag ruleset for `release/*`: only named people may create such a tag, nobody may move or delete one. Without the ruleset everybody who can push to the repository can make a release tag.
+5. In the backup account, the break-glass role (owner's item 13), by hand and **complete before `envs/organization` is applied**: from then on only the role itself can change its trust, its rights or delete it. Its trust names the
+   people who may use it, with MFA, never the whole account. Its value goes into `break_glass_role_arn` in `envs/organization` and `envs/backup`.
 
 ## First run
 
-Order: `bootstrap` in every account, then `organization`, then `nonproduction`. Later `backup`, then `production`.
+Order: `bootstrap` in every account, then the break-glass role (above, 5), then `organization`, then `nonproduction`. Later `backup`, then `production`. The first apply of `backup` runs **as the break-glass role**: AWS refuses a key policy that locks out its caller.
 
 **The state bucket (`envs/bootstrap`).** It cannot hold its own state before it exists, so the first time the state lies on the operator's machine:
 
@@ -64,8 +67,8 @@ not remove a service that is switched on (for example `sso.amazonaws.com`, the s
 
 1. `certificate_validated = false`, `services_enabled = false`: apply. This makes keys, empty secret entries, registry, files bucket, network, database, load balancer without a listener, cluster and task definitions. Give the output `dns_records` to whoever changes the DNS.
 2. When the certificate is issued: `certificate_validated = true`, apply.
-3. Put the secret values in (below). Push the images. Write their digests into `image_digests`, and the one of `ops` into `bootstrap_image_digest` too, apply.
-4. Run the `bootstrap` task once (it makes the database and its roles), have RDS change the master password, then run the migration as an `ops` task and check the schema number (output `run_task`; runbook
+3. Put the secret values in (below). Push the images. Write their digests into `image_digests`, and the one of `ops` into `operator_image_digest` too, apply.
+4. Run the `bootstrap` task once (it makes the database and its roles), have RDS change the master password, then run the `migrate` task and check the schema number (output `run_task`; runbook
    `docs/runbooks/deploy-release.md`, A2 and A3).
 5. `services_enabled = true`, apply.
 
@@ -77,20 +80,23 @@ Terraform makes empty entries and never sees a value. The operator makes each va
 deleted afterwards: never typed in the command, never sent by chat. Output `secret_names_to_fill` lists them; `<prefix>/smtp` is JSON with `username` and `password`.
 
 - **Never change `CRM_ERASURE_FINGERPRINT_KEY`.** Keep a sealed offline copy of it, of the two identity keys, the second-factor key and `FILES_ENCRYPTION_KEY`: they are not in a database backup.
-- `CRM_DB_IDENTITY_REMOVER_PASSWORD` differs from `CRM_DB_PASSWORD` and reaches only the `ops` and `bootstrap` tasks.
+- `CRM_DB_OWNER_PASSWORD`, `CRM_DB_IDENTITY_REMOVER_PASSWORD` and `CRM_DB_PASSWORD` are three different values. The first reaches only the `migrate` and `bootstrap` tasks (its role can switch off row security), the second only `ops` and `bootstrap`.
 - Programs read secrets only when they start. After a change: another text in `secrets_revision`, apply.
 - A later feature (Meta, Google): first `optional_secret_entries`, apply, put the value in, then `optional_secret_names`, apply. A program does not start while an entry it reads is empty.
 
 ## GitHub's roles
 
-| Role | Job started from | May |
-|---|---|---|
-| `<prefix>-github-push` | `release/*` tag, protected environment | push the three images |
-| `<prefix>-github-deploy` | `release/*` tag, protected environment | apply new image digests: four task definitions, three services, the state of this environment; run the migration task |
-| `<prefix>-github-plan` | `main`, protected environment | compare files and account; read no secret, log or file |
+| Role | Job started from | Workflow file | May |
+|---|---|---|---|
+| `<prefix>-github-push` | `release/*` tag, protected environment | `release-push.yml` | push the three images |
+| `<prefix>-github-deploy` | `release/*` tag, protected environment | `release-deploy.yml` | apply new image digests: the task definitions `migrate`, `api`, `web`, `worker`, the three services, the state of this environment; run the `migrate` task |
+| `<prefix>-github-plan` | `main`, protected environment | `infra-plan.yml` | compare files and account; read no secret, no file and no log but the one of `migrate` |
 
-A pull request gets none of them, also when it names the environment: it runs on `refs/pull/...`. Everything but a new version is applied by a person: the deploy role is
-refused any other change. The `bootstrap` task is the only one with the master user of the database: a person starts it, and no GitHub role can start it or hand out its roles.
+AWS gives a role only to a job in that one file under `.github/workflows/`, and GitHub names the file only for **reusable workflows**: each of the three is `on: workflow_call`, called from this repository. None may be reached from
+`pull_request_target` or `workflow_run`: those run on `main`, so the check of the branch does not stop them, only the approval and the file do. A plain `pull_request` runs on `refs/pull/...` and gets nothing.
+
+Everything but a new version is applied by a person: the deploy role is refused any other change. The tasks `ops` and `bootstrap` are started by a person; no GitHub role can start them, hand out their roles or read their log.
+Both deploy and plan read the Terraform state, and the addresses in `alarm_email_addresses` stand in it: a workflow must never print a plan or the state.
 
 ## One owner of the running version
 
@@ -98,15 +104,22 @@ refused any other change. The `bootstrap` task is the only one with the master u
 old images back. A deployment (the workflow of B3 is not written yet) is:
 
 1. Push the images; note their three digests.
-2. `terraform apply -target='module.services.aws_ecs_task_definition.this["ops"]'` with the new digests: only the operator task gets the new version.
-3. Run the migration as an `ops` task; check the schema number.
+2. `terraform apply -target='module.services.aws_ecs_task_definition.this["migrate"]'` with the new digests: only the migration gets the new version.
+3. Run the `migrate` task and wait for exit code 0. **It prints no schema number**, so step B7 of the runbook needs another way to ask `select platform.schema_version()`; B3 has to settle it, nothing here does it yet.
 4. The full `terraform apply` with the same digests: worker, then API, then web. A version that does not become healthy goes back by itself, and the apply ends with an error.
 
 **Before an apply by hand** take the digests from the state, or an old local value brings old images back:
 `terraform output -json image_digests | jq '{image_digests: .}' > images.auto.tfvars.json` (Git ignores the file). After a failed deployment the state holds the digests that failed: give the good ones.
 
-`bootstrap_image_digest` stays as it is in a deployment. Only a person changes it, so GitHub's role never has to touch the task that gets the master user.
+`operator_image_digest` stays as it is in a deployment; `ops` and `bootstrap` run with it, and GitHub's role never has to touch them. After a release a person sets it to the new digest of `ops` and applies, or operator commands
+run with the old version on the new schema.
 
 ## What Terraform refuses to delete
 
-Database, buckets, keys and secret entries carry `prevent_destroy`. To remove one on purpose: a change of the file, reviewed, with the owner's yes.
+Database, its copy in Hyderabad, buckets, keys and secret entries carry `prevent_destroy`. To remove one on purpose: a change of the file, reviewed, with the owner's yes.
+
+**The final snapshot of a removed database has no end date.** RDS makes it (`<prefix>-postgres-final`) and never deletes it. The person who removes the database deletes this snapshot by hand within 35 days and notes the
+date in the ticket: no copy may live longer, or erased people stay in it (PADR-058 C).
+
+**The locked vault and its key** (`envs/backup`) can be weakened only by the role in `break_glass_role_arn`. Make that role first and do every apply that changes the vault, its lock, its policy or its key as that role, the first apply included.
+Everybody in `alarm_emails` gets a mail about each such call, also about a refused one.
