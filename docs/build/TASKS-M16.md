@@ -644,7 +644,7 @@ steps while runs of it are kept is refused (400 `setups.id` `reused`, also in th
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
-Status: in progress (Claude Code; part 1, the server of "try it", built 2026-12-26 on branch `m16-08e-try-it`; open: the try panel, run history, examples) · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
+Status: in progress (Claude Code; part 1, the server of "try it", built 2026-12-26 on branch `m16-08e-try-it`; part 2, the try panel of the builder, built 2026-12-26 on branch `m16-08e-try-panel`, waits for ui-reviewer; open: run history, examples) · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
 Steps: (1) "Try with a lead": which Setups match and which condition failed, only for a lead the person may see; (2) run history per Setup; (3) four examples, off: Google lead, Facebook lead, lead without
 source, repeated lead.
 - [ ] A try changes nothing, sends nothing and leaves no run.
@@ -660,6 +660,7 @@ condition on a field the person may not read (the run-history rule), on the tags
 (a visit condition reads the Contact's bookings in every Location) answers `not_shown`, and so does its Setup. The answer holds the builder's Setup and condition ids, positions and codes, never a value or a title, and
 lists what a try cannot tell (`messages_checked_when_it_runs`, `changes_by_earlier_setups`, `already_running`, `step_guards`); a start filter is `not_judged`. Leads only: another start is 400
 `trigger_event` `not_supported`. Tests (test-writer): `test/db-read-only.test.ts`, `test/workflow-try-api.test.ts`. Reviewed 2026-12-26 by isolation-auditor (two rounds; the tags rule repaired in the second): safe to merge.
+Part 2 built 2026-12-26 (screen only, no migration, no new package): the panel "Try it with a lead" in the builder, loaded as its own chunk (`try-panel.tsx`). A person finds a lead by the name of its Contact (the shared search hook, `entity: inquiry`; no phone), presses one button and reads, at each Setup and each condition, "fits", "does not fit" or "not shown to you", and which condition stopped it. It sends the unsaved work of the page (`definition`); what is missing is said at its rows first and nothing is asked. It says that nothing is sent or changed and lists the four things a try cannot tell. A start that is not a lead gets a sentence instead of the button. 404, 403, 429, a refusal of the unsaved work and a lost connection each have words; the result is dropped as soon as the page changes. The lead's name stays in the panel's state (not in the address, the title or storage). Tests: `try-notes.test.ts` (unit), `tests/settings-automation-try.spec.ts` (4 browser tests). Open for the server: `POST /v1/workflows/{id}/try` is not in `READ_ONLY_POSTS` (`src/platform/http/auth.ts`), so in maintenance and suspension a try is refused like a write; add it if a try should work then.
 
 ## M16-08f Messages in lead automations
 Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2 to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
