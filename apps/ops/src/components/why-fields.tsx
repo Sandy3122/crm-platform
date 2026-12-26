@@ -3,25 +3,14 @@
 // like OPS-1234.
 import { reasonLabel } from '@ops/lib/people-words';
 import { t } from '@ops/lib/t';
-import { ChevronDown } from 'lucide-react';
 import type { Key, Ref } from 'react';
-import {
-  Button as AriaButton,
-  Select as AriaSelect,
-  ListBox,
-  Popover,
-  SelectValue,
-} from 'react-aria-components';
 import { FormField } from '@/components/patterns/form-pattern';
-import { FieldError } from '@/components/ui/field';
-import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
-import { FieldDescription, Label } from '@/components/ui/label';
-import { listBoxClass, popoverClass, SelectItem } from '@/components/ui/select';
+import { Select, SelectItem } from '@/components/ui/select';
 
 /**
- * A list with a real label (a <label> wired to the list by React Aria), an optional help line in the same place as a
- * text field's, a placeholder when nothing is chosen and an error under it. The look is the shared Select's.
+ * A list with a real label, an optional help line in the same place as a text field's, a placeholder when nothing is
+ * chosen and an error under it: the shared Select with its label and error props.
  */
 export function LabeledSelect({
   label,
@@ -48,42 +37,26 @@ export function LabeledSelect({
   triggerRef?: Ref<HTMLButtonElement>;
 }) {
   return (
-    <AriaSelect
-      className="group flex w-full flex-col gap-1"
+    <Select
+      label={label}
+      {...(description ? { description } : {})}
+      {...(error ? { errorMessage: error } : {})}
+      {...(placeholder ? { placeholder } : {})}
+      {...(triggerRef ? { triggerRef } : {})}
       selectedKey={value}
       isDisabled={isDisabled}
       isRequired={isRequired}
-      isInvalid={Boolean(error)}
       validationBehavior="aria"
-      placeholder={placeholder}
       onSelectionChange={(key: Key | null) => {
         if (key !== null) onChange(String(key));
       }}
     >
-      <Label>{label}</Label>
-      {description ? <FieldDescription>{description}</FieldDescription> : null}
-      <AriaButton
-        ref={triggerRef}
-        className="flex h-[var(--row-height)] w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)] px-3 text-start text-[length:var(--text-base)] text-[color:var(--color-ink)] outline-none transition-colors duration-[var(--duration-fast)] data-[focused]:outline-2 data-[focused]:outline-offset-1 data-[focused]:outline-[color:var(--color-focus)] group-data-[invalid]:border-[color:var(--color-danger)] data-[disabled]:opacity-50"
-      >
-        <SelectValue className="truncate data-[placeholder]:text-[color:var(--color-muted)]" />
-        <Icon
-          icon={ChevronDown}
-          name="ChevronDown"
-          className="size-4 shrink-0 text-[color:var(--color-muted)]"
-        />
-      </AriaButton>
-      <FieldError>{error}</FieldError>
-      <Popover className={popoverClass}>
-        <ListBox className={listBoxClass}>
-          {options.map((o) => (
-            <SelectItem key={o.id} id={o.id}>
-              {o.label}
-            </SelectItem>
-          ))}
-        </ListBox>
-      </Popover>
-    </AriaSelect>
+      {options.map((o) => (
+        <SelectItem key={o.id} id={o.id}>
+          {o.label}
+        </SelectItem>
+      ))}
+    </Select>
   );
 }
 
