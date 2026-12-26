@@ -31,10 +31,10 @@ run "every_log_ends_and_is_encrypted" {
   command = plan
 
   assert {
-    condition = length(aws_cloudwatch_log_group.this) == 4 && alltrue([for g in aws_cloudwatch_log_group.this :
+    condition = length(aws_cloudwatch_log_group.this) == 5 && alltrue([for g in aws_cloudwatch_log_group.this :
       g.retention_in_days == 30 && g.kms_key_id == var.key_arns.logs
     ])
-    error_message = "Four log groups, each with an end date and our key."
+    error_message = "Five log groups, each with an end date and our key."
   }
 }
 
@@ -90,6 +90,21 @@ run "the_topic_is_closed_and_encrypted" {
       s.Action == "sns:Publish" && contains(["cloudwatch.amazonaws.com", "events.amazonaws.com"], s.Principal.Service)
     ])
     error_message = "Only CloudWatch and EventBridge publish to the topic."
+  }
+}
+
+run "only_our_rule_and_our_alarms_publish" {
+  command = plan
+
+  assert {
+    condition = one([for s in jsondecode(aws_sns_topic_policy.alarms.policy).Statement : s.Condition.ArnEquals["aws:SourceArn"] if s.Principal.Service == "events.amazonaws.com"
+    ]) == "arn:aws:events:ap-south-1:111111111111:rule/${aws_cloudwatch_event_rule.deployment_failed.name}"
+    error_message = "EventBridge publishes for the deployment rule only."
+  }
+  assert {
+    condition = one([for s in jsondecode(aws_sns_topic_policy.alarms.policy).Statement : s.Condition.StringEquals["aws:SourceAccount"] if s.Principal.Service == "cloudwatch.amazonaws.com"
+    ]) == "111111111111"
+    error_message = "CloudWatch publishes for this account only."
   }
 }
 
