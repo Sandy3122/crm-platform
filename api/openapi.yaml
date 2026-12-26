@@ -9617,8 +9617,10 @@ paths:
         currencies may be typed for one option and are kept apart. `amount_minor` is a whole number from 0 (a typed zero) in
         the currency's minor unit. A retired option may still be given an amount (the report still counts its past leads). A
         field that is unknown, another tenant's or no longer offered, or an option the field does not have, is 404. An option
-        and currency named twice is 400 `duplicate`. Every row that changed writes one audit entry
-        (`inquiry.campaign_cost_set`, with the field id, the month, the currency and the amount).
+        and currency named twice is 400 `duplicate`. To change a row that is there, send the `version` you read: another
+        one is 412 (somebody changed it since), and none is 428, so a second person never overwrites an amount unseen. A row
+        removed since you read it is added again. All rows or none: a refusal changes nothing. Every row that changed writes
+        one audit entry (`inquiry.campaign_cost_set`, with the field id, the month, the currency and the amount).
       parameters:
         - $ref: '#/components/parameters/CsrfToken'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -9638,7 +9640,9 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/reports/campaigns/costs/{id}:
@@ -17339,6 +17343,11 @@ components:
             required: [option_id, currency, amount_minor]
             additionalProperties: false
             properties:
+              version:
+                type: [integer, 'null']
+                minimum: 1
+                maximum: 2147483647
+                description: 'The `version` read for a row that is there; leave it out or null for a new row.'
               option_id: { type: string, minLength: 1, maxLength: 100 }
               currency: { type: string, minLength: 3, maxLength: 3 }
               amount_minor: { type: integer, minimum: 0, maximum: 100000000000000 }

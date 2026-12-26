@@ -4643,7 +4643,7 @@ export interface paths {
         get: operations["listCampaignCosts"];
         /**
          * Type what campaigns cost in one month
-         * @description Needs `tracking.manage`. Sets the amounts of one month (`month`, a first-of-month date) for options of one field the report offers (`field_id`): one row per option and currency, added or changed; rows not named stay as they are (removing one is `DELETE /v1/reports/campaigns/costs/{id}`). `currency` is an ISO 4217 code (`AED`, `INR`); several currencies may be typed for one option and are kept apart. `amount_minor` is a whole number from 0 (a typed zero) in the currency's minor unit. A retired option may still be given an amount (the report still counts its past leads). A field that is unknown, another tenant's or no longer offered, or an option the field does not have, is 404. An option and currency named twice is 400 `duplicate`. Every row that changed writes one audit entry (`inquiry.campaign_cost_set`, with the field id, the month, the currency and the amount).
+         * @description Needs `tracking.manage`. Sets the amounts of one month (`month`, a first-of-month date) for options of one field the report offers (`field_id`): one row per option and currency, added or changed; rows not named stay as they are (removing one is `DELETE /v1/reports/campaigns/costs/{id}`). `currency` is an ISO 4217 code (`AED`, `INR`); several currencies may be typed for one option and are kept apart. `amount_minor` is a whole number from 0 (a typed zero) in the currency's minor unit. A retired option may still be given an amount (the report still counts its past leads). A field that is unknown, another tenant's or no longer offered, or an option the field does not have, is 404. An option and currency named twice is 400 `duplicate`. To change a row that is there, send the `version` you read: another one is 412 (somebody changed it since), and none is 428, so a second person never overwrites an amount unseen. A row removed since you read it is added again. All rows or none: a refusal changes nothing. Every row that changed writes one audit entry (`inquiry.campaign_cost_set`, with the field id, the month, the currency and the amount).
          */
         put: operations["setCampaignCosts"];
         post?: never;
@@ -9625,6 +9625,8 @@ export interface components {
             field_id: string;
             month: string;
             rows: {
+                /** @description The `version` read for a row that is there; leave it out or null for a new row. */
+                version?: number | null;
                 option_id: string;
                 currency: string;
                 amount_minor: number;
@@ -20835,7 +20837,9 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
