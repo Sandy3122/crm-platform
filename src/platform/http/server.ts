@@ -14,6 +14,7 @@ import type { SignupService } from '../identity/signup.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Mailer } from '../mail/index.ts';
+import type { OpsBusinessPorts } from '../ops/business-ports.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
@@ -27,6 +28,7 @@ import { checkReadiness } from './health.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
+import { opsBusinessRoutes } from './ops/business-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
@@ -183,7 +185,14 @@ export function buildServer(deps: {
    * uses the identity keys (code hashes, sealed addresses, the session HMAC), the second factor's keys and the mailer.
    * Absent: no /ops/v1 route. `routes`: later tasks' ops routes (each declares an action of src/platform/ops/policy.ts).
    */
-  ops?: { host: string; identityKeys: IdentityKeys; mailer: Mailer; routes?: readonly OpsRoutes[] };
+  ops?: {
+    host: string;
+    identityKeys: IdentityKeys;
+    mailer: Mailer;
+    routes?: readonly OpsRoutes[];
+    /** M17-07: the shared functions of create-tenant and create-sandbox, and the invite; without them those routes answer 503 */
+    businesses?: OpsBusinessPorts;
+  };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -458,7 +467,7 @@ export function buildServer(deps: {
           keys: { identity: deps.ops.identityKeys, secondFactor: sfKeys },
           mailer: deps.ops.mailer,
         },
-        [opsAuthRoutes, ...(deps.ops.routes ?? [])],
+        [opsAuthRoutes, opsBusinessRoutes(deps.ops.businesses), ...(deps.ops.routes ?? [])],
       )
     : [];
 
