@@ -484,6 +484,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workflows/{id}/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What this automation would do for one lead, without doing it
+         * @description Staff only (a service client gets 403); needs `workflows.manage`; 20 tries a minute per person (then 429). Judges the Setups of the draft (or, with `version` `published`, of the live version; with `definition`, of unsaved work, checked as a save checks it) for one lead, by the same rules a run uses, on the lead as it is now and at the platform's time. It changes nothing, sends nothing and leaves no run, task, event, notice or audit entry. The lead must be one the caller may open: another business's, an unknown, another Location's, a held or an erased lead is 404. A condition on a field the caller may not read, on the tags of a Contact they may not open, or on visits without `bookings.view` for the whole business (a visit condition reads the Contact's bookings in every Location) is `not_shown`, and so is its Setup. Only automations that start from a lead can be tried (else 400 `trigger_event` `not_supported`). Ids, positions and codes only: never a value of the lead, never a Setup's title. `not_checked` lists what a try cannot tell (messages are checked again when they are sent).
+         */
+        post: operations["tryWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflows/{id}/versions": {
         parameters: {
             query?: never;
@@ -9703,6 +9723,61 @@ export interface components {
             /** @default false */
             allow_chained: boolean;
         };
+        WorkflowTryInput: {
+            /**
+             * Format: uuid
+             * @description The lead to try with.
+             */
+            entity_id: string;
+            /**
+             * @description The draft (the live version when there is no draft), or the live version.
+             * @default draft
+             * @enum {string}
+             */
+            version: "draft" | "published";
+            /** @description Unsaved work of the builder, tried with the trigger of the stored draft; not with `published`. */
+            definition?: components["schemas"]["WorkflowDefinitionInput"];
+        };
+        WorkflowTry: {
+            /** @description `draft`, or the number of the live version that was tried. */
+            version: "draft" | number;
+            trigger_event: string;
+            /** Format: date-time */
+            judged_at: string;
+            /** @description `blocked_unreadable` when the definition cannot be read at all (a run would be blocked); else null. */
+            blocked: string | null;
+            /** @description The field a field-changed start waits for; a try has no change, so it is not judged. */
+            start_filter: {
+                field: string;
+                /** @enum {string} */
+                result: "not_judged";
+            } | null;
+            setups: {
+                /** @description The id the builder gave the Setup (`setup_1` for the older form). */
+                setup_id: string;
+                position: number;
+                /** @enum {string} */
+                result: "match" | "no_match" | "blocked" | "not_shown";
+                /** @description `setup_not_matched`, or the blocking code (`blocked_*`), as the run history names them; null when it fits. */
+                reason: string | null;
+                conditions: {
+                    /** @description The id the builder gave the condition. */
+                    condition_id: string | null;
+                    position: number;
+                    /** @enum {string} */
+                    result: "true" | "false" | "blocked" | "not_shown";
+                    /** @description `condition_true`, `setup_condition_false` or a `blocked_*` code, as the run history names them; null when not shown. */
+                    reason: string | null;
+                }[];
+                /** @description The steps a fitting Setup would take; empty for any other result. */
+                steps: {
+                    step_id: string | null;
+                    type: string;
+                    action: string | null;
+                }[];
+            }[];
+            not_checked: ("messages_checked_when_it_runs" | "changes_by_earlier_setups" | "already_running" | "step_guards")[];
+        };
         WorkflowDraftCreate: {
             name: string;
             trigger_event: string;
@@ -11280,6 +11355,41 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    tryWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowTryInput"];
+            };
+        };
+        responses: {
+            /** @description The verdict of each Setup and of each of its conditions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
