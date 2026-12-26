@@ -1,4 +1,6 @@
-// Platform billing (PADR-097, PADR-066; M11-06): ONE payment-provider port and, at launch, ONE manual adapter. The
+// Platform billing (PADR-097, PADR-066; M11-06): ONE payment-provider port and, at launch, ONE manual adapter. M17-12/13
+// (PADR-097 amendment 1) add the Razorpay and Stripe adapters (online.ts, online-work.ts), off until an owner switches them on;
+// they record through the same functions as the manual adapter. The
 // operator records a bundle purchase (the CRM issues its own invoice record in the same transaction) and, when it was
 // recorded unpaid, its payment later (bank transfer, or an invoice paid outside the CRM; no new invoice). Online providers per market are later adapters of this port
 // (Q-052). No card data enters the CRM by any path. Prices are the owner's data: the amount is what the operator records.
@@ -30,6 +32,59 @@ export {
   recordBundle,
   recordBundlePayment,
 } from './admin.ts';
+export {
+  type AcceptAnswer,
+  type AutoRenewalView,
+  acceptProviderEvent,
+  autoRenewalOf,
+  clearPaymentAttention,
+  defaultProviderFor,
+  type OnlinePaymentRefusal,
+  OnlinePaymentRefused,
+  openPaymentAttention,
+  PAYMENT_FAILED_MAIL_KIND,
+  type PaymentAttentionView,
+  type PaymentLinkView,
+  PROVIDER_CALL_KIND,
+  PROVIDER_EVENT_KIND,
+  type ProviderSetting,
+  paymentLinksOf,
+  providerForBusiness,
+  providerSettings,
+  requestPaymentLink,
+  setBusinessProvider,
+  setProviderEnabled,
+  startAutoRenewal,
+  stopAutoRenewal,
+} from './online.ts';
+export {
+  CHARGE_FAILED,
+  ONLINE_PAYMENT_RECORDED,
+  type OnlineDeps,
+  onlinePaymentKinds,
+} from './online-work.ts';
+export {
+  isPaymentProvider,
+  PAYMENT_PROVIDERS,
+  type PaymentProviderName,
+  ProviderCallError,
+  type ProviderEvent,
+} from './provider-http.ts';
+export {
+  forgetProviderHookSecrets,
+  type ProviderKeysRefusal,
+  ProviderKeysRefused,
+  type ProviderMode,
+  providerHookSecret,
+  providerKeysStored,
+  storeProviderKeys,
+} from './provider-keys.ts';
+export {
+  parseRazorpayEvent,
+  RAZORPAY_BASE_URL,
+  type RazorpayKeys,
+  verifyRazorpaySignature,
+} from './razorpay.ts';
 export { type BillingAnswer, dayOf, daysBetween, readBilling } from './read.ts';
 export {
   armBillingRenewalSweep,
@@ -45,6 +100,13 @@ export {
   listDecisionDue,
   RENEWAL_OFFSETS_DAYS,
 } from './renewal.ts';
+export {
+  parseStripeEvent,
+  STRIPE_BASE_URL,
+  STRIPE_TOLERANCE_SECONDS,
+  type StripeKeys,
+  verifyStripeSignature,
+} from './stripe.ts';
 
 /** The payment-provider port. */
 export interface PaymentProvider {
