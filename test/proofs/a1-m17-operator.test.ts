@@ -293,6 +293,25 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
     expect(await withResult('maybe', null)).toBe('23514');
   });
 
+  it('M17-15: the sign-in block of an identity cannot be changed under a tenant context (42501), even by crm_app', async () => {
+    const staff = uuidv7();
+    const root = await t.raw('postgres');
+    await root.query(`insert into iam.identity (id, issuer, subject) values ($1, 'crm-local', $2)`, [
+      staff,
+      `a1blk-${staff}`,
+    ]);
+    const app = await t.raw('crm_app');
+    await app.query('begin');
+    await app.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
+    const err = await codeOf(
+      app.query('update iam.identity set sign_in_blocked_at = now() where id = $1', [staff]),
+    );
+    await app.query('rollback');
+    expect(err).toBe('42501');
+    const r = await root.query('select sign_in_blocked_at from iam.identity where id = $1', [staff]);
+    expect(r.rows[0].sign_in_blocked_at).toBeNull();
+  });
+
   it("an operator's identity must be its own crm-ops identity: a staff identity is refused (23514); a staff address hashes differently", async () => {
     // the same address as a staff sign-in gets a different lookup value, so the two never collide or match
     const root = await t.raw('postgres');
