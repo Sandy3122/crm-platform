@@ -6,7 +6,13 @@
 import type { TenantTx } from '../db/index.ts';
 import type { Grants } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import type { ContactTagPort, RecordFactsPort, RecordPeoplePort, VisitPort } from './conditions.ts';
+import type {
+  ContactTagPort,
+  RecordFactsPort,
+  RecordPeoplePort,
+  RecordUse,
+  VisitPort,
+} from './conditions.ts';
 
 export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
@@ -162,6 +168,11 @@ export interface ActionDef {
   pool: ActionPool;
   /** pool `'a'` only: the registered work kind (of pool a) the implementation enqueues */
   workKind?: string;
+  /**
+   * M16-08d B6: the records a step of this action names in its params (a stage, a field and an option, a tag, a template, a
+   * URL name in a path), for the "used by" warning before one is retired. Optional: an action without it names nothing.
+   */
+  usesOf?: (params: Readonly<Record<string, string>>) => readonly RecordUse[];
 }
 export type ActionPool = 'a' | 'b';
 
@@ -202,6 +213,20 @@ export interface RecordSight {
   contactTags: boolean;
   /** may see the Contact's bookings in every Location (the `visit` condition reads them all) */
   visits: boolean;
+}
+
+/**
+ * A starting example (M16-08d B6): a whole definition a business copies into a new automation, which stays a draft (off)
+ * until it publishes. It names no record of a business (no person, stage, template or tag id): what the business must pick is
+ * listed in `needs` (a row and the param it must fill), so the publish check refuses at that row until it is filled. `key` is a
+ * code; the screen gives the words.
+ */
+export interface WorkflowExample {
+  key: string;
+  entityType: string;
+  triggerEvent: string;
+  definition: Record<string, unknown>;
+  needs: readonly { setupId: string; rowId: string; field: string }[];
 }
 
 /**
@@ -302,6 +327,7 @@ export class AutomationRegistry {
   #people: RecordPeoplePort | undefined;
   readonly #paths = new Map<string, RecordPathsPort>();
   readonly #tries = new Map<string, RecordTryPort>();
+  readonly #examples: WorkflowExample[] = [];
 
   /**
    * The Contact module's answer to "does this person carry tag X" (PADR-086 point 7), for the `contact_tag` condition.
@@ -383,6 +409,23 @@ export class AutomationRegistry {
 
   recordTry(entityType: string): RecordTryPort | undefined {
     return this.#tries.get(entityType);
+  }
+
+  /**
+   * M16-08d B6: starting examples a business may copy into a new automation (off until it publishes). Declared by the module
+   * that owns the facts they name (the platform may not import a module); a key may be registered once.
+   */
+  registerExamples(examples: readonly WorkflowExample[]): this {
+    for (const e of examples) {
+      if (this.#examples.some((x) => x.key === e.key))
+        throw new Error(`the example "${e.key}" is already registered`);
+      this.#examples.push(e);
+    }
+    return this;
+  }
+
+  examples(): readonly WorkflowExample[] {
+    return this.#examples;
   }
 
   recordFacts(entityType: string): RecordFactsPort | undefined {
