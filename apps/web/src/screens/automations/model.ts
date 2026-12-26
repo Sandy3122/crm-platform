@@ -838,23 +838,81 @@ export function removeRow(doc: EditorDoc, setupId: string, section: Section, row
 /* ---- new rows ---- */
 
 /** A new action with nothing set that the person has not chosen. */
-export function newAction(doc: EditorDoc, action: string, env: Pick<Env, 'random'> = {}): ActionStep {
+export function newAction(
+  doc: EditorDoc,
+  action: string,
+  env: Pick<Env, 'random'> = {},
+  start: MessageStart = {},
+): ActionStep {
   return {
     id: newRowId(doc, action === 'send_message' ? 'send' : 'step', env),
     type: 'action',
     action,
     guards: [],
-    params: { ...defaultParams(action) },
+    params: { ...defaultParams(action, start) },
     extra: {},
   };
+}
+
+/** What starts the automation, as far as a message step needs to know: the record type and the event. */
+export interface MessageStart {
+  entity?: string | undefined;
+  trigger?: string | undefined;
+}
+
+/** The answer to a new lead goes out as `transactional`; any other message about a lead or a customer is marketing. */
+export const ANSWER_START = 'inquiry.created';
+
+/** The kind a new message step starts with: an answer after "new lead", marketing for every other lead or customer start. */
+export function defaultMessageKind(start: MessageStart): 'transactional' | 'marketing' {
+  if (start.entity === 'contact') return 'marketing';
+  if (start.entity === 'inquiry') return start.trigger === ANSWER_START ? 'transactional' : 'marketing';
+  return 'transactional';
+}
+
+/** Settings of a message that only a message about a visit has (who it goes to, the buttons, the visit fields). */
+export function visitOnlyValues(p: Readonly<Record<string, string>>): boolean {
+  return (
+    p.recipients !== undefined ||
+    p.reply_buttons !== undefined ||
+    Object.entries(p).some(([k, v]) => k.startsWith('var_') && v !== 'first_name' && v !== 'location_name')
+  );
+}
+
+/** A message without the settings only a visit has: `recipients`, `reply_buttons` and the values filled from a visit. Nothing else goes. */
+export function withoutVisitSettings(step: ActionStep): ActionStep {
+  const params = Object.fromEntries(
+    Object.entries(step.params).filter(
+      ([k, v]) =>
+        k !== 'recipients' &&
+        k !== 'reply_buttons' &&
+        !(k.startsWith('var_') && v !== 'first_name' && v !== 'location_name'),
+    ),
+  );
+  return { ...step, params };
+}
+
+/** The name of a template value as typed: `{{ 1 }}`, `1` and ` 1 ` are the same name. */
+export const cleanVariableName = (raw: string): string =>
+  raw
+    .trim()
+    .replace(/^\{\{\s*|\s*\}\}$/g, '')
+    .trim();
+
+/** Why a typed template value name cannot be added yet; null when it can. `empty` is not a mistake, only nothing to add. */
+export function variableNameProblem(raw: string, step: ActionStep): 'empty' | 'invalid' | 'taken' | null {
+  const name = cleanVariableName(raw);
+  if (name === '') return 'empty';
+  if (!/^[A-Za-z0-9_]+$/.test(name)) return 'invalid';
+  return `var_${name}` in step.params ? 'taken' : null;
 }
 
 /**
  * The settings an action must hold that the screen shows as already chosen: what is shown is what is stored, never a default the
  * server would not see. A message is about a booking (`transactional`) until marketing is chosen; a tag is put on until "take off".
  */
-export function defaultParams(action: string): Record<string, string> {
-  if (action === 'send_message') return { category: 'transactional' };
+export function defaultParams(action: string, start: MessageStart = {}): Record<string, string> {
+  if (action === 'send_message') return { category: defaultMessageKind(start) };
   if (action === 'tag_or_list') return { op: 'add' };
   return {};
 }
@@ -1009,8 +1067,8 @@ export function setParam(step: ActionStep, key: string, value: string | undefine
 }
 
 /** Another action: the settings of one action do not belong to another (the server refuses them), so they start empty. */
-export function setActionKind(step: ActionStep, action: string): ActionStep {
-  return { ...step, action, params: { ...defaultParams(action) }, guards: [] };
+export function setActionKind(step: ActionStep, action: string, start: MessageStart = {}): ActionStep {
+  return { ...step, action, params: { ...defaultParams(action, start) }, guards: [] };
 }
 
 export type ValueMode = 'value' | 'path';
@@ -1157,13 +1215,32 @@ function missingOfRow(row: EditorStep): string | null {
 }
 
 /**
+ * "New automation" starts empty. The server takes no draft without a step, so the draft holds one wait with this id; while it
+ * is the only step, the Setup counts as empty (it cannot be saved or published) and the row says so.
+ */
+export const PLACEHOLDER_ID = 'wait_placeholder';
+export const emptyDefinition = () => ({
+  setups: [
+    {
+      id: OLD_FORM_SETUP_ID,
+      title: '',
+      mode: 'none',
+      conditions: [],
+      steps: [{ id: PLACEHOLDER_ID, type: 'wait', durationMs: 3_600_000 }],
+    },
+  ],
+});
+const onlyPlaceholder = (s: EditorSetup): boolean =>
+  s.steps.some((r) => r.id === PLACEHOLDER_ID) && !s.steps.some((r) => r.type === 'action');
+
+/**
  * What is not complete, before the server is asked: a Setup without steps, a mode without conditions (or conditions under
  * "no conditions"), a row that needs a choice. The same rows the server would refuse, said early; the server still judges.
  */
 export function incompleteProblems(doc: EditorDoc): Problem[] {
   const out: Problem[] = [];
   for (const s of doc.setups) {
-    if (s.steps.length === 0) out.push({ ...ref(s.id, 'steps'), code: 'setup_empty' });
+    if (s.steps.length === 0 || onlyPlaceholder(s)) out.push({ ...ref(s.id, 'steps'), code: 'setup_empty' });
     if (s.mode !== 'none' && s.conditions.length === 0)
       out.push({ ...ref(s.id, 'conditions'), code: 'condition_required' });
     if (s.mode === 'none' && s.conditions.length > 0)
@@ -1199,6 +1276,11 @@ export function misfitProblems(
           const def = catalogue.actions.find((a) => a.kind === row.action);
           if (!def) code = 'action_unknown';
           else if (!actionFits(def, entity)) code = 'not_for_this_record';
+          else if (row.action === 'send_message' && (entity === 'inquiry' || entity === 'contact')) {
+            // a message made for a visit and moved to a lead or a customer: its visit-only settings are marked, never dropped
+            if (visitOnlyValues(row.params)) code = 'visit_only_values';
+            else if (entity === 'contact' && row.params.category === 'transactional') code = 'marketing_only';
+          }
         } else if (row.type === 'condition') {
           if (!kinds.includes(row.kind)) code = 'not_for_this_record';
           else if (row.kind === 'field' || row.kind === 'fact') {
@@ -1277,18 +1359,31 @@ export function positionOf(doc: EditorDoc, r: RowRef): { setup: number; row: num
 /* ---- warnings: they never stop a save ---- */
 
 /** The warnings this file can tell by itself; the server tells the rest (`placeCheck`: `path_unknown`, `plain_number`, ...). */
-export type WarningCode = 'marketing_within_hour' | 'retired_stage' | 'retired_option';
+export type WarningCode =
+  | 'marketing_within_hour'
+  | 'retired_stage'
+  | 'retired_option'
+  | 'changed_while_waiting'
+  | 'ad_values_on_new_lead'
+  | 'no_steps_yet';
 export interface Warning extends RowRef {
   code: WarningCode;
   /** `note` is advice beside a value; `warning` is something that may go wrong */
   severity: 'warning' | 'note';
 }
 
+/** The facts of a lead that come from an ad: the values of its address and the click ids. */
+const AD_FACTS = /^inquiry\.(latest_url|first_url|click)\./;
+
 /** What the warnings need to know besides the automation. Every part is optional: what is not given is not judged. */
 export interface WarningContext {
   fields?: readonly ConditionFieldIn[];
   /** ids of retired stages and options (from the choice lists) */
   retiredIds?: ReadonlySet<string>;
+  /** the record type the automation starts from: a message to a lead or a customer may find it changed after a wait */
+  entity?: string | undefined;
+  /** the event that starts the automation, for the hint about ad values on "new lead" */
+  trigger?: string | undefined;
 }
 
 /** At most one marketing message an hour is sent to a person (the cap of the engine). */
@@ -1375,6 +1470,20 @@ export function warningsOf(doc: EditorDoc, ctx: WarningContext = {}): Warning[] 
       });
   }
   for (const s of doc.setups)
+    if (onlyPlaceholder(s))
+      out.push({ ...ref(s.id, 'steps', PLACEHOLDER_ID), code: 'no_steps_yet', severity: 'warning' });
+  // a message to a lead or a customer after a wait: the record may have changed meanwhile (stage, owner, an answer already given)
+  if (ctx.entity === 'inquiry' || ctx.entity === 'contact')
+    for (const s of doc.setups) {
+      let waited = false;
+      for (const row of s.steps) {
+        if (row.type === 'wait' || row.type === 'wait_anchor' || row.type === 'wait_event') waited = true;
+        else if (row.type === 'condition') waited = false;
+        else if (row.type === 'action' && row.action === 'send_message' && waited)
+          out.push({ ...ref(s.id, 'steps', row.id), code: 'changed_while_waiting', severity: 'warning' });
+      }
+    }
+  for (const s of doc.setups)
     for (const section of ['conditions', 'steps'] as const)
       for (const row of s[section]) {
         const at = ref(s.id, section, row.id);
@@ -1391,6 +1500,9 @@ export function warningsOf(doc: EditorDoc, ctx: WarningContext = {}): Warning[] 
               out.push({ ...at, code: 'retired_option', severity: 'warning' });
           }
         } else if (row.type === 'condition' && (row.kind === 'field' || row.kind === 'fact')) {
+          // a hint, never a block: a lead from a WhatsApp chat gets the ad values and the click only when someone links the chat
+          if (ctx.trigger === ANSWER_START && AD_FACTS.test(row.target))
+            out.push({ ...at, code: 'ad_values_on_new_lead', severity: 'note' });
           const field = ctx.fields?.find((f) => f.id === row.target);
           const operands = [...(row.value === undefined ? [] : [row.value]), ...(row.values ?? [])];
           if (retired && operands.some((v) => typeof v === 'string' && retired.has(v)))

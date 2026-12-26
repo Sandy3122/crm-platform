@@ -86,15 +86,19 @@ export function useVersion(id: string, version: number) {
 }
 
 /** The runs of one workflow, newest first. `state` narrows it; undefined is every state. */
-export function useRuns(id: string | null, state?: WorkflowRun['state']) {
+export function useRuns(id: string | null, state?: WorkflowRun['state'], setupId?: string) {
   return useCursorList<WorkflowRun>({
-    key: [ROOT, 'runs', id ?? '', state ?? 'all'],
+    key: [ROOT, 'runs', id ?? '', state ?? 'all', setupId ?? 'all'],
     enabled: id !== null,
     fetcher: (cursor) =>
       api().GET('/v1/workflows/{id}/runs', {
         params: {
           path: { id: id ?? '' },
-          query: { ...(cursor ? { cursor } : {}), ...(state ? { state } : {}) },
+          query: {
+            ...(cursor ? { cursor } : {}),
+            ...(state ? { state } : {}),
+            ...(setupId ? { setup_id: setupId } : {}),
+          },
         },
       }),
   });
@@ -204,25 +208,25 @@ export function refusalWords(error: ApiError): string | null {
   if (isForbidden(error)) {
     return t(
       'automations.error.notPermitted',
-      'You do not have permission to do this. Publishing also needs every permission the automation’s own steps need.',
+      'You do not have permission to do this. Publishing also needs the permissions of its steps.',
     );
   }
   if (error.status === 404) {
     return t(
       'automations.error.gone',
-      'This automation could not be found, or it is not in a state where this can be done. The page now shows the latest state.',
+      'This automation could not be found, or this cannot be done in its state. The page shows the latest state.',
     );
   }
   if (error.status === 409) {
     return t(
       'automations.error.conflict',
-      'This changed while you were working. The page now shows the latest state; check it and try again.',
+      'This changed while you were working. The page shows the latest state; check it and try again.',
     );
   }
   if (error.status === 422 || error.status === 400) {
     return t(
       'automations.error.invalid',
-      'This automation cannot be saved as it is. The problems are listed at the top of the steps.',
+      'This cannot be saved as it is. The problems are listed above the steps.',
     );
   }
   return null;
