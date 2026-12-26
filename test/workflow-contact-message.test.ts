@@ -386,7 +386,7 @@ describe('the warning `may_message_twice`: a new lead also starts the "new conta
 describe('a message step about a contact', () => {
   it('is worth sending for 24 hours after it became due, as one about a lead or a booking', () => {
     const def = lab.worker.automation.actions().find((a) => a.kind === 'send_message');
-    expect(def?.stepDropAfterMs?.('contact')).toBe(24 * HOUR);
+    expect(def?.stepDropAfterMs?.('contact', { params: {} })).toBe(24 * HOUR);
     expect(def?.entityTypes).toContain('contact');
   });
 });
