@@ -74,7 +74,7 @@ export function reminderLines(r: SetUpRemindersReport, now: Date): string[] {
   }
   if (r.leadRunsEnded.length > 0) {
     out.push(
-      `LEAD MESSAGES ENDED: ${r.leadRunsEnded.reduce((n, x) => n + x.count, 0)} waiting automation run(s) about a lead still had a message ahead and were ended (no message, no task). Automation, runs:`,
+      `LEAD MESSAGES ENDED: ${r.leadRunsEnded.reduce((n, x) => n + x.count, 0)} waiting automation run(s) about a lead or a contact still had a message ahead and were ended (no message, no task). Automation, runs:`,
     );
     for (const x of r.leadRunsEnded) out.push(`  ${x.workflowId}  ${x.count}`);
   }
