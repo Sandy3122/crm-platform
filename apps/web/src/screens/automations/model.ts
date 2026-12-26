@@ -1215,8 +1215,9 @@ function missingOfRow(row: EditorStep): string | null {
 }
 
 /**
- * "New automation" starts empty. The server takes no draft without a step, so the draft holds one wait with this id; while it
- * is the only step, the Setup counts as empty (it cannot be saved or published) and the row says so.
+ * "New automation" starts empty. The server takes no draft without a step, so the draft holds one wait with this id. While no
+ * step does anything the row warns (a warning only: the draft can be saved, and the server takes it published as well); the first
+ * step the person adds takes the placeholder out in the same change (`addStepDroppingPlaceholder`).
  */
 export const PLACEHOLDER_ID = 'wait_placeholder';
 export const emptyDefinition = () => ({
@@ -1230,6 +1231,20 @@ export const emptyDefinition = () => ({
     },
   ],
 });
+/** Adds a step; when the Setup held only the placeholder wait, that goes in the same change and is given back, for "Undo". */
+export function addStepDroppingPlaceholder(
+  doc: EditorDoc,
+  setupId: string,
+  row: EditorStep,
+  env: Env,
+): { doc: EditorDoc; dropped: { row: EditorStep; at: number } | null } {
+  const next = addRow(doc, setupId, 'steps', row, env);
+  if (next === doc) return { doc, dropped: null };
+  const only = doc.setups.find((s) => s.id === setupId)?.steps;
+  const placeholder = only?.length === 1 && only[0]?.id === PLACEHOLDER_ID ? only[0] : undefined;
+  if (!placeholder || row.id === PLACEHOLDER_ID) return { doc: next, dropped: null };
+  return { doc: removeRow(next, setupId, 'steps', PLACEHOLDER_ID), dropped: { row: placeholder, at: 0 } };
+}
 const onlyPlaceholder = (s: EditorSetup): boolean =>
   s.steps.some((r) => r.id === PLACEHOLDER_ID) && !s.steps.some((r) => r.type === 'action');
 
@@ -1240,7 +1255,7 @@ const onlyPlaceholder = (s: EditorSetup): boolean =>
 export function incompleteProblems(doc: EditorDoc): Problem[] {
   const out: Problem[] = [];
   for (const s of doc.setups) {
-    if (s.steps.length === 0 || onlyPlaceholder(s)) out.push({ ...ref(s.id, 'steps'), code: 'setup_empty' });
+    if (s.steps.length === 0) out.push({ ...ref(s.id, 'steps'), code: 'setup_empty' });
     if (s.mode !== 'none' && s.conditions.length === 0)
       out.push({ ...ref(s.id, 'conditions'), code: 'condition_required' });
     if (s.mode === 'none' && s.conditions.length > 0)

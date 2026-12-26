@@ -588,7 +588,7 @@ export function warningWords(code: WarningCode): string {
     case 'retired_option':
       return t('builder.warning.retiredOption', 'This option was retired.');
     case 'no_steps_yet':
-      return t('builder.warning.noSteps', 'This does nothing yet. Add a step; this wait can stay or go.');
+      return t('builder.warning.noSteps', 'This does nothing yet. Add a step.');
     case 'ad_values_on_new_lead':
       return t(
         'builder.warning.adValuesNewLead',

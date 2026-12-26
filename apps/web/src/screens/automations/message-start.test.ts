@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   type ActionStep,
+  addStepDroppingPlaceholder,
   cleanVariableName,
+  DEFAULT_LIMITS,
   defaultMessageKind,
   type EditorDoc,
   emptyDefinition,
@@ -11,6 +13,7 @@ import {
   misfitProblems,
   newAction,
   readDefinition,
+  restoreRow,
   setActionKind,
   variableNameProblem,
   visitOnlyValues,
@@ -173,15 +176,39 @@ describe('the name of a template value that is added', () => {
 });
 
 describe('a new, empty automation', () => {
-  it('has one wait as its only step, counts as empty until a step that does something is added, and warns at that wait', () => {
+  it('holds one wait, warns at it, and can still be saved; the first step takes the wait out and "Undo" gives it back', () => {
     const doc = read(emptyDefinition());
-    expect(incompleteProblems(doc).map((p) => p.code)).toEqual(['setup_empty']);
+    expect(incompleteProblems(doc)).toEqual([]);
     expect(warningsOf(doc).map((w) => `${w.rowId}:${w.code}`)).toEqual(['wait_placeholder:no_steps_yet']);
-    const withStep = one([
+    const env = { limits: DEFAULT_LIMITS };
+    const added = newAction(doc, 'create_task');
+    const made = addStepDroppingPlaceholder(doc, 'setup_1', added, env);
+    expect(made.doc.setups[0]?.steps.map((x) => x.id)).toEqual([added.id]);
+    expect(made.dropped?.row.id).toBe('wait_placeholder');
+    expect(warningsOf(made.doc).map((w) => w.code)).not.toContain('no_steps_yet');
+    const back = restoreRow(
+      made.doc,
+      'setup_1',
+      'steps',
+      made.dropped?.row as never,
+      made.dropped?.at ?? 0,
+      env,
+    );
+    expect(back.setups[0]?.steps.map((x) => x.id).sort()).toEqual(['wait_placeholder', added.id].sort());
+  });
+
+  it('never takes out a wait the person made, nor one that stands among other steps', () => {
+    const env = { limits: DEFAULT_LIMITS };
+    const own = one([{ id: 'w1', type: 'wait', durationMs: 3_600_000 }]);
+    const a = addStepDroppingPlaceholder(own, 'setup_1', newAction(own, 'create_task'), env);
+    expect(a.dropped).toBeNull();
+    expect(a.doc.setups[0]?.steps).toHaveLength(2);
+    const several = one([
       { id: 'wait_placeholder', type: 'wait', durationMs: 3_600_000 },
       send('s1', { template: 't', language: 'en', category: 'marketing' }),
     ]);
-    expect(incompleteProblems(withStep)).toEqual([]);
-    expect(warningsOf(withStep).map((w) => w.code)).not.toContain('no_steps_yet');
+    const b = addStepDroppingPlaceholder(several, 'setup_1', newAction(several, 'create_task'), env);
+    expect(b.dropped).toBeNull();
+    expect(b.doc.setups[0]?.steps).toHaveLength(3);
   });
 });
