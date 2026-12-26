@@ -16,8 +16,10 @@ import { Select, SelectItem } from '@/components/ui/select';
 import { TableBody, TableCaption, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { entityLabel } from '@/nav/labels';
 import { EmptyPlace } from '@/records/display';
+import { textLink } from '@/records/link-style';
 import { useLocations } from '@/records/lookups';
 import { lower, num, t } from '@/records/t';
+import { MEANING_PATH } from '../ads/rules';
 import { useCampaignGroups, useCampaignReport } from './campaigns-data';
 import {
   type CampaignRowView,
@@ -183,6 +185,11 @@ export function CampaignSection({ range }: { range: MonthRange }) {
             'reports.campaigns.noGroups.description',
             'A grouping appears here once a URL value has a meaning.',
           )}
+          action={
+            <Link to={MEANING_PATH} className={textLink}>
+              {t('reports.campaigns.meaningLink', 'Give values a meaning')}
+            </Link>
+          }
         />
       ) : groups.status !== 'success' ? (
         <ReportBody query={groups} isEmpty={false}>
@@ -334,6 +341,14 @@ export function CampaignSection({ range }: { range: MonthRange }) {
                     {leftOut(data.rows).map((k) => (
                       <Note key={k} kind={`campaign-${k}`}>
                         {noteWords(k, group.label)}
+                        {k === 'not_mapped' ? (
+                          <>
+                            {' '}
+                            <Link to={MEANING_PATH} className={textLink}>
+                              {t('reports.campaigns.meaningLink', 'Give values a meaning')}
+                            </Link>
+                          </>
+                        ) : null}
                       </Note>
                     ))}
                   </div>

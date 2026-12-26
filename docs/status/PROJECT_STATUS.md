@@ -56,12 +56,12 @@ The first free migration number is 000097.
 | M16-01a | Repair: a lead from outside starts automations and counts in reports | Done 2026-12-23 (#288) |
 | M16-02 | The visit of a lead is stored (UTM values, click ids, page) | Done 2026-12-24 (#303) |
 | M16-03a | URL values, what they mean, and rules for the source | Done 2026-12-24 (#305 and part 2). Used from M16-04 and M16-05 on, which bring the visit |
-| M16-03b | The settings for URL values and source rules | Part 1 of 2 (the settings routes, the visit of a lead) done 2026-12-24; part 2 (values without a mapping, filling older leads; the server) done 2026-12-25; the screen part comes with M16-07 |
+| M16-03b | The settings for URL values and source rules | Part 1 of 2 (the settings routes, the visit of a lead) done 2026-12-24; part 2 (values without a mapping, filling older leads; the server) done 2026-12-25; the screen done 2026-12-26 (M16-07 part A3b) |
 | M16-04 | The tracking script and our forms | Done 2026-12-24 (#309 and part 2). The website list, where a business copies its script line, comes with M16-07 |
 | M16-05 | One incoming webhook for any website or tool | Done 2026-12-25 (the storage, receiving leads, the settings and the list of stuck leads). Its screen comes with M16-07; until then only through the API |
 | M16-06 | WhatsApp: the ad click is joined to the lead | Done 2026-12-25 (the button on the website adds a short code; a message with it gets its click and campaign, and so does the lead; staff can link a chat to a lead; click ids deleted after 90 days). A test on real phones belongs to going live |
 | M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
-| M16-07 | Screens for tracking and webhooks | Websites and URL values, incoming webhooks and Meaning of values done 2026-12-25 (side menus "Ads" and "Integrations"); filling older leads from the page is to do |
+| M16-07 | Screens for tracking and webhooks | Websites and URL values, incoming webhooks and Meaning of values done 2026-12-25 (side menus "Ads" and "Integrations"); the screen for values waiting for a meaning and for filling older leads done 2026-12-26 |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing several Setups, and the five small gaps) built 2026-12-26 with M16-08d B4, reviews still to run |
 | M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
