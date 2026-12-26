@@ -12,7 +12,8 @@
 //
 // Rules that hold for every call:
 //   * Two fixed hosts: accounts.google.com (the address a person opens) and oauth2.googleapis.com (the token call). Only
-//     a local fake on this machine may stand in for both, for tests.
+//     a local fake on this machine may stand in for both, for tests. The token call to the real host is made from production
+//     only (M16-14a part 2, as Meta's): elsewhere it throws, unless a test gives its own `fetch`.
 //   * There is NO revoke call here, on purpose: Google's revoke removes every scope given to our project, for every
 //     client, so one business's "Remove" would end the access of every other business the same Google person connected.
 //   * One deadline per call (reading the answer included), redirects refused, the answer capped and read through a
@@ -24,7 +25,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { inspect } from 'node:util';
 import type { Clock } from '../clock/index.ts';
-import { GOOGLE_CLIENT_ID } from '../config/index.ts';
+import { GOOGLE_CLIENT_ID, isProductionEnv } from '../config/index.ts';
 import type { SecretRef, SecretStore } from '../secrets/index.ts';
 import { SecretError } from '../secrets/index.ts';
 
@@ -224,6 +225,9 @@ export function createGoogleOAuthClient(opts: GoogleOAuthOptions): GoogleOAuthCl
   const now = (): number => opts.clock.now().getTime();
 
   async function post(form: Record<string, string>, o: GoogleCallOptions | undefined): Promise<Outcome> {
+    // M16-14a part 2: Google's real host only from production, as Meta's (a local fake or a test's own fetch may stand in)
+    if (!opts.localBaseUrl && !opts.fetch && !isProductionEnv())
+      throw new Error('google-oauth: the real Google host is called from production only');
     let budget = timeoutMs;
     if (o?.deadline) budget = Math.min(timeoutMs, o.deadline.getTime() - now());
     if (budget <= 0) return { t: 'busy', retryAt: null }; // after the deadline nothing is asked

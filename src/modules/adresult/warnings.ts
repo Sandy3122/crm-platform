@@ -28,6 +28,8 @@ export const AD_RESULT_WARNINGS = [
   // access expired, its token to be entered again or none): the page must not look live while nothing leaves. Never beside
   // `no_connection_*` for the same way; `not_checked` is not this (health ok, it may well work)
   'connection_not_working',
+  // M16-14a part 2: Google sign-in is not set up on this system (no OAuth client or no public address): nothing to connect with yet
+  'google_sign_in_not_available',
   // the platform is on but no rule is in force (switched on, and its stage and value field still there): nothing is ever sent
   'no_rule',
   'whatsapp_after_restore',
@@ -55,6 +57,8 @@ const active = (cs: readonly AdConnection[], purpose: AdConnection['purpose']) =
 export interface PlatformFacts {
   /** this system can send to the platform at all (a sender is registered) */
   sendingAvailable: boolean;
+  /** M16-14a part 2: Google sign-in is set up on this system (absent: taken as set up, for callers before 14a) */
+  googleSignInAvailable?: boolean;
   /** when the business was last restored or moved in (platform.tenant.last_restore_at), or null */
   lastRestoreAt: Date | null;
   /** the platform clock's now */
@@ -74,6 +78,8 @@ export function platformWarnings(
   const any = connections.some((c) => c.status === 'active');
   if (any) out.push('health_categories');
   if (platform === 'google' && (s.sendPhoneHash || s.sendEmailHash)) out.push('google_hash_medical');
+  if (platform === 'google' && facts.googleSignInAvailable === false)
+    out.push('google_sign_in_not_available');
   if (platform === 'meta' && s.sendWebsiteLeads) out.push('meta_website_leads');
   if (platform === 'meta' && s.mode === 'test' && !active(connections, 'test'))
     out.push('meta_test_without_test_connection');
