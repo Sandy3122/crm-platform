@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-26 (M16: all tasks done and in `main`, release waits for a green full run; M15 has #353, #354, #357 and #355 in `main`, nothing on AWS).
+Last updated: 2026-12-26 (M17-01: the operator console decisions are recorded; M16: all tasks done and in `main`, release waits for a green full run; M15 has #353, #354, #357 and #355 in `main`, nothing on AWS).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -40,7 +40,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Part 1 (first empty, safe environment) started 2026-12-26: `docs/build/TASKS-M15.md`; merged into `main`: #353, #354 and #357 (2026-12-26). The three container images (B1) are built and tried on a Mac, open: the RDS certificate checksum (owner) and the image scan; A1 (database roles, erasure key check) and C4 (worker pools) are built; C1 to C3 (secrets and files on AWS, an end date for export files) are built, not switched on; the table owner's database login now has its own password; the setup files for AWS (`infra/`) are written, reviewed and in `main` (#355, the owner's yes on 2026-12-26), not applied. Nothing on AWS yet | — |
 | M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | All tasks done, in `main` (`docs/status/M16-CLOSE.md`): #348, #350, #351, #356, #359; two independent reviews. Release mark waits for a green full run. Nothing was sent to a real Google or Meta | — |
-| M17 Operator console | Our own admin panel: e-mail code + app code sign-in with owner, support and billing roles; all businesses in one list; create, plan, bill, suspend, close, restore and move businesses; Razorpay and Stripe (off until switched on); staff user help; founder look; system health; platform and e-mail settings; notices; our team's activity log. Every `tools/ops` command moves into the panel | Planned and approved 2026-12-26: `docs/build/TASKS-M17.md` (24 tasks); not started | — |
+| M17 Operator console | Our own admin panel: e-mail code + app code sign-in with owner, support and billing roles; all businesses in one list; create, plan, bill, suspend, close, restore and move businesses; Razorpay and Stripe (off until switched on); staff user help; founder look; system health; platform and e-mail settings; notices; our team's activity log. Every `tools/ops` command moves into the panel | Planned and approved 2026-12-26: `docs/build/TASKS-M17.md` (24 tasks). M17-01 done 2026-12-26: PADR-102 and the amendments to PADR-023, PADR-091 and PADR-097 recorded (`05f` §48-§51; closes Q-052); nothing built yet | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
@@ -110,6 +110,7 @@ owner's settings.
 | Older businesses do not have `tracking.manage` yet | New businesses get it in Clinic admin and Marketing; older ones only through the operator's backfill (runbook step B11a), or nobody there can open the tracking settings or fill older leads | Operator, after the deployment |
 | Call limits per plan are not built; plan 2's higher number is used nowhere | Build it or take the number out of the plan | Owner |
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
+| Look at the four M17 decision records (`05f` §48-§51, STAGE17 items 151-154) | They write down the owner's answers of 2026-12-26 in full. Two warnings stand in them: a stolen founder account can read every business unseen (no alert to the other owners, by the owner's choice), and one owner alone can close a business or change live payment keys. Whether contracts must mention the founder look is for the legal team | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
 | AWS accounts and the first deployment | Nothing runs on AWS yet; `prod` is only a git marker | Owner |
 | The database roles on AWS | The database user AWS gives us has fewer rights than ours here. Tried with a stand-in user on a container, not on AWS: the command that makes the roles stops half-way. To be solved before the first deployment (M12-29) | Build, with the AWS accounts |
