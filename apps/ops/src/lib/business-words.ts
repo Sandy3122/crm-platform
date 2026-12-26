@@ -195,14 +195,12 @@ export function businessProblemWords(e: unknown): string {
       case 'not_approved':
         return t('ops.problem.notApproved', 'The business has not approved this access, or it has ended.');
       case 'look_open':
-        return t('ops.problem.lookOpen', 'You already have an open look in this business.');
+        return t(
+          'ops.problem.lookOpen',
+          'You already have an open look. End it first: a look covers one business at a time.',
+        );
       case 'look_ended':
         return t('ops.problem.lookEnded', 'This look has ended. Start a new one if you still need it.');
-      case 'operator_access_live':
-        return t(
-          'ops.problem.accessLive',
-          'Your support access to this business is still running. Use that instead.',
-        );
       case 'business_not_active':
         return t('ops.problem.notActive', 'You can only look inside an active business.');
       case 'location_not_allowed':

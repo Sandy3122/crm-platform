@@ -346,7 +346,7 @@ export interface paths {
         put?: never;
         /**
          * Start a founder look (owners only; read only, hidden from the business)
-         * @description Needs the authenticator code entered now (`code`; an earlier step-up does not count: 400 `totp_invalid` when wrong), a reason and a ticket. 60 to 480 minutes, 120 by default; it ends by itself. 409 `conflict` with `look_open` (this owner already has an open look here), `operator_access_live` (a support access of this owner is still live here), `business_not_active` or `location_not_allowed`. Nothing is written in the business's audit or lists.
+         * @description Needs the authenticator code entered now (`code`; an earlier step-up does not count: 400 `totp_invalid` when wrong), a reason and a ticket. 60 to 480 minutes, 120 by default; it ends by itself. 409 `conflict` with `look_open` (this owner already has an open look, in this business or another: one at a time), `business_not_active` or `location_not_allowed`. Nothing is written in the business: no Membership, no audit row, nothing in its lists.
          */
         post: operations["opsStartLook"];
         delete?: never;
