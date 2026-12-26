@@ -11,7 +11,7 @@
 //   - the deployment's production flag reaches the key call (production refuses test-mode keys);
 //   - no key is ever in an answer; every action is in our activity log with the function's own refusal code.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RecordBundleRefused, recordBundle } from '../src/platform/billing/admin.ts';
+import { recordBundle } from '../src/platform/billing/admin.ts';
 import { onlinePaymentKinds } from '../src/platform/billing/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { Database } from '../src/platform/db/index.ts';
@@ -19,7 +19,6 @@ import { uuidv7 } from '../src/platform/ids.ts';
 import type { OperatorRole } from '../src/platform/ops/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
-import { writeBundle } from '../src/platform/tenancy/billing.ts';
 import { type ApiHarness, makeSession, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { OutboxMailer, testKeys } from './support/identity.ts';
@@ -440,58 +439,96 @@ describe('review fixes: confirmed entries at the same moment', () => {
   });
 });
 
-describe('the database refuses overlapping entries (exclusion constraint tenant_bundle_no_overlap)', () => {
-  const write = (db: Database, tenantId: string, startsOn: string, endsOn: string, replaces?: string) =>
-    writeBundle(db, tenantId, {
+describe('every bundle write takes one path: the business lock, then the check, then the write', () => {
+  // the command's function from any process: `db` stands for one process (each Database has its own pools)
+  const entry = (db: Database, tenantId: string, startsOn: string, replacesBundleId?: string) =>
+    recordBundle(db, {
+      tenantId,
       termMonths: 3,
       startsOn,
-      endsOn,
-      paid: false,
       amountMinor: 120_000,
       currency: 'INR',
-      now: clock.now(),
-      recordedBy: 'ops.cli',
-      ...(replaces ? { replaces: { bundleId: replaces, invoiceId: null } } : {}),
-      audit: { action: 'billing.bundle_recorded', correlationId: uuidv7(), data: { operator: 'ops.cli' } },
-    });
+      paid: false,
+      replacesBundleId,
+      actor: { operator: 'ops.cli', ticket: 'OPS-1711' },
+      confirm: true,
+      clock,
+    }).then(
+      (r) => r.bundleId as string,
+      (e: { code?: string }) => e.code ?? 'error',
+    );
+  const live = async (tenantId: string) =>
+    (await as('billing').call('GET', billingOf(tenantId))).body.bundles.filter(
+      (x: { paymentState: string }) => x.paymentState !== 'void',
+    ).length;
 
-  it('two writes from two separate pools at once (no queue in between): one bundle, the other 23P01', async () => {
+  it('the check runs only once the lock is held: a bundle written by the holder is seen and refused', async () => {
+    const b = await makeTenant(t.db, 'Moneyco Lock Holder', 'IN');
+    const holder = await t.raw('postgres');
+    try {
+      await holder.query('begin');
+      await holder.query(`select pg_advisory_xact_lock(hashtextextended('tenant_bundle:' || $1, 0))`, [b.tenantId]);
+      const waiting = entry(t.db, b.tenantId, '2027-05-01');
+      for (let i = 0; i < 100; i++) {
+        const r = await root.query(
+          `select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted
+            and database = (select oid from pg_database where datname = current_database())`,
+        );
+        if (r.rows[0].n > 0) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      // what another writer committed while the entry waited: the entry must be checked against it
+      await holder.query(
+        `insert into platform.tenant_bundle (tenant_id, term_months, starts_on, ends_on, payment_state, recorded_at, recorded_by)
+         values ($1, 3, '2027-06-01', '2027-09-01', 'recorded_unpaid', now(), 'ops.other')`,
+        [b.tenantId],
+      );
+      await holder.query('commit');
+      expect(await waiting).toBe('overlapping_bundle');
+    } finally {
+      await holder.end();
+    }
+  });
+
+  it('two new entries from two separate processes at once: one live bundle, the other overlapping_bundle', async () => {
     const other = new Database(t.config);
     try {
       const b = await makeTenant(t.db, 'Moneyco Two Pools', 'IN');
-      const results = await Promise.allSettled([
-        write(t.db, b.tenantId, '2027-05-01', '2027-08-01'),
-        write(other, b.tenantId, '2027-06-01', '2027-09-01'),
+      const results = await Promise.all([
+        entry(t.db, b.tenantId, '2027-05-01'),
+        entry(other, b.tenantId, '2027-06-01'),
       ]);
-      expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
-      const failed = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
-      expect((failed.reason as { code?: string }).code).toBe('23P01');
-      const page = await as('billing').call('GET', billingOf(b.tenantId));
-      expect(page.body.bundles).toHaveLength(1);
+      expect(results.filter((r) => r === 'overlapping_bundle')).toHaveLength(1);
+      expect(await live(b.tenantId)).toBe(1);
     } finally {
       await other.close();
     }
   });
 
-  it('a correction may overlap the entry it replaces; the writer path says overlapping_bundle when the database refuses', async () => {
+  it('a correction racing a new entry from separate processes: one live bundle, the other overlapping_bundle', async () => {
+    const other = new Database(t.config);
+    try {
+      const b = await makeTenant(t.db, 'Moneyco Correction Race', 'IN');
+      const first = await entry(t.db, b.tenantId, '2027-01-01');
+      // the correction moves the bundle to March-June; the new entry (May-August) fits beside the old dates only
+      const results = await Promise.all([
+        entry(t.db, b.tenantId, '2027-03-01', first),
+        entry(other, b.tenantId, '2027-05-01'),
+      ]);
+      expect(results.filter((r) => r === 'overlapping_bundle')).toHaveLength(1);
+      expect(await live(b.tenantId)).toBe(1);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it('after a correction moved the dates, an entry over the old dates is recorded (the replaced bundle is void)', async () => {
     const b = await makeTenant(t.db, 'Moneyco Moved Bundle', 'IN');
-    const first = await write(t.db, b.tenantId, '2027-01-01', '2027-04-01');
-    // a correction over the same dates is fine (corrections are left to the application check)
-    await write(t.db, b.tenantId, '2027-03-01', '2027-06-01', first.bundleId);
-    // the known edge: a new entry over the OLD dates passes the application check but the database refuses it
-    const refused = await recordBundle(t.db, {
-      tenantId: b.tenantId,
-      termMonths: 3,
-      startsOn: '2026-12-01',
-      amountMinor: 1,
-      currency: 'INR',
-      paid: false,
-      actor: { operator: 'ops.cli', ticket: 'OPS-1711' },
-      confirm: true,
-      clock,
-    }).catch((e: unknown) => e);
-    expect(refused).toBeInstanceOf(RecordBundleRefused);
-    expect((refused as RecordBundleRefused).code).toBe('overlapping_bundle');
+    const first = await entry(t.db, b.tenantId, '2027-01-01');
+    expect(await entry(t.db, b.tenantId, '2027-03-01', first)).not.toBe('overlapping_bundle');
+    const renewal = await entry(t.db, b.tenantId, '2026-12-01');
+    expect(renewal).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await live(b.tenantId)).toBe(2);
   });
 });
 

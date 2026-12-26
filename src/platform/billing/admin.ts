@@ -6,10 +6,10 @@
 // A correction is a new entry: `replacesBundleId` names the bundle (and so its invoice) the new one replaces. Nothing is
 // ever updated or deleted; the replaced rows read as void from then on.
 import { type Clock, systemClock } from '../clock/index.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
 import { sql } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { writeBundle, writeBundlePayment } from '../tenancy/billing.ts';
+import { type BundleChecked, writeBundle, writeBundlePayment } from '../tenancy/billing.ts';
 import { tenantStateOf } from '../tenancy/index.ts';
 
 export const BUNDLE_TERMS = [3, 6, 12] as const;
@@ -105,31 +105,11 @@ function validDate(s: string): boolean {
 }
 
 /**
- * One recording per business at a time in this process (M17-11 review): the overlap check and the write are separate
- * transactions (the provisioning role that writes cannot read a business's bundles), so two confirmed requests at the same
- * moment, a double click or two operators, could otherwise both pass the check and write two bundles. Each waits for the
- * one before it, then checks again against what that one wrote.
+ * Every refusal is decided before anything is written. A dry run checks as the tenant; a confirmed entry is checked inside
+ * writeBundle, while the business's bundle lock is held (M17-11 review): two entries at the same moment, from any process,
+ * go one at a time and the second is checked against what the first wrote.
  */
-const recording = new Map<string, Promise<unknown>>();
-
-async function oneAtATime<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-  const before = recording.get(tenantId) ?? Promise.resolve();
-  const mine = before.catch(() => undefined).then(fn);
-  const settled = mine.catch(() => undefined);
-  recording.set(tenantId, settled);
-  try {
-    return await mine;
-  } finally {
-    if (recording.get(tenantId) === settled) recording.delete(tenantId);
-  }
-}
-
 export async function recordBundle(db: Database, input: RecordBundleInput): Promise<RecordBundleResult> {
-  if (!input.confirm) return recordBundleNow(db, input);
-  return oneAtATime(input.tenantId, () => recordBundleNow(db, input));
-}
-
-async function recordBundleNow(db: Database, input: RecordBundleInput): Promise<RecordBundleResult> {
   const { tenantId, termMonths, startsOn, amountMinor, currency, actor, confirm } = input;
   if (!isUuid(tenantId)) throw new Error('tenant id must be a uuid');
   checkActor(actor, input.recorder);
@@ -147,63 +127,44 @@ async function recordBundleNow(db: Database, input: RecordBundleInput): Promise<
   // the tenant first, as the dispatcher role (ids and state only), dry run included: nothing for a tenant that is gone
   await requireBillableTenant(db, tenantId);
 
-  // read as the tenant (row level security): a correction names one of THIS tenant's current bundles, and the new
-  // dates must not overlap another current bundle. The unique keys on replaces_id refuse a racing second correction.
   const replacesId = input.replacesBundleId;
-  const seen = await db.withTenant(tenantId, async (tx) => {
-    const target = replacesId
-      ? (
-          await sql<{ invoice_id: string | null; replaced: boolean }>`
-            select (select i.id from platform.tenant_invoice i where i.bundle_id = b.id) as invoice_id,
-                   exists (select 1 from platform.tenant_bundle r where r.replaces_id = b.id) as replaced
-              from platform.tenant_bundle b where b.id = ${replacesId}`.execute(tx.db)
-        ).rows[0]
-      : undefined;
-    const overlap = await sql<{ n: string }>`
-      select count(*)::text as n from platform.tenant_bundle b
-       where b.payment_state <> 'void'
-         and not exists (select 1 from platform.tenant_bundle r where r.tenant_id = b.tenant_id and r.replaces_id = b.id)
-         and b.starts_on < ${endsOn}::date and ${startsOn}::date < b.ends_on
-         and b.id is distinct from ${replacesId ?? null}::uuid`.execute(tx.db);
-    return { target, overlaps: Number(overlap.rows[0]?.n ?? 0) };
-  });
-  let replaces: { bundleId: string; invoiceId: string | null } | undefined;
-  if (replacesId) {
-    if (!seen.target) throw new RecordBundleRefused('unknown_bundle');
-    if (seen.target.replaced) throw new RecordBundleRefused('already_replaced');
-    replaces = { bundleId: replacesId, invoiceId: seen.target.invoice_id };
-  }
-  if (seen.overlaps > 0) throw new RecordBundleRefused('overlapping_bundle');
-
+  const check = (tx: TenantTx) => checkEntry(tx, { replacesId, startsOn, endsOn });
   const result: RecordBundleResult = { applied: false, termMonths: term, startsOn, endsOn, paymentState };
-  if (!confirm) return result;
+  if (!confirm) {
+    await db.withTenant(tenantId, check);
+    return result;
+  }
 
   const now = (input.clock ?? systemClock).now();
-  const written = await writeBundleOrRefuse(db, tenantId, {
-    termMonths: term,
-    startsOn,
-    endsOn,
-    paid: input.paid,
-    amountMinor,
-    currency,
-    now,
-    recordedBy: actor.operator,
-    replaces,
-    audit: {
-      action: BUNDLE_RECORDED,
-      correlationId: uuidv7(),
-      data: {
-        operator: actor.operator,
-        ticket: actor.ticket,
-        term_months: term,
-        starts_on: startsOn,
-        ends_on: endsOn,
-        payment_state: paymentState,
-        currency,
-        replaces_bundle_id: replaces?.bundleId ?? null,
+  const written = await writeBundle(
+    db,
+    tenantId,
+    {
+      termMonths: term,
+      startsOn,
+      endsOn,
+      paid: input.paid,
+      amountMinor,
+      currency,
+      now,
+      recordedBy: actor.operator,
+      audit: {
+        action: BUNDLE_RECORDED,
+        correlationId: uuidv7(),
+        data: {
+          operator: actor.operator,
+          ticket: actor.ticket,
+          term_months: term,
+          starts_on: startsOn,
+          ends_on: endsOn,
+          payment_state: paymentState,
+          currency,
+          replaces_bundle_id: replacesId ?? null,
+        },
       },
     },
-  });
+    check,
+  );
   return {
     ...result,
     applied: true,
@@ -213,17 +174,37 @@ async function recordBundleNow(db: Database, input: RecordBundleInput): Promise<
 }
 
 /**
- * writeBundle, with the database's own refusal said like the check's: an entry overlapping another one for the business
- * (exclusion constraint tenant_bundle_no_overlap, 23P01; a write from another process at the same moment, or the edge where
- * a correction moved a bundle) is `overlapping_bundle`, never a 500.
+ * The checks of one entry, read as the tenant (row level security): a correction names one of THIS tenant's current
+ * bundles, and the new dates must not overlap another current bundle (one not void and not replaced). The unique key on
+ * replaces_id refuses a racing second correction too.
  */
-async function writeBundleOrRefuse(...args: Parameters<typeof writeBundle>): ReturnType<typeof writeBundle> {
-  try {
-    return await writeBundle(...args);
-  } catch (e) {
-    if ((e as { code?: unknown }).code === '23P01') throw new RecordBundleRefused('overlapping_bundle');
-    throw e;
+async function checkEntry(
+  tx: TenantTx,
+  e: { replacesId: string | undefined; startsOn: string; endsOn: string },
+): Promise<BundleChecked> {
+  const { replacesId, startsOn, endsOn } = e;
+  const target = replacesId
+    ? (
+        await sql<{ invoice_id: string | null; replaced: boolean }>`
+          select (select i.id from platform.tenant_invoice i where i.bundle_id = b.id) as invoice_id,
+                 exists (select 1 from platform.tenant_bundle r where r.replaces_id = b.id) as replaced
+            from platform.tenant_bundle b where b.id = ${replacesId}`.execute(tx.db)
+      ).rows[0]
+    : undefined;
+  const overlap = await sql<{ n: string }>`
+    select count(*)::text as n from platform.tenant_bundle b
+     where b.payment_state <> 'void'
+       and not exists (select 1 from platform.tenant_bundle r where r.tenant_id = b.tenant_id and r.replaces_id = b.id)
+       and b.starts_on < ${endsOn}::date and ${startsOn}::date < b.ends_on
+       and b.id is distinct from ${replacesId ?? null}::uuid`.execute(tx.db);
+  let replaces: BundleChecked['replaces'];
+  if (replacesId) {
+    if (!target) throw new RecordBundleRefused('unknown_bundle');
+    if (target.replaced) throw new RecordBundleRefused('already_replaced');
+    replaces = { bundleId: replacesId, invoiceId: target.invoice_id };
   }
+  if (Number(overlap.rows[0]?.n ?? 0) > 0) throw new RecordBundleRefused('overlapping_bundle');
+  return { replaces };
 }
 
 async function requireBillableTenant(db: Database, tenantId: string): Promise<void> {
