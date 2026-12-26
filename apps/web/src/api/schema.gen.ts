@@ -1241,7 +1241,7 @@ export interface paths {
         };
         /**
          * The website visit of an Inquiry
-         * @description Needs `inquiries.view` in the Inquiry's Location; another tenant's id, an unknown id, a malformed id, an Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the same 404, and a holder's read is audited. The first and the latest touch of the visit that came with the Inquiry, each `null` when there was none: when it was, the page and the referring site (cleaned: no query, no fragment) and the URL values the business keeps, with their labels. A value is left out when a mapping of its URL name points to a field the caller may not read at the Inquiry's Location (also an archived or purged one, by its right). Never a click id, a visitor id or a lead id of another platform. Not cached (`no-store`).
+         * @description Needs `inquiries.view` in the Inquiry's Location; another tenant's id, an unknown id, a malformed id, an Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the same 404, and a holder's read is audited. The first and the latest touch of the visit that came with the Inquiry, each `null` when there was none: when it was, the page and the referring site (cleaned: no query, no fragment) and the URL values the business keeps, with their labels. A value is left out when a mapping of its URL name points to a field the caller may not read at the Inquiry's Location (also an archived or purged one, by its right). Never a click id, a visitor id or a lead id of another platform. Not cached (`no-store`). The header `Click-Ids-Kept` says which click ids of the Inquiry are kept now and until which day, never an id.
          */
         get: operations["getInquiryVisit"];
         put?: never;
@@ -13367,6 +13367,8 @@ export interface operations {
             /** @description The visit. */
             200: {
                 headers: {
+                    /** @description The click ids the Inquiry has now (for example `gclid`, `fbclid`, `msclkid`), as an RFC 9651 list, each with the day (UTC) the 90-day deletion takes it: `gclid;until="2027-03-14", msclkid;until="2027-02-01"`. A name without `until` is due now. Absent when the Inquiry has none. Never the id itself. */
+                    "Click-Ids-Kept"?: string;
                     [name: string]: unknown;
                 };
                 content: {
