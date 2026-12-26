@@ -37,6 +37,11 @@ describe('logging repository rules', () => {
       { path: 'apps/ops/src/session/store.ts', text: "localStorage.setItem('me', json);" },
       { path: 'apps/ops/src/lib/i18n.ts', text: 'localStorage.setItem(LOCALE_KEY, locale);' },
       { path: 'apps/ops/src/api/client.ts', text: 'const x = process.env.NODE_ENV;' },
+      // the staff UI's shared kit ships in the console's bundle too; its theme choice and the CRM's own i18n may store
+      { path: 'apps/web/src/components/patterns/states.tsx', text: "sessionStorage.setItem('k', v);" },
+      { path: 'apps/web/src/lib/theme.ts', text: 'localStorage.setItem(THEME_KEY, theme);' },
+      { path: 'apps/web/src/lib/i18n.ts', text: "localStorage.getItem('crm-locale');" },
+      { path: 'apps/web/src/screens/home.tsx', text: "localStorage.getItem('x');" },
     ];
     const problems = checkFiles(files);
     const hits = (rule: string) =>
@@ -44,6 +49,7 @@ describe('logging repository rules', () => {
     expect(hits('ops-storage-only-display-choices')).toEqual([
       'apps/ops/src/pages/sign-in.tsx',
       'apps/ops/src/session/store.ts',
+      'apps/web/src/components/patterns/states.tsx',
     ]);
     expect(hits('no-process-env-in-client')).toEqual(['apps/ops/src/api/client.ts']);
   });

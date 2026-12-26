@@ -47,9 +47,11 @@ export const RULES: Rule[] = [
   {
     // PADR-102 point 8: nothing personal in the operator console's browser storage. Its only stored values are the two
     // display choices (theme in the shared lib/theme.ts, language in lib/i18n.ts); session storage is never used.
+    // The staff UI's shared kit (components/ui, components/patterns, lib) is in the console's bundle too, so it is
+    // scanned as well; the CRM's own lib/i18n.ts is replaced in the console (Vite alias) and tests do not ship.
     id: 'ops-storage-only-display-choices',
-    appliesTo: /^apps\/ops\/src\/.*\.tsx?$/,
-    allowIn: /^apps\/ops\/src\/lib\/i18n\.ts$/,
+    appliesTo: /^apps\/(ops\/src|web\/src\/(components\/(ui|patterns)|lib))\/.*\.tsx?$/,
+    allowIn: /^apps\/(ops\/src\/lib\/i18n\.ts|web\/src\/lib\/(theme|i18n)\.ts|web\/src\/.*\.test\.tsx?)$/,
     pattern: /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.open|serviceWorker)\b/,
     message: 'the operator console stores only its display choices (lib/i18n.ts); no other browser storage',
   },
