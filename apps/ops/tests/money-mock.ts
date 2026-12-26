@@ -46,7 +46,10 @@ export interface MoneyMock {
   sent: Request[];
 }
 
-export async function mockMoney(page: Page, opts: { providerEnabled?: boolean } = {}): Promise<MoneyMock> {
+export async function mockMoney(
+  page: Page,
+  opts: { providerEnabled?: boolean; slowMs?: number } = {},
+): Promise<MoneyMock> {
   const sent: Request[] = [];
   const on = opts.providerEnabled ?? false;
   const problem = (status: number, code: string, errors?: { field: string; code: string }[]) => ({
@@ -60,6 +63,7 @@ export async function mockMoney(page: Page, opts: { providerEnabled?: boolean } 
     const path = new URL(req.url()).pathname.replace('/ops/v1', '');
     const method = req.method();
     const body = (method === 'POST' ? req.postDataJSON() : {}) as Record<string, unknown>;
+    if (method === 'POST' && opts.slowMs) await new Promise((r) => setTimeout(r, opts.slowMs));
     if (method === 'GET' && /^\/businesses\/[^/]+\/billing$/.test(path)) return route.fulfill({ json: billing(on) });
     if (method === 'POST' && path.endsWith('/billing/bundles'))
       return route.fulfill({

@@ -12,10 +12,16 @@ async function noAxeViolations(page: Page) {
   expect(r.violations.map((v) => v.id)).toEqual([]);
 }
 
-async function open(page: Page, role: 'owner' | 'support' | 'billing', path: string, providerEnabled = false) {
+async function open(
+  page: Page,
+  role: 'owner' | 'support' | 'billing',
+  path: string,
+  providerEnabled = false,
+  slowMs?: number,
+) {
   await mockOpsApi(page, { role, next: 'totp', signedIn: true });
   await mockBusinesses(page);
-  const m = await mockMoney(page, { providerEnabled });
+  const m = await mockMoney(page, { providerEnabled, ...(slowMs ? { slowMs } : {}) });
   await page.goto(path);
   return m;
 }
@@ -49,11 +55,42 @@ test.describe('billing panel on a business page', () => {
     await page.getByRole('option', { name: 'The business renewed' }).click();
     await page.getByRole('button', { name: 'Check' }).click();
     await expect(page.getByRole('status')).toContainText('issues the next invoice number');
+    await page.waitForTimeout(600); // the confirm press counts once the preview has been seen
     await page.getByRole('button', { name: 'Record bundle' }).click();
-    await expect(page.getByRole('status')).toContainText('Invoice #43 was issued');
+    await expect(page.locator('[data-money-result]')).toContainText(/Invoice .?#43.? was issued/);
     const posts = sent.filter((r) => r.method() === 'POST' && r.url().endsWith('/billing/bundles'));
     expect(posts.map((r) => (r.postDataJSON() as { confirm: boolean; amountMinor: number }).confirm)).toEqual([false, true]);
     expect((posts[0]?.postDataJSON() as { amountMinor: number }).amountMinor).toBe(7_200_000);
+  });
+
+  test('changing a value after Check drops the preview; a double click on Check never confirms', async ({ page }) => {
+    const { sent } = await open(page, 'billing', `/businesses/${BUSINESS_B}`);
+    await page.getByRole('button', { name: 'Record a bundle' }).click();
+    await page.getByRole('button', { name: /Term/ }).click();
+    await page.getByRole('option', { name: '6 months' }).click();
+    await page.getByLabel('Amount agreed').fill('36000');
+    await page.getByRole('button', { name: /Reason/ }).click();
+    await page.getByRole('option', { name: 'The business renewed' }).click();
+    await page.getByRole('button', { name: 'Check' }).dblclick();
+    await expect(page.getByRole('button', { name: 'Record bundle' })).toBeVisible();
+    await page.getByText('The payment has been received').click();
+    await expect(page.getByRole('button', { name: 'Check' })).toBeVisible();
+    const confirms = sent
+      .filter((r) => r.method() === 'POST' && r.url().endsWith('/billing/bundles'))
+      .map((r) => (r.postDataJSON() as { confirm: boolean }).confirm);
+    expect(confirms).not.toContain(true);
+  });
+
+  test('Cancel while a request is out drops its late answer and returns focus', async ({ page }) => {
+    await open(page, 'billing', `/businesses/${BUSINESS_B}`, true, 1_500);
+    await page.getByRole('button', { name: 'Send a payment link' }).click();
+    await page.getByRole('button', { name: /Reason/ }).click();
+    await page.getByRole('option', { name: 'The payment is due' }).click();
+    await page.getByRole('button', { name: 'Send link' }).click();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('button', { name: 'Send a payment link' })).toBeFocused();
+    await page.waitForTimeout(2_000);
+    await expect(page.locator('[data-money-result]')).toHaveText('');
   });
 
   test('with the provider off, sending a link shows the refusal and keeps manual billing', async ({ page }) => {
@@ -108,10 +145,21 @@ test.describe('platform, payments', () => {
     await page.getByRole('button', { name: /Reason/ }).click();
     await page.getByRole('option', { name: 'First setup' }).click();
     await page.getByRole('button', { name: 'Save keys' }).click();
-    await expect(page.getByRole('status')).toContainText('They are not shown again');
+    await expect(page.locator('[data-money-result]')).toContainText('They are not shown again');
     const post = sent.find((r) => r.url().endsWith('/keys'));
     expect(post?.url()).not.toContain('sk_test');
     expect(await page.content()).not.toContain('sk_test_madeup');
+  });
+
+  test('Cancel forgets typed keys', async ({ page }) => {
+    await open(page, 'owner', '/platform/payments');
+    const stripe = page.getByRole('region', { name: 'Stripe' });
+    await stripe.getByRole('button', { name: 'Enter keys' }).click();
+    await page.getByLabel('Secret key').fill('sk_test_madeup');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await stripe.getByRole('button', { name: 'Enter keys' }).click();
+    await expect(page.getByLabel('Secret key')).toHaveValue('');
+    await expect(page.getByLabel('Secret key')).toHaveAttribute('autocomplete', 'new-password');
   });
 
   test('billing sees the no-permission state', async ({ page }) => {
