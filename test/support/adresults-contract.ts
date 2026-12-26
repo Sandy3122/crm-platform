@@ -531,17 +531,22 @@ export const adResultsContract: AdResultsCase[] = [
       expect(h.requests()).toBe(before);
     },
   },
-  {
-    name: 'daily_limit: the platform certainly did not count it; nothing counted, and the same event id is accepted after',
-    async run(h) {
-      const [kind] = kindsOf(h.sender);
-      if (!kind) throw new Error('no kind');
-      const eventId = 'ev_daily_limit_0000';
-      h.will({ kind: 'daily_limit' } as unknown as SimBehaviour);
-      expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({ kind: 'daily_limit' });
-      expect(h.counted(h.target, eventId)).toBe(0);
-      expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({ kind: 'accepted' });
-      expect(h.counted(h.target, eventId)).toBe(1);
-    },
-  },
+  ...(['app', 'account'] as const).map(
+    (scope): AdResultsCase => ({
+      name: `daily_limit, scope ${scope}: the platform certainly did not count it; the answer names the scope, nothing is counted, and the same event id is accepted after`,
+      async run(h) {
+        const [kind] = kindsOf(h.sender);
+        if (!kind) throw new Error('no kind');
+        const eventId = `ev_daily_limit_${scope}_0000`;
+        h.will({ kind: 'daily_limit', scope } as unknown as SimBehaviour);
+        expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({
+          kind: 'daily_limit',
+          scope,
+        });
+        expect(h.counted(h.target, eventId)).toBe(0);
+        expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({ kind: 'accepted' });
+        expect(h.counted(h.target, eventId)).toBe(1);
+      },
+    }),
+  ),
 ];

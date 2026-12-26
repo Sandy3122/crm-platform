@@ -44,8 +44,11 @@ beforeAll(async () => {
 afterAll(async () => t?.dispose());
 
 const YEAR = 365 * DAY;
-function tool(args: string[]) {
-  const res = spawnSync(process.execPath, ['tools/ops/ad-results-stop.ts', ...args], {
+const OPERATOR = 'oncall-one';
+/** runs the tool; `--operator` is required, so it is added unless the test gives its own (or says `bare`) */
+function tool(args: string[], o: { bare?: boolean } = {}) {
+  const withOperator = o.bare || args.includes('--operator') ? args : [...args, '--operator', OPERATOR];
+  const res = spawnSync(process.execPath, ['tools/ops/ad-results-stop.ts', ...withOperator], {
     cwd: process.cwd(),
     encoding: 'utf8',
     timeout: 90_000,
@@ -230,5 +233,53 @@ describe('every writer of slow_until keeps the later time', () => {
     expect((await slowOf(x.w.tn.tenantId))?.getTime(), 'the later of the two').toBeGreaterThanOrEqual(
       later.getTime(),
     );
+  });
+});
+
+describe('the operator of a stop', () => {
+  it('--operator is required: without it the tool refuses, nothing changes, no audit row', async () => {
+    const x = await ready(r, 'stop-op-missing');
+    const res = tool(['--platform', 'meta', '--reason', 'incident', '--yes'], { bare: true });
+    expect(res.code, res.out).toBe(2);
+    expect(res.out).toMatch(/operator/);
+    expect(stoppedFor(await slowOf(x.w.tn.tenantId), 1)).toBe(false);
+    expect(await auditOf(x.w.tn.tenantId, 'ad_result.ops_stopped')).toHaveLength(0);
+  });
+
+  it.each(['someone@example.invalid', '@name', '', ' '])(
+    'an operator that is an address or empty (%j) is refused: nothing changes, nothing is written',
+    async (op) => {
+      const x = await ready(r, 'stop-op-bad');
+      const res = tool(['--platform', 'meta', '--reason', 'incident', '--yes', '--operator', op]);
+      expect(res.code, res.out).toBe(2);
+      expect(stoppedFor(await slowOf(x.w.tn.tenantId), 1)).toBe(false);
+      expect(await auditOf(x.w.tn.tenantId, 'ad_result.ops_stopped')).toHaveLength(0);
+      expect(res.out, 'the refused value is not echoed').not.toContain('someone@example.invalid');
+    },
+  );
+
+  it('the operator code stands in the audit row of the stop and of the resume, with the reason code and nothing personal', async () => {
+    const x = await ready(r, 'stop-op-audit');
+    const stopped = tool(['--platform', 'meta', '--reason', 'abuse', '--yes', '--tenant', x.w.tn.tenantId]);
+    expect(stopped.code, stopped.out).toBe(0);
+    const rows = await auditOf(x.w.tn.tenantId, 'ad_result.ops_stopped');
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows[0]?.data)).toContain(OPERATOR);
+    expect(JSON.stringify(rows[0]?.data)).toContain('abuse');
+    const resumed = tool([
+      '--platform',
+      'meta',
+      '--reason',
+      'abuse',
+      '--resume',
+      '--tenant',
+      x.w.tn.tenantId,
+    ]);
+    expect(resumed.code, resumed.out).toBe(0);
+    const back = await auditOf(x.w.tn.tenantId, 'ad_result.ops_resumed');
+    expect(back).toHaveLength(1);
+    expect(JSON.stringify(back[0]?.data)).toContain(OPERATOR);
+    for (const row of [...rows, ...back])
+      expect(JSON.stringify(row.data), 'codes only').not.toMatch(/@|Lead[a-z]+/);
   });
 });

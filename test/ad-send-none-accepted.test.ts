@@ -16,6 +16,7 @@ import { TestClock } from '../src/platform/clock/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import {
   admin,
+  business,
   connect,
   DAY,
   HOUR,
@@ -205,5 +206,62 @@ describe('the notice', () => {
     expect(await hourly(fine.x.w), 'the fine business had an acceptance inside the day').toBe(0);
     expect(await items(fine.x.w.tn.tenantId)).toEqual([]);
     expect(await items(dryOne.x.w.tn.tenantId)).toHaveLength(1);
+  });
+});
+
+describe('the notice is never untrue about a quiet or a new business', () => {
+  it('a quiet business: one result was accepted days ago and nothing was tried since: no notice, no mail', async () => {
+    const x = await ready(r, 'none-quiet');
+    const boss = await admin(r, x.w, 'nonequiet');
+    await connect(r, x.w, 'meta');
+    await settle(r);
+    expect((await rowOf(r, x.rowId)).state, 'the fixture: accepted').toBe('accepted');
+    clock.advance(3 * DAY);
+    expect(await hourly(x.w), 'the only try was the one that was accepted').toBe(0);
+    clock.advance(DAY);
+    expect(await hourly(x.w)).toBe(0);
+    await settle(r);
+    expect(await items(x.w.tn.tenantId)).toHaveLength(0);
+    expect(mailTo(boss)).toHaveLength(0);
+  });
+
+  it('a business that just went live with old test results: no notice, no mail', async () => {
+    const w = await business(r, 'none-just-live');
+    await mode(r, w, 'meta', 'test');
+    r.clock.advance(MINUTE);
+    const x = await ready(r, 'none-just-live', { w });
+    const boss = await admin(r, x.w, 'nonejustlive');
+    await connect(r, x.w, 'meta', 'test');
+    await settle(r);
+    expect((await rowOf(r, x.rowId)).state, 'the fixture: tried in test mode').toBe('tested');
+    clock.advance(2 * DAY);
+    await mode(r, x.w, 'meta', 'live');
+    await connect(r, x.w, 'meta'); // the live connection: a quiet check would otherwise end for that reason
+    clock.advance(2 * HOUR);
+    expect(await hourly(x.w), 'the old tries were not live ones').toBe(0);
+    clock.advance(10 * HOUR);
+    expect(await hourly(x.w)).toBe(0);
+    await settle(r);
+    expect(await items(x.w.tn.tenantId)).toHaveLength(0);
+    expect(mailTo(boss)).toHaveLength(0);
+  });
+
+  it('control: tried after going live and after the last acceptance, refused, more than 24 hours ago: the mail goes, once', async () => {
+    const { x, boss, spares, release, sim } = await dry('none-control');
+    await release(0);
+    expect((await rowOf(r, spares[0]?.rowId as string)).state, 'the fixture: an acceptance').toBe('accepted');
+    clock.advance(3 * DAY);
+    sim.controls.willAlways({ kind: 'refuse', code: 'bad_value' });
+    await release(1);
+    expect(
+      (await rowOf(r, spares[1]?.rowId as string)).state,
+      'the fixture: tried after the acceptance',
+    ).toBe('refused');
+    expect(await hourly(x.w), 'tried a moment ago: not yet a day').toBe(0);
+    clock.advance(26 * HOUR);
+    expect(await hourly(x.w)).toBe(1);
+    await settle(r);
+    expect(mailTo(boss)).toHaveLength(1);
+    expect(await hourly(x.w), 'once per spell').toBe(0);
   });
 });
