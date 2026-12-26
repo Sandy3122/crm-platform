@@ -25,6 +25,7 @@ import {
 import { t } from '@ops/lib/t';
 import { useTitle } from '@ops/lib/use-title';
 import { canOpen } from '@ops/nav/menu';
+import { BusinessAccess } from '@ops/pages/business-access';
 import { session } from '@ops/session/store';
 import { Building2 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -293,6 +294,9 @@ export function BusinessPage() {
       {can.resendInvite && (b.state === 'provisioning' || b.state === 'active') ? (
         <ResendInvite businessId={b.id} onSent={refreshActions} />
       ) : null}
+
+      {/* M17-16/17: support access with the business's approval, and the founder look (owners only) */}
+      {b.state === 'active' ? <BusinessAccess businessId={b.id} role={me?.role} /> : null}
 
       <Panel title={t('ops.business.recent', 'Recent actions by our team')}>
         {load.actions.length === 0 ? (
