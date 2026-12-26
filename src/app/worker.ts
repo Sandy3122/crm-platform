@@ -5,6 +5,7 @@ import {
   cleanUpAdConnections,
   ensureAdResultRuleNotices,
   ensureAdResultSenders,
+  noneAcceptedCheck,
 } from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
 import {
@@ -297,6 +298,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
     simulator: config.adResultsSimulator,
+    stopped: config.adResultsStopped,
     ops: adResultOps(rootLogger, new MetricsRegistry()),
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
@@ -692,6 +694,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('ad_results.sender_check_failed', { error_code: errorCode(e) });
+      }
+      // M16-12a part 2b: a live platform that accepted nothing for a day although results were sent is told, once per dry spell
+      try {
+        await db.withTenant(t.id, (tx) => noneAcceptedCheck(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('ad_results.none_accepted_check_failed', { error_code: errorCode(e) });
       }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {

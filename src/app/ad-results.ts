@@ -65,6 +65,8 @@ export function registerAdResults(
     appOrigin?: string | undefined;
     /** the worker outside production: the simulator (config `adResultsSimulator`); absent: no sender */
     simulator?: { nodeEnv: 'development' | 'test' } | undefined;
+    /** M16-12a part 2b: the platforms operations stopped (config CRM_AD_RESULTS_STOPPED): nothing is sent to them */
+    stopped?: readonly AdPlatform[] | undefined;
     ops?: AdResultOps | undefined;
   },
 ): void {
@@ -93,6 +95,7 @@ export function registerAdResults(
         : undefined,
       rate: new ProcessRate(),
       ops: deps.ops,
+      stopped: deps.stopped,
     }),
   );
   subscribeAdResults(bus);
