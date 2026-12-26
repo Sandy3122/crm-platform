@@ -93,7 +93,9 @@
 // read it, which schema 95 does not have (42703 on 95).
 // M16-08d B6: both move to 97. The export, the restore and the move name inquiry.first_touch_identifier.had_click_ids and
 // task.task.workflow_id, and the condition "is there a click id" reads had_click_ids, which schema 96 does not have (42703 on 96).
-export const SUPPORTED_SCHEMA = { min: 97, latest: 97 } as const;
+// M16-16: both move to 98. The cost routes, the export, the restore and the move read
+// inquiry.campaign_cost, which schema 97 does not have (42P01 on 97).
+export const SUPPORTED_SCHEMA = { min: 98, latest: 98 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

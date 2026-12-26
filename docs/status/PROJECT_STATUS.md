@@ -70,6 +70,7 @@ The first free migration number is 000097.
 | M16-08f | Automations that answer a new lead with a message | In progress: done are the limit that protects a phone number from too many messages, and how each new lead came in (both 2026-12-26); the message action itself is built (2026-12-26), reviewed, its last tests are being finished; built too (2026-12-26, review pending): the ready example "Answer a new lead" and marketing messages in automations about a customer (a customer without a Location is written to only when the business has one Location); next the screen |
 | M16-09 | Campaign report | Done 2026-12-25 (the numbers; the report on the Reports page, the "Qualified" switch on stages and the website visit on the lead page) |
 | M16-10 | Exit of Part A | To do |
+| M16-16 | What campaigns cost (typed by the business; optional part, included at the owner's word of 2026-12-26) | Part 1 (the server) built 2026-12-26 (migration 000098), both reviews safe; the screen to do |
 | M16-17 | Repair: texts in the finished web app showed raw codes instead of counts and names | Done 2026-12-25 |
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server) done 2026-12-25; part 2 (the section on the customer's page and the choice in the form map) done 2026-12-26 |
 | M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |

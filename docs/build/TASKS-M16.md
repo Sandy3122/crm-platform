@@ -926,6 +926,25 @@ Reviewers: proof-runner, independent-reviewer.
 Read cost per campaign and show cost per qualified lead. Needs Meta `ads_read` with App Review and Google's wider `adwords` access. Recommended: later, and first as a
 monthly amount the business types in.
 
+**Optional part, included (owner, 2026-12-26: nothing is left out).** The simple version is built now: the business TYPES what a campaign cost per
+month; nothing is read from Meta or Google (no `ads_read`, no wider `adwords` access, no App Review for it). Reading the cost from the platforms stays
+a later, separate yes. Outline `.local/m16-plans/m16-16-outline.md` (approved 2026-12-26 with all its choices).
+
+**PR 1, the server, built 2026-12-26 (migration 000098; export format 18; no new
+Problem code):** table `inquiry.campaign_cost` (one amount per option of the report's grouping field, whole month and currency, in whole minor units,
+never converted; standard row level security). `GET /v1/reports/campaigns/costs` (`reports.view` at every Location), `PUT` (one month's rows) and
+`DELETE .../{id}` with `If-Match` (`tracking.manage`); audit `inquiry.campaign_cost_set` and `_removed` with the field id, month, currency and amount only.
+A PUT row carries the `version` it read: another one is 412, none on a row that is there is 428, all rows or none; a row removed meanwhile (also by a DELETE at
+the same moment) is inserted again, never a 500. Runbook `restore-tenant.md`: a cost deleted after the export comes back with a restore.
+The report's own answer is unchanged: the screen (PR 2) divides the cost by its counts and shows cost columns only when the report covers all Locations.
+What happens when the field changes (owner's point, 2026-12-26): no typed amount is ever deleted by it. A retired option keeps its amounts
+(`option_retired: true`); a field the report no longer offers (its URL mappings removed) keeps them too (`field_offered: false`): they can be read and
+removed, and take no new amount. Custom fields have no merge of options, and options are never removed or reused. A purged field, or one that now
+has a field permission, reads as `omitted` like an unknown field; its rows stay in the table and in the export and show again if the field is offered
+again. A restore keeps an amount typed again after the export (the row with the same key is left out and counted); a move clears who typed it.
+Tests: `test/campaign-costs.test.ts`, `test/campaign-costs-restore.test.ts`, `test/proofs/a1-m16-campaign-cost.test.ts`.
+Still to do: PR 2, the screen (test 8 of the outline and its browser tests); the reviews (isolation-auditor, migration-reviewer) and `db:commit`.
+
 ## Left out, and why
 
 - **Lost or bad lead as an event:** no platform takes it as a useful signal; such leads simply send no further result.
