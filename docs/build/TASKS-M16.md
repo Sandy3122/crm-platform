@@ -952,7 +952,7 @@ removed, and take no new amount. Custom fields have no merge of options, and opt
 has a field permission, reads as `omitted` like an unknown field; its rows stay in the table and in the export and show again if the field is offered
 again. A restore keeps an amount typed again after the export (the row with the same key is left out and counted); a move clears who typed it.
 Tests: `test/campaign-costs.test.ts`, `test/campaign-costs-restore.test.ts`, `test/proofs/a1-m16-campaign-cost.test.ts`.
-Migration 000098 committed 2026-12-26 after migration-reviewer and isolation-auditor. PR 2, the screen, built 2026-12-26 (`apps/web/src/screens/reports/campaign-costs.tsx`, unit tests `campaign-costs-rules.test.ts`, browser spec `tests/campaign-costs.spec.ts`: browser part at the close). Its design review found 5 medium points (one: a wrong total per lead); a repair is not in git yet, so the task stays open until it is.
+Migration 000098 committed 2026-12-26 after migration-reviewer and isolation-auditor. PR 2, the screen, built 2026-12-26 (`apps/web/src/screens/reports/campaign-costs.tsx`, unit tests `campaign-costs-rules.test.ts`, browser spec `tests/campaign-costs.spec.ts`: browser part at the close). Its design review found 5 medium points (one: a wrong total per lead); all were repaired before the screen was committed (the total is pinned in `campaign-costs-rules.test.ts`: 8.38, not 8.72).
 
 ## Left out, and why
 
