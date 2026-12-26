@@ -402,8 +402,9 @@ describe('state and decision-due (M17-09)', () => {
             select id from platform.operator where role = 'owner' order by id desc limit 1)`.execute(db),
     );
     const deps = { db: t.db, clock, mailer: opsMailer, keys, consoleOrigin: `https://${OPS_HOST}` };
-    const first = await sendDecisionDueMail(deps);
-    expect(first).toEqual({ status: 'sent', recipients: 1 });
+    // two worker copies at the same moment: one claims the day and sends, the other skips
+    const both = await Promise.all([sendDecisionDueMail(deps), sendDecisionDueMail(deps)]);
+    expect(both).toEqual(expect.arrayContaining([{ status: 'sent', recipients: 1 }, { status: 'skipped' }]));
     expect(await sendDecisionDueMail(deps)).toEqual({ status: 'skipped' });
     expect(opsMailer.opsDecisionDue).toHaveLength(1);
     const mail = opsMailer.opsDecisionDue[0];

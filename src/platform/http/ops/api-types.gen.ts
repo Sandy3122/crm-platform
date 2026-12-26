@@ -796,8 +796,10 @@ export interface components {
             retryAfterSeconds?: number;
             /** @constant */
             stepUpRequired?: true;
-            /** @description What a refusal is about (connection, Location or booking ids; never a person). */
+            /** @description What a refusal is about (connection, Location or booking ids; never a person or an erased record). */
             ids?: string[];
+            /** @description How many records a refusal is about, where their ids would point at people (erased records). */
+            count?: number;
         };
     };
     responses: {

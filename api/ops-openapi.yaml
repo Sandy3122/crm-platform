@@ -1382,5 +1382,9 @@ components:
         stepUpRequired: { type: boolean, const: true }
         ids:
           type: array
-          description: What a refusal is about (connection, Location or booking ids; never a person).
+          description: What a refusal is about (connection, Location or booking ids; never a person or an erased record).
           items: { type: string }
+        count:
+          type: integer
+          minimum: 0
+          description: How many records a refusal is about, where their ids would point at people (erased records).
