@@ -173,11 +173,21 @@ where "Depends on" says otherwise. Part F closes.
 # Part A — Foundation
 
 ## M17-01 Own-words check and decision records
-Status: todo · Depends on: plan approved · Migration: no · gate: own-words operator console
+Status: done 2026-12-26 (Claude Code), branch `m17-01-decisions`, documents only · Depends on: plan approved · Migration: no · gate: own-words operator console
 Steps: own-words check (sessions and the founder look). `decision-recorder` drafts PADR-102 and the three amendments
 (PADR-023, PADR-091, PADR-097) in `docs/decisions/05f_*.md` with the owner's answers above, the warning about the hidden
 look, and the safeguards; add them to the owner-decision list in `docs/status/STAGE17.md`; close Q-052.
-- [ ] Four records written in the required structure, owner's answers quoted, on the owner-decision list.
+Own-words check: not asked: the owner's standing instruction of 2026-12-26 ("Never stop for any kind of approvals"); can
+be asked at the milestone close. Not scored.
+- [x] Four records written in the required structure, owner's answers quoted, on the owner-decision list. Evidence:
+  `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §48 PADR-102 (lines 4193-4311, with the declined two-person rule and its
+  warning in point 10), §49 amendment 1 to PADR-023, the founder look with the owner's warning and kept and declined
+  safeguards (4312-4386), §50 amendment 1 to PADR-091 and M10-14, issuer `crm-ops` (4387-4442), §51 amendment 1 to
+  PADR-097, Razorpay and Stripe, answers Q-052 (4443-4517; the 08b and 05f:14/525 lines are listed as "read as" and
+  "owner refresh only", the snapshot is not edited). Owner-decision list `docs/status/STAGE17.md` items 151-154.
+  Owner points 4, 5 and 6 taken as recommended and recorded in §48 and §51. Checked against PADR-003/019/020, 031, 071,
+  090 and 098: the only changed texts are named in each record's "Changes to accepted texts" or "Exact text that
+  changes" (PADR-019 and PADR-071 for `/ops/v1` only). `AGENTS.md` next decision number: PADR-103.
 Reviewers: independent-reviewer.
 
 ## M17-02 Operator accounts, roles and the activity log (data)
