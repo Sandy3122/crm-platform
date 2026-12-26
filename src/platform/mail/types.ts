@@ -44,7 +44,10 @@ export type AdResultNoticeKind =
   | 'ad_results_access_expired'
   | 'ad_results_blocked'
   | 'ad_results_none_accepted';
+/** M17-13 (PADR-097 amendment 1): an automatic renewal charge did not go through (a link only) */
+export type PaymentNoticeKind = 'payment_failed';
 export type AdminNoticeKind =
+  | PaymentNoticeKind
   | UsageNoticeKind
   | RenewalNoticeKind
   | LifecycleNoticeKind
@@ -96,6 +99,7 @@ export type AdminNoticeFacts =
   | AdResultNoticeFacts;
 
 export type AdminNoticeMail =
+  | { to: string; kind: PaymentNoticeKind; facts: LifecycleNoticeFacts }
   | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
   | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
   | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }

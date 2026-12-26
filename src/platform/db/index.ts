@@ -205,6 +205,39 @@ export class Database {
     });
   }
 
+  /**
+   * A provisioning write that has to be checked first, by readers the provisioning role is not (it may insert the tenant's
+   * billing rows but never read them). In this order: the write transaction opens, `lockKey` is taken as an advisory lock
+   * until it ends (so writers with the same key, in any process, go one at a time), THEN `check` reads as the tenant on the
+   * application pool while the lock is held, read-only, and only then `write` runs and the write commits. A refusal thrown by
+   * `check` rolls the write back; nothing was written.
+   *
+   * THE ONLY NESTED TRANSACTION (orchestrator ruling, M17-11 review round 3, listed for the owner): `check` runs in a
+   * second transaction while the write transaction is open. Allowed here only because that one is read-only and on a
+   * DIFFERENT pool and connection, so it cannot see or change the open write and cannot wait for it (only writers take the
+   * lock). Every other path keeps the rule: one transaction per unit of work (NestedTransactionError).
+   */
+  withProvisionerChecked<C, T>(
+    tenantId: string,
+    lockKey: string,
+    check: (tx: TenantTx) => Promise<C>,
+    write: (tx: TenantTx, checked: C) => Promise<T>,
+  ): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    return run(this.#provisioner, undefined, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      await sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`.execute(trx);
+      const checked = await openTransaction.exit(() =>
+        run(this.#app, undefined, async (read) => {
+          await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(read);
+          await readOnlyFromHere({ db: read });
+          return check({ tenantId, db: read });
+        }),
+      );
+      return write({ tenantId, db: trx }, checked);
+    });
+  }
+
   /** Router role (crm_router): reads the routing table, parks unroutable notifications (PADR-045). */
   withRouter<T>(fn: (tx: RouterTx) => Promise<T>, opts?: TxOptions): Promise<T> {
     return run(this.#router, opts, (trx) => fn({ db: trx }));

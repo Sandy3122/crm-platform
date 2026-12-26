@@ -50,7 +50,7 @@ const BILLING = {
 
 test.describe('billing', () => {
   test('shows the bundle, the days left, the payment state in words, the renewal note and the invoices', async ({ page }) => {
-    await mockApi(page, { [KEY]: json(BILLING) });
+    await mockApi(page, { [KEY]: json(BILLING), '/v1/billing/online': forbidden });
     await page.goto(PAGE);
     await expect(page.getByRole('heading', { name: 'Billing', level: 1 })).toBeVisible();
     // the days come from the server's count, so the page reads the same whatever the browser clock says
@@ -74,7 +74,7 @@ test.describe('billing', () => {
   });
 
   test('says nothing is set up when no bundle is recorded, and a refused read says it is not permitted', async ({ page }) => {
-    await mockApi(page, { [KEY]: json({ bundle: null, next_bundle: null, invoices: [] }) });
+    await mockApi(page, { [KEY]: json({ bundle: null, next_bundle: null, invoices: [] }), '/v1/billing/online': forbidden });
     await page.goto(PAGE);
     await expect(page.locator('[data-state="none"]')).toContainText('platform operator');
     await mockApi(page, { [KEY]: forbidden });
@@ -83,7 +83,7 @@ test.describe('billing', () => {
   });
 
   test('has no serious accessibility violation, light and left-to-right', async ({ page }) => {
-    await mockApi(page, { [KEY]: json(BILLING) });
+    await mockApi(page, { [KEY]: json(BILLING), '/v1/billing/online': forbidden });
     await page.goto(PAGE);
     await expect(page.locator('[data-invoice="1042"]')).toBeVisible();
     await expectNoSeriousViolations(page);

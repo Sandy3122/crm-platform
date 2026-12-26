@@ -87,7 +87,7 @@ import { assertActionPools } from '../platform/automation/registry.ts';
 import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
 import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
-import type { Config } from '../platform/config/index.ts';
+import { type Config, isProductionEnv } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { createWebhookEgress } from '../platform/egress/index.ts';
 import { registerFeedPurge } from '../platform/feed/index.ts';
@@ -398,7 +398,7 @@ export function composeRuntime(
   // M11-04: the usage notices; the API only queues them (the engine's crossing, the daily sweep), the worker sends
   registerUsageNotices(runtime, { clock });
   // M11-06: the renewal reminders; the API only registers them (the worker arms and sends)
-  registerBillingNotices(runtime, { clock });
+  registerBillingNotices(runtime, { clock, online: { db, secrets: send?.secrets } });
   // M11-08: the lifecycle notices; the operator tool queues them, the worker sends
   registerLifecycleNotices(registry, { clock });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
@@ -539,6 +539,8 @@ export function composeApi(deps: {
     },
     // M12-16: calls per service client, counted in memory and written once a minute
     clientUsage: clientUsageWriter(db, clock),
+    // M17-12 (PADR-097 amendment 1 point 7): the Razorpay and Stripe callbacks, on this public address; signing secrets in the store
+    ...(deps.secrets ? { paymentHooks: { secrets: deps.secrets } } : {}),
     ...(tokens
       ? {
           serviceTokens: tokens,
@@ -606,6 +608,11 @@ export function composeApi(deps: {
               secrets: deps.secrets,
               permissions: buildPermissionCatalogue(),
             }),
+            // M17-11 to M17-13: provider keys go into the secret store; production refuses test-mode keys
+            billing: {
+              ...(deps.secrets ? { secrets: deps.secrets } : {}),
+              production: config.production ?? isProductionEnv(),
+            },
           },
         }
       : {}),

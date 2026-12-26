@@ -425,38 +425,52 @@ Reviewers: isolation-auditor, ui-reviewer.
 # Part C — Money
 
 ## M17-11 Manual billing in the panel
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built, reviews pending (Claude Code, branch m17-11-billing-panel) · Depends on: M17-06 · Migration: no
 Steps: business → Billing: record a bundle (3, 6, 12 months), a payment, a correction (add-only, as today); invoice
 list per business and for all businesses; billing role allowed.
-- [ ] Same rules as `record-bundle` (one invoice number sequence, no reuse, add-only corrections).
+- [x] Same rules as `record-bundle` (one invoice number sequence, no reuse, add-only corrections). Evidence:
+  `test/ops-billing.test.ts` (12): the panel and the CLI share one invoice sequence, the same refusals (bad term 422,
+  overlap 409), a correction voids the old bundle, a payment is recorded once, support refused, a CRM session refused on
+  all 13 routes. Routes `src/platform/http/ops/billing-routes.ts`; panel `apps/ops/src/pages/business-billing.tsx`,
+  Money page `apps/ops/src/pages/money.tsx` (every business's invoices and the payment matters).
 Reviewers: isolation-auditor.
 
 ## M17-12 Razorpay and Stripe: payment links
-Status: todo · Depends on: M17-11 · Migration: yes
+Status: built, reviews pending (core m17-12-payments-core; ops routes and UI m17-11-billing-panel) · Depends on: M17-11 · Migration: yes
 Steps: `razorpay` and `stripe` adapters on the payment port; Platform → Payments: an owner enters keys (into the
 locked safe, never shown again), switches each provider on or off (owner, authenticator code again); provider per business
 (rupees → Razorpay, else Stripe, changeable); "Send payment link" for a due bundle; provider callbacks at
 `/ops-hooks/razorpay` and `/ops-hooks/stripe` with signature check; payment recorded once per provider event id;
 invoice issued as today. Test modes only in CI. No card data stored.
-- [ ] A forged or replayed callback records nothing.
-- [ ] The same payment event twice records one payment.
-- [ ] Providers off: no link can be made; manual billing still works.
+- [x] A forged or replayed callback records nothing. Evidence: `test/payments-online.test.ts` (forged, replayed, stale).
+- [x] The same payment event twice records one payment. Evidence: same file (replay, concurrent event ids).
+- [x] Providers off: no link can be made; manual billing still works. Evidence: `test/ops-billing.test.ts` (link refused
+  `provider_off`, the bundle and payment still recorded); `test/payments-online.test.ts`.
+Note: ops side on m17-11-billing-panel: Platform → Payments (`apps/ops/src/pages/platform-payments.tsx`; keys owner
+only with step-up, never echoed, `production` passed through: test-mode keys refused in production), provider per
+business, "Send payment link" and the link list on the business billing panel.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-13 Automatic renewal (optional per business)
-Status: todo · Depends on: M17-12 · Migration: yes
+Status: built, reviews pending (core m17-12-payments-core; ops side m17-11-billing-panel) · Depends on: M17-12 · Migration: yes
 Steps: Stripe subscriptions and Razorpay subscriptions (card, UPI AutoPay mandate); switch per business; each
 successful charge records the next bundle and invoice; a failed charge e-mails the business admin and puts the
 business on the decision-due list, never suspends; cancel from the panel or the business.
-- [ ] A failed charge never changes the business's state.
-- [ ] Cancelling stops the next charge.
+- [x] A failed charge never changes the business's state. Evidence: `test/payments-online.test.ts` (Stripe and Razorpay).
+- [x] Cancelling stops the next charge. Evidence: same file; panel stop and business cancel in `test/ops-billing.test.ts`
+  and `test/billing-pay.test.ts`.
+Note: panel switch on the business billing panel; payment issues are listed by `GET /ops/v1/billing/attention` and
+shown by `<PaymentIssues />` (`apps/ops/src/components/payment-issues.tsx`), ready for Home's "Needs a decision" (M17-09).
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-14 Paying from inside the CRM
-Status: todo · Depends on: M17-12 · Migration: no
+Status: built, reviews pending (Claude Code, branch m17-11-billing-panel) · Depends on: M17-12 · Migration: no
 Steps: the CRM's Billing screen shows "Pay now" for a due bundle and the automatic-renewal switch, for a new permission
 `billing.pay` (tenant admin by default).
-- [ ] Refused without `billing.pay`; another business's bundle answers not found.
+- [x] Refused without `billing.pay`; another business's bundle answers not found. Evidence: `test/billing-pay.test.ts`
+  (6): 403 on all four routes without the permission, another business's, unknown and malformed bundle ids all 404,
+  provider off refused in words. Screen `apps/web/src/screens/settings/billing-online.tsx`; browser spec
+  `apps/web/tests/settings-billing-pay.spec.ts` (milestone close).
 Reviewers: isolation-auditor, ui-reviewer.
 
 # Part D — People and access

@@ -19,6 +19,7 @@ import type { OpsBusinessPorts } from '../ops/business-ports.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
+import type { SecretStore } from '../secrets/index.ts';
 import { createPlatformSigner } from '../security/jwt.ts';
 import type { WebAuthnSite } from '../security/webauthn.ts';
 import type { WorkRegistry } from '../work/index.ts';
@@ -29,6 +30,7 @@ import { checkReadiness } from './health.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
+import { opsBillingRoutes } from './ops/billing-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
 import { opsCloseRoutes } from './ops/close-routes.ts';
 import { opsPlanRoutes } from './ops/plan-routes.ts';
@@ -48,6 +50,7 @@ import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
+import { registerPaymentHookRoutes } from './routes/payment-hooks.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
@@ -182,6 +185,11 @@ export function buildServer(deps: {
   clientUsage?: UsageFlushPort;
   /** M12-12b: the webhook endpoint routes exist only when it is given; without a secret store no key can be made (503) */
   webhookEndpoints?: Pick<WebhookEndpointDeps, 'egress' | 'secrets'>;
+  /**
+   * M17-12 (PADR-097 amendment 1 point 7): the Razorpay and Stripe callbacks `/ops-hooks/razorpay` and `/ops-hooks/stripe`
+   * are served when the secret store is given (their signing secrets live there); with no secret stored every call is 401.
+   */
+  paymentHooks?: { secrets: SecretStore };
   /** M12-16: the deprecated routes and fields (default: the one table in deprecation.ts); tests pass their own */
   deprecations?: readonly DeprecatedPart[];
   /**
@@ -198,6 +206,11 @@ export function buildServer(deps: {
     businesses?: OpsBusinessPorts;
     /** M17-09/10: what State and Close account need from the application; without them those routes answer 503 */
     actions?: OpsActionPorts;
+    /**
+     * M17-11 to M17-13: the money routes' secret store (provider keys; absent: keys and switches answer 503) and the
+     * deployment's production flag (absent: the environment's), passed to every provider key and switch call
+     */
+    billing?: { secrets?: SecretStore; production: boolean };
   };
 }): ApiServer {
   const { db, config, log } = deps;
@@ -409,7 +422,8 @@ export function buildServer(deps: {
   // M11-04: the plan's limits, this month's usage and WhatsApp volume (usage.view)
   registerUsageRoutes(app, { pipeline, clock });
   // M11-06: the bundle, days left and the invoice records (billing.view)
-  registerBillingRoutes(app, { pipeline, clock });
+  // M17-14: "Pay now" and automatic renewal (billing.pay); links and renewals are queued through the work registry
+  registerBillingRoutes(app, { pipeline, clock, ...(deps.registry ? { registry: deps.registry } : {}) });
   // M11-11: the tenant export (export.run): request, status and the download through the API only
   registerExportRoutes(app, {
     pipeline,
@@ -460,6 +474,19 @@ export function buildServer(deps: {
     });
   }
 
+  if (deps.paymentHooks) {
+    if (!deps.registry)
+      throw new Error('payment callbacks need the work registry (recording is a work item)');
+    registerPaymentHookRoutes(app, {
+      db,
+      log,
+      clock,
+      registry: deps.registry,
+      secrets: deps.paymentHooks.secrets,
+      limiter: new RateLimiter(clock, config.rateLimit),
+    });
+  }
+
   // M17-03/04 (PADR-102): the operator console's API, its own plugin with its own rules (src/platform/http/ops/router.ts)
   const opsRoutes: OpsRouteInfo[] = deps.ops
     ? registerOps(
@@ -480,6 +507,11 @@ export function buildServer(deps: {
           opsPlanRoutes,
           opsStateRoutes(deps.ops.actions),
           opsCloseRoutes(deps.ops.actions),
+          opsBillingRoutes({
+            secrets: deps.ops.billing?.secrets,
+            registry: deps.registry,
+            production: deps.ops.billing?.production ?? isProductionEnv(),
+          }),
           ...(deps.ops.routes ?? []),
         ],
       )

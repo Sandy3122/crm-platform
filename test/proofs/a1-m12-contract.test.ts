@@ -127,6 +127,8 @@ const CLIENT_GETS: Record<string, 403 | 404> = {
   '/v1/service-clients/{id}': 403,
   '/v1/service-clients/{id}/usage': 403,
   '/v1/service-clients/{id}/grants': 403,
+  // M17-14: a person pays, on the provider's own page
+  '/v1/billing/online': 403,
   // a bulk job is shown to the one who started it, here the administrator
   '/v1/inquiries/bulk-jobs/{id}': 404,
   '/v1/inquiries/bulk-jobs/{id}/items': 404,
@@ -244,6 +246,8 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
       'test/tracking-fill.test.ts',
       'a run of one business neither fills nor shows in the other',
     ],
+    // M17-14: the business's own payment links and renewal; the case shows the other business none of them
+    '/v1/billing/online': ['test/billing-pay.test.ts', 'the other business sees none of it'],
     // no case elsewhere: compared below, in this file
     '/v1/notification-types/{code}/backfill': [import.meta.filename, 'has no id and no other test'],
     '/v1/inquiry-settings/inactivity': [import.meta.filename, 'has no id and no other test'],

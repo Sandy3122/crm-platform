@@ -4,6 +4,7 @@ What has changed for partners, newest first. A change of wording is not listed.
 
 ## 2026-12-26
 
+- `Problem`: the code list adds `payment_refused` (409), for a payment a business starts from inside the app that cannot start; `errors[0].code` says why. A partner integration does not meet it. As before, treat a code you do not know as its status.
 - `PUT /v1/reports/campaigns/costs` takes a `version` per row (the schema `CampaignCostSet`): to change a typed amount, send the version you read; another one is 412, none is 428, so nobody overwrites another person's amount unseen. Leave it out for a new row.
 - New: what each campaign cost per month, as the business types it. `GET /v1/reports/campaigns/costs` lists the amounts of one field of `GET /v1/reports/campaigns/groups` for whole months (the schemas `CampaignCostList` and `CampaignCost`); it needs `reports.view` at every Location. `PUT /v1/reports/campaigns/costs` sets the amounts of one month (the schemas `CampaignCostSet` and `CampaignCostWritten`) and `DELETE /v1/reports/campaigns/costs/{id}` removes one with `If-Match`; both need `tracking.manage`. Amounts are whole numbers in the currency's minor unit, one ISO 4217 currency per row, never converted or added across currencies. Nothing is read from Google or Meta. `GET /v1/reports/campaigns` is unchanged.
 - An automation that starts from a lead may now have a `send_message` step. Publishing it can answer the new step codes `answer_not_allowed`, `answer_too_late` and `field_not_for_lead`, and the warning `first_name_may_be_unknown`.

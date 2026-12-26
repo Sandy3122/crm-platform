@@ -47,6 +47,8 @@ import { Icon } from '@/components/ui/icon';
 const BusinessActionPanels = lazy(() =>
   import('@ops/components/business-action-panels').then((m) => ({ default: m.BusinessActionPanels })),
 );
+// M17-11: the billing panel, loaded only for owner and billing (the console's bundle stays small)
+const BusinessBillingPanel = lazy(() => import('@ops/pages/business-billing'));
 
 type Load =
   | { kind: 'loading' }
@@ -317,6 +319,17 @@ export function BusinessPage() {
       >
         <BusinessActionPanels business={b} role={me?.role} onChanged={refreshActions} />
       </Suspense>
+      {canOpen(me?.role, 'money') ? (
+        <Suspense
+          fallback={
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t('ops.money.loading', 'Loading…')}
+            </p>
+          }
+        >
+          <BusinessBillingPanel businessId={b.id} />
+        </Suspense>
+      ) : null}
 
       <Panel title={t('ops.business.recent', 'Recent actions by our team')}>
         {load.actions.length === 0 ? (
