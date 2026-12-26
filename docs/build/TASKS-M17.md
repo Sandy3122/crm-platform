@@ -183,8 +183,9 @@ look, and the safeguards; add them to the owner-decision list in `docs/status/ST
 Reviewers: independent-reviewer.
 
 ## M17-02 Operator accounts, roles and the activity log (data)
-Status: review (claude-code, branch m17-02-operator-data; migration 000100 drafted in `migrations/current.sql`, waits for
-migration-reviewer, then `db:commit`) · Depends on: M17-01 · Migration: yes
+Status: review (claude-code, branch m17-02-operator-data; migration committed as
+`migrations/committed/000100-m17-02-operator-accounts-sessions-and-the-add-only-operator-.sql` after migration-reviewer and
+isolation-auditor fixes) · Depends on: M17-01 · Migration: yes
 Steps: `platform.operator` (id, issuer `crm-ops`, encrypted e-mail plus a keyed lookup value, role owner|support|billing,
 state active|disabled, created, disabled_at); `platform.operator_session`; `platform.operator_action` (add-only). Grants: the app role
 inserts actions and never updates or deletes them. Catalog entries (owner approval). Bootstrap command
