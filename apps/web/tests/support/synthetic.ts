@@ -128,6 +128,8 @@ export async function mockApi(page: Page, handlers: Record<string, Answer>): Pro
       route.request().method() === 'GET'
         ? route.fulfill({ json: { contact_id: id('contact', 1), state: 'none', reason: null, history: [] }, headers: { allow: 'GET, POST' } })
         : route.fulfill({ status: 405, body: '' }),
+    // M17-22: the shell reads the platform team's notices on every page: none, unless a spec gives some
+    '/v1/notices': (route) => route.fulfill({ json: { items: [] } }),
     ...handlers,
   };
   await page.route(/\/v1\/(?!auth\/)/, serverError); // the fallback: registered first, so it is tried last

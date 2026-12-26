@@ -766,3 +766,30 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   business as a link by id, the provider and the time with its zone; owner and billing mark one dealt with
 - Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
 - Used in: `apps/ops/src/pages/money.tsx`, `apps/ops/src/pages/business-billing.tsx`; ready for Home (M17-09)
+
+### NoticeForm and the Notices page (console, M17-22)
+- Source: project (on `FormField`, `Textarea`, `RadioGroup`, `Checkbox`, `LabelledSelect`, `FormErrorSummary`, `Badge`,
+  `PageStates`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: one lazy page chunk (`notices-*.js`)
+- Adaptations: a notice from the platform team to businesses: title and plain text (no markup, said under the field),
+  start and end in the operator's own zone (the zone is in the label), who sees it (every business, by plan, by country,
+  chosen businesses through a search picker), the optional e-mail to business admins and a reason (never chosen in
+  advance); the number of businesses it reaches is asked as the audience changes and read out through one live status
+  mounted before any number; End now in the edit form; the list is a keyboard-scrollable table with a caption, state
+  badges in words and dates in `<bdi>`; focus goes to the first wrong field, the result or the error, and back to the
+  opener on Cancel; buttons are aria-disabled while saving. Error and empty states are apart (`PageStates`).
+- Gallery: none (console) · Tests: `apps/ops/src/lib/notice-form.test.ts`, `apps/ops/tests/notices.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/notices.tsx` (route `/notices`, owner and support)
+
+### PlatformNotices (CRM shell, M17-22)
+- Source: project (on `Button`, `Icon`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: in the shell, under 1 kB gzip
+- Adaptations: the platform team's notices for this business above every page, under the standing banners. Its own look
+  (a neutral surface bar with the accent edge and a megaphone), so it is never read as the business's own warning or the
+  operator-view bar; title and text drawn as plain text with `dir="auto"`, the end time in `<bdi>` with the zone. The
+  `aria-live="polite"` wrapper is always mounted, so a notice that arrives is announced. Each person dismisses a notice for
+  themselves (a POST with an Idempotency-Key; nothing in browser storage or the address); focus then moves to the next
+  notice's Dismiss or to `#main`; a failed dismissal shows an inline alert and keeps the notice. A list that cannot be read
+  shows nothing: the banner is a courtesy, never a blocker. The query is cleared with the others on tenant switch and logout.
+- Gallery: none · Tests: `apps/web/tests/platform-notices.spec.ts` (milestone close)
+- Used in: `apps/web/src/components/layout/app-shell.tsx`
