@@ -208,7 +208,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // the workflow `visit` condition (M6-04b): the same port as the API process, so a run's condition can be judged
   registerWorkflowVisits(runtime.automation);
   // the workflow `fact` condition (M16-08b): the same port as the API process, so a lead's condition can be judged
-  registerWorkflowFacts(runtime.automation);
+  registerWorkflowFacts(runtime.automation, buildPermissionCatalogue());
   // M16-08b: the same erasure check before every condition as the API process
   registerWorkflowPeople(runtime.automation);
   // M16-08b: a blocked automation run is logged by the worker, not only audited (codes and ids only)
