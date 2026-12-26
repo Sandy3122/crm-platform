@@ -162,6 +162,25 @@ describe('the routes of the automation builder (M16-08d B1) are in the contract,
   });
 });
 
+describe('the routes of the automation builder (M16-08d B6) are in the contract, so every check above covers them', () => {
+  const find = (name: string) => operations.find((o) => o.name === name);
+  const param = (o: Operation | undefined, name: string) =>
+    o?.params.find((p) => p.in === 'query' && p.name === name);
+
+  it('the run list takes an optional setup_id; the examples, "used by" and the Task automation are GET routes that need no key', () => {
+    for (const name of [
+      'GET /v1/workflow-examples',
+      'GET /v1/workflow-uses',
+      'GET /v1/tasks/{id}/automation',
+    ])
+      expect(find(name), `${name} is not in api/openapi.yaml`).toBeDefined();
+    expect(param(find('GET /v1/workflows/{id}/runs'), 'setup_id'), 'the filter by Setup').toBeDefined();
+    expect(param(find('GET /v1/workflows/{id}/runs'), 'setup_id')?.required ?? false).toBe(false);
+    for (const name of ['kind', 'id'])
+      expect(param(find('GET /v1/workflow-uses'), name)?.required, `"used by" needs ${name}`).toBe(true);
+  });
+});
+
 describe('merge patch', () => {
   it('cannot remove the phones and e-mails of a Contact: only their own action does', async () => {
     const path = `/v1/contacts/${paramsOf(w.A, '/v1/contacts/').id}`;
