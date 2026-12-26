@@ -56,7 +56,7 @@ export default function BusinessHealthPanel({ businessId }: { businessId: string
           to="/health"
           className="text-[length:var(--text-sm)] text-[var(--color-accent)] underline-offset-4 hover:underline"
         >
-          {t('ops.health.allLink', 'All businesses')}
+          {t('ops.health.openPage', 'Open System health')}
         </Link>
       </div>
       {load.kind === 'loading' ? (
@@ -78,7 +78,7 @@ export default function BusinessHealthPanel({ businessId }: { businessId: string
           </Button>
         </div>
       ) : (
-        <div ref={result} tabIndex={-1} className="flex flex-col gap-2 outline-none">
+        <div ref={result} tabIndex={-1} role="status" className="flex flex-col gap-2 outline-none">
           {trouble.length === 0 ? (
             <p className="text-[var(--color-ink)]">
               {t('ops.health.business.clear', 'Nothing needs a look.')}

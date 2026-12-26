@@ -4,7 +4,7 @@
 // state. Loaded on first visit (the console's bundle stays small).
 
 import { type HealthEntry, health, type SystemHealth } from '@ops/api/health';
-import { HealthSignals, OldestAge } from '@ops/components/health-signals';
+import { AgeOf, HealthSignals } from '@ops/components/health-signals';
 import { PageStates } from '@ops/components/page-states';
 import { stateTone } from '@ops/lib/business-filters';
 import { dateTimeWord, stateWord } from '@ops/lib/business-words';
@@ -47,7 +47,7 @@ function Totals({ totals, captionId }: { totals: HealthEntry[]; captionId: strin
               {t('ops.health.col.count', 'How many')}
             </th>
             <th scope="col" className={th}>
-              {t('ops.health.col.oldest', 'Oldest')}
+              {t('ops.health.col.since', 'Since')}
             </th>
           </tr>
         </thead>
@@ -78,9 +78,14 @@ function Totals({ totals, captionId }: { totals: HealthEntry[]; captionId: strin
                   </td>
                   <td className={td}>
                     {e.count > 0 && e.oldestSeconds !== null ? (
-                      <OldestAge seconds={e.oldestSeconds} bare />
+                      <AgeOf code={e.code} seconds={e.oldestSeconds} />
                     ) : (
-                      <span className="text-[var(--color-muted)]">—</span>
+                      <>
+                        <span aria-hidden="true" className="text-[var(--color-muted)]">
+                          —
+                        </span>
+                        <span className="sr-only">{t('ops.health.none', 'none')}</span>
+                      </>
                     )}
                   </td>
                 </tr>
@@ -109,6 +114,8 @@ export default function HealthPage() {
     if (!allowed) return;
     let live = true;
     setBusy(true);
+    // Try again after a failure shows the loading state again (Check again keeps the last answer, marked busy)
+    setLoad((l) => (l.kind === 'error' ? { kind: 'loading' } : l));
     health.system().then(
       (data) => {
         if (!live) return;
@@ -197,18 +204,25 @@ function Ready({
   listId: string;
 }) {
   const count = troubleCount(data.totals);
+  // a partial read never says that everything is fine
+  const partial = !data.complete || data.unreadable > 0;
+  const time = `\u2068${dateTimeWord(data.checkedAt)}\u2069`;
   return (
     <div className="flex flex-col gap-6" aria-busy={busy || undefined}>
       <p ref={result} tabIndex={-1} role="status" className="outline-none text-[var(--color-ink)]">
-        {count === 0
-          ? t('ops.health.allClear', 'Nothing needs a look. Checked at {time}.', {
-              time: `\u2068${dateTimeWord(data.checkedAt)}\u2069`,
-            })
-          : t(
-              'ops.health.summary',
-              '{businesses, plural, =0 {Problems found, checked at {time}.} one {# business needs a look. Checked at {time}.} other {# businesses need a look. Checked at {time}.}}',
-              { businesses: data.businesses.length, time: `\u2068${dateTimeWord(data.checkedAt)}\u2069` },
-            )}
+        {partial
+          ? t(
+              'ops.health.summaryPartial',
+              '{businesses, plural, =0 {Partly checked at {time}. No business that was checked needs a look.} one {Partly checked at {time}. # business needs a look.} other {Partly checked at {time}. # businesses need a look.}}',
+              { businesses: data.businesses.length, time },
+            )
+          : count === 0
+            ? t('ops.health.allClear', 'Nothing needs a look. Checked at {time}.', { time })
+            : t(
+                'ops.health.summary',
+                '{businesses, plural, =0 {Problems found, checked at {time}.} one {# business needs a look. Checked at {time}.} other {# businesses need a look. Checked at {time}.}}',
+                { businesses: data.businesses.length, time },
+              )}
       </p>
 
       {data.unreadable > 0 ? (
@@ -224,7 +238,7 @@ function Ready({
         <p className="text-[length:var(--text-sm)] text-[var(--color-warning)]">
           {t(
             'ops.health.notOpened',
-            '{count, plural, one {# more business was not checked this time. Background tasks are counted for every business.} other {# more businesses were not checked this time. Background tasks are counted for every business.}}',
+            '{count, plural, one {# more business was not checked this time.} other {# more businesses were not checked this time.}}',
             { count: data.notOpened },
           )}
         </p>
@@ -245,7 +259,9 @@ function Ready({
           <PageStates
             state={{
               kind: 'empty',
-              title: t('ops.health.empty.title', 'Every business is running smoothly'),
+              title: partial
+                ? t('ops.health.empty.partialTitle', 'No business that was checked needs a look')
+                : t('ops.health.empty.title', 'Every business is running smoothly'),
               description: t(
                 'ops.health.empty.description',
                 'A business shows up here when one of its background tasks fails, a partner delivery or a connection breaks, or messages are held.',
