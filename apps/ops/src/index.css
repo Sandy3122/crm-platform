@@ -1,0 +1,10 @@
+/*
+ * The console uses the staff UI's design system as it is: tokens, fonts, base styles and utilities come from
+ * apps/web/src/index.css, imported, not copied. Tailwind reads the class names of this app and of the staff UI's shared
+ * components it uses (the folders below), so a class a shared component needs is always in this build.
+ */
+@import "../../web/src/index.css";
+@source "./";
+@source "../../web/src/components/ui";
+@source "../../web/src/components/patterns";
+@source "../../web/src/lib";

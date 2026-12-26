@@ -76,6 +76,42 @@ module.exports = {
       to: { path: '^src/', pathNot: '^src/platform/http/api-types\\.gen\\.ts$' },
     },
     {
+      name: 'web-never-imports-ops',
+      severity: 'error',
+      comment: "The CRM's bundle never contains operator-console code (PADR-102 point 1).",
+      from: { path: '^apps/web/' },
+      to: { path: '^apps/ops/' },
+    },
+    {
+      name: 'ops-never-imports-backend',
+      severity: 'error',
+      comment: 'The operator console talks to the server only over /ops/v1 (PADR-102 point 2).',
+      from: { path: '^apps/ops/src/' },
+      to: { path: '^src/' },
+    },
+    {
+      name: 'ops-shares-only-the-web-ui-kit',
+      severity: 'error',
+      comment:
+        "The console reuses the staff UI's primitives, patterns and helpers, never its screens, routes or API client " +
+        '(M17-05). Its i18n is its own (apps/ops/src/lib/i18n.ts, through its Vite alias).',
+      from: { path: '^apps/ops/src/' },
+      to: { path: '^apps/web/', pathNot: '^apps/web/src/(components/(ui|patterns)|lib)/' },
+    },
+    {
+      name: 'ops-never-reaches-web-internals',
+      severity: 'error',
+      comment:
+        'The same line through indirect imports: nothing the console imports from the UI kit may lead on to the ' +
+        "staff UI's API client, screens or routes (M17-05 review), so they never end up in the console's bundle.",
+      from: { path: '^apps/ops/src/' },
+      to: {
+        path: '^apps/web/',
+        pathNot: '^apps/web/src/(components/(ui|patterns)|lib)/',
+        reachable: true,
+      },
+    },
+    {
       name: 'backend-never-imports-ui',
       severity: 'error',
       from: { path: '^src/' },

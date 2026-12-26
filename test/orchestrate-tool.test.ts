@@ -64,6 +64,7 @@ describe('orchestrate tool', () => {
     expect(names(['src/modules/company/routes.ts'])).toEqual(['isolation-auditor']);
     expect(names(['apps/web/src/pages/a.tsx', 'apps/web/src/api/schema.gen.ts'])).toEqual(['ui-reviewer']);
     expect(names(['apps/web/src/api/schema.gen.ts'])).toEqual([]);
+    expect(names(['apps/ops/src/pages/sign-in.tsx'])).toEqual(['ui-reviewer']);
     expect(names(['src/modules/x/y.ts'], 'proof A7 reaches PASS')).toEqual(['independent-reviewer']);
   });
 
