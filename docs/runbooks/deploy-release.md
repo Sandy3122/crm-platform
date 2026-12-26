@@ -76,7 +76,7 @@ not checked by anybody, so check them yourself:**
   Every hour the worker checks again, and each logs `retention.erasure_key_unfit` with `reason_code = fingerprint_key_wrong` (or `fingerprint_key_missing`: a key version was dropped) for that business. Nothing stops. Set an alarm on both reason codes. Until a business has erased somebody nothing can be checked: compare the three places by hand now and after each change of secrets. The operations host is not checked.
 - `CRM_SIGNUP_DAILY_CAP=0`: signup stays closed until B10 is done. Without the setting it is 50 a day.
 - `CRM_DB_IDENTITY_REMOVER_PASSWORD`: only for the bootstrap and the operations host, **never** for the API or the worker.
-- `CRM_DB_OWNER_PASSWORD`: the password of `crm_owner`, the owner of every table, who can switch row level security off. Only for the bootstrap (A2, B4) and the migration (A3, B6), **never** for the API, the worker or the operator commands (none of them logs in as the owner). It must differ from `CRM_DB_PASSWORD` and `CRM_DB_IDENTITY_REMOVER_PASSWORD`: with `NODE_ENV=production` the bootstrap stops when it is missing or the same as one of them, names the setting and changes nothing. A database made by a release before this setting: the first B4 with it gives `crm_owner` the new password: B3 just before still uses `CRM_DB_PASSWORD`, B6 and every later step `CRM_DB_OWNER_PASSWORD`.
+- `CRM_DB_OWNER_PASSWORD`: the password of `crm_owner`, the owner of every table, who can switch row level security off. Only for the bootstrap (A2, B4) and the migration (A3, B6), **never** for the API, the worker or the operator commands (none of them logs in as the owner). It must differ from `CRM_DB_PASSWORD` and `CRM_DB_IDENTITY_REMOVER_PASSWORD`: with `NODE_ENV=production`, and for every database that is not on your own machine (also under `NODE_ENV=development`), the bootstrap stops when it is missing or the same as one of them, names the setting and changes nothing. A database made by a release before this setting: the first B4 with it gives `crm_owner` the new password: B3 just before still uses `CRM_DB_PASSWORD`, B6 and every later step `CRM_DB_OWNER_PASSWORD`.
 - **The encrypted connection to the database.** [code] [never on AWS] RDS for PostgreSQL 15 and later refuses a connection without encryption: `rds.force_ssl` is 1 unless somebody changes it
   ([AWS, Using SSL with a PostgreSQL DB instance](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html), read 2026-12-24). Leave it at 1. Our code sets nothing for it, so without these settings nothing connects:
   - `PGSSLMODE=verify-full` for the API, the worker and every command. The database package (`pg` 8.23.1) reads it, switches encryption on and checks the certificate and the name of the server.
@@ -209,7 +209,7 @@ migration: it holds a lock on every table until it ends (see B5).
 
 **B2. Tell the businesses and the partners.** Businesses with active "new lead" automations, when they come from a release older than M12: `docs/runbooks/note-new-lead-automations.md`. (Our proposal: send it before the first deployment that businesses use. The owner has not answered yet: item 23 in `docs/build/TASKS-M12.md`.) The partners, if there are any: The text is under "Note to partners" below. At least one working day before.
 
-**B3. The present state.** [Mac] `DATABASE_URL` and `PGPASSWORD` as in A3.
+**B3. The present state.** [Mac] `DATABASE_URL` and `PGPASSWORD` as in A3. **First upgrade after `CRM_DB_OWNER_PASSWORD` came in** (the database was made without it): here `PGPASSWORD` is still `CRM_DB_PASSWORD`; B4 gives `crm_owner` its own, and from B6 on it is `CRM_DB_OWNER_PASSWORD`.
 
 ```
 psql "$DATABASE_URL" -XtAc 'select platform.schema_version()'
@@ -218,6 +218,7 @@ psql "$DATABASE_URL" -XtAc 'select platform.schema_version()'
 Write the number down. It must be the `latest` of the release that runs now. Lower: the last upgrade was not finished. Find out why before you go on.
 
 **B4. Bootstrap, before the migration.** [Mac] The same command as in A2. A release can need a new role; M12 needs `crm_identity_remover`.
+**First upgrade after `CRM_DB_OWNER_PASSWORD` came in:** this run gives `crm_owner` that new password (B3 before still used `CRM_DB_PASSWORD`); set `PGPASSWORD="$CRM_DB_OWNER_PASSWORD"` before B6. Nothing else loses its connection: the API and the worker never log in as the owner.
 Read what A2 says about the master user of RDS. Never two at the same time. **It sets the password of every role again.** Give it the present passwords. With another one the
 running programs lose the database at their next new connection.
 You must see `bootstrap: <your name> kept` and `bootstrap: roles ready`. [Mac] On a database in use it changes no right and waits for no clinic's transaction. `created` instead of `kept`: `CRM_DB_NAME` is wrong, and an empty database was made. Stop, correct the name.
