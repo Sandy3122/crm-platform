@@ -31,6 +31,8 @@ tags:
     description: E-mail code, then the authenticator code (enrolled at the first sign-in), then the session.
   - name: Session
     description: The signed-in operator's own session.
+  - name: Businesses
+    description: The businesses we run (M17-06, M17-07); platform data and counts only.
 paths:
   /auth/start:
     get:
@@ -243,6 +245,226 @@ paths:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses:
+    get:
+      operationId: opsListBusinesses
+      tags: [Businesses]
+      summary: The businesses, filtered, searched and paged (platform data and counts only)
+      description: >
+        Every business with its own facts and counts: name, country, state, mode, kind, plan, staff seats used,
+        Locations used, the last bundle's end, whether it is decision-due, and when it was made. Never a customer, a
+        message or a person's address. `q` is part of the business name (any case) or a whole business id. Newest first.
+      x-ops-action: business.read
+      parameters:
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/BusinessState' } }
+        - { name: plan, in: query, schema: { type: string, pattern: '^[a-z0-9_]{1,32}$' } }
+        - { name: country, in: query, schema: { type: string, pattern: '^[A-Z]{2}$' } }
+        - { name: decisionDue, in: query, schema: { type: string, enum: ['true', 'false'] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200':
+          description: One page of businesses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, page, pageSize]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/BusinessRow' }
+                  total: { type: integer, minimum: 0 }
+                  page: { type: integer, minimum: 1 }
+                  pageSize: { type: integer, minimum: 1 }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: opsCreateBusiness
+      tags: [Businesses]
+      summary: Make a new business and send its first admin an invite
+      description: >
+        Calls the same function as `tools/ops/create-tenant.ts` (the business, its first Location, the first admin by
+        e-mail with "Tenant admin", the role templates, the starter workflows, one `tenant.provisioned` audit row in the
+        business), sets the plan when another one than plan1 is chosen (that also needs the owner role, action
+        `plan.set`), then e-mails the admin an invite link. The address is never in an answer or the activity log.
+        409 `conflict` with the shared function's refusal code; 503 when this server cannot make businesses.
+      x-ops-action: business.create
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, countryCode, timeZone, currency, adminEmail, reason, ticket]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                countryCode: { type: string, pattern: '^[A-Z]{2}$' }
+                timeZone: { type: string, minLength: 1, maxLength: 64 }
+                currency: { type: string, pattern: '^[A-Z]{3}$' }
+                planCode: { type: string, pattern: '^[a-z0-9_]{1,32}$' }
+                locationName: { type: string, minLength: 1, maxLength: 200, description: The first Location's name (the business name when left out). }
+                adminEmail: { type: string, minLength: 3, maxLength: 254 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '201':
+          description: Made; the invite is on its way.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [businessId]
+                additionalProperties: false
+                properties:
+                  businessId: { type: string, format: uuid }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/options:
+    get:
+      operationId: opsBusinessOptions
+      tags: [Businesses]
+      summary: What the filters and the new-business form offer (countries with a pack, plan codes)
+      x-ops-action: business.read
+      responses:
+        '200':
+          description: The choices.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [countries, plans, startingPlan]
+                additionalProperties: false
+                properties:
+                  countries:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, timeZone, currency]
+                      additionalProperties: false
+                      properties:
+                        code: { type: string, pattern: '^[A-Z]{2}$' }
+                        timeZone: { type: string }
+                        currency: { type: string, pattern: '^[A-Z]{3}$' }
+                  plans:
+                    type: array
+                    items: { type: string }
+                  startingPlan: { type: string }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/test:
+    post:
+      operationId: opsCreateTestBusiness
+      tags: [Businesses]
+      summary: Make a test business with made-up data (a partner's sandbox) and invite its admin
+      description: >
+        Calls the same function as `tools/ops/create-sandbox.ts`. Safe to repeat: the business id follows from the partner
+        code and the number; a finished one is left alone (200, `made: false`, no invite). 409 `conflict` with the shared
+        function's refusal code (other_address, other_ticket, not_a_sandbox, sandbox_ended).
+      x-ops-action: business.create_sandbox
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [partner, countryCode, adminEmail, reason, ticket]
+              additionalProperties: false
+              properties:
+                partner: { type: string, minLength: 3, maxLength: 32, pattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$' }
+                number: { type: integer, minimum: 1, maximum: 999, default: 1 }
+                countryCode: { type: string, enum: [AE, IN] }
+                adminEmail: { type: string, minLength: 3, maxLength: 254 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200': { $ref: '#/components/responses/TestBusiness' }
+        '201': { $ref: '#/components/responses/TestBusiness' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}:
+    get:
+      operationId: opsGetBusiness
+      tags: [Businesses]
+      summary: One business's facts, limits, bundle and our recent actions on it
+      x-ops-action: business.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The business page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [business, recentActions]
+                additionalProperties: false
+                properties:
+                  business: { $ref: '#/components/schemas/BusinessFacts' }
+                  recentActions:
+                    type: array
+                    items: { $ref: '#/components/schemas/BusinessAction' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/invite:
+    post:
+      operationId: opsResendBusinessInvite
+      tags: [Businesses]
+      summary: Send the first admin's invite again (the earlier link stops working)
+      description: >
+        For the oldest active "Tenant admin" of the business, to the address on file (never shown). 409 `conflict` with
+        `invite_accepted` once the admin has used an invite (their own team invites people from then on), `no_admin` or
+        `no_address`.
+      x-ops-action: business.create
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, ticket]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '202':
+          description: Sent.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     opsSession:
@@ -256,6 +478,12 @@ components:
       name: __Host-crm_ops_pre
       description: The pre-auth cookie after a right e-mail code (10 minutes, makes at most one session).
   parameters:
+    BusinessId:
+      name: businessId
+      in: path
+      required: true
+      description: The business id (never its name).
+      schema: { type: string, format: uuid }
     Csrf:
       name: X-Ops-CSRF
       in: header
@@ -278,6 +506,17 @@ components:
             properties:
               code: { type: string, pattern: '^[0-9]{6}$' }
   responses:
+    TestBusiness:
+      description: The test business (`made` false when it was already finished).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [businessId, made]
+            additionalProperties: false
+            properties:
+              businessId: { type: string, format: uuid }
+              made: { type: boolean }
     SignedIn:
       description: Signed in; sets `__Host-crm_ops_session` and clears `__Host-crm_ops_pre`.
       headers:
@@ -300,6 +539,84 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    ReasonCode:
+      type: string
+      pattern: '^[a-z][a-z0-9_]{0,63}$'
+      description: A reason code (lower case, no free text).
+    Ticket:
+      type: string
+      pattern: '^[A-Z]{2,10}-[0-9]{1,10}$'
+      description: A ticket reference such as OPS-1234.
+    BusinessState:
+      type: string
+      enum: [provisioning, active, suspended, offboarding, deleted]
+    BusinessRow:
+      type: object
+      required: [id, name, countryCode, state, mode, kind, planCode, staffSeatsUsed, locationsUsed, bundleEndsOn, decisionDue, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: The business's own name (never in an address or a page title). }
+        countryCode: { type: string }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        mode: { type: string, enum: [normal, maintenance] }
+        kind: { type: string, enum: [standard, sandbox], description: A customer's business or a test business. }
+        planCode: { type: string }
+        staffSeatsUsed: { type: integer, minimum: 0 }
+        locationsUsed: { type: integer, minimum: 0 }
+        bundleEndsOn: { type: [string, 'null'], format: date }
+        decisionDue: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    BusinessFacts:
+      type: object
+      required: [id, name, countryCode, state, mode, kind, planCode, staffSeatsUsed, locationsUsed, bundleEndsOn, decisionDue, createdAt, staffSeatLimit, locationLimit, stateChangedAt, suspendedAt, decisionDueOn, maintenanceSince, bundle, decisionDueReasons]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        countryCode: { type: string }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        mode: { type: string, enum: [normal, maintenance] }
+        kind: { type: string, enum: [standard, sandbox] }
+        planCode: { type: string }
+        staffSeatsUsed: { type: integer, minimum: 0 }
+        locationsUsed: { type: integer, minimum: 0 }
+        bundleEndsOn: { type: [string, 'null'], format: date }
+        decisionDue: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        staffSeatLimit: { type: integer, minimum: 0 }
+        locationLimit: { type: integer, minimum: 0 }
+        stateChangedAt: { type: string, format: date-time }
+        suspendedAt: { type: [string, 'null'], format: date-time }
+        decisionDueOn: { type: [string, 'null'], format: date }
+        maintenanceSince: { type: [string, 'null'], format: date-time }
+        bundle:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [startsOn, endsOn, termMonths, paymentState]
+              additionalProperties: false
+              properties:
+                startsOn: { type: string, format: date }
+                endsOn: { type: string, format: date }
+                termMonths: { type: integer }
+                paymentState: { type: string, enum: [recorded_paid, recorded_unpaid] }
+        decisionDueReasons:
+          type: array
+          items: { type: string, enum: [bundle_ended, suspension_due] }
+    BusinessAction:
+      type: object
+      required: [at, action, result, resultCode, operatorId, operatorRole, reasonCode, ticket]
+      additionalProperties: false
+      properties:
+        at: { type: string, format: date-time }
+        action: { type: string }
+        result: { type: string, enum: [attempted, done, refused, failed, preview] }
+        resultCode: { type: [string, 'null'] }
+        operatorId: { type: string, format: uuid }
+        operatorRole: { type: string, enum: [owner, support, billing] }
+        reasonCode: { type: [string, 'null'] }
+        ticket: { type: [string, 'null'] }
     Me:
       type: object
       required: [operatorId, role, sessionExpiresAt, idleExpiresAt, stepUpValidUntil, csrfToken]

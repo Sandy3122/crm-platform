@@ -169,10 +169,190 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/businesses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The businesses, filtered, searched and paged (platform data and counts only)
+         * @description Every business with its own facts and counts: name, country, state, mode, kind, plan, staff seats used, Locations used, the last bundle's end, whether it is decision-due, and when it was made. Never a customer, a message or a person's address. `q` is part of the business name (any case) or a whole business id. Newest first.
+         */
+        get: operations["opsListBusinesses"];
+        put?: never;
+        /**
+         * Make a new business and send its first admin an invite
+         * @description Calls the same function as `tools/ops/create-tenant.ts` (the business, its first Location, the first admin by e-mail with "Tenant admin", the role templates, the starter workflows, one `tenant.provisioned` audit row in the business), sets the plan when another one than plan1 is chosen (that also needs the owner role, action `plan.set`), then e-mails the admin an invite link. The address is never in an answer or the activity log. 409 `conflict` with the shared function's refusal code; 503 when this server cannot make businesses.
+         */
+        post: operations["opsCreateBusiness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the filters and the new-business form offer (countries with a pack, plan codes) */
+        get: operations["opsBusinessOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a test business with made-up data (a partner's sandbox) and invite its admin
+         * @description Calls the same function as `tools/ops/create-sandbox.ts`. Safe to repeat: the business id follows from the partner code and the number; a finished one is left alone (200, `made: false`, no invite). 409 `conflict` with the shared function's refusal code (other_address, other_ticket, not_a_sandbox, sandbox_ended).
+         */
+        post: operations["opsCreateTestBusiness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One business's facts, limits, bundle and our recent actions on it */
+        get: operations["opsGetBusiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the first admin's invite again (the earlier link stops working)
+         * @description For the oldest active "Tenant admin" of the business, to the address on file (never shown). 409 `conflict` with `invite_accepted` once the admin has used an invite (their own team invites people from then on), `no_admin` or `no_address`.
+         */
+        post: operations["opsResendBusinessInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description A reason code (lower case, no free text). */
+        ReasonCode: string;
+        /** @description A ticket reference such as OPS-1234. */
+        Ticket: string;
+        /** @enum {string} */
+        BusinessState: "provisioning" | "active" | "suspended" | "offboarding" | "deleted";
+        BusinessRow: {
+            /** Format: uuid */
+            id: string;
+            /** @description The business's own name (never in an address or a page title). */
+            name: string;
+            countryCode: string;
+            state: components["schemas"]["BusinessState"];
+            /** @enum {string} */
+            mode: "normal" | "maintenance";
+            /**
+             * @description A customer's business or a test business.
+             * @enum {string}
+             */
+            kind: "standard" | "sandbox";
+            planCode: string;
+            staffSeatsUsed: number;
+            locationsUsed: number;
+            /** Format: date */
+            bundleEndsOn: string | null;
+            decisionDue: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        BusinessFacts: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            countryCode: string;
+            state: components["schemas"]["BusinessState"];
+            /** @enum {string} */
+            mode: "normal" | "maintenance";
+            /** @enum {string} */
+            kind: "standard" | "sandbox";
+            planCode: string;
+            staffSeatsUsed: number;
+            locationsUsed: number;
+            /** Format: date */
+            bundleEndsOn: string | null;
+            decisionDue: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            staffSeatLimit: number;
+            locationLimit: number;
+            /** Format: date-time */
+            stateChangedAt: string;
+            /** Format: date-time */
+            suspendedAt: string | null;
+            /** Format: date */
+            decisionDueOn: string | null;
+            /** Format: date-time */
+            maintenanceSince: string | null;
+            bundle: null | {
+                /** Format: date */
+                startsOn: string;
+                /** Format: date */
+                endsOn: string;
+                termMonths: number;
+                /** @enum {string} */
+                paymentState: "recorded_paid" | "recorded_unpaid";
+            };
+            decisionDueReasons: ("bundle_ended" | "suspension_due")[];
+        };
+        BusinessAction: {
+            /** Format: date-time */
+            at: string;
+            action: string;
+            /** @enum {string} */
+            result: "attempted" | "done" | "refused" | "failed" | "preview";
+            resultCode: string | null;
+            /** Format: uuid */
+            operatorId: string;
+            /** @enum {string} */
+            operatorRole: "owner" | "support" | "billing";
+            reasonCode: string | null;
+            ticket: string | null;
+        };
         Me: {
             /** Format: uuid */
             operatorId: string;
@@ -202,6 +382,19 @@ export interface components {
         };
     };
     responses: {
+        /** @description The test business (`made` false when it was already finished). */
+        TestBusiness: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    businessId: string;
+                    made: boolean;
+                };
+            };
+        };
         /** @description Signed in; sets `__Host-crm_ops_session` and clears `__Host-crm_ops_pre`. */
         SignedIn: {
             headers: {
@@ -234,6 +427,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The business id (never its name). */
+        BusinessId: string;
         /** @description The csrfToken that belongs to this step (see the API description). */
         Csrf: string;
     };
@@ -493,6 +688,228 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
+        };
+    };
+    opsListBusinesses: {
+        parameters: {
+            query?: {
+                state?: components["schemas"]["BusinessState"];
+                plan?: string;
+                country?: string;
+                decisionDue?: "true" | "false";
+                q?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of businesses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["BusinessRow"][];
+                        total: number;
+                        page: number;
+                        pageSize: number;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsCreateBusiness: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    countryCode: string;
+                    timeZone: string;
+                    currency: string;
+                    planCode?: string;
+                    /** @description The first Location's name (the business name when left out). */
+                    locationName?: string;
+                    adminEmail: string;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description Made; the invite is on its way. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        businessId: string;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsBusinessOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The choices. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        countries: {
+                            code: string;
+                            timeZone: string;
+                            currency: string;
+                        }[];
+                        plans: string[];
+                        startingPlan: string;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsCreateTestBusiness: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    partner: string;
+                    /** @default 1 */
+                    number?: number;
+                    /** @enum {string} */
+                    countryCode: "AE" | "IN";
+                    adminEmail: string;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["TestBusiness"];
+            201: components["responses"]["TestBusiness"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsGetBusiness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The business page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        business: components["schemas"]["BusinessFacts"];
+                        recentActions: components["schemas"]["BusinessAction"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsResendBusinessInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description Sent. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
         };
     };
 }
