@@ -11,9 +11,10 @@
 //     that applies:
 //       a. the chosen id field: `<source>:id:<HMAC-SHA256 of the value with the source's salt>` (never a plain hash: a business
 //          may choose a phone number, M5). The unique index of the inbox decides, also when both arrive together. The same id
-//          with OTHER content (while the first body's hash is kept, 24 hours) is stored but not processed and marked
-//          `repeat_with_other_content` (event type, B4), for staff to make a lead of or dismiss: a wrongly chosen id field must
-//          not swallow leads silently;
+//          with OTHER content, or again after the 24 hours the first body's hash is kept (the content can no longer be
+//          compared), is stored once per content but not processed and marked `repeat_with_other_content` (event type, B4),
+//          for staff to make a lead of or dismiss: a wrongly chosen id field must not swallow leads silently. Storage is
+//          bounded as for every delivery: the source's rate limit, 64 KiB, the body deleted at day 30;
 //       b. the `webhook-id` of a signed delivery, keyed the same way; the same body within 24 hours is a duplicate too (a tool
 //          that sends a message again with a new id);
 //       c. the body within a sliding 24 hours: a transaction advisory lock on source and hash, then look, then insert (a fixed
@@ -221,12 +222,13 @@ export async function acceptLeadSourceDelivery(
       // the 24 hours are the first entry's own, whether or not the purge has cleared its hash yet (L4)
       const within =
         first !== undefined && new Date(first.received_at).getTime() > now.getTime() - BODY_HASH_KEPT_MS;
-      // other content under the same id within 24 hours: kept for staff, never swallowed (B4)
-      if (
+      // a plain duplicate only when the content is the same, or cannot differ (no hash within the 24 hours). Other content, and
+      // anything after 24 hours (nothing left to compare with), is kept for staff, never swallowed (B4): once per content
+      const same =
         within &&
-        firstHash !== null &&
-        !(firstHash.length === bodyHash.length && timingSafeEqual(firstHash, bodyHash))
-      ) {
+        (firstHash === null ||
+          (firstHash.length === bodyHash.length && timingSafeEqual(firstHash, bodyHash)));
+      if (first !== undefined && !same) {
         stored = await storeInboxEntry(tx, {
           ...base,
           vendorEventId: `${source.id}:rp:${hex(idKey)}:${hex(bodyHash)}`,
