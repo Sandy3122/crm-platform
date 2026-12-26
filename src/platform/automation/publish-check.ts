@@ -16,6 +16,7 @@ import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor, FieldCatalogue } from '../policy/index.ts';
 import {
   type ConditionStep,
+  factById,
   isPlainOperand,
   needsOperand,
   operandError,
@@ -357,7 +358,7 @@ export async function assertTypedTextAllowed(
     if (step.kind === 'fact') {
       const entity = step.fact.split('.')[0] as string;
       const port = automation.recordFacts(entity);
-      const fact = port ? (await port.facts(tx)).find((f) => f.field.id === step.fact) : undefined;
+      const fact = port ? await factById(tx, port, step.fact) : undefined;
       // text takes a typed value; a choice only one of its fixed codes (a choice of ids takes ids, never text)
       const ok =
         fact !== undefined &&
