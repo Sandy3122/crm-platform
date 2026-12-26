@@ -7,11 +7,17 @@ export class OpsRefused extends OpsProblem {
   readonly why: string;
   constructor(
     why: string,
-    opts: { ids?: readonly string[]; field?: string; status?: 'conflict' | 'validation_failed' } = {},
+    opts: {
+      ids?: readonly string[];
+      count?: number;
+      field?: string;
+      status?: 'conflict' | 'validation_failed';
+    } = {},
   ) {
     super(opts.status ?? 'conflict', {
       errors: [{ field: opts.field ?? 'request', code: why }],
       ...(opts.ids && opts.ids.length > 0 ? { ids: [...opts.ids] } : {}),
+      ...(opts.count !== undefined ? { count: opts.count } : {}),
     });
     this.why = why;
   }

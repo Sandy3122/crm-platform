@@ -68,8 +68,13 @@ const unavailable = (): never => {
   throw new OpsProblem('unavailable', { retryAfterSeconds: 60 });
 };
 
-/** The lifecycle refusal as the ops answer: 409 with the command's code and the ids it names (never a person). */
+/**
+ * The lifecycle refusal as the ops answer: 409 with the command's code and the ids it names (connections, visits,
+ * Locations). `erasures_not_copied` names erased records, which point at people: only their count is sent.
+ */
 function transitionAnswer(e: unknown): never {
+  if (e instanceof TransitionRefused && e.code === 'erasures_not_copied')
+    throw new OpsRefused(e.code, { count: e.ids.length });
   if (e instanceof TransitionRefused) throw new OpsRefused(e.code, { ids: e.ids });
   throw e;
 }

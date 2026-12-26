@@ -60,6 +60,8 @@ export interface OpsProblemExtra {
   stepUpRequired?: true;
   /** M17-09/10: what a refusal of a shared function is about (connection, Location or booking ids; never a person) */
   ids?: string[];
+  /** M17-09: how many records a refusal is about, where their ids would point at people (erased records) */
+  count?: number;
 }
 
 /** Thrown in an ops route; the ops error handler answers it. A 4xx also tells the activity log it was a refusal. */
