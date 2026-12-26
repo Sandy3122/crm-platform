@@ -46,7 +46,10 @@ export interface InviteService {
   invite(input: {
     tenantId: string;
     email: string;
-    invitedBy: string;
+    /** the inviting staff Membership; null when our team sends it from the operator console (M17-07): see `operator` */
+    invitedBy: string | null;
+    /** M17-07: the operator console's sender (operator id and ticket, short codes) for the audit row of an invite with no Membership */
+    operator?: { operator: string; ticket: string };
     correlationId: string;
   }): Promise<{ membershipId: string }>;
   /**
@@ -61,7 +64,7 @@ export function createInviteService(deps: InviteDeps): InviteService {
   const origin = new URL(deps.appOrigin).origin;
   return {
     signInEmails: (tenantId, membershipIds) => staffSignInEmails(db, keys, tenantId, membershipIds),
-    async invite({ tenantId, email: raw, invitedBy, correlationId }) {
+    async invite({ tenantId, email: raw, invitedBy, operator, correlationId }) {
       const email = normalizeEmail(raw);
       const identityId = await ensureIdentity(db, keys, { tenantId, email });
       const secret = randomBytes(32).toString('base64url');
@@ -91,13 +94,17 @@ export function createInviteService(deps: InviteDeps): InviteService {
           .returning('id')
           .executeTakeFirstOrThrow();
         await audit(tx, {
-          actorType: 'membership',
+          actorType: invitedBy ? 'membership' : 'operator',
           actorId: invitedBy,
           action: 'membership.invited',
           entityType: 'membership',
           entityId: membershipId,
           correlationId,
-          data: { invite_id: row.id, outcome },
+          data: {
+            invite_id: row.id,
+            outcome,
+            ...(invitedBy ? {} : { operator: operator?.operator ?? null, ticket: operator?.ticket ?? null }),
+          },
         });
         return membershipId;
       });
