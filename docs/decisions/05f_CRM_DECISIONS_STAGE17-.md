@@ -4245,7 +4245,7 @@ Owner's answers this record carries out (2026-12-26, quoted from `docs/build/TAS
    - billing: bundles, payments, invoices, payment links and the decision-due list; no business state, people, keys or settings.
    - The decision-due list is readable by all three roles (support and billing read only), as `docs/build/TASKS-M17.md` "Ops commands and where they go" says.
 7. **One activity log, add-only.** `platform.operator_action` is a platform table written by one helper. Each row: operator id, the role at that time, action code, business id (empty for platform
-   actions), reason code, ticket reference, result (done, refused, failed), time from the platform clock, correlation id. Never personal data: no e-mail, no name, no customer data and no free text
+   actions), reason code, ticket reference, result (attempted, done, refused, failed), `duration_minutes` (empty except for a founder look start: the length the owner chose), time from the platform clock, correlation id. Never personal data: no e-mail, no name, no customer data and no free text
    besides the reason code and a ticket reference of limited form. The application role may insert and read only; nobody can update or delete a row ("which no one can edit or delete", owner point 2).
    This rule is for ops actions (reads inside a founder look have their own log, section 49 point 6). An ops action on platform tables writes its row in the same `withPlatform` transaction. An ops
    action that runs inside one business (`withTenant`) cannot share a transaction with a platform table (no nested transactions), so it writes an "attempted" row in its own `withPlatform` transaction
@@ -4419,7 +4419,7 @@ instruction of the same day and not shown to the owner; on the owner-decision li
 
 ### Decision
 1. **Two separate issuers.** `crm-local` (tenant staff, PADR-071) and `crm-ops` (our team). An identity under `crm-local` can never be an operator. An identity under `crm-ops` exists only with a
-   `platform.operator` row, can never sign in on the CRM address, and is never given a staff Membership in a business; its only Memberships in a business are the temporary operator ones (support access,
+   `platform.operator` row, can never sign in on the CRM address (the hand-off of PADR-102 point 11 is not a sign-in), and is never given a staff Membership in a business; its only Memberships in a business are the temporary operator ones (support access,
    PADR-023, and the founder look, section 49). It reaches `/v1` only through the hand-off of PADR-102 point 11: a one-time code (single use, about 60 seconds, bound to one approved grant or one look,
    stored hashed) exchanged on the CRM address for a tenant-bound, read-only session that carries that grant's Membership and ends with it. An ops session is always refused on `/v1`.
    `requestOperatorAccess` and the founder look accept `crm-ops` operators from `platform.operator` in addition to the issuers in `CRM_OPERATOR_ISSUERS` (PADR-102 point 12).
