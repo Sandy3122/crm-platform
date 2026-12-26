@@ -10,8 +10,8 @@
 // queued by the sender in the transaction that records the answer, at most once a day per connection and code (the key holds the
 // UTC day). Still true when sent: the connection is active and its health still says so.
 // M16-12a part 2b adds `ad_results_none_accepted` (ref the `results` connection; daily.ts `noneAcceptedCheck`): once per dry spell,
-// the key holds the minute of the last accepted result (0: never). Still true when sent: live, the connection active and healthy,
-// and nothing accepted since.
+// the key holds the minute of the start of the dry spell (dry-spell.ts). Still true when sent: the connection active and healthy,
+// live, and the same start.
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
@@ -20,6 +20,7 @@ import type { AdResultNoticeKind, Mailer } from '../../platform/mail/index.ts';
 import { type PermissionCatalogue, tenantWideHolders } from '../../platform/policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { getAdConnection } from './connections.ts';
+import { drySpellMinute, drySpellStart } from './dry-spell.ts';
 import { getAdRule, listAdRules } from './rules.ts';
 
 export const AD_RESULTS_NOTICE_KIND = 'ad_results.notice';
@@ -69,7 +70,7 @@ export async function queueAdResultConnectionNotice(
     code: 'ad_results_access_expired' | 'ad_results_blocked' | 'ad_results_none_accepted';
     connectionId: string;
     correlationId: string;
-    /** the last part of the key instead of the UTC day (`ad_results_none_accepted`: the minute of the last accepted result) */
+    /** the last part of the key instead of the UTC day (`ad_results_none_accepted`: `drySpellMinute`) */
     keyPart?: number | undefined;
   },
 ): Promise<boolean> {
@@ -127,7 +128,13 @@ export interface AdResultNoticeDeps {
 }
 
 /** Is the notice still true? A rule changed or switched back on since, or a connection healthy again or removed, is not told. */
-async function stillTrue(tx: TenantTx, code: string, refId: string, version: number): Promise<boolean> {
+async function stillTrue(
+  tx: TenantTx,
+  code: string,
+  refId: string,
+  version: number,
+  now: Date,
+): Promise<boolean> {
   if (code === 'ad_results_access_expired' || code === 'ad_results_blocked') {
     const c = await getAdConnection(tx, refId);
     return (
@@ -139,21 +146,13 @@ async function stillTrue(tx: TenantTx, code: string, refId: string, version: num
   if (code === 'ad_results_none_accepted') {
     const c = await getAdConnection(tx, refId);
     if (!c || c.status !== 'active' || c.health !== 'ok') return false;
-    const s = await tx.db
-      .selectFrom('adresult.setting')
-      .select(['mode', 'last_accepted_at'])
-      .where('platform', '=', c.platform)
-      .executeTakeFirst();
-    return s?.mode === 'live' && acceptedMinute(s.last_accepted_at) === version;
+    const start = await drySpellStart(tx, c.platform, now);
+    return start !== null && drySpellMinute(start) === version;
   }
   if (code !== 'ad_results_rule_off') return false;
   const r = await getAdRule(tx, refId);
   return r !== undefined && r.version === version && r.enabled && !r.inForce;
 }
-
-/** The minute of the last accepted result in a notice key (0: never accepted). */
-export const acceptedMinute = (at: Date | string | null | undefined): number =>
-  at ? Math.floor(new Date(at).getTime() / 60_000) : 0;
 
 export function adResultNoticeKind(deps: AdResultNoticeDeps): WorkKind {
   return {
@@ -183,7 +182,7 @@ export function adResultNoticeKind(deps: AdResultNoticeDeps): WorkKind {
                           where kind = ${AD_RESULTS_NOTICE_KIND} and dedupe_key = ${key} and id < ${ctx.item.id}
                             and state in ('ready', 'claimed', 'done')) as told`.execute(tx.db);
         if (before.rows[0]?.told) return 'before' as const;
-        if (!(await stillTrue(tx, code, ruleId, Number(v)))) return 'over' as const;
+        if (!(await stillTrue(tx, code, ruleId, Number(v), deps.clock.now()))) return 'over' as const;
         if (!(await ctx.stillClaimedIn(tx))) return 'before' as const; // the pool records "fenced"
         // the same key twice is the same Task, so a second attempt adds none
         await deps.notifyAdmins(tx, { code, key: `ad_results:${key}` });
