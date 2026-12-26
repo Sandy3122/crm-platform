@@ -17,6 +17,8 @@ export type {
   Mailer,
   OperatorSignInMail,
   PaymentNoticeKind,
+  PlatformNoticeFacts,
+  PlatformNoticeKind,
   RenewalNoticeFacts,
   RenewalNoticeKind,
   SecondFactorChangedMail,

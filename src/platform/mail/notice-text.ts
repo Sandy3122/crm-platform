@@ -10,6 +10,8 @@ import type {
   LifecycleNoticeFacts,
   LifecycleNoticeKind,
   PaymentNoticeKind,
+  PlatformNoticeFacts,
+  PlatformNoticeKind,
   RenewalNoticeFacts,
   RenewalNoticeKind,
   UsageNoticeFacts,
@@ -114,7 +116,24 @@ const AD_RESULT: Record<AdResultNoticeKind, (product: string) => { subject: stri
   }),
 };
 
+// M17-22 (PADR-102): a notice our team wrote in the operator console. The title and text are ours (checked in
+// src/platform/notices: plain text, no HTML, no control characters); the subject keeps one line whatever arrives.
+// NOTE for the merge with M17-21: every mail text moves to src/platform/mail/texts.ts; this one moves with them.
+function platformNoticeText(product: string, facts: PlatformNoticeFacts): { subject: string; text: string } {
+  // a header line never carries a control character
+  const title = [...facts.title]
+    .map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? ' ' : c))
+    .join('')
+    .trim()
+    .slice(0, 120);
+  return {
+    subject: `${product}: ${title}`,
+    text: `${facts.text.replace(/\r\n?/g, '\n')}\n\nThis notice is from the ${product} team.\n\nSign in at\n${facts.link}\n`,
+  };
+}
+
 type NoticeContent =
+  | { kind: PlatformNoticeKind; facts: PlatformNoticeFacts }
   | { kind: PaymentNoticeKind; facts: LifecycleNoticeFacts }
   | { kind: UsageNoticeKind; facts: UsageNoticeFacts }
   | { kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
@@ -132,7 +151,11 @@ const isPayment = (m: NoticeContent): m is { kind: PaymentNoticeKind; facts: Lif
 const isLifecycle = (m: NoticeContent): m is { kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts } =>
   Object.hasOwn(LIFECYCLE, m.kind);
 
+const isPlatformNotice = (m: NoticeContent): m is { kind: PlatformNoticeKind; facts: PlatformNoticeFacts } =>
+  m.kind === 'platform_notice';
+
 export function adminNoticeText(product: string, mail: NoticeContent): { subject: string; text: string } {
+  if (isPlatformNotice(mail)) return platformNoticeText(product, mail.facts);
   if (isLifecycle(mail) || isWebhook(mail) || isAdResult(mail) || isPayment(mail)) {
     const { subject, body } = isWebhook(mail)
       ? WEBHOOK[mail.kind](product)
