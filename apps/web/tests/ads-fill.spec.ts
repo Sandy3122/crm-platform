@@ -105,9 +105,9 @@ test('fill: the count first, what will and will not change, then running, then d
   await shot(page, 'fill-count');
   await ask.getByRole('button', { name: 'Fill older leads' }).click();
   expectWrite(fillPost(f).at(-1), { method: 'POST', path: '/v1/tracking/fill', body: { settings_tag: 'tag-1' } });
-  await expect(ask.getByText('Filling older leads…')).toBeVisible();
+  await expect(ask.getByText('Filling older leads…').last()).toBeVisible();
   await shot(page, 'fill-running');
-  await expect(ask.getByText('Done')).toBeVisible({ timeout: 12_000 });
+  await expect(ask.getByText('Done', { exact: true }).last()).toBeVisible({ timeout: 12_000 });
   await expect(ask).toContainText('The empty fields were filled from your meanings.');
   await ask.getByRole('button', { name: 'Close' }).click();
   await expect(ask).toHaveCount(0);
@@ -178,10 +178,10 @@ test('a fill that is already running shows on the button and in the dialog, with
   const page = await visitFill(browser, w, f);
   await page.getByRole('button', { name: 'Filling older leads…' }).click();
   const ask = dialog(page, 'Fill older leads');
-  await expect(ask.getByText('Filling older leads…')).toBeVisible();
+  await expect(ask.getByText('Filling older leads…').last()).toBeVisible();
   await expect(ask).toContainText('It goes on in the background');
   expect(f.sent.filter((s) => s.path === '/v1/tracking/fill/preview')).toHaveLength(0);
-  await expect(ask.getByText('Done')).toBeVisible({ timeout: 12_000 });
+  await expect(ask.getByText('Done', { exact: true }).last()).toBeVisible({ timeout: 12_000 });
   await ask.getByRole('button', { name: 'Close' }).click();
   // the waiting list: values you may not see, nothing waiting, and more values than shown
   await page.getByRole('tab', { name: 'Waiting for a meaning' }).click();
@@ -240,4 +240,26 @@ test('a fill that stopped while the window was closed is told by the button and 
   await expect(ask).toContainText('340 leads would get values.');
   await expectNoSeriousViolations(page);
   await shot(page, 'fill-earlier-stop');
+});
+
+test('a quiet count that comes back late does not open over something the person opened meanwhile', async ({ browser }) => {
+  const w = meaningWorld({ ads: names() });
+  const f = fillWorld({ preview: counted(), unmapped: { utm_source: unmapped('utm_source', [['newsletter', 4]]) } });
+  const page = await visitFill(browser, w, f);
+  // the count after the save is slow
+  f.refuse.preview = async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fulfill({ json: counted() });
+  };
+  await giveFirstMeaning(page);
+  // the first sheet has the same title: wait until it is really gone, so the one checked below is the second
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add a meaning' }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet).toContainText('Add a meaning');
+  await page.waitForTimeout(4000);
+  // the answer came back and was dropped: no question, the sheet is still the one open, and focus is still inside it
+  await expect(page.getByRole('dialog', { name: 'Also fill older leads?' })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  expect(await page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)).toBe(true);
 });

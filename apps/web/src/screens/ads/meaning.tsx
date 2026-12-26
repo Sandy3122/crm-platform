@@ -453,6 +453,9 @@ export function Component() {
   // the count made quietly after a save, and whether the server refused it once (not asked again on this page)
   const [counted, setCounted] = useState<Preview | undefined>();
   const noFill = useRef(false);
+  // what is open and which save is the latest, read when the quiet count comes back (not the closure of the save)
+  const openNow = useRef({ sheet: false, removing: false, fill: false });
+  const saves = useRef(0);
   const kindOfTab: Kind = tab === 'rules' ? 'rule' : 'map';
 
   // the sheet works from the row as it was when it opened, so a list read again behind it (a colleague's change) never
@@ -465,11 +468,15 @@ export function Component() {
   const listed = sheet?.kind === 'map' ? maps.status === 'success' : rules.status === 'success';
   const gone = sheet?.id !== undefined && listed && !live;
 
+  openNow.current = { sheet: sheet !== null, removing: removing !== null, fill: fill !== null };
   const offerFill = async () => {
     if (noFill.current || filling.data?.state === 'running') return;
+    const mine = ++saves.current;
     try {
       const count = await quiet.mutateAsync();
-      if (count.would_fill > 0) {
+      // late: a newer save has its own count, or the person opened something else meanwhile; the answer is dropped
+      const busy = openNow.current.sheet || openNow.current.removing || openNow.current.fill;
+      if (count.would_fill > 0 && mine === saves.current && !busy) {
         setCounted(count);
         setFill('after');
       }
