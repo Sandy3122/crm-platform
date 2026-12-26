@@ -8,8 +8,12 @@ import type { AdSharing, Choice } from './ad-sharing-rules';
 
 export const adSharingKey = (contactId: string) => ['contacts', contactId, 'ad-sharing'] as const;
 
-export const readAdSharing = async (contactId: string): Promise<AdSharing> =>
-  unwrap(await api().GET('/v1/contacts/{id}/ad-sharing', { params: { path: { id: contactId } } }));
+export const readAdSharing = async (contactId: string): Promise<AdSharing> => {
+  const r = await api().GET('/v1/contacts/{id}/ad-sharing', { params: { path: { id: contactId } } });
+  // the server names what this person may do here in `Allow`; no such header: unknown, and no button is drawn
+  const allow = r.response.headers.get('allow');
+  return { ...unwrap(r), ...(allow === null ? {} : { can_record: /\bPOST\b/i.test(allow) }) };
+};
 
 /** No retry: a refusal (403, 404, 410) is final, and the panel draws nothing for those. */
 export function useAdSharing(contactId: string) {

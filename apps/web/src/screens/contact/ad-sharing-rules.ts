@@ -9,7 +9,8 @@
 // (`confirmed: false`): it never decides, and staff confirm it by recording a "yes".
 import type { components } from '@/api/schema.gen';
 
-export type AdSharing = components['schemas']['ContactAdSharing'];
+/** the answer, and whether the caller may record a choice (from the `Allow` header of the GET, ad-sharing-data.ts) */
+export type AdSharing = components['schemas']['ContactAdSharing'] & { can_record?: boolean };
 export type Entry = AdSharing['history'][number];
 export type Choice = Entry['choice'];
 
@@ -61,7 +62,7 @@ export function offered(data: AdSharing): { no: boolean; yes: boolean } {
   };
 }
 
-/** The server says whether the caller may record (`can_record`, only in the answer to GET). Without it, no button is drawn. */
+/** The server says whether the caller may record (the `Allow` header of the GET). Without it, no button is drawn. */
 export const mayRecord = (data: AdSharing): boolean => data.can_record === true;
 
 /** The server said the caller may not record: the section says so once, in a sentence. */

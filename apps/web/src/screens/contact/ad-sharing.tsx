@@ -7,7 +7,7 @@
 // retry, empty ("no choice recorded"), the answer, a waiting yes, a yes behind an opt-out or a hold, saving, a refusal in words,
 // merged or erased (the record is read again and the page says so), read-only and "someone changed this first" (the answer
 // is read again before every save; if it moved, or cannot be read, nothing is sent). A 403 on the read draws nothing: no
-// blank section, no error. The buttons are drawn only when the server's answer says `can_record` (a 403 on a write, from a
+// blank section, no error. The buttons are drawn only when the server's answer allows it (`Allow`) (a 403 on a write, from a
 // stale page, takes them away too). A hold is read only by people who may see holds; for the others the person is not found.
 // Dates are in the Location's zone and wrapped as bidi isolates; the record word is the business's own.
 import { useQueryClient } from '@tanstack/react-query';
