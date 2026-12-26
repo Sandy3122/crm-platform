@@ -45,8 +45,15 @@ jobs:
       - run: npm run security:audit
 
   database:
-    name: migrations, isolation suite, proofs, privacy test
+    # 4 parts side by side (owner, 2026-12-26): the one serial run took 40 minutes, and preparing the job 35 seconds. Every
+    # test file still runs; the job "every test ran, privacy test" below proves it and scans what all four parts wrote.
+    name: migrations, isolation suite, proofs ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:18
@@ -106,19 +113,55 @@ jobs:
         # --maxWorkers=2 cut failures but did not clear them (PR #165, run 48590321259: 47 of 4,888
         # tests, 2 files). Fully serial matches the already-documented local known-good state
         # ("pass alone"). Slower, not weaker.
-        run: npm test -- --maxWorkers=1 --reporter=default --reporter=junit --outputFile.junit=test-results.xml
-      - name: Gate — telemetry privacy test (scans what the test run wrote)
+        run: npm test -- --shard=${{ matrix.shard }}/4 --maxWorkers=1 --reporter=default --reporter=junit --outputFile.junit=test-results.xml
+      - name: Keep what the tests wrote, for the privacy test
+        if: always()
         env:
           CRM_DB_PORT: '5432'
-          PRIVACY_SCAN_REQUIRE: postgres # Keycloak and load-balancer logs: not scannable yet (A11 partial)
         run: |
           sh tools/ci/capture-pg-log.sh
-          npm run privacy:scan
+          test -s test-output/telemetry/postgres.log
+      # made-up data only: no job ever reads production data
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: test-results
-          path: test-results.xml
+          name: test-results-${{ matrix.shard }}
+          path: |
+            test-results.xml
+            test-output/telemetry
+          if-no-files-found: error
+          overwrite: true # one failed part can be run again
+          retention-days: 7
+
+  database-complete:
+    name: every test ran, privacy test
+    needs: [database]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: test-results-*
+          path: parts
+      - name: Gate — the parts together ran every test file
+        run: node tools/ci/every-test-file-ran.ts parts 4
+      - name: Gate — telemetry privacy test (scans what all parts of the test run wrote)
+        env:
+          PRIVACY_SCAN_REQUIRE: postgres # Keycloak and load-balancer logs: not scannable yet (A11 partial)
+        run: |
+          mkdir -p test-output/telemetry
+          for part in 1 2 3 4; do
+            test -s "parts/test-results-$part/test-output/telemetry/postgres.log"
+            for file in "parts/test-results-$part/test-output/telemetry/"*; do
+              { cat "$file"; echo; } >> "test-output/telemetry/$(basename "$file")" # never glue two lines together
+            done
+          done
+          npm run privacy:scan
 
   web:
     name: web build, bundle budget
@@ -248,7 +291,7 @@ jobs:
   release-gates:
     name: release gates
     runs-on: ubuntu-latest
-    needs: [static, database, web, browser, contract, security]
+    needs: [static, database, database-complete, web, browser, contract, security]
     if: always()
     steps:
       - name: Every gate passed
