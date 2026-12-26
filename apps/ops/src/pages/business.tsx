@@ -4,9 +4,9 @@
 
 import { type BusinessAction, type BusinessFacts, businesses } from '@ops/api/businesses';
 import { OpsError } from '@ops/api/client';
-import { BusinessActionPanels } from '@ops/components/business-action-panels';
 import { useFocusFirstError, useFocusOnFailure, WhyFields } from '@ops/components/business-form-parts';
 import { PageStates } from '@ops/components/page-states';
+import { Badge } from '@ops/components/tone-badge';
 import { businessActionsFor, stateTone } from '@ops/lib/business-filters';
 import { byField, TICKET } from '@ops/lib/business-form';
 import {
@@ -28,12 +28,25 @@ import { useTitle } from '@ops/lib/use-title';
 import { canOpen } from '@ops/nav/menu';
 import { session } from '@ops/session/store';
 import { Building2 } from 'lucide-react';
-import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type FormEvent,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+
+// The owner's action panels (plan, state, move, close) load when a business page opens, not with the first page.
+const BusinessActionPanels = lazy(() =>
+  import('@ops/components/business-action-panels').then((m) => ({ default: m.BusinessActionPanels })),
+);
 
 type Load =
   | { kind: 'loading' }
@@ -295,7 +308,15 @@ export function BusinessPage() {
         <ResendInvite businessId={b.id} onSent={refreshActions} />
       ) : null}
 
-      <BusinessActionPanels business={b} role={me?.role} onChanged={refreshActions} />
+      <Suspense
+        fallback={
+          <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+            {t('ops.loading', 'Loading…')}
+          </p>
+        }
+      >
+        <BusinessActionPanels business={b} role={me?.role} onChanged={refreshActions} />
+      </Suspense>
 
       <Panel title={t('ops.business.recent', 'Recent actions by our team')}>
         {load.actions.length === 0 ? (

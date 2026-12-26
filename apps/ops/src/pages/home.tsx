@@ -4,6 +4,7 @@
 
 import { type DecisionDueItem, lifecycle } from '@ops/api/business-actions';
 import { PageStates } from '@ops/components/page-states';
+import { Badge } from '@ops/components/tone-badge';
 import { stateTone } from '@ops/lib/business-filters';
 import { dateWord, stateWord } from '@ops/lib/business-words';
 import { t } from '@ops/lib/t';
@@ -12,7 +13,6 @@ import { menuWords } from '@ops/nav/menu-words';
 import { CircleCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { Badge } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -71,13 +71,13 @@ export function HomePage() {
         ) : null}
         {load.kind === 'ready' && load.items.length > 0 ? (
           <section
-            aria-labelledby="decision-due-title"
+            aria-labelledby="decision-due-caption"
             className="overflow-x-auto rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]"
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling table region must be reachable by keyboard
             tabIndex={0}
           >
             <Table>
-              <caption className="sr-only">
+              <caption id="decision-due-caption" className="sr-only">
                 {t(
                   'ops.home.due.caption',
                   '{count, plural, one {# business needs} other {# businesses need}} a decision',
