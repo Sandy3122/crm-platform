@@ -266,7 +266,7 @@ describe('the first admin gets the invite and takes over', () => {
     expect(invited.at(-1)).toMatchObject({ actor_type: 'operator', actor_id: support });
   });
 
-  it('a business that is not being set up or active gets no new invite (409 business_state, nothing logged as tried)', async () => {
+  it('a business that is not being set up or active gets no new invite (409 business_state, the refusal logged)', async () => {
     const address = 'suspended.admin@example.invalid';
     const res = await as('owner').call('POST', '/businesses', newBusiness('Paused Invite Co', address));
     const id = res.body.businessId as string;
@@ -277,12 +277,11 @@ describe('the first admin gets the invite and takes over', () => {
         ticket: 'OPS-45',
       }),
     ).toMatchObject({ status: 409, body: { code: 'conflict', errors: [{ code: 'business_state' }] } });
-    expect(
-      await root(
-        `select 1 from platform.operator_action where action = 'business.invite_resend' and business_id = $1`,
-        [id],
-      ),
-    ).toHaveLength(0);
+    const rows = await root(
+      `select result, result_code from platform.operator_action where action = 'business.invite_resend' and business_id = $1`,
+      [id],
+    );
+    expect(rows).toEqual([{ result: 'refused', result_code: 'business_state' }]);
   });
 });
 

@@ -399,9 +399,17 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
         if (!isUuid(businessId)) throw new OpsProblem('not_found');
         const state = await tenantStateOf(db, businessId);
         if (state === null) throw new OpsProblem('not_found');
-        // a suspended, closing or closed business gets no new sign-in link (no activity row: nothing was attempted)
-        if (!INVITE_STATES.has(state))
+        // a suspended, closing or closed business gets no new sign-in link: refused, and the refusal is in our log
+        if (!INVITE_STATES.has(state)) {
+          await recordOpsRefusal(
+            db,
+            clock,
+            ctx.actor,
+            { action: 'business.invite_resend', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
+            'business_state',
+          );
           throw new OpsProblem('conflict', { errors: [{ field: 'request', code: 'business_state' }] });
+        }
         const by = byOf(ctx);
         await runBusinessSteps(
           db,
