@@ -289,21 +289,16 @@ describe('helping a staff user', () => {
 });
 
 describe('the links, the block rule and the lookup limit (M17-15 review)', () => {
-  it("a business's first admin (made by provisioning) has a sign-in link, so an action reaches that business", async () => {
+  it('links only: a business the person has no sign-in link to is never opened, even with a Membership there', async () => {
+    // makeTenant's first admin is the old issuer/subject kind: a Membership in Alpha and no link (production admins come
+    // from create-tenant's e-mail path, which writes the link)
     const root = await t.raw('postgres');
-    const admin = (
-      await root.query(
-        `select i.id from iam.identity i join iam.identity_tenant l on l.identity_id = i.id and l.sign_in_tenant = $1
-          where i.subject = 'admin-of-People Alpha'`,
-        [A.tenantId],
-      )
-    ).rows[0];
-    expect(admin?.id).toBeTruthy();
+    const admin = (await root.query(`select id from iam.identity where subject = 'admin-of-People Alpha'`))
+      .rows[0];
+    const before = (await auditRows(A.tenantId, 'auth.sessions_ended_by_operator')).length;
     const r = await owner.call('POST', `/staff-users/${admin.id}/sign-out-everywhere`, GOOD);
-    expect(r).toMatchObject({ status: 200 });
-    expect(r.body.businesses.map((x: { businessId: string }) => x.businessId)).toEqual([A.tenantId]);
-    const rows = await auditRows(A.tenantId, 'auth.sessions_ended_by_operator');
-    expect(rows.some((x: { entity_id: string }) => x.entity_id === admin.id)).toBe(true);
+    expect(r).toMatchObject({ status: 200, body: { businesses: [] } });
+    expect(await auditRows(A.tenantId, 'auth.sessions_ended_by_operator')).toHaveLength(before);
   });
 
   it('the sign-in block cannot be changed under a business context (42501), only by a platform transaction', async () => {

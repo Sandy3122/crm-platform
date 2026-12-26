@@ -396,10 +396,21 @@ ticket each time.
   (sign-out, block/unblock, second-factor reset: each logged attempted then done, an audit row in every business).
 Choices: the block is a new column `iam.identity.sign_in_blocked_at` (crm_app may update that column only), read by the one
 session rule (`activeMembership`) and the per-request session check, so no sign-in path makes a session and a live one
-stops. The lookup needs a reason and a ticket too (it reveals a person's businesses). The reset passes
-`operatorIssuers: [OPERATOR_ISSUER]` until the M17-03 fix (`isPlatformOperator`) is merged; harmless after it.
-Screens: `apps/ops/src/pages/people.tsx` (address cleared after the answer, never in the URL, title or storage).
-Reviewers: isolation-auditor, migration-reviewer (the draft), ui-reviewer.
+stops. The lookup needs a reason and a ticket too (it reveals a person's businesses; owner confirmed). The reset uses
+`isPlatformOperator` from M17-03 (merged).
+Review fixes (2026-12-26): a trigger refuses a block change under a business context (`:304`, 42501; A1 pins crm_app's
+updatable identity columns to that one, `test/proofs/a1-m17-operator.test.ts`); actions reach the person's linked
+businesses only, kept to businesses not deleted, with no scan of other businesses (`:292`); a business that fails during
+an action is logged with its id and an error code; staff lookups are limited to 30 per operator per 10 minutes, counted
+from the activity log (`:318`, 429 `rate_limited`, logged). Not done as asked: a link for the old issuer/subject first
+admin and a migration backfill. Every production path already writes the link (invites and create-tenant's e-mail admin
+go through `ensureIdentity`); writing one for the issuer/subject kind (tests only) would leave a non-e-mail link that the
+unused sign-in removal keeps and re-records on every run; and a migration cannot see Memberships (FORCE row security,
+see 000041/000063). The staff identity has no display name to show, so the result heading echoes the typed address
+masked (memory only).
+Screens: `apps/ops/src/pages/people.tsx` (address cleared after the answer, never in the URL, title or storage; no reason
+chosen for the operator; focus on the first wrong field and on the result).
+Reviewers: isolation-auditor, migration-reviewer (the draft), ui-reviewer: findings fixed, see above.
 
 ## M17-16 Support access with the business's approval
 Status: todo · Depends on: M17-06 · Migration: no
@@ -422,18 +433,24 @@ Reviewers: isolation-auditor, independent-reviewer.
 Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-04 · Migration: yes (same draft as M17-15)
 Steps: Our team → invite an operator, set role, disable, reset their sign-in (owner, authenticator code again);
 Activity log screen with filters (operator, action, business, date) and a CSV download for owners.
-- [x] The last owner cannot be disabled or demoted. Evidence: `test/ops-team.test.ts:191` (route 409 `last_owner`, logged;
-  the one helper `refuseLastActiveOwner` in `disableOperator`/`changeOperatorRole`; and a statement trigger
-  `platform.operator_last_owner_guard` refuses it for crm_app and crm_owner, 23514). This replaces the "code, not a
-  trigger" note of M17-02: both now.
-- [x] The log cannot be edited from any screen or route. Evidence: `test/ops-team.test.ts:280` (no PUT, PATCH or DELETE
+- [x] The last owner cannot be disabled or demoted. Evidence: `test/ops-team.test.ts:192` (route 409 `last_owner`, logged;
+  the one helper `refuseLastActiveOwner` in `disableOperator`/`changeOperatorRole`; a row trigger
+  `platform.operator_last_owner_guard` refuses it for crm_app and crm_owner, 23514, and its refusal maps to the same 409)
+  and `:241` (a console with a single owner and no other owner row; an invited-only owner does not block disabling a
+  support operator). The trigger fires only when an active owner loses that status, takes an advisory lock and locks the
+  owner rows (no write skew). This replaces the "code, not a trigger" note of M17-02: both now.
+- [x] The log cannot be edited from any screen or route. Evidence: `test/ops-team.test.ts:330` (no PUT, PATCH or DELETE
   route; the activity routes are GET only; crm_app UPDATE/DELETE refused 42501) with the add-only trigger of M17-02.
 Also tested: invite, role change, disable, authenticator reset and 403/401 for other roles and a CRM session
-(`test/ops-team.test.ts:79`, `:106`, `:153`); filters and pages (`:233`); the CSV is owner-only, codes and ids only, and
-formula-safe (`:259`). Choices: owners see operators' addresses on Our team (answer body only, no-store); the invite
-e-mail is texts-as-code (`sendOperatorInvite`).
-Screens: `apps/ops/src/pages/team.tsx`, `apps/ops/src/pages/activity.tsx`; browser specs written, not run (milestone close).
-Reviewers: isolation-auditor, ui-reviewer.
+(`test/ops-team.test.ts:80`, `:107`, `:154`); filters and pages (`:283`); the CSV is owner-only, codes and ids only, and
+formula-safe (`:309`); an invite works 7 days (`platform.operator.invited_at`), can be sent again while invited (200), and
+a run-out invite gets no sign-in code until it is sent again (`:354`). Choices: owners see operators' addresses on Our
+team (answer body only, no-store; owner confirmed); the invite e-mail is texts-as-code (`sendOperatorInvite`); the
+activity list shows the business name (read in that business's own transaction), the CSV keeps ids; all times in UTC,
+the same clock as the date filters. Schema 101 (`SUPPORTED_SCHEMA` {101, 101}).
+Screens: `apps/ops/src/pages/team.tsx`, `apps/ops/src/pages/activity.tsx`; browser specs `people`, `team`, `activity`
+(16, one axe check per screen) run green locally on 2026-12-26.
+Reviewers: isolation-auditor, ui-reviewer, migration-reviewer: findings fixed.
 
 # Part E — Platform
 
