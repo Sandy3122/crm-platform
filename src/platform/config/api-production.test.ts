@@ -129,6 +129,25 @@ describe('assertApiProductionConfig: CRM_OPERATOR_ISSUERS (M10-14)', () => {
     for (const env of ['development', 'test'])
       expect(() => assertApiProductionConfig({ NODE_ENV: env })).not.toThrow();
   });
+
+  // M17-03 (05f section 50): the operator console's own sign-in (issuer crm-ops, fixed in code) is enough on its own
+  it('accepts production with the operator console address and no list; a malformed address is refused', () => {
+    expect(() =>
+      assertApiProductionConfig({ ...PRODUCTION, CRM_OPS_HOST: 'ops.crm.example.invalid' }),
+    ).not.toThrow();
+    for (const bad of [
+      'https://ops.crm.example.invalid',
+      'OPS.crm.example.invalid',
+      'ops.crm.example.invalid/path',
+    ])
+      expect(() => assertApiProductionConfig({ ...PRODUCTION, CRM_OPS_HOST: bad }), bad).toThrow(
+        /CRM_OPS_HOST/,
+      );
+    // crm-ops is never accepted in the https list (it is fixed in code, with its operator row)
+    expect(() => assertApiProductionConfig({ ...PRODUCTION, CRM_OPERATOR_ISSUERS: 'crm-ops' })).toThrow(
+      /CRM_OPERATOR_ISSUERS/,
+    );
+  });
 });
 
 // M10-13a-mail (PADR-094): without an SMTP sender production sends no e-mail, so nobody can sign in, silently (the failure

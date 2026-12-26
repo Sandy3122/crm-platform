@@ -44,7 +44,13 @@ import {
   type WebAuthnSite,
 } from '../security/webauthn.ts';
 import { existingTenantIds } from '../tenancy/index.ts';
-import { endIdentitySessions, LIMIT_WINDOW_MS, LIMITS, secondFactorAttemptKey } from './index.ts';
+import {
+  endIdentitySessions,
+  isPlatformOperator,
+  LIMIT_WINDOW_MS,
+  LIMITS,
+  secondFactorAttemptKey,
+} from './index.ts';
 
 /** How recent a verification must be for a step-up action (the approval gate). Fixed on purpose (PADR-091). */
 export const SECOND_FACTOR_FRESH_MINUTES = 10;
@@ -73,7 +79,8 @@ export interface SecondFactorActor {
 
 type Tx = TenantTx['db'];
 
-type Credential = {
+/** M17-03: a stored credential's verifiable columns (the operator sign-in reads the same rows in a platform transaction) */
+export type Credential = {
   id: string;
   status: 'pending' | 'active' | 'revoked';
   secret_ciphertext: Buffer | null;
@@ -84,7 +91,7 @@ type Credential = {
   created_at: Date;
 };
 
-const CREDENTIAL_COLUMNS = [
+export const CREDENTIAL_COLUMNS = [
   'id',
   'status',
   'secret_ciphertext',
@@ -187,7 +194,7 @@ export async function requireFreshSecondFactor(
 // ---------- the wrong-attempt counter (iam.login_attempt, PADR-039's 10 per 15 minutes) ----------
 
 /** Seconds until the counter lets go, or null when the person is not blocked. */
-async function blockedFor(db: Tx, key: Buffer, now: Date): Promise<number | null> {
+export async function blockedFor(db: Tx, key: Buffer, now: Date): Promise<number | null> {
   const r = await db
     .selectFrom('iam.login_attempt')
     .select((eb) => [eb.fn.countAll<string>().as('n'), eb.fn.min('at').as('oldest')])
@@ -201,7 +208,7 @@ async function blockedFor(db: Tx, key: Buffer, now: Date): Promise<number | null
   return Math.max(1, Math.ceil((free - now.getTime()) / 1000));
 }
 
-const countFailure = (db: Tx, key: Buffer, now: Date) =>
+export const countFailure = (db: Tx, key: Buffer, now: Date) =>
   db
     .insertInto('iam.login_attempt')
     .values({ kind: 'verify_failed', scope: 'account', key_hash: key, at: now })
@@ -218,7 +225,7 @@ function secretOf(keys: SecondFactorKeys, c: Pick<Credential, 'id' | 'secret_cip
 }
 
 /** The step the code matched for this credential, or null. */
-function matchStep(keys: SecondFactorKeys, c: Credential, code: string, now: Date): number | null {
+export function matchStep(keys: SecondFactorKeys, c: Credential, code: string, now: Date): number | null {
   const secret = secretOf(keys, c);
   if (!secret) return null;
   return verifyCode(secret, code, Number(c.last_accepted_step), now, {
@@ -229,7 +236,12 @@ function matchStep(keys: SecondFactorKeys, c: Credential, code: string, now: Dat
 }
 
 /** Moves the one-time-acceptance mark; false when another request already took this step (or a later one). */
-async function acceptStep(db: Tx, identityId: string, credentialId: string, step: number): Promise<boolean> {
+export async function acceptStep(
+  db: Tx,
+  identityId: string,
+  credentialId: string,
+  step: number,
+): Promise<boolean> {
   const r = await db
     .updateTable('iam.identity_credential')
     .set({ last_accepted_step: step })
@@ -290,9 +302,33 @@ export async function beginTotpEnrollment(
     return { status: 'second_factor_required' };
   if (active.length >= MAX_ACTIVE_CREDENTIALS) return { status: 'limit_reached' };
 
+  const made = await newTotpCredential(tx.db, keys, identityId, now);
+  await auditMfa(
+    tx,
+    input.actor,
+    'second_factor.enrollment_begun',
+    { type: 'identity_credential', id: made.id },
+    {
+      kind: 'totp',
+    },
+  );
+  return { status: 'begun', ...made };
+}
+
+/**
+ * The pending TOTP credential itself (a new secret sealed under its own id) and its one-time answer, an otpauth:// URI and
+ * Base32. No check and no audit: the caller decides who may enrol (staff: beginTotpEnrollment; operators: M17-03's sign-in,
+ * in a platform transaction). Shared so both make the credential the same way.
+ */
+export async function newTotpCredential(
+  db: Tx,
+  keys: SecondFactorKeys,
+  identityId: string,
+  now: Date,
+): Promise<{ id: string; otpauthUri: string; secret: string; expiresAt: Date }> {
   const id = uuidv7();
   const secret = generateSecret();
-  await tx.db
+  await db
     .insertInto('iam.identity_credential')
     .values({
       id,
@@ -306,27 +342,12 @@ export async function beginTotpEnrollment(
       created_at: now,
     })
     .execute();
-  await auditMfa(
-    tx,
-    input.actor,
-    'second_factor.enrollment_begun',
-    { type: 'identity_credential', id },
-    {
-      kind: 'totp',
-    },
-  );
   const b32 = base32Encode(secret);
   const label = encodeURIComponent(`${OTPAUTH_ISSUER}:account`);
   const otpauthUri =
     `otpauth://totp/${label}?secret=${b32}&issuer=${encodeURIComponent(OTPAUTH_ISSUER)}` +
     `&algorithm=SHA1&digits=${TOTP_DIGITS}&period=${TOTP_PERIOD_SECONDS}`;
-  return {
-    status: 'begun',
-    id,
-    otpauthUri,
-    secret: b32,
-    expiresAt: new Date(now.getTime() + PENDING_CREDENTIAL_TTL_MS),
-  };
+  return { id, otpauthUri, secret: b32, expiresAt: new Date(now.getTime() + PENDING_CREDENTIAL_TTL_MS) };
 }
 
 export type ConfirmResult =
@@ -805,9 +826,6 @@ export async function resetSecondFactor(
 ): Promise<ResetResult> {
   const { targetIdentityId: target, operatorIdentityId: operator, now } = input;
   const allowed = input.operatorIssuers ?? operatorIssuers();
-  // M10-14: refused first, so an unset setting is named instead of looking like a wrong operator id
-  if (allowed.length === 0)
-    throw new SecondFactorResetRefused('CRM_OPERATOR_ISSUERS is not set: nobody is a platform operator here');
   if (!isUuid(target)) throw new SecondFactorResetRefused('--target must be an identity uuid');
   if (!isUuid(operator)) throw new SecondFactorResetRefused('--operator must be an identity uuid');
   if (!TICKET.test(input.ticketCode))
@@ -824,9 +842,13 @@ export async function resetSecondFactor(
       .select(['id', 'issuer'])
       .where('id', 'in', [target, operator])
       .execute();
-    const op = people.find((p) => p.id === operator);
-    if (!op || !allowed.includes(op.issuer))
-      throw new SecondFactorResetRefused('the operator is not a platform operator');
+    // an https-listed issuer, or an active console operator (crm-ops, M17-03, PADR-102 point 12)
+    if (!(await isPlatformOperator(tx, operator, allowed)))
+      throw new SecondFactorResetRefused(
+        allowed.length === 0
+          ? 'CRM_OPERATOR_ISSUERS is not set and the operator is not an active console operator'
+          : 'the operator is not a platform operator',
+      );
     if (!people.some((p) => p.id === target)) throw new SecondFactorResetRefused('no such target identity');
     const r = await tx
       .updateTable('iam.identity_credential')
@@ -834,6 +856,18 @@ export async function resetSecondFactor(
       .where('identity_id', '=', target)
       .where('status', 'in', ['pending', 'active'])
       .executeTakeFirst();
+    // M17-03 (PADR-102 point 5): a reset authenticator ends that operator's console sessions at once (a crm-ops identity has
+    // its operator row; any other identity matches none)
+    await tx
+      .updateTable('platform.operator_session')
+      .set({ ended_at: now, end_reason: 'factor_reset' })
+      .where(
+        'operator_id',
+        'in',
+        tx.selectFrom('platform.operator').select('id').where('identity_id', '=', target),
+      )
+      .where('ended_at', 'is', null)
+      .execute();
     const links = await tx
       .selectFrom('iam.identity_tenant')
       .select('sign_in_tenant')
