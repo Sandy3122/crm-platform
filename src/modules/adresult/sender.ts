@@ -9,7 +9,8 @@
 //     AD_RESULT_RETRY_MS = 60_000 (a turn that gave its attempt back comes again after this), AD_RESULT_LEASE_MS (turn.ts) = 60_000
 //   type OpenAdSender = (o: { tenantId, platform }) => AdResultSender | undefined   (src/app: the simulator outside production)
 //   type AdResultOpsCode = 'no_sender' | 'no_connection' | 'invalid_message' | 'not_supported' | 'unusable' | 'no_check'
-//     | 'our_error' | 'sender_died';  type AdResultOps = (o: { tenantId, platform, code }) => void   (operations only: codes)
+//     | 'our_error' | 'sender_died' | 'match_key_unreadable' | 'daily_limit';
+//   type AdResultOps = (o: { tenantId, platform, code }) => void   (operations only: codes)
 //   interface AdResultSendDeps { clock; registry: () => WorkRegistry; openSender?; rate?: ProcessRate; ops?: AdResultOps;
 //     check?: CheckDeps; random?: () => number; requestMs?: number }
 //   adResultSendKind(deps): WorkKind      pool c, priority 3, ordering required, never expires, hold/hold, 8 retries 1 s..60 s,
@@ -31,21 +32,24 @@
 //
 // One request, three short transactions, none open during the call:
 //   T1 (turn.ts)  lock the setting row, pick one due row, read it again (`checkBeforeSending`), make it `sending` (turn + 1)
-//   T2            `stillGoes` right before the request, and `last_attempt_at` (nothing else)
+//   T2            `stillGoesNow` right before the request, the hashes, and `last_attempt_at` (nothing else)
 //   call          the port, with a heartbeat; aborted at 15 s or when the claim is lost
 //   T3 (outcome)  lock the setting row, record the answer where the row is still `sending` with this turn
 // A database error inside the read of the answer to sharing (`retry`) rolls T1 back; the attempt is given back in a new
 // transaction, only where the row is still `waiting` with the turn T1 read.
 //
 // M16-12a part 2b (outline m16-12a2b with its DECIDED block):
-//   AdResultSendDeps.stopped (config CRM_AD_RESULTS_STOPPED): T1 takes nothing (`stop`) and T2 sends nothing for those platforms.
-//   AdResultSendDeps.pause: one DailyPause per sender kind (this process); a `daily_limit` answer sets it until the next Pacific
-//     midnight; T1 then only asks questions about taken results, T2 sends nothing.
-//   T2 makes the hashes (`hashedKeysOf`, the person read from the lead here, after `stillGoes`): only the keys the business switched
-//     on and the sender matches by (`sender.matchKeys`), only on the main way, never with a gbraid or wbraid (Google ignores them
-//     there). A hash-only turn with no hash left (the point was removed, or a sharer of it refused) gives its attempt back and ends
-//     `no_click_id`: no request. The final message is built here. Ops code `match_key_unreadable` when a stored value cannot be
-//     normalised (code only).
+//   AdResultSendDeps.stopped (config CRM_AD_RESULTS_STOPPED): T1 takes no new row (`stop`) and T2 sends nothing for those platforms;
+//     rows whose lease ended are still closed by the no-answer rules first (a request that was in the air is not lost). A stop
+//     marker of the tool in `slow_until` written after T1 is seen in T2's last look, and the attempt is given back.
+//   AdResultSendDeps.pause: one DailyPause per sender kind (this process); a `daily_limit` answer of scope `app` sets it until the
+//     next Pacific midnight (T1 then only asks questions about taken results, T2 sends nothing) and raises the ops code
+//     `daily_limit` once per platform and day; scope `account` moves only this business's `slow_until` (outcome.ts).
+//   T2 makes the hashes (`hashedKeysOf`) from what its last look read (`stillGoesNow`: the switches now and the person whose answer
+//     to sharing it checked; the lead is not read a second time): only the keys the business switched on and the sender matches by
+//     (`sender.matchKeys`), only on the main way, never with a gbraid or wbraid (Google ignores them there). A hash-only turn with
+//     no hash left (the point was removed, or a sharer of it refused) gives its attempt back and ends `no_click_id`: no request.
+//     The final message is built here. Ops code `match_key_unreadable` when a stored value cannot be normalised (code only).
 import type { AdResultSender, ProcessRate } from '../../platform/adresults/index.ts';
 import {
   DailyPause,
@@ -59,12 +63,12 @@ import { uuidv7 } from '../../platform/ids.ts';
 import type { SecretRef } from '../../platform/secrets/index.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { enqueue, type WorkContext, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
-import { inquiryResultFacts } from '../inquiry/index.ts';
-import { AD_RESULT_LIMITS, type CheckDeps, stillGoes } from './checks.ts';
+import { AD_RESULT_LIMITS, type CheckDeps, type StillGoes, stillGoesNow } from './checks.ts';
 import { turnAdConnection } from './connections.ts';
 import { type HashedKeys, hashedKeysOf } from './match-keys.ts';
 import { buildAdResultMessage, misfitReason } from './message.ts';
 import { recordAdResultAnswer } from './outcome.ts';
+import { isStopMarker } from './stop-marker.ts';
 import {
   type AdResultTurn,
   MISFIT_WAIT_MS,
@@ -96,7 +100,9 @@ export type AdResultOpsCode =
   | 'no_check'
   | 'our_error'
   | 'sender_died'
-  | 'match_key_unreadable';
+  | 'match_key_unreadable'
+  /** M16-12a part 2b: our app's daily limit (scope `app`) is used up; once per platform and Pacific day in this process */
+  | 'daily_limit';
 export type AdResultOps = (o: { tenantId: string; platform: AdPlatform; code: AdResultOpsCode }) => void;
 
 export interface AdResultSendDeps {
@@ -429,7 +435,7 @@ class Run {
     } catch (e) {
       return this.#ourFault(turn, e);
     }
-    await ctx.inTenant((tx) =>
+    const rec = await ctx.inTenant((tx) =>
       recordAdResultAnswer(
         tx,
         {
@@ -444,6 +450,8 @@ class Run {
         answer,
       ),
     );
+    // the one operations alert of the app's daily limit: the platform and the business it happened in (codes only)
+    if (rec.paused) this.#ops('daily_limit');
     return null;
   }
 
@@ -545,9 +553,11 @@ class Run {
       return null;
     };
     if (!(await tenantOpenIn(tx)).open) return back();
-    // M16-12a part 2b: the last check of an operations stop and of the daily pause, right before the call
-    if (deps.stopped?.includes(this.platform)) return back();
-    if (turn.kind === 'send' && deps.pause?.until(this.platform, now)) return back();
+    // M16-12a part 2b: an operations stop and the daily pause (both in memory) are checked again after the last look below
+    const held = () =>
+      deps.stopped?.includes(this.platform) === true ||
+      (turn.kind === 'send' && deps.pause?.until(this.platform, now) != null);
+    if (held()) return back();
     const connection = await turnAdConnection(tx, turn.connectionId);
     if (!connection) return back();
     // the connection is checked again in the LAST statement of T2 (a new snapshot): a swap, Disconnect or restore that committed
@@ -562,10 +572,13 @@ class Run {
                            and request_id is not null) and ${stillActive}) as ok`.execute(tx.db);
       return r.rows[0]?.ok ? connection : null;
     }
-    if (!turn.facts || !(await stillGoes(tx, turn.facts, deps.check))) return back();
-    // M16-12a part 2b: the hashes, after the last look (opt-out and erasure read above), in this transaction; then the final message
-    const hashes = await this.#hashes(tx, turn.facts, turn.channel);
-    if (hashes === 'gone') return back();
+    const look = turn.facts ? await stillGoesNow(tx, turn.facts, deps.check) : false;
+    if (!turn.facts || look === false) return back();
+    // M16-12a part 2b: a stop of operations that came after T1 holds here too (the tool's marker in `slow_until`, read last by the
+    // look, or the process's config list), as does the daily pause; the attempt is given back
+    if (isStopMarker(look.slowUntil, now) || held()) return back();
+    // the hashes, from what the last look read (switches now, the person checked), in this transaction; then the final message
+    const hashes = await this.#hashes(tx, turn.facts, turn.channel, look);
     if (turn.facts.clickId.kind === 'match_keys' && !hashes.phoneSha256 && !hashes.emailSha256) {
       await sql`
         update adresult.ad_result
@@ -586,33 +599,27 @@ class Run {
   }
 
   /**
-   * The hashes of this turn's person (read from the lead now, never carried from T1): the keys the business switched on that the
-   * sender matches by; none on the WhatsApp way or with a gbraid or wbraid. `gone`: the lead is not there any more.
+   * The hashes of the person the last look checked (`look.contactId`; the lead is not read again): only the keys switched on NOW
+   * (`look`, not T1's facts) that the sender matches by; none on the WhatsApp way or with a gbraid or wbraid; a hash-only turn only
+   * the keys T1 found.
    */
   async #hashes(
     tx: TenantTx,
     facts: NonNullable<AdResultTurn['facts']>,
     channel: AdResultTurn['channel'],
-  ): Promise<HashedKeys | 'gone'> {
+    look: StillGoes,
+  ): Promise<HashedKeys> {
     const key = facts.clickId;
     const keys = this.sender.matchKeys ?? {};
     const allowed = channel === 'main' && key.kind !== 'gbraid' && key.kind !== 'wbraid';
     const want = {
       phone:
-        allowed &&
-        facts.sendPhoneHash &&
-        keys.phoneSha256 !== undefined &&
-        (key.kind !== 'match_keys' || key.phone),
+        allowed && look.phone && keys.phoneSha256 !== undefined && (key.kind !== 'match_keys' || key.phone),
       email:
-        allowed &&
-        facts.sendEmailHash &&
-        keys.emailSha256 !== undefined &&
-        (key.kind !== 'match_keys' || key.email),
+        allowed && look.email && keys.emailSha256 !== undefined && (key.kind !== 'match_keys' || key.email),
     };
     if (!want.phone && !want.email) return {};
-    const lead = await inquiryResultFacts(tx, facts.result.inquiryId);
-    if (!lead) return 'gone';
-    return hashedKeysOf(tx, lead.contactId, this.platform, want, {
+    return hashedKeysOf(tx, look.contactId, this.platform, want, {
       skipped: () => this.#ops('match_key_unreadable'),
     });
   }

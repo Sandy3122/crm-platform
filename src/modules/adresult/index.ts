@@ -16,7 +16,9 @@ export {
   endOpenResult,
   type SendCheck,
   type SendFacts,
+  type StillGoes,
   stillGoes,
+  stillGoesNow,
 } from './checks.ts';
 export {
   AD_CONNECTION_HEALTHS,
@@ -101,6 +103,8 @@ export {
   type AdResultStopReason,
   type AdResultStopScope,
   adResultStopTarget,
+  isAdResultOperatorCode,
+  isStopMarker,
   resumeAdResults,
   stopAdResults,
   stopMarker,

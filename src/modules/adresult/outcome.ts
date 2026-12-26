@@ -10,7 +10,9 @@
 //  * `refused` only when no earlier request of this row may have reached the platform; otherwise the refusal does not prove the
 //    platform did not count the row: `unknown` / `platform_refused`, with the code.
 //  * M16-12a part 2b: `daily_limit` (the platform certainly did not count it): the attempt is given back, `first_attempt_at` is not
-//    written, the row is due at the next midnight in Los Angeles, and this process pauses sending to the platform until then.
+//    written, the row is due at the next midnight in Los Angeles. Scope `app` (our app's limit, Google's per Cloud project): this
+//    process pauses sending to the platform until then (`Recorded.paused` once per platform and day: the sender's operations
+//    alert). Scope `account` (this business's account only): only this business's `slow_until` moves to that midnight (greatest).
 //  * Every writer of `slow_until` keeps the later time (`greatest`): an answer of the platform never shortens an operations stop (a
 //    marker of 100 or 200 years, tools/ops/ad-results-stop.ts). The same holds for any later "try again" that clears the pace: it may
 //    clear only a time less than 50 years ahead, never a marker.
@@ -50,6 +52,8 @@ export interface Recorded {
   recorded: boolean;
   /** the notices queued with it */
   told: ('ad_results_access_expired' | 'ad_results_blocked')[];
+  /** M16-12a part 2b: this answer started the process's daily pause of the platform (`daily_limit`, scope `app`; once per day) */
+  paused?: true;
 }
 
 const FIRST = sql`first_attempt_at = coalesce(first_attempt_at, last_attempt_at)`;
@@ -109,6 +113,7 @@ export async function recordAdResultAnswer(
   };
   // the platform side first (true whatever happened to the row)
   let blocked = false;
+  let paused = false;
   switch (answer.kind) {
     case 'accepted':
       if (turn.mode === 'live' && current)
@@ -126,10 +131,18 @@ export async function recordAdResultAnswer(
       blocked = await health('blocked');
       if (blocked) await tell('ad_results_blocked');
       break;
-    case 'daily_limit':
-      // the quota is the platform's for the whole app: every business of this process waits until midnight in Los Angeles
-      if (turn.kind === 'send') c.pause?.set(turn.platform, nextPacificMidnight(now));
+    case 'daily_limit': {
+      if (turn.kind !== 'send') break; // a question is asked again at its time
+      const midnight = nextPacificMidnight(now);
+      // app: the quota of our whole app (Google: per Cloud project): every business of this process waits until midnight in LA
+      if (answer.scope === 'app') paused = c.pause?.set(turn.platform, midnight) === true;
+      // account: this business's own limit; only its pace waits (never shorter than what is set: an operations stop is a marker)
+      else if (current)
+        await sql`
+          update adresult.setting set slow_until = greatest(slow_until, ${midnight}::timestamptz)
+           where platform = ${turn.platform}`.execute(tx.db);
       break;
+    }
     default:
       break;
   }
@@ -139,7 +152,7 @@ export async function recordAdResultAnswer(
       : await recordCheck(tx, c, turn, answer, slowDown, random);
   // only a block of the connection that sends now ends the other open rows (never those meant for its successor)
   if (blocked) await endChannelBlocked(tx, now, turn);
-  return { recorded: n, told };
+  return paused ? { recorded: n, told, paused: true } : { recorded: n, told };
 }
 
 type SlowDown = (retryAt: Date | null) => Promise<Date>;
