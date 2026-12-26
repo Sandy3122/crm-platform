@@ -5523,7 +5523,7 @@ export interface paths {
         get: operations["getLeadSourceFieldMap"];
         /**
          * Save the whole field map of an incoming webhook
-         * @description Needs `integrations.manage` and `If-Match`. The map is replaced: a path not named loses its mapping. Targets as for a hosted form's map, plus `visit` `{part, name?, touch?}`: `part` is `value` (a URL value by `name`), `click_id` (by `name`), `page`, `referrer`, `visitor_id` or `clicked_at`; `touch` is `first` (default) or `latest` for a value, a page or a referrer. A mapped page address also gives the URL values and click ids in its query. A Location or an Inquiry field that is not the business's, or one an integration may not fill, is 400. Saving ends the values of the last test; its field names stay. Answers the saved map with its `warnings`. Audited as `lead_source.map_saved`.
+         * @description Needs `integrations.manage` and `If-Match`. The map is replaced: a path not named loses its mapping. Targets as for a hosted form's map, plus `visit` `{part, name?, touch?}`: `part` is `value` (a URL value by `name`), `click_id` (by `name`), `page`, `referrer`, `visitor_id`, `clicked_at` or `submitted_at`; `touch` is `first` (default) or `latest` for a value, a page or a referrer. A mapped page address also gives the URL values and click ids in its query. `submitted_at` is when the person sent the request: it dates the lead's first touch, never later than the delivery's arrival; without it, or when its value is missing or cannot be read as a time, the arrival dates the lead (and a mapped value that is missing or unreadable leaves the lead without a request channel). Readable: an ISO 8601 date and time with its zone (`Z` or an offset), a date alone (midnight UTC), or Unix time in seconds (10 digits) or milliseconds (13 digits); a date and time without a zone is not read. A Location or an Inquiry field that is not the business's, or one an integration may not fill, is 400. Saving ends the values of the last test; its field names stay. Answers the saved map with its `warnings`. Audited as `lead_source.map_saved`.
          */
         put: operations["setLeadSourceFieldMap"];
         post?: never;
@@ -5806,7 +5806,7 @@ export interface paths {
         };
         /**
          * Whether a Contact's results may be shared with ad platforms
-         * @description Needs `contacts.view` that reaches the Contact (as for the Contact itself). `state` is the one answer every sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention hold. `history` holds the person's records, newest first. A merged Contact answers 301 to the survivor's.
+         * @description Needs `contacts.view` that reaches the Contact (as for the Contact itself). `state` is the one answer every sending of results to an ad platform (Meta, Google) uses: `no` (never shared), `yes` (the person said yes) or `none` (no record: may be shared). A `no` comes from the person's own newest record, an opt-out from marketing messages on any of their phones or e-mails (also one they no longer have, until a later `yes`), or a retention hold. `history` holds the person's records, newest first. The `Allow` header names POST when the caller may record a choice. A merged Contact answers 301 to the survivor's.
          */
         get: operations["getContactAdSharing"];
         put?: never;
@@ -10533,7 +10533,7 @@ export interface components {
             last_refused_at: string | null;
             /** @description Why the last delivery was refused: `wrong_secret` (a delivery with a wrong secret came; anyone who knows the address can cause it, so it is not a fault of the tool), `paused` (a proven delivery came while paused) or `too_large`. */
             last_refused_code: string | null;
-            /** @description Choices that may surprise, never a refusal: `no_contact_field` (no path is mapped to a phone or an e-mail and the last test had no standard key for one), `id_field_is_contact` (the id field is a phone or an e-mail: two leads of one person count as one), `id_field_not_in_test` (the last test had no such path), `no_test_received` (switched on without a test). More may come. */
+            /** @description Choices that may surprise, never a refusal: `no_contact_field` (no path is mapped to a phone or an e-mail and the last test had no standard key for one), `id_field_is_contact` (the id field is a phone or an e-mail: two leads of one person count as one), `id_field_not_in_test` (the last test had no such path), `no_test_received` (switched on without a test), `submitted_at_not_mapped` (no path is mapped as `visit` `submitted_at`: every delivery is dated by its arrival, so leads a tool sends late or in bulk count as new requests). More may come. */
             warnings: string[];
             version: number;
             /** Format: date-time */
@@ -22841,6 +22841,8 @@ export interface operations {
             /** @description OK. */
             200: {
                 headers: {
+                    /** @description What the caller may do here, `GET, POST` or `GET`. */
+                    Allow?: string;
                     [name: string]: unknown;
                 };
                 content: {

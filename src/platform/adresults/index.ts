@@ -2,6 +2,20 @@
 // and the simulator. The Meta and Google adapters plug in behind the same port (M16-13a, M16-14b).
 export { AdResultsError, type AdResultsErrorCode, isAdResultsError, safeRefusalCode } from './errors.ts';
 export {
+  checkMetaToken,
+  createMetaSender,
+  META_API_VERSION,
+  META_GRAPH_HOST,
+  META_LIMITS,
+  type MetaAccount,
+  type MetaConnectionPurpose,
+  type MetaSenderOptions,
+  type MetaTestSeams,
+  type MetaTokenCheck,
+  metaEventJson,
+} from './meta.ts';
+export { classifyMetaError, type MetaErrorClass, metaAnswerOf, metaRetryAt } from './meta-errors.ts';
+export {
   afterNoAnswer,
   BUSY_FIRST_MS,
   BUSY_MAX_MS,
@@ -10,12 +24,14 @@ export {
   CHECK_END_MS,
   CHECK_MAX_QUESTIONS,
   CHECK_SPREAD,
+  DailyPause,
   isTooOld,
   MAX_RULES_PER_PLATFORM,
   MAX_SENDS_PER_RUN,
   NO_ANSWER_LAST_WAIT_MS,
   NO_ANSWER_WAITS_MS,
   nextCheckAt,
+  nextPacificMidnight,
   nextSendAt,
   noAnswerWaitMs,
   PER_BUSINESS_PER_MINUTE,
@@ -32,6 +48,7 @@ export {
   createSimulatedAdResults,
   type ReceivedMessage,
   SIMULATED_LIMITS,
+  SIMULATED_MATCH_KEYS,
   type SimBehaviour,
   type SimCheckBehaviour,
 } from './simulator.ts';
@@ -47,9 +64,14 @@ export {
   adResultMessageProblem,
   channelOf,
   checkAdResultMessage,
+  DAILY_LIMIT_SCOPES,
+  type DailyLimitScope,
+  MATCH_KEY_KINDS,
+  type MatchKeyKind,
   PLATFORM_ID_KINDS,
   type PlatformIdKind,
   platformIdOf,
+  platformIdOrNull,
   type RepeatRule,
   type SenderLimits,
   type SendMode,

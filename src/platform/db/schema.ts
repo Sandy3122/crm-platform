@@ -2056,6 +2056,8 @@ export type SourceCategory =
   | 'organic_social'
   | 'other'
   | 'unknown';
+/** M16-08f F2a: how a lead's request came in, the lead intake's channel (`first_touch_request_channel_known`). */
+export type RequestChannel = 'website' | 'webhook' | 'meta_form';
 
 export interface InquiryStageTable {
   tenant_id: TenantId;
@@ -2143,6 +2145,8 @@ export interface InquiryFirstTouchTable {
   wa_source_type: ColumnType<string | null, string | null, never>;
   first_touch_at: ColumnType<Date | null, Date | string | null | undefined, never>;
   captured_at: ColumnType<Date, Date | string, never>;
+  /** M16-08f F2a (schema 96): how the person's request came in; written by lead intake only, once; null for every other lead */
+  request_channel: ColumnType<RequestChannel | null, RequestChannel | null | undefined, never>;
 }
 
 export interface InquiryFirstTouchIdentifierTable {

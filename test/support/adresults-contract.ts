@@ -40,6 +40,10 @@ export interface AdResultsHarness {
   lastId(): string | null;
   counted(target: string, eventId: string, mode?: SendMode): number;
   requests(): number;
+  /** the code a refusal with free text becomes (default `unreadable`; an adapter that reads numbers only says `http_<status>`) */
+  unreadableRefusal?: string;
+  /** id kinds that have no test way at all: the case "test mode is never counted live" skips them (the sender must refuse them) */
+  noTestMode?: readonly PlatformIdKind[];
 }
 
 export interface AdResultsCase {
@@ -173,7 +177,7 @@ export const adResultsContract: AdResultsCase[] = [
   {
     name: 'test mode is never counted live',
     async run(h) {
-      for (const kind of kindsOf(h.sender)) {
+      for (const kind of kindsOf(h.sender).filter((k) => !h.noTestMode?.includes(k))) {
         const eventId = `ev_test_${kind}_000000000`;
         const answer = await h.sender.send(message(h, kind, { eventId }), {
           mode: 'test',
@@ -182,6 +186,20 @@ export const adResultsContract: AdResultsCase[] = [
         expect(answer).toEqual({ kind: 'accepted' });
         expect(h.counted(h.target, eventId, 'live')).toBe(0);
         expect(h.counted(h.target, eventId, 'test')).toBe(1);
+      }
+      for (const kind of h.noTestMode ?? []) {
+        const before = h.requests();
+        const code = await h.sender
+          .send(message(h, kind, { eventId: `ev_notest_${kind}_00000000` }), {
+            mode: 'test',
+            signal: new AbortController().signal,
+          })
+          .then(
+            () => 'answered',
+            (e: unknown) => (e instanceof AdResultsError ? e.code : 'other_error'),
+          );
+        expect(['not_supported', 'unusable']).toContain(code);
+        expect(h.requests()).toBe(before);
       }
     },
   },
@@ -306,7 +324,10 @@ export const adResultsContract: AdResultsCase[] = [
       if (!kind) throw new Error('no kind');
       h.will({ kind: 'refuse', code: '100' }, { kind: 'refuse', code: `Invalid phone ${PLANTED.phone}` });
       expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'refused', code: '100' });
-      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'refused', code: 'unreadable' });
+      expect(await h.sender.send(message(h, kind), live())).toEqual({
+        kind: 'refused',
+        code: h.unreadableRefusal ?? 'unreadable',
+      });
       expect(h.counted(h.target, EVENT_ID)).toBe(0);
     },
   },
@@ -460,4 +481,93 @@ export const adResultsContract: AdResultsCase[] = [
       expect(h.requests()).toBe(before);
     },
   },
+  // M16-12a part 2b: results matched by the person's hashed phone or e-mail
+  {
+    name: "a hash-only message (no platform id, at least one hash) is counted by the sender's matchKeys repeat rule, or refused as not_supported when the sender has none; it never leaves then",
+    async run(h) {
+      const keys = (h.sender as { matchKeys?: Partial<Record<string, SenderLimits>> }).matchKeys;
+      const before = h.requests();
+      const only = (eventId: string, field: 'phoneSha256' | 'emailSha256') =>
+        ({
+          eventId,
+          target: h.target,
+          eventTime: new Date(h.clock.now().getTime() - 3_600_000),
+          [field]: SAMPLE_HASH,
+        }) as unknown as AdResultMessage;
+      if (!keys || Object.keys(keys).length === 0) {
+        expect(await errorCode(h.sender.send(only('ev_hash_only_none_0000', 'phoneSha256'), live()))).toBe(
+          'not_supported',
+        );
+        expect(h.requests()).toBe(before);
+        return;
+      }
+      for (const field of ['phoneSha256', 'emailSha256'] as const) {
+        const rule = keys[field];
+        if (!rule) {
+          expect(await errorCode(h.sender.send(only(`ev_hash_only_${field}_0`, field), live()))).toBe(
+            'not_supported',
+          );
+          continue;
+        }
+        const eventId = `ev_hash_only_${field}_1`;
+        expect(await h.sender.send(only(eventId, field), live())).toEqual({ kind: 'accepted' });
+        await h.sender.send(only(eventId, field), live());
+        expect(h.counted(h.target, eventId), `the repeat rule of ${field}`).toBe(expectedAfterTwo(rule));
+        // the platform has no click age rule for a hash: nothing but the event's own age refuses it
+        expect(rule.clickMaxAgeMs).toBeNull();
+      }
+    },
+  },
+  {
+    name: 'a message with no platform id and no hash is refused (invalid_message) and never leaves; so is one with two ids',
+    async run(h) {
+      const before = h.requests();
+      const none = {
+        eventId: 'ev_nothing_to_match_0000',
+        target: h.target,
+        eventTime: new Date(h.clock.now().getTime() - 60_000),
+      } as unknown as AdResultMessage;
+      expect(await errorCode(h.sender.send(none, live()))).toBe('invalid_message');
+      const [kind] = kindsOf(h.sender);
+      if (kind) {
+        const other = PLATFORM_ID_KINDS.find((k) => k !== kind && h.sender.limits[k] !== undefined);
+        if (other) {
+          const two = message(h, kind, { eventId: 'ev_two_ids_0000', [other]: SAMPLE_IDS[other] });
+          expect(await errorCode(h.sender.send(two, live()))).toBe('invalid_message');
+        }
+      }
+      expect(h.requests()).toBe(before);
+    },
+  },
+  {
+    name: 'a hash that is not 64 lower-case hex characters is refused and the error holds no part of it',
+    async run(h) {
+      const [kind] = kindsOf(h.sender);
+      if (!kind) throw new Error('no kind');
+      const before = h.requests();
+      for (const bad of ['plain.person@example.invalid', 'A'.repeat(64), 'a'.repeat(63)])
+        expect(await errorCode(h.sender.send(message(h, kind, { phoneSha256: bad }), live()))).toBe(
+          'invalid_message',
+        );
+      expect(h.requests()).toBe(before);
+    },
+  },
+  ...(['app', 'account'] as const).map(
+    (scope): AdResultsCase => ({
+      name: `daily_limit, scope ${scope}: the platform certainly did not count it; the answer names the scope, nothing is counted, and the same event id is accepted after`,
+      async run(h) {
+        const [kind] = kindsOf(h.sender);
+        if (!kind) throw new Error('no kind');
+        const eventId = `ev_daily_limit_${scope}_0000`;
+        h.will({ kind: 'daily_limit', scope } as unknown as SimBehaviour);
+        expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({
+          kind: 'daily_limit',
+          scope,
+        });
+        expect(h.counted(h.target, eventId)).toBe(0);
+        expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({ kind: 'accepted' });
+        expect(h.counted(h.target, eventId)).toBe(1);
+      },
+    }),
+  ),
 ];

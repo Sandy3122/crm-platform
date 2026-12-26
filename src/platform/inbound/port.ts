@@ -243,6 +243,11 @@ export interface LeadIntakeRequest extends InboundCall {
   readonly consentSource: 'meta_lead_form' | 'website_form' | 'webhook';
   /** when the person sent the form (the vendor's time), the first-touch time and the consent time */
   readonly submittedAt: Date;
+  /**
+   * M16-08f F2a: the time of the request could not be proven (an incoming webhook's mapped "submitted at" was missing or could
+   * not be used): the lead is made, dated at the arrival, but gets no request channel (so no automatic answer later)
+   */
+  readonly requestNotProven?: true;
 }
 
 export type LeadIntakeResult =

@@ -205,7 +205,7 @@ Google gets no name: the business picks one of its Google conversion actions for
 | `custom_data.event_source`, `lead_event_source` | `crm`; the product's name |
 | `custom_data.value`, `currency` | Only when the business switched value on |
 | WhatsApp ads instead: `action_source` `business_messaging`, `messaging_channel` `whatsapp`, `whatsapp_business_account_id`, `ctwa_clid` | The business's account and the click id; no lead id |
-| Website clicks instead: `fbc`, `fbp`, and what Meta requires for the kind of event | Read again in M16-13c; the website address is cut to its domain |
+| Website clicks instead: `fbc` only | Read again 2026-12-26: a `system_generated` event **without** `event_source` and `lead_event_source` (Meta: that form is only for leads of its own forms). No page address, no browser name, no `fbp` |
 | **Never** | Page path, IP address, Location, notes, messages, sensitive or health fields (treatment, doctor) |
 
 **Corrections.** A stage moved back sends nothing. If a value was sent to Google and the event proves wrong, value 0 is sent for the same
@@ -447,6 +447,7 @@ joins that visit to the chat, once; (4) unused codes are deleted; (5) the chat's
 - [x] A tapped button joins UTM values to the chat; without the code the chat works as before.
 - [x] A used, expired, invented or other business's code joins nothing and is not told to the sender.
 - [x] If the code cannot be made, the button still opens WhatsApp.
+Repair ahead of the task, 2026-12-24 (branch `m16-06-long-ad-address`, `test/inbound-processing-fixes.test.ts`): the first message after an ad click was not processed when the ad address, the click id or the headline was longer than 500 characters. Now only the value that is too long is left out.
 Isolation cases: another tenant's code. Known limit: Gallabox's own ad data stays unproven until a real click.
 Part 1 built 2026-12-25 (migration 000090; export format 12; tests: `test/chat-click-*.test.ts`, `test/proofs/a1-m16-chat-click.test.ts`; migration-reviewer and isolation-auditor, findings repaired). Step 5 is done: click ids of a chat, of the
 sender's first message and of a joined visit go 90 days after the message was sent; an erasure empties the ad data of the chat at once. Nothing makes or takes a code yet.
@@ -501,7 +502,7 @@ three Ads pages, the first two took 14. The browser is not told which rights a p
 Part A3a built 2026-12-25 (branch `m16-07-value-meanings`; reviewed by isolation-auditor and, in two rounds, ui-reviewer): page "Meaning of values" under Ads with two tabs, "Meanings" and "Lead source": list, add, edit, delete, order with two buttons per row (`OrderButtons`, saved with all the ids), empty states with an example, refusals and warnings in words, a 412 that keeps what was typed. New route `GET /v1/tracking/fields` (the choice fields a meaning may set, through the one `readableChoiceFields`; contract only added, nothing breaking, oasdiff v1.46.0). The URL values page links to it.
 
 Repair round after review (2026-12-25, same branch): the sheet keeps the row and version it opened with, and Reload merges what was typed with the newest row (no silent undo of a colleague's change); a row deleted by somebody else leaves the sheet open with a note; a delete that finds nothing counts as done; order buttons hide while a search is typed; texts and sizes trimmed as the reviewers asked. The list is flat on purpose: the first meaning of a field wins, so grouping by URL value would hide the real order.
-Link to add later: the links from the campaign report and the lead page to this page come with part A3b (the campaign report is in `main` since #332). "Waiting for a meaning", "Also fill older leads" and the count are part A3b (they need 03b part 2). The order route has no `If-Match`: the list of ids is the check, so a list that changed answers 400 or 404 and the page reads it again.
+Part A3b done 2026-12-26 (UI review in two rounds, findings repaired): a third tab "Waiting for a meaning" (choose a URL value, see its values that no meaning matches with how many leads each came with, "Give a meaning" opens the sheet with the value filled in); the button "Fill older leads" and, right after a meaning is saved, "Also fill older leads?": the count first, what will and will not change, then start, running and done, a count that went out of date counted again, a stop because a meaning changed, and a person without `inquiries.view` for every Location told why it is not offered. Links to the page from the lead's visit section (a value with no label), from the campaign report (nothing to group by, and the row "Not matched yet"). Everything is in the API; nothing was added on the server. The API reports no number of leads done, only running, finished or stopped, so the screen shows "running" and "finished", and the count shown is the one from before the start. The browser cannot know a person's rights: the count is asked, and a 403 is shown as "not offered" in words. JavaScript: the Meaning page chunk is 11.5 kB gzip (was 7.4); all JavaScript 656.79 of 700 kB. Tests: unit tests of the rules and words, `apps/web/tests/ads-fill.spec.ts` (9, green on 2026-12-26 on the page alone). After review: the dialog after a save opens only when the quiet count says some lead would get a value; a stop that happened while the window was closed is told. The order route has no `If-Match`: the list of ids is the check, so a list that changed answers 400 or 404 and the page reads it again.
 - [x] A meaning and a source rule can be added, changed, ordered and deleted by a business manager with no developer. (browser spec `apps/web/tests/ads-meaning.spec.ts`, written, runs at the milestone close; unit tests `meaning-rules.test.ts`)
 - [x] `GET /v1/tracking/fields` lists no field or option the caller may not read, and nothing of another business. (`test/tracking-fields.test.ts`)
 Link to add (M16-09 review, 2026-12-25): the page "Meaning of values" adds both links to itself when it is built: from the campaign report (the empty state "A grouping appears here once a URL value has a meaning." and the row "Not matched yet") and from the lead page. The campaign report has no link to it until then.
@@ -653,7 +654,7 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-08f Messages in lead automations
-Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2 to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
+Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2a done 2026-12-26 (migration 000096); F2b to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
 
 Found on 2026-12-25: `send_message` was for bookings only "until M16-08", and no task held it. Plan checked by plan-approver.
 
@@ -664,7 +665,9 @@ Rules:
 - A template takes the first name and the Location's name, nothing else. A name that is not known becomes a neutral word.
 - When a message cannot go, staff get one Task on the lead and the next steps go on.
 
-Parts: F1 the limit by number and STOP; F2 the action for leads; F3 the screen; F4 the example "Answer a new lead"; F5 contacts, marketing only. F2 is never merged before F1.
+F2a built 2026-12-26 (migration 000096, export format 16): `inquiry.first_touch.request_channel` (`website`, `webhook`, `meta_form`) says how the person's own request came in. Lead intake writes it once; a lead typed by staff, sent through the public API or made earlier has none, so it never gets an answer without a marketing yes. An incoming webhook can map the time the person sent the form ("submitted at": Unix seconds or milliseconds, a date, or a date and time with its zone). A mapped time that is missing or cannot be read: the lead is made as always, dated at the arrival, without a request channel. No path mapped: a warning (`submitted_at_not_mapped`), never a block. Tests: `test/inquiry-request-channel.test.ts`, `inquiry-request-channel-api.test.ts`. Follow-ups for F3: show on the source when times could not be read; say that a website form is dated by its arrival.
+
+Parts: F1 the limit by number and STOP; F2 the action for leads (F2a how the request came in, F2b the action); F3 the screen; F4 the example "Answer a new lead"; F5 contacts, marketing only. F2 is never merged before F1.
 
 - [ ] A stranger's number typed into a form many times gets one message an hour at most.
 - [ ] A number that said STOP gets no answer; staff get a Task.
@@ -715,7 +718,7 @@ Reviewers: independent-reviewer.
 # Part B — the sending engine
 
 ## M16-11a Opt-out from sharing results
-Status: in progress (Claude Code; part 1 of 2, the server, done 2026-12-25 on branch `m16-11a-ad-sharing`; part 2, the panel on the person's page and the choice in the form map, to do) · Depends on: nothing (it no longer waits for M16-10) · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
+Status: done (part 1 of 2, the server, done 2026-12-25 on branch `m16-11a-ad-sharing`; part 2, the panel on the person's page and the choice in the form map, done 2026-12-26) · Depends on: nothing (it no longer waits for M16-10) · Migration: **yes** · Decisions: PADR-014, 029, 035, 101
 Steps: (1) an append-only record in the Contact module: "no" or "yes" to sharing with ad platforms, with its source (form field, staff, webhook); (2) staff set it on the person's page; (3) a person who opted out of marketing messages on any channel counts
 as opted out here too; (4) a "yes" is kept because Google asks for it; (5) merge, erasure, history.
 - [ ] A person without any record may be sent; a person with an opt-out never is.
@@ -726,7 +729,8 @@ Part 1 built 2026-12-25 (migration 000091; export format 13; `src/modules/contac
 Decided on the way (amendment 8 to PADR-101, `05f` section 45): a "yes" from a form, Meta lead or webhook never beats a "no", because anybody who knows a phone number can send one; it waits on the person, unconfirmed, until staff record a "yes".
 When a number with a STOP leaves a person, the person keeps a "no" of their own. A form's "no" counts from its arrival, its "yes" from when it was sent. After a move the newest choice of everybody comes across, also of merged people.
 The boxes close when M16-11b and M16-12a send by this answer. Release the workers before the API; going back below schema 91: `docs/runbooks/deploy-release.md`.
-Reviewers: migration-reviewer, isolation-auditor.
+Part 2 built 2026-12-26 (web only, no migration), repaired after the ui-review: a section "Sharing with ad platforms" on the person's page (`screens/contact/ad-sharing.tsx`, its own lazy chunk) and the choice "Sharing with ad platforms" in the field map of a hosted form and of an incoming webhook (the shared `lead-forms-target.tsx`; sent as a `consent` with the purpose `ad_sharing`; "A tick allows sharing" or "A tick stops sharing"). The section asks "May ad platforms be told?" and says yes, no or no choice, since when and from where for the person's own choice, an opt-out from marketing messages or a hold in one sentence each, a form's yes that waits behind an earlier no, and a yes that does not count while an opt-out or a hold comes first. Staff can record a no or a yes, each with one sentence of what it does (and when a yes counts); the buttons are drawn only when the read says the `Allow` header, and the answer is read again before each press, so a stale page never puts a yes over a colleague's no and nothing is sent when that read fails. Meta lead forms have no map screen in the web app, so the choice is not offered there (follow-up; their API takes the same choice). Tests: unit for the rules and words, 6 browser tests in `tests/ad-sharing.spec.ts`.
+Reviewers: migration-reviewer, isolation-auditor (part 1); ui-reviewer (part 2).
 
 ## M16-11b Rules and the send record
 Status: done 2026-12-25 (Claude Code; part 1, the storage, the rules and the record; part 2, events fill the record, on branch `m16-11b-events-to-record`; both audited; the open boxes need the sender and close with M16-12a) · Depends on: M16-11a · Migration: **yes** · Decisions: PADR-005, 034, 049, 101
@@ -763,6 +767,7 @@ Port changes of plan 12b-14 section 3.1, also in part 1: the answer `later` (too
 Isolation cases: the connection of one tenant is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 Part 2a built 2026-12-26 (no migration; outline `.local/m16-plans/m16-12a2-outline.md` with its two top blocks): the work kind `ad_results.send` (pool c, at most half of pool c per process through `WorkerPoolOptions.kindGroup`; the claim query is unchanged), one sender per business and platform (`src/modules/adresult/sender.ts`): T1 picks one row and makes it `sending` (`turn.ts`), T2 reads it again right before the request, the call runs with no transaction open, T3 records the answer fenced by the turn (`outcome.ts`). One lock order: the setting row, the connection rows, the result rows. The answers `busy` say whether the platform may have taken the request (`taken: no | maybe`); an attempt the platform did not count is given back and leaves `first_attempt_at` empty, so a later win can still open the row. Alerts to the business for expired access and a blocked account (once a day per connection); faults of our own to operations (codes only). Every request goes over the connection its turn was given, read again right before the request (its token reference is passed to the adapter); an answer of a connection that is no longer the active one, or of another mode, changes only its own row, never the health, the pace or other rows. Every stop of a claim names its next wake or none; a business that is not open is not woken. Outside production only the simulator is wired; production has no sender, rows wait. Part 2b: sending by hashes only, `daily_limit`, the "nothing accepted for a day" notice, the stop tool.
+Part 2b built 2026-12-26 (no migration; outline `.local/m16-plans/m16-12a2b-outline.md` with its blocks on top; normalisation checked against the platforms' pages that day): a lead with no click id is matched by the hashed primary phone or e-mail when the business switched that key on (`match-keys.ts`, the only holder of a plain value; Meta and Google each get their own hash; never on WhatsApp, never with a gbraid or wbraid); the hashes are made right before the request, after the last look; a number shared with another active person who refused is not sent. Switching a key on opens the never-tried `no_click_id` rows again (`reopen.ts`). A hash-only Google result is too old after 63 days. The port's `daily_limit` answer carries a scope: `app` (our app's limit: Google's) pauses sending (not the status questions) for every business of the process until midnight in Los Angeles and raises one operations alert (`daily_limit`, platform and business) per platform and day; `account` moves only that business's `slow_until` to that midnight. The last look right before the request answers what it read (switches now, the person checked); the hashes use only that, and a stop marker written after the check holds there too. The notice "nothing accepted for a day" (`daily.ts`, hourly, once per dry spell). The emergency stop: config `CRM_AD_RESULTS_STOPPED` and `tools/ops/ad-results-stop.ts` (runbook `docs/runbooks/ad-results.md`); every writer of `slow_until` keeps the later time.
 
 ## M16-12b Ad results: connection, rules and log screens
 Status: in progress (part 1, the routes: built 2026-12-26 on branch `m16-12b-ad-result-routes`; part 2, the screens: todo) · Depends on: M16-12a, decision 5 · Migration: no · Decisions: PADR-070, 101
@@ -781,24 +786,34 @@ Reviewers: isolation-auditor, ui-reviewer.
 # Part C — Meta results
 
 ## M16-13a Connect Meta and send results of lead-form leads
-Status: todo · Depends on: M16-12b · Migration: **yes**, small (connection table) · Decisions: PADR-041, 045, 101
+Status: in progress · part 1 (the adapter: exact requests, answers, token check; nothing calls it yet) done 2026-12-26; part 2 (account lookup per business, wiring, check when connecting, texts) is to do · Depends on: M16-12b · Migration: no (its table came with C0, 000093) · Decisions: PADR-041, 045, 101
 Steps: (1) read Meta's facts again; (2) connect with a dataset id and an Events Manager token, kept in the secret store; (3) the exact fields of the table, one event per request; (4) error
 classes: expired, refused, blocked, busy; (5) the go-live check list: the business opens "Manage categories" in Events Manager and says what is limited; (6) simulator.
 - [ ] The request holds exactly the fields of the table; a test fails on any extra field.
 - [ ] An event older than 7 days is `too_old` and never sent.
 - [ ] A blocked dataset shows "Blocked by Meta" and stops sending; the product offers no other name or dataset as a way around.
 - [ ] An ordinary retry is within 48 hours with the same id; after that the result ends with a reason.
+- [ ] If the Meta adapter answers `daily_limit`, the scope criteria of M16-14b (before scope `account`) are met first.
+Meta's facts read again 2026-12-26 (recommended options taken under the owner's M16 instruction):
+- API version v27.0 in one constant. One event per request; the token is a form field in the body, never in an address or a log.
+- Sent means: a 2xx answer that says one event was received. A 2xx without that is "not known".
+- Meta's error numbers are kept, its texts never. Wrong or expired token, missing permission, blocked, and "wait" each have their own answer; everything unknown is a refusal of that one result.
+- Connecting checks the token once by reading the dataset's name. Only "Meta did not accept this token" saves nothing; any other answer is saved with "Meta did not let us check it. The first result will show whether it works."
+- For part 2 (safety review 2026-12-26): the account is read in the turn's own business, from the active row only, with purpose, dataset and secret reference of the same row; one sender per business; test seams never from configuration; the token check runs before anything is stored; the same dataset typed for test and live gets a warning (test events would count live), never a block.
+- Go-live check list (words with links, nothing blocks): choose the data source category (Meta gives 60 days, then limits by itself); on a limited dataset someone confirms our event names in Events Manager; Meta's test code is not a sandbox, so a test uses a second dataset; do not change the dataset later.
 Isolation cases: the token of one business is never used for another; another tenant's connection answers 404.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-13b Send results of WhatsApp ad leads
-Status: todo · Depends on: M16-13a, M16-06 · Migration: **yes**, small · Decisions: PADR-052, 081, 101
+Status: todo · Depends on: M16-13a, M16-06 · Migration: no (its table came with C0, 000093) · Decisions: PADR-052, 081, 101
 Building uses the simulator. No lock: a chat without a click id sends nothing, with the reason `no_click_id`. The owner's test click through Gallabox is advised.
 Steps: (1) the business's WhatsApp account and its dataset; (2) only "Lead received" and "Qualified", by click id; (3) Meta removes no duplicates here, so a send without an answer is **not** repeated: it ends as "not known"; (4) a
 warning if the business also uses Gallabox's own conversion feature, because each lead would count twice.
 - [ ] A WhatsApp ad lead that becomes qualified sends one event; a chat without a click id sends none and says so.
 - [ ] A timeout never leads to a second send.
 - [ ] Booking, visit and payment are not offered for WhatsApp, and the screen says why.
+Open for this task: how a WhatsApp result can be tested. Until then the adapter refuses it in test mode, because Meta would count it live.
+Noted 2026-12-26: Meta also takes WhatsApp leads without a click id in some countries (hashed contact and page). Not built; the text says "This chat has no click id", never "Meta cannot take it".
 Isolation cases: another tenant's chat, account or dataset.
 Reviewers: migration-reviewer, isolation-auditor.
 
@@ -807,6 +822,7 @@ Status: todo · Depends on: M16-13a, M16-04 · Migration: no · Decisions: PADR-
 A switch of its own, off at first.
 Steps: (1) read Meta's rules again and fix the exact fields and the kind of event; if they need a page path or IP address, stop and ask the owner; (2) build `fbc` from the stored click; (3) simulator.
 - [ ] Only leads with a stored Meta click are sent.
+- [ ] "Lead received" for website leads warns that the website's own Pixel may already report the lead, which would count twice. A warning, never a block.
 - [ ] No page path, treatment word or IP address is in the request.
 Isolation cases: as M16-13a.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -816,11 +832,13 @@ Reviewers: isolation-auditor, independent-reviewer.
 # Part D — Google results
 
 ## M16-14a Google sign-in
-Status: todo · Depends on: M16-12b · Migration: **yes**, small · Decisions: PADR-041, 101
+Status: todo · Depends on: M16-12b · Migration: no (its table came with C0, 000093) · Decisions: PADR-041, 101
 Steps: (1) read Google's facts again; (2) sign-in with the `datamanager` scope only: state, PKCE, one-time code; the refresh token in the secret store; (3) account number and a conversion action per event; (4) status, reconnect, remove.
 - [ ] A forged, reused or other business's sign-in answer connects nothing.
 - [ ] No code or token is in an address we keep, a log or an API answer.
 - [ ] Expired or removed access shows "Reconnect".
+Part 1 built 2026-12-24 (branch `m16-14a1b-google-sign-in-client`): the client only (`src/platform/adresults/google-oauth.ts`: sign-in address with state and PKCE, exchange with a check of the granted scope, refresh), two optional platform settings and a local fake; `test/google-oauth-client.test.ts`, 15 tests. No request went to Google. No storage, no route, no screen, so no box is ticked.
+There is no revoke call on purpose: it would end the access of every business connected with the same Google person. Part 2 (after the connection storage) adds the return address, which also refuses a suspended, restoring or moving business, the state table, the cookie and the card.
 Isolation cases: the sign-in belongs to the business that started it; another tenant's connection answers 404.
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
@@ -830,6 +848,9 @@ Steps: (1) the exact fields of the table; (2) keep `request_id`, ask for the res
 - [ ] The request holds exactly the fields of the table: no phone or e-mail unless the business switched it on, and then only hashed.
 - [ ] "Accepted" is shown only after Google's result, not after its first answer.
 - [ ] A click older than 90 days is `too_old` (63 days when only a hashed phone or e-mail is sent); expired access loses no result that is still young enough.
+- [ ] Google's limits (checked 2026-12-26, https://developers.google.com/data-manager/api/devguides/limits): per Google Cloud project, so shared by all businesses, 100,000 mutate requests a day and 300 a minute. The adapter reads ErrorInfo `metadata.quota_limit` (`...PerDayPerProject` = the day: `daily_limit` with scope `app`, paused until midnight Pacific; `...PerMinutePerProject` = the minute: `busy`). Our pace is 20 a minute per business, so from about 15 busy businesses on we hit the 300 a minute: 14b needs a process-wide pace for Google or several events per request (up to 2,000).
+- [ ] Before any adapter answers `daily_limit` with scope `account` (Google answers `app`): the status questions of taken results go on during that business's pause (today they wait with its pace), and the business is told when it hits its own limit day after day (today such rows end `too_old` with no notice).
+- [ ] A daily share per business of the app's shared Google limit is decided and built: today one busy business can use up the 100,000 a day for every business.
 Isolation cases: one business per request; the token of one business is never used for another.
 Reviewers: isolation-auditor, independent-reviewer.
 

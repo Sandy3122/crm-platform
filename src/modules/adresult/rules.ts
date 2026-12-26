@@ -14,7 +14,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { isCurrencyCode } from '../../platform/locale/index.ts';
 import { listStages } from '../inquiry/index.ts';
-import { locationExists } from './settings.ts';
+import { locationExists } from './location.ts';
 import {
   AD_RULE_EVENTS,
   AD_VALUE_MODES,

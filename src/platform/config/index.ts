@@ -64,6 +64,12 @@ export interface Config {
    */
   adResultsSimulator?: { nodeEnv: 'development' | 'test' } | undefined;
   /**
+   * M16-12a part 2b: CRM_AD_RESULTS_STOPPED, a comma-separated list of ad platforms (`meta`, `google`) that this process sends
+   * nothing to, for every business (also one made, moved in or restored later). The emergency stop of operations, together with
+   * tools/ops/ad-results-stop.ts for the processes not yet restarted (runbook). A name that is no platform stops the start.
+   */
+  adResultsStopped?: readonly ('meta' | 'google')[] | undefined;
+  /**
    * M12-12a (PADR-050): CRM_WEBHOOK_LOCAL_RECEIVERS, comma-separated plain-http origins on this machine
    * (`http://localhost:4010`) that webhooks may also be sent to. Everything else still needs https and a public address.
    * Accepted only when NODE_ENV is `development` or `test`; every other value stops the start of the API and the worker.
@@ -83,6 +89,13 @@ export interface Config {
   meta?:
     | { appSecret: string; verifyToken: string; appId: string | undefined; graphVersion: string }
     | undefined;
+  /**
+   * M16-14a (PADR-101, 041): the platform's own Google OAuth web client, for signing in to the Data Manager API:
+   * CRM_GOOGLE_OAUTH_CLIENT_ID and CRM_GOOGLE_OAUTH_CLIENT_SECRET, together or not at all. Absent = Google sign-in is "not
+   * available on this system yet". The secret is a function, so a printed or serialised Config never holds its value; an
+   * error names the setting, never a value. Putting both into the secret store is the owner's go-live action.
+   */
+  googleOAuth?: { clientId: string; clientSecret: () => string } | undefined;
   /**
    * M11-10 (PADR-030, 058): the one files helper (src/platform/files). FILES_ROOT is the absolute folder of the local-disk
    * adapter (development and tests); FILES_ENCRYPTION_KEY the 32-byte AES-256-GCM key (base64) that encrypts every stored
@@ -469,6 +482,19 @@ function webhookLocalReceivers(env: NodeJS.ProcessEnv): string[] | undefined {
   });
 }
 
+function adResultsStopped(env: NodeJS.ProcessEnv): ('meta' | 'google')[] | undefined {
+  const raw = (env.CRM_AD_RESULTS_STOPPED ?? '').trim();
+  if (raw === '') return undefined;
+  const out: ('meta' | 'google')[] = [];
+  for (const entry of raw.split(',')) {
+    const p = entry.trim();
+    if (p !== 'meta' && p !== 'google')
+      throw new Error('CRM_AD_RESULTS_STOPPED must be a comma-separated list of ad platforms: meta, google');
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
 function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
   const appSecret = env.CRM_META_APP_SECRET || undefined;
   const verifyToken = env.CRM_META_VERIFY_TOKEN || undefined;
@@ -483,6 +509,26 @@ function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
   if (!/^v\d{1,3}\.\d{1,2}$/.test(graphVersion))
     throw new Error('CRM_META_GRAPH_VERSION must look like v27.0');
   return { appSecret, verifyToken, appId, graphVersion };
+}
+
+/** Google's web client ids end in this domain (Cloud Console, "Clients" page). */
+export const GOOGLE_CLIENT_ID = /^[0-9A-Za-z][0-9A-Za-z._-]{0,199}\.apps\.googleusercontent\.com$/;
+
+function googleOAuthClient(env: NodeJS.ProcessEnv): Config['googleOAuth'] {
+  const clientId = env.CRM_GOOGLE_OAUTH_CLIENT_ID || undefined;
+  const secret = env.CRM_GOOGLE_OAUTH_CLIENT_SECRET || undefined;
+  if (clientId === undefined && secret === undefined) return undefined;
+  if (clientId === undefined || secret === undefined)
+    throw new Error(
+      'CRM_GOOGLE_OAUTH_CLIENT_ID and CRM_GOOGLE_OAUTH_CLIENT_SECRET are given together or not at all',
+    );
+  if (!GOOGLE_CLIENT_ID.test(clientId))
+    throw new Error(
+      'CRM_GOOGLE_OAUTH_CLIENT_ID must be a Google web client id (*.apps.googleusercontent.com)',
+    );
+  if (secret.length < 16 || secret.length > 512 || /\s/.test(secret))
+    throw new Error('CRM_GOOGLE_OAUTH_CLIENT_SECRET must be 16 to 512 characters without spaces');
+  return { clientId, clientSecret: () => secret };
 }
 
 function webhookParkKey(value: string | undefined): string | undefined {
@@ -637,11 +683,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         ? { nodeEnv: env.NODE_ENV }
         : undefined,
     webhookLocalReceivers: webhookLocalReceivers(env),
+    ...(adResultsStopped(env) ? { adResultsStopped: adResultsStopped(env) } : {}),
     unite: {
       sandboxUrl: env.UNITE_SANDBOX_URL || undefined,
       productionUrl: env.UNITE_PRODUCTION_URL || undefined,
     },
     meta: metaApp(env),
+    googleOAuth: googleOAuthClient(env),
     files: filesStore(env),
     signup: signupSettings(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },

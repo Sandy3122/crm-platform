@@ -7,6 +7,8 @@ export {
   type AdSharingRecord,
   type AdSharingState,
   type AdSharingStatus,
+  adMatchPointKinds,
+  adMatchPoints,
   adSharingHistory,
   adSharingState,
   adSharingStatus,

@@ -102,9 +102,38 @@ export type ContactField = (typeof CONTACT_FIELDS)[number];
 export const CHANNELS = ['whatsapp', 'sms', 'email'] as const;
 export type Channel = (typeof CHANNELS)[number];
 export type MapKind = 'contact' | 'inquiry_field' | 'location' | 'consent' | 'ignore' | 'visit';
+/**
+ * What the person picks under "Where the answer goes". `ad_sharing` (M16-11a) is a tick box that is the person's yes or no to
+ * sharing results with ad platforms. The API has no kind of that name: it is a `consent` with the purpose `ad_sharing`
+ * (`{purpose: 'ad_sharing', choice}`), which `pickOf` and `bodyOf` translate in both directions.
+ */
+export type PickKind = MapKind | 'ad_sharing';
 /** What a hosted form's question can be mapped to. An incoming webhook also has `visit` (SOURCE_KINDS). */
-export const KINDS: readonly MapKind[] = ['contact', 'inquiry_field', 'location', 'consent', 'ignore'];
-export const SOURCE_KINDS: readonly MapKind[] = [...KINDS, 'visit'];
+export const KINDS: readonly PickKind[] = [
+  'contact',
+  'inquiry_field',
+  'location',
+  'consent',
+  'ad_sharing',
+  'ignore',
+];
+export const SOURCE_KINDS: readonly PickKind[] = [...KINDS, 'visit'];
+
+/** What a ticked box means for sharing results with ad platforms. */
+export const SHARING_CHOICES = ['yes', 'no'] as const;
+export type SharingChoice = (typeof SHARING_CHOICES)[number];
+
+/** The kind a saved mapping shows as: a consent whose purpose is `ad_sharing` is its own pick. */
+export function pickOf(map: { kind: string; target?: unknown }): PickKind {
+  const target = (map.target ?? {}) as Record<string, unknown>;
+  if (map.kind === 'consent' && target.purpose === 'ad_sharing') return 'ad_sharing';
+  return SOURCE_KINDS.find((k) => k === map.kind) ?? 'contact';
+}
+
+/** The body the API takes for a pick: the sharing choice is sent as a consent with the purpose `ad_sharing`. */
+export function sharingBody(choice: SharingChoice): { kind: 'consent'; target: Record<string, unknown> } {
+  return { kind: 'consent', target: { purpose: 'ad_sharing', choice } };
+}
 
 /** A part of the lead's visit an incoming webhook can fill (M16-05); a URL value or a click id names itself. */
 export const VISIT_PARTS = ['value', 'click_id', 'page', 'referrer', 'visitor_id', 'clicked_at'] as const;
@@ -201,7 +230,7 @@ ${scriptTag(origin, websiteKey)}
   return `${script}<form id="lead-form">
   <label>Full name <input name="full_name" required></label>
   <label>Phone <input name="phone" type="tel" required></label>
-  <!-- A consent box: mark it data-consent; its name is the key you map as consent. Other tick boxes are answers.
+  <!-- A consent box: mark it data-consent; its name is the key you map, as consent or as sharing with ad platforms. Other tick boxes are answers.
   <label><input type="checkbox" name="offers_ok" data-consent> I agree to be contacted about offers</label>
   -->
   <input type="text" name="${HONEYPOT}" value="" autocomplete="off" tabindex="-1" aria-hidden="true"

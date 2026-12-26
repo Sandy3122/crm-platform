@@ -271,6 +271,10 @@ export function createLeadIntake(deps: {
         organic: req.attribution.organic,
         provenance: 'captured',
         firstTouchAt: req.submittedAt,
+        // M16-08f F2a: a request the person made here (a form, a webhook, a Meta lead form), written once with the lead; the
+        // only writer, so a lead typed by staff or sent through the public API never has it
+        // (not when the time of the request could not be proven: a webhook's mapped "submitted at" missing or unusable)
+        ...(req.requestNotProven ? {} : { requestChannel: req.channel }),
         // only a Meta lead id is kept as one; a website's submission id is the page's own (its entry is the dedupe)
         ...(req.channel === 'meta_form' && REF.test(req.leadRef)
           ? { identifiers: { metaLeadId: req.leadRef } }

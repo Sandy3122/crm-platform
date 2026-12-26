@@ -57,8 +57,19 @@ export type FieldTarget =
   | VisitTarget
   | { readonly kind: 'ignore' };
 
-/** M16-05: where a value of a tool's body goes in the lead's visit. */
-export type VisitPart = 'value' | 'click_id' | 'page' | 'referrer' | 'visitor_id' | 'clicked_at';
+/**
+ * M16-05: where a value of a tool's body goes in the lead's visit. M16-08f F2a: `submitted_at` is the moment the person sent
+ * the request (the lead's first touch time, never later than its arrival); it rides with the visit parts because, like them,
+ * it is no answer of the person, and so the contract's closed list of kinds stays as it was.
+ */
+export type VisitPart =
+  | 'value'
+  | 'click_id'
+  | 'page'
+  | 'referrer'
+  | 'visitor_id'
+  | 'clicked_at'
+  | 'submitted_at';
 export interface VisitTarget {
   readonly kind: 'visit';
   readonly part: VisitPart;

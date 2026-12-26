@@ -23,7 +23,12 @@ import {
   hasTouch,
   KINDS,
   type MapKind,
+  type PickKind,
+  pickOf,
+  SHARING_CHOICES,
+  type SharingChoice,
   SOURCE_KINDS,
+  sharingBody,
   type Touch,
   VISIT_PARTS,
   type VisitPart,
@@ -33,6 +38,8 @@ import {
   contactFieldWords,
   kindWords,
   listWords,
+  sharingChoiceWords,
+  sharingTickWords,
   touchWords,
   visitPartWords,
 } from './lead-forms-words';
@@ -74,7 +81,10 @@ export function useTarget(
   options: { visit?: boolean; focusBlocked?: boolean } = {},
 ) {
   const target = (existing?.target ?? {}) as Target;
-  const [kind, setKind] = useState<MapKind>(existing?.kind ?? 'contact');
+  const [kind, setKind] = useState<PickKind>(existing ? pickOf(existing) : 'contact');
+  const [sharing, setSharing] = useState<SharingChoice | ''>(
+    SHARING_CHOICES.find((c) => c === target.choice) ?? '',
+  );
   const [contact, setContact] = useState<ContactField>(
     CONTACT_FIELDS.find((f) => f === target.field) ?? 'full_name',
   );
@@ -117,9 +127,14 @@ export function useTarget(
   /** The body to send, or null with the problems set on the boxes. */
   const validate = (): TargetValue | null => {
     const found: Errors = {};
-    let body: TargetValue = { kind, target: {} };
+    let body: TargetValue = { kind: kind === 'ad_sharing' ? 'consent' : kind, target: {} };
     if (kind === 'contact') body = { kind, target: { field: contact } };
     if (kind === 'consent') body = { kind, target: { channel, purpose: 'marketing' } };
+    if (kind === 'ad_sharing') {
+      // nothing is chosen for the person: a tick that means the wrong thing would stop, or allow, sharing by mistake
+      if (sharing === '') found.sharing = t('leadForms.sharing.required', 'Choose what a ticked box means.');
+      else body = sharingBody(sharing);
+    }
     if (kind === 'inquiry_field') {
       if (inquiry === NONE) found.inquiry = t('leadForms.map.inquiry.required', 'Choose a field.');
       else if (isChoice) {
@@ -185,6 +200,11 @@ export function useTarget(
     setLocationText,
     channel,
     setChannel,
+    sharing,
+    setSharing: (choice: SharingChoice | '') => {
+      setSharing(choice);
+      setErrors((e) => ({ ...e, sharing: undefined }));
+    },
     part,
     setPart,
     urlName,
@@ -370,6 +390,21 @@ export function TargetFields({ s }: { s: TargetState }) {
           onChange={(v) => s.setChannel(CHANNELS.find((x) => x === v) ?? 'whatsapp')}
         />
       ) : null}
+      {kind === 'ad_sharing' ? (
+        <SelectField
+          name="sharing"
+          label={t('leadForms.map.sharing', 'What a ticked box means')}
+          description={t(
+            'leadForms.map.sharing.help',
+            'For a tick box about ads. A tick that allows sharing is a box like “You may tell ad platforms what came of my enquiry”; one that stops it is a box like “Do not use my details for ads”. Only a ticked box counts; an unticked box records nothing. A yes from a form never overrides a no on record: it waits for staff.',
+          )}
+          value={s.sharing}
+          placeholder={t('leadForms.map.sharing.choose', 'Choose what a tick means')}
+          options={SHARING_CHOICES.map((x) => ({ id: x, label: sharingChoiceWords(x) }))}
+          onChange={(v) => s.setSharing(SHARING_CHOICES.find((x) => x === v) ?? '')}
+          {...(errors.sharing ? { error: errors.sharing } : {})}
+        />
+      ) : null}
       {kind === 'visit' ? (
         <>
           <SelectField
@@ -474,6 +509,10 @@ export function targetSummary(
           );
     }
     case 'consent':
+      if (target.purpose === 'ad_sharing')
+        return t('leadForms.summary.adSharing', 'Sharing with ad platforms: a tick {choice}', {
+          choice: sharingTickWords(target.choice === 'no' ? 'no' : 'yes'),
+        });
       return t('leadForms.summary.consent', 'Consent to be contacted by {channel}', {
         channel: channelWords((CHANNELS.find((c) => c === target.channel) ?? 'whatsapp') as Channel),
       });

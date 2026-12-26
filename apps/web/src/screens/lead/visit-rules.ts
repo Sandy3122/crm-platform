@@ -30,6 +30,10 @@ export function otherValues(values: readonly VisitValue[]): VisitValue[] {
   return values.filter((v) => !usual.includes(v.name) && v.value !== '');
 }
 
+/** Whether the visit carries a value of a name nobody has given a label: it shows by its name, so it has no meaning yet. */
+export const hasUnnamedValue = (values: readonly VisitValue[]): boolean =>
+  otherValues(values).some((v) => !v.label);
+
 export type TouchKind = 'only' | 'first' | 'latest' | 'latest_only';
 
 /**

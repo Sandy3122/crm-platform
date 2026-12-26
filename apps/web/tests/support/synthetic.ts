@@ -123,6 +123,11 @@ export async function mockApi(page: Page, handlers: Record<string, Answer>): Pro
       route.request().method() === 'GET'
         ? route.fulfill({ json: { contact_id: id('contact', 1), preference: null, effective: 'any', updated_at: null } })
         : route.fulfill({ status: 405, body: '' }),
+    // ... and the sharing choice (M16-11a): no record, which is the neutral answer
+    '/v1/contacts/:id/ad-sharing': (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ json: { contact_id: id('contact', 1), state: 'none', reason: null, history: [] }, headers: { allow: 'GET, POST' } })
+        : route.fulfill({ status: 405, body: '' }),
     ...handlers,
   };
   await page.route(/\/v1\/(?!auth\/)/, serverError); // the fallback: registered first, so it is tried last
