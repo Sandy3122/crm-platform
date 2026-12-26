@@ -1,10 +1,10 @@
 // The words of the notices screen (M17-22), from codes (the server sends codes only). Plain sentence case; "business" and
 // "customer", never one industry's words.
 
-import { i18n } from '@lingui/core';
 import { OpsError } from '@ops/api/client';
 import type { Notice, NoticeState } from '@ops/api/notices';
 import { countryName, planWord } from '@ops/lib/business-words';
+import { i18n } from '@ops/lib/i18n';
 import { problemWords } from '@ops/lib/problem-words';
 import { t } from '@ops/lib/t';
 
