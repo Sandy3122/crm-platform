@@ -644,13 +644,22 @@ steps while runs of it are kept is refused (400 `setups.id` `reused`, also in th
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
-Status: todo · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
+Status: in progress (Claude Code; part 1, the server of "try it", built 2026-12-26 on branch `m16-08e-try-it`; open: the try panel, run history, examples) · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
 Steps: (1) "Try with a lead": which Setups match and which condition failed, only for a lead the person may see; (2) run history per Setup; (3) four examples, off: Google lead, Facebook lead, lead without
 source, repeated lead.
 - [ ] A try changes nothing, sends nothing and leaves no run.
 - [ ] The history names the Setup and the condition that failed, without values.
 Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
+Part 1 built 2026-12-26 (server only, no migration; outline `.local/m16-plans/m16-08e-try-outline.md`): `POST /v1/workflows/{id}/try` with `entity_id`, `version` (draft, or the live
+version) or the builder's unsaved `definition` (checked as a save checks it). Staff only, `workflows.manage`, 20 tries a minute per person. The request's transaction is made read-only before
+anything is read (`readOnlyFromHere` in `src/platform/db`: PostgreSQL then refuses every write, and refuses to switch back; refused inside a savepoint), so a try cannot write a run, a work
+item, an event, a notice or an audit row. The conditions are judged by the engine's own function, moved unchanged out of the timer into `src/platform/automation/judge.ts`. The lead
+follows the Lead page's rule (`leadForViewer`, now shared with the Lead routes); a held lead (also for a holder, so nothing is audited) or an erased one is 404 like another business's. A
+condition on a field the person may not read (the run-history rule), on the tags of a Contact whose tags the tags route would refuse them (a treating relationship is not enough there) or on visits without `bookings.view` for the whole business
+(a visit condition reads the Contact's bookings in every Location) answers `not_shown`, and so does its Setup. The answer holds the builder's Setup and condition ids, positions and codes, never a value or a title, and
+lists what a try cannot tell (`messages_checked_when_it_runs`, `changes_by_earlier_setups`, `already_running`, `step_guards`); a start filter is `not_judged`. Leads only: another start is 400
+`trigger_event` `not_supported`. Tests (test-writer): `test/db-read-only.test.ts`, `test/workflow-try-api.test.ts`. Reviewed 2026-12-26 by isolation-auditor (two rounds; the tags rule repaired in the second): safe to merge.
 
 ## M16-08f Messages in lead automations
 Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2 to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
