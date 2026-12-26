@@ -142,3 +142,35 @@ export async function runBusinessAction<T>(
   await db.withPlatform((tx) => write(tx, clock, actor, meta, 'done', null, correlationId));
   return out;
 }
+
+/**
+ * M17-15: an ops action that runs in several transactions of its own across the businesses a person belongs to (sign a staff
+ * user out everywhere, block their sign-in, reset their second factor through the command's own function), so it can be
+ * handed neither one `withPlatform` nor one `withTenant`. The same rows as runBusinessAction: 'attempted' first (the work
+ * does not run when it cannot be written), then 'done', or 'refused' / 'failed' when the work threw. No business id: the
+ * action names a person, and the businesses' own audit rows say where it reached.
+ */
+export async function runAcrossBusinesses<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const correlationId = actor.correlationId ?? uuidv7();
+  try {
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, 'attempted', null, correlationId));
+  } catch {
+    throw new OpsLogUnavailable();
+  }
+  let out: T;
+  try {
+    out = await fn();
+  } catch (e) {
+    const { result, code } = outcomeOf(e);
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, result, code, correlationId));
+    throw e;
+  }
+  await db.withPlatform((tx) => write(tx, clock, actor, meta, 'done', null, correlationId));
+  return out;
+}

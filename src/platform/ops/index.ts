@@ -1,14 +1,28 @@
 // The operator console's platform side (M17, PADR-102). M17-02: operator accounts and the activity log. M17-03: the
 // sign-in (e-mail code + authenticator code, issuer crm-ops) and the sessions. M17-04: the one permission point and the one
 // activity-log helper of ops actions.
+// M17-15 People and M17-18 Our team and the activity log
 export {
   type OpsActionMeta,
   type OpsActor,
   OpsLogUnavailable,
   recordOpsRefusal,
+  runAcrossBusinesses,
   runBusinessAction,
   runPlatformAction,
 } from './activity.ts';
+export {
+  ACTIVITY_CSV_COLUMNS,
+  ACTIVITY_CSV_MAX,
+  ACTIVITY_PAGE_MAX,
+  type ActivityEntry,
+  ActivityFilterError,
+  type ActivityFilters,
+  checkActivityFilters,
+  csvField,
+  listOperatorActions,
+  operatorActionsCsv,
+} from './activity-log.ts';
 export {
   changeOperatorRole,
   createFirstOwner,
@@ -16,6 +30,9 @@ export {
   FirstOwnerRefused,
   type FirstOwnerState,
   firstOwnerState,
+  inviteOperator,
+  LastOwnerRefused,
+  listOperators,
   OPERATOR_ACTION_RESULTS,
   OPERATOR_ISSUER,
   OPERATOR_ROLES,
@@ -23,11 +40,16 @@ export {
   type OperatorActionEntry,
   OperatorActionInputError,
   type OperatorActionResult,
+  OperatorInviteRefused,
+  OperatorResetRefused,
   type OperatorRole,
+  type OperatorView,
   openOperatorEmail,
   operatorByEmail,
   operatorEmailHash,
   recordOperatorAction,
+  refuseLastActiveOwner,
+  resetOperatorSecondFactor,
   sealOperatorEmail,
 } from './operators.ts';
 export {
@@ -75,3 +97,17 @@ export {
   verifyOperatorCode,
   verifyOperatorTotp,
 } from './sign-in.ts';
+export {
+  exactAddress,
+  findStaffUser,
+  isStaffUser,
+  noticeSecondFactorReset,
+  StaffActionIncomplete,
+  type StaffActionInput,
+  type StaffBusiness,
+  StaffRefused,
+  type StaffUserView,
+  setStaffSignInBlocked,
+  signOutStaffEverywhere,
+  staffUserView,
+} from './staff.ts';
