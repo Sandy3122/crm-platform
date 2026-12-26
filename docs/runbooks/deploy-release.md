@@ -76,6 +76,7 @@ not checked by anybody, so check them yourself:**
   Every hour the worker checks again, and each logs `retention.erasure_key_unfit` with `reason_code = fingerprint_key_wrong` (or `fingerprint_key_missing`: a key version was dropped) for that business. Nothing stops. Set an alarm on both reason codes. Until a business has erased somebody nothing can be checked: compare the three places by hand now and after each change of secrets. The operations host is not checked.
 - `CRM_SIGNUP_DAILY_CAP=0`: signup stays closed until B10 is done. Without the setting it is 50 a day.
 - `CRM_DB_IDENTITY_REMOVER_PASSWORD`: only for the bootstrap and the operations host, **never** for the API or the worker.
+- `CRM_DB_OWNER_PASSWORD`: the password of `crm_owner`, the owner of every table, who can switch row level security off. Only for the bootstrap (A2, B4) and the migration (A3, B6), **never** for the API, the worker or the operator commands (none of them logs in as the owner). It must differ from `CRM_DB_PASSWORD` and `CRM_DB_IDENTITY_REMOVER_PASSWORD`: with `NODE_ENV=production` the bootstrap stops when it is missing or the same as one of them, names the setting and changes nothing. A database made by a release before this setting: the first B4 with it gives `crm_owner` the new password: B3 just before still uses `CRM_DB_PASSWORD`, B6 and every later step `CRM_DB_OWNER_PASSWORD`.
 - **The encrypted connection to the database.** [code] [never on AWS] RDS for PostgreSQL 15 and later refuses a connection without encryption: `rds.force_ssl` is 1 unless somebody changes it
   ([AWS, Using SSL with a PostgreSQL DB instance](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html), read 2026-12-24). Leave it at 1. Our code sets nothing for it, so without these settings nothing connects:
   - `PGSSLMODE=verify-full` for the API, the worker and every command. The database package (`pg` 8.23.1) reads it, switches encryption on and checks the certificate and the name of the server.
@@ -119,7 +120,7 @@ NODE_ENV=production npm run db:bootstrap
 ```
 
 The settings come from the environment, never typed in the command (it would stay in the shell's history): `ROOT_DATABASE_URL` (the master user), `CRM_DB_NAME`,
-`CRM_DB_PASSWORD`, `CRM_DB_IDENTITY_REMOVER_PASSWORD` (another one). Passwords: ASCII letters, digits and signs, no space.
+`CRM_DB_PASSWORD`, `CRM_DB_IDENTITY_REMOVER_PASSWORD` (another one), `CRM_DB_OWNER_PASSWORD` (a third one, for `crm_owner` only). Passwords: ASCII letters, digits and signs, no space.
 The name: a-z, 0-9 and _.
 
 **Use `NODE_ENV=production` for every real database, for this command and for the migration.** A tunnel or a socket proxy to a real database looks like your own machine: without the setting nothing protects you there.
@@ -157,11 +158,11 @@ After the bootstrap the master user has no right of its own on the new database,
 
 **A3. Migrate.** [Mac: from empty to schema 82, a few seconds] [code: the password in `PGPASSWORD`]
 
-`DATABASE_URL` is `postgres://crm_owner@<address of the database>:5432/<your name>`, **without a password**. The password of `crm_owner` is `CRM_DB_PASSWORD`: A2 gave it to this role as well.
+`DATABASE_URL` is `postgres://crm_owner@<address of the database>:5432/<your name>`, **without a password**. The password of `crm_owner` is `CRM_DB_OWNER_PASSWORD`, its own (A2); the application password does not open it.
 The database package and `psql` take it from `PGPASSWORD` when the address has none:
 
 ```
-export PGPASSWORD="$CRM_DB_PASSWORD"
+export PGPASSWORD="$CRM_DB_OWNER_PASSWORD"
 export DATABASE_URL="postgres://crm_owner@$CRM_DB_HOST:${CRM_DB_PORT:-5432}/$CRM_DB_NAME"
 NODE_ENV=production npx graphile-migrate migrate
 ```
