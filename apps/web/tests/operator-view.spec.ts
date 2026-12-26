@@ -1,6 +1,7 @@
 // M17-16/17: a read-only session of one of the platform's operators shows its banner on every page (one spec), and the
 // hand-off page takes the code out of the address before anything else. Screenshots (light, dark, right-to-left) are local
 // only (git-ignored). The API is mocked; no server runs.
+import AxeBuilder from '@axe-core/playwright';
 import { expect, mockSignedIn, test } from './fixtures';
 
 const LOOK_SESSION = {
@@ -12,20 +13,29 @@ const LOOK_SESSION = {
 };
 
 for (const look of [
-  { name: 'light', scheme: 'light' as const, rtl: false },
-  { name: 'dark', scheme: 'dark' as const, rtl: false },
-  { name: 'rtl', scheme: 'light' as const, rtl: true },
+  { name: 'light', scheme: 'light' as const, rtl: false, view: 'look' },
+  { name: 'dark', scheme: 'dark' as const, rtl: false, view: 'look' },
+  { name: 'rtl', scheme: 'light' as const, rtl: true, view: 'look' },
+  { name: 'support', scheme: 'light' as const, rtl: false, view: 'support' },
 ]) {
-  test(`the founder look banner shows on the page (${look.name})`, async ({ browser }) => {
+  test(`the operator banner shows on the page (${look.name})`, async ({ browser }) => {
     const context = await browser.newContext({ colorScheme: look.scheme, viewport: { width: 1280, height: 800 } });
     if (look.rtl) await context.addInitScript(() => localStorage.setItem('crm-locale', 'ar'));
     await mockSignedIn(context);
     await context.route('**/v1/auth/session', (route) =>
-      route.request().method() === 'GET' ? route.fulfill({ json: LOOK_SESSION }) : route.fallback(),
+      route.request().method() === 'GET'
+        ? route.fulfill({ json: { ...LOOK_SESSION, operator_view: look.view } })
+        : route.fallback(),
     );
     const page = await context.newPage();
     await page.goto('/');
-    await expect(page.locator('[data-state="operator-look"]')).toBeVisible();
+    await expect(page.locator(`[data-state="operator-${look.view}"]`)).toBeVisible();
+    await expect(page.getByText('Operator console')).toBeVisible();
+    if (look.name === 'light') {
+      // one accessibility check for the screen (light, left to right)
+      const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+      expect(r.violations.map((v) => v.id)).toEqual([]);
+    }
     await page.screenshot({ path: `screenshots/operator-view-look-${look.name}.png` });
     await context.close();
   });
