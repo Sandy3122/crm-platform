@@ -6,6 +6,9 @@
 // Synthetic data only.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { newTotpCredential } from '../src/platform/identity/second-factor.ts';
@@ -18,6 +21,7 @@ import { makeOperator } from './support/ops.ts';
 const keys = testKeys();
 const clock = new TestClock('2026-12-26T18:00:00Z');
 const ONLY_OWNER = 'only.owner.glass@ops.example.invalid';
+const MAIL_FILE = join(tmpdir(), `ops-glass-mail-${process.pid}-${Date.now()}.txt`);
 let t: TestDb;
 
 function run(args: string[], input: string) {
@@ -35,6 +39,7 @@ function run(args: string[], input: string) {
       CRM_DB_PASSWORD: DB_PASSWORD,
       CRM_IDENTITY_HMAC_KEY: keys.hmacKey.toString('base64'),
       CRM_IDENTITY_ENCRYPTION_KEY: keys.encryptionKey.toString('base64'),
+      CRM_DEV_MAIL_FILE: MAIL_FILE,
     },
   });
   return { code: r.status, out: `${r.stdout}\n${r.stderr}` };
@@ -73,7 +78,7 @@ async function stateOf(op: { operatorId: string; identityId: string }) {
       await q('select end_reason from platform.operator_session where operator_id = $1', op.operatorId)
     ).map((r) => r.end_reason),
     log: await q(
-      `select action, reason_code, ticket, result from platform.operator_action where operator_id = $1`,
+      `select action, reason_code, ticket, result, result_code from platform.operator_action where operator_id = $1`,
       op.operatorId,
     ),
   };
@@ -97,6 +102,8 @@ describe('tools/ops/reset-operator-factor.ts', () => {
     const done = run([...ARGS, '--yes'], `${ONLY_OWNER}\n`);
     expect(done.code, done.out).toBe(0);
     expect(done.out).not.toContain('example.invalid');
+    expect(done.out).toContain('Notice e-mailed to the operator.');
+    expect(readFileSync(MAIL_FILE, 'utf8')).toContain(`to: ${ONLY_OWNER}\nsecond factor: reset_by_operator`);
     expect(await stateOf(op)).toEqual({
       credentials: ['revoked'],
       sessions: ['factor_reset'],
@@ -106,6 +113,7 @@ describe('tools/ops/reset-operator-factor.ts', () => {
           reason_code: 'lost_phone',
           ticket: 'OPS-9001',
           result: 'done',
+          result_code: 'break_glass',
         },
       ],
     });

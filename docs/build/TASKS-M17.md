@@ -308,20 +308,57 @@ Reviewers: ui-reviewer.
 # Part B — Businesses
 
 ## M17-06 Business list and business page
-Status: todo · Depends on: M17-05 · Migration: maybe (read functions)
+Status: built 2026-12-26 (Claude Code), branch `m17-06-businesses`, waits for isolation-auditor and ui-reviewer · Depends on: M17-05 · Migration: no
 Steps: list of businesses (name of the business, country, state, mode, plan, staff seats used, locations used, bundle
 end, decision-due flag, created); filters by state, plan, country, decision-due; search by business name or id;
 business page with the same facts plus recent ops actions. Counts through approved platform read functions.
-- [ ] Shows no customer data; counts only (test).
-- [ ] Support and billing roles see the list; actions they may not do are not shown.
+Choices made (standing permission of 2026-12-26; review fixes of the same day): no migration. The list pages FIRST: one
+page of ids from the dispatcher role (state and a whole id narrowed in SQL, newest id first, `businessIdPage` in
+`src/platform/tenancy`), then only that page's businesses are read, each in its own `withTenant` transaction. A filter
+that needs a business's own data (plan, country, decision-due, a name part) walks the ids a chunk at a time and stops once
+the page is full and one more matches (`total` is then null, `more` true). A business that cannot be read is an
+unreadable row (id, state, mode) and the route logs its id and error code. Search text goes in a POST body
+(`POST /businesses/search`), never in a URL. Open for the owner: a read function across businesses (one query for the
+filters) needs `tools/checks/db-catalog.ts` to allow it (it forbids SECURITY DEFINER functions), so it is not drafted.
+Reads write no activity-log row. "Mode" is the tenant's normal or maintenance; a test business shows a "Test" badge.
+Server: `src/platform/ops/businesses.ts` (list, facts, recent actions, options), routes
+`src/platform/http/ops/business-routes.ts` (all through `router.route`), `api/ops-openapi.yaml` (tag Businesses).
+Screens: `apps/ops/src/pages/businesses.tsx` (filters and page in the address, the business id in links, never the
+name), `apps/ops/src/pages/business.tsx`; the tab title is the page name only.
+- [x] Shows no customer data; counts only (test). Evidence: `test/ops-businesses.test.ts:129` (only the allowed keys on
+  list rows and the page; a synthetic customer of the business never appears), `:158` (recent actions are codes and
+  ids), `:242` (filters, search in the body, paging first with an exact total, early stop with `total` null), `:282`
+  (an unreadable business is a row with its error code; the list still answers), `:336` (no session and a CRM session:
+  401 on every route), `:354` (unknown and malformed id: the same 404), `:361` (unknown on the CRM address).
+- [x] Support and billing roles see the list; actions they may not do are not shown. Evidence: server
+  `test/ops-businesses.test.ts:182` (support and billing read), `:194` (billing refused and logged); screens
+  `apps/ops/src/lib/business-filters.test.ts` (what each role may start; filters in the address), browser specs
+  `apps/ops/tests/businesses.spec.ts` (11, with one axe check per screen; billing sees no create buttons and no resend;
+  run once locally after the review fixes: 11 passed).
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M17-07 Create a business from the panel
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 (Claude Code), branch `m17-06-businesses` (with M17-06), waits for isolation-auditor · Depends on: M17-06 · Migration: no
 Steps: "New business" form (business name, country, time zone, currency, plan, first admin's e-mail) → the
 `create-tenant` function plus the first admin's invite; resend the invite; "New test business" (`create-sandbox`).
-- [ ] A business created in the panel equals one created by the command (same rows, same audit).
-- [ ] The first admin gets the invite and can sign in to the CRM.
+Choices made: the panel and `tools/ops/create-tenant.ts` both call `createBusiness` (`src/app/provision.ts`), which
+gained the time zone, currency and plan (the command got `--time-zone`, `--currency`, `--plan`); the test business
+calls `createSandbox`. Every create needs a reason and a ticket (`src/platform/ops/policy.ts`; the commands store the
+ticket in the audit), and the steps are logged as attempted, then the result (`runBusinessSteps`). Resending the invite is
+its own action (`business.invite_resend`), only for a business being set up or active (else 409 `business_state`); the
+operator is the actor of the invite's audit row. A plan other than
+the starting plan needs the owner (`plan.set`). A test business also invites its admin when it is made. The admin's
+address goes only into the request body and the invite: never into the activity log, a URL or a log line.
+- [x] A business created in the panel equals one created by the command (same rows, same audit). Evidence:
+  `test/ops-create-business.test.ts:175` (the command run as a process against the panel: the same row counts in every
+  business table, the same audit rows and the same tenant, location and plan rows; the invite is the only addition).
+- [x] The first admin gets the invite and can sign in to the CRM. Evidence: `test/ops-create-business.test.ts:232`
+  (the link from the dev mail file signs the admin in, `POST /v1/auth/invite` answers `signed_in`; a resend voids the
+  earlier link; after use a resend is refused 409; the resend's own log rows; the operator as the audit actor), `:269`
+  (a suspended business gets no new invite, 409 `business_state`), `:290` (plan needs the owner), `:321` (422 names
+  fields only; the address is in no answer, log line or activity-log row), `:371` (test business made once, repeat
+  changes nothing, another address 409). Screens: `apps/ops/src/pages/new-business.tsx`, `new-test-business.tsx`, unit tests
+  `apps/ops/src/lib/business-form.test.ts`, browser specs in `apps/ops/tests/businesses.spec.ts`.
 Reviewers: isolation-auditor.
 
 ## M17-08 Plans and limits
@@ -349,49 +386,82 @@ Reviewers: isolation-auditor.
 # Part C — Money
 
 ## M17-11 Manual billing in the panel
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built, reviews pending (Claude Code, branch m17-11-billing-panel) · Depends on: M17-06 · Migration: no
 Steps: business → Billing: record a bundle (3, 6, 12 months), a payment, a correction (add-only, as today); invoice
 list per business and for all businesses; billing role allowed.
-- [ ] Same rules as `record-bundle` (one invoice number sequence, no reuse, add-only corrections).
+- [x] Same rules as `record-bundle` (one invoice number sequence, no reuse, add-only corrections). Evidence:
+  `test/ops-billing.test.ts` (12): the panel and the CLI share one invoice sequence, the same refusals (bad term 422,
+  overlap 409), a correction voids the old bundle, a payment is recorded once, support refused, a CRM session refused on
+  all 13 routes. Routes `src/platform/http/ops/billing-routes.ts`; panel `apps/ops/src/pages/business-billing.tsx`,
+  Money page `apps/ops/src/pages/money.tsx` (every business's invoices and the payment matters).
 Reviewers: isolation-auditor.
 
 ## M17-12 Razorpay and Stripe: payment links
-Status: todo · Depends on: M17-11 · Migration: yes
+Status: built, reviews pending (core m17-12-payments-core; ops routes and UI m17-11-billing-panel) · Depends on: M17-11 · Migration: yes
 Steps: `razorpay` and `stripe` adapters on the payment port; Platform → Payments: an owner enters keys (into the
 locked safe, never shown again), switches each provider on or off (owner, authenticator code again); provider per business
 (rupees → Razorpay, else Stripe, changeable); "Send payment link" for a due bundle; provider callbacks at
 `/ops-hooks/razorpay` and `/ops-hooks/stripe` with signature check; payment recorded once per provider event id;
 invoice issued as today. Test modes only in CI. No card data stored.
-- [ ] A forged or replayed callback records nothing.
-- [ ] The same payment event twice records one payment.
-- [ ] Providers off: no link can be made; manual billing still works.
+- [x] A forged or replayed callback records nothing. Evidence: `test/payments-online.test.ts` (forged, replayed, stale).
+- [x] The same payment event twice records one payment. Evidence: same file (replay, concurrent event ids).
+- [x] Providers off: no link can be made; manual billing still works. Evidence: `test/ops-billing.test.ts` (link refused
+  `provider_off`, the bundle and payment still recorded); `test/payments-online.test.ts`.
+Note: ops side on m17-11-billing-panel: Platform → Payments (`apps/ops/src/pages/platform-payments.tsx`; keys owner
+only with step-up, never echoed, `production` passed through: test-mode keys refused in production), provider per
+business, "Send payment link" and the link list on the business billing panel.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-13 Automatic renewal (optional per business)
-Status: todo · Depends on: M17-12 · Migration: yes
+Status: built, reviews pending (core m17-12-payments-core; ops side m17-11-billing-panel) · Depends on: M17-12 · Migration: yes
 Steps: Stripe subscriptions and Razorpay subscriptions (card, UPI AutoPay mandate); switch per business; each
 successful charge records the next bundle and invoice; a failed charge e-mails the business admin and puts the
 business on the decision-due list, never suspends; cancel from the panel or the business.
-- [ ] A failed charge never changes the business's state.
-- [ ] Cancelling stops the next charge.
+- [x] A failed charge never changes the business's state. Evidence: `test/payments-online.test.ts` (Stripe and Razorpay).
+- [x] Cancelling stops the next charge. Evidence: same file; panel stop and business cancel in `test/ops-billing.test.ts`
+  and `test/billing-pay.test.ts`.
+Note: panel switch on the business billing panel; payment issues are listed by `GET /ops/v1/billing/attention` and
+shown by `<PaymentIssues />` (`apps/ops/src/components/payment-issues.tsx`), ready for Home's "Needs a decision" (M17-09).
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-14 Paying from inside the CRM
-Status: todo · Depends on: M17-12 · Migration: no
+Status: built, reviews pending (Claude Code, branch m17-11-billing-panel) · Depends on: M17-12 · Migration: no
 Steps: the CRM's Billing screen shows "Pay now" for a due bundle and the automatic-renewal switch, for a new permission
 `billing.pay` (tenant admin by default).
-- [ ] Refused without `billing.pay`; another business's bundle answers not found.
+- [x] Refused without `billing.pay`; another business's bundle answers not found. Evidence: `test/billing-pay.test.ts`
+  (6): 403 on all four routes without the permission, another business's, unknown and malformed bundle ids all 404,
+  provider off refused in words. Screen `apps/web/src/screens/settings/billing-online.tsx`; browser spec
+  `apps/web/tests/settings-billing-pay.spec.ts` (milestone close).
 Reviewers: isolation-auditor, ui-reviewer.
 
 # Part D — People and access
 
 ## M17-15 Staff users across businesses
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-06 · Migration: yes (draft in `current.sql`, number at db:commit)
 Steps: People → find a staff user by their exact e-mail (no partial search, no browsing list); see their businesses and
 roles; reset their second factor (`reset-second-factor`), sign them out everywhere, block or unblock sign-in; reason and
 ticket each time.
-- [ ] Partial e-mail search is refused; each action is logged.
-Reviewers: isolation-auditor.
+- [x] Partial e-mail search is refused; each action is logged. Evidence: `test/ops-people.test.ts:142` (partial, wildcard
+  and domain-only refused 422 `exact_email_required`, unknown 404, all logged with no address), `:102` (owner and support
+  find; business and role names only), `:178` (billing 403, CRM session and no session 401), `:206`, `:230`, `:254`
+  (sign-out, block/unblock, second-factor reset: each logged attempted then done, an audit row in every business).
+Choices: the block is a new column `iam.identity.sign_in_blocked_at` (crm_app may update that column only), read by the one
+session rule (`activeMembership`) and the per-request session check, so no sign-in path makes a session and a live one
+stops. The lookup needs a reason and a ticket too (it reveals a person's businesses; owner confirmed). The reset uses
+`isPlatformOperator` from M17-03 (merged).
+Review fixes (2026-12-26): a trigger refuses a block change under a business context (`:304`, 42501; A1 pins crm_app's
+updatable identity columns to that one, `test/proofs/a1-m17-operator.test.ts`); actions reach the person's linked
+businesses only, kept to businesses not deleted, with no scan of other businesses (`:292`); a business that fails during
+an action is logged with its id and an error code; staff lookups are limited to 30 per operator per 10 minutes, counted
+from the activity log (`:318`, 429 `rate_limited`, logged). Not done as asked: a link for the old issuer/subject first
+admin and a migration backfill. Every production path already writes the link (invites and create-tenant's e-mail admin
+go through `ensureIdentity`); writing one for the issuer/subject kind (tests only) would leave a non-e-mail link that the
+unused sign-in removal keeps and re-records on every run; and a migration cannot see Memberships (FORCE row security,
+see 000041/000063). The staff identity has no display name to show, so the result heading echoes the typed address
+masked (memory only).
+Screens: `apps/ops/src/pages/people.tsx` (address cleared after the answer, never in the URL, title or storage; no reason
+chosen for the operator; focus on the first wrong field and on the result).
+Reviewers: isolation-auditor, migration-reviewer (the draft), ui-reviewer: findings fixed, see above.
 
 ## M17-16 Support access with the business's approval
 Status: todo · Depends on: M17-06 · Migration: no
@@ -411,12 +481,27 @@ the business's log.
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M17-18 Our team and the activity log
-Status: todo · Depends on: M17-04 · Migration: no
+Status: built 2026-12-26 on `m17-15-people-team` (Claude Code), in review · Depends on: M17-04 · Migration: yes (same draft as M17-15)
 Steps: Our team → invite an operator, set role, disable, reset their sign-in (owner, authenticator code again);
 Activity log screen with filters (operator, action, business, date) and a CSV download for owners.
-- [ ] The last owner cannot be disabled or demoted.
-- [ ] The log cannot be edited from any screen or route.
-Reviewers: isolation-auditor, ui-reviewer.
+- [x] The last owner cannot be disabled or demoted. Evidence: `test/ops-team.test.ts:192` (route 409 `last_owner`, logged;
+  the one helper `refuseLastActiveOwner` in `disableOperator`/`changeOperatorRole`; a row trigger
+  `platform.operator_last_owner_guard` refuses it for crm_app and crm_owner, 23514, and its refusal maps to the same 409)
+  and `:241` (a console with a single owner and no other owner row; an invited-only owner does not block disabling a
+  support operator). The trigger fires only when an active owner loses that status, takes an advisory lock and locks the
+  owner rows (no write skew). This replaces the "code, not a trigger" note of M17-02: both now.
+- [x] The log cannot be edited from any screen or route. Evidence: `test/ops-team.test.ts:330` (no PUT, PATCH or DELETE
+  route; the activity routes are GET only; crm_app UPDATE/DELETE refused 42501) with the add-only trigger of M17-02.
+Also tested: invite, role change, disable, authenticator reset and 403/401 for other roles and a CRM session
+(`test/ops-team.test.ts:80`, `:107`, `:154`); filters and pages (`:283`); the CSV is owner-only, codes and ids only, and
+formula-safe (`:309`); an invite works 7 days (`platform.operator.invited_at`), can be sent again while invited (200), and
+a run-out invite gets no sign-in code until it is sent again (`:354`). Choices: owners see operators' addresses on Our
+team (answer body only, no-store; owner confirmed); the invite e-mail is texts-as-code (`sendOperatorInvite`); the
+activity list shows the business name (read in that business's own transaction), the CSV keeps ids; all times in UTC,
+the same clock as the date filters. Schema 101 (`SUPPORTED_SCHEMA` {101, 101}).
+Screens: `apps/ops/src/pages/team.tsx`, `apps/ops/src/pages/activity.tsx`; browser specs `people`, `team`, `activity`
+(16, one axe check per screen) run green locally on 2026-12-26.
+Reviewers: isolation-auditor, ui-reviewer, migration-reviewer: findings fixed.
 
 # Part E — Platform
 

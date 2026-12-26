@@ -34,8 +34,10 @@ export const OPS_ACTIONS = {
   'session.sign_out': { roles: ALL },
   // businesses (M17-06, M17-07)
   'business.read': { roles: ALL },
-  'business.create': { roles: OWNER_SUPPORT, reason: true },
-  'business.create_sandbox': { roles: OWNER_SUPPORT, reason: true },
+  // M17-07: a ticket too, as the commands ask (the shared functions store it in the new business's audit log)
+  'business.create': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'business.create_sandbox': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'business.invite_resend': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'business.connections': { roles: OWNER_SUPPORT, reason: true },
   // plans, state, close, restore, move (M17-08 to M17-10)
   'plan.set': { roles: OWNER, reason: true },
@@ -51,9 +53,20 @@ export const OPS_ACTIONS = {
   'payment_link.create': { roles: OWNER_BILLING, reason: true },
   'provider.keys_set': { roles: OWNER, reason: true, stepUp: true },
   'provider.enable': { roles: OWNER, reason: true, stepUp: true },
+  // M17-12/13 (05f §51 points 4 and 6): an owner changes one business's provider; owner or billing switches its automatic
+  // renewal on or off and clears a payment matter on the decision-due list (money, so billing may; support may not)
+  'provider.business_set': { roles: OWNER, reason: true },
+  'renewal.start': { roles: OWNER_BILLING, reason: true },
+  'renewal.stop': { roles: OWNER_BILLING, reason: true },
+  'payment_attention.clear': { roles: OWNER_BILLING, reason: true },
   // staff of a business, support access, the founder look (M17-15 to M17-17)
   'staff.second_factor_reset': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'staff.ip_allowlist_clear': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  // M17-15 People: finding a staff user by their exact address is logged with its reason and ticket like every action on them
+  'staff.read': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_out_everywhere': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_block': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_unblock': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'support_access.request': { roles: OWNER_SUPPORT, reason: true },
   'founder_look.start': { roles: OWNER, reason: true, stepUp: true },
   // our team and the activity log (M17-18)
@@ -63,6 +76,8 @@ export const OPS_ACTIONS = {
   'operator.role_change': { roles: OWNER, reason: true, stepUp: true },
   'operator.second_factor_reset': { roles: OWNER, reason: true, ticket: true, stepUp: true },
   'activity.read': { roles: OWNER },
+  // M17-18: the CSV download of the activity log (codes and ids only); the download itself is logged
+  'activity.export': { roles: OWNER },
   // the platform (M17-19 to M17-22)
   'health.read': { roles: ALL },
   'settings.change': { roles: OWNER, reason: true },

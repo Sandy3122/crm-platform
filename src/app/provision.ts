@@ -21,6 +21,7 @@ import {
   joinTenant,
 } from '../platform/identity/index.ts';
 import { isUuid, uuidv7 } from '../platform/ids.ts';
+import { setTenantPlan } from '../platform/limits/admin.ts';
 import { ensureRoleTemplates, ensureTenantAdminRole, TENANT_ADMIN_ROLE } from '../platform/policy/index.ts';
 import { type Provisioned, type ProvisionInput, provisionTenant } from '../platform/tenancy/index.ts';
 import { buildPermissionCatalogue, composeRuntime } from './compose.ts';
@@ -303,4 +304,81 @@ export async function finishTenant(
   await db.withTenant(input.tenantId, async (tx) => {
     await ensureTrackingRows(tx, clock, { actorType: 'system', actorId: null, correlationId: uuidv7() });
   });
+}
+
+/** M17-07: what a new business is made from, by the operator console's "New business" form and by tools/ops/create-tenant.ts. */
+export interface NewBusiness {
+  name: string;
+  countryCode: string;
+  /** the first Location's name (the form's optional field; the business name when left out) */
+  locations: string[];
+  /** the first Location's time zone and currency; the country pack's when left out */
+  timeZone?: string | undefined;
+  currency?: string | undefined;
+  /** a plan other than the starting plan (plan1): set right after, through setTenantPlan (tools/ops/set-plan.ts) */
+  planCode?: string | undefined;
+  adminEmail: string;
+  by: ProvisionedBy;
+  /** M17-07: the business's id when the caller chose it first (the console logs its 'attempted' row under it) */
+  tenantId?: string | undefined;
+}
+
+export const STARTING_PLAN = 'plan1';
+
+/**
+ * The ONE way our team makes a business (M17-07, PADR-102 point 9): the command and the console both call it. The tenant,
+ * its Locations and its first admin by e-mail (provisionTenantForEmailAdmin, its `tenant.provisioned` audit row), then the
+ * plan when another one was chosen (setTenantPlan, its `tenant.plan_set` audit row). An unknown plan is refused before
+ * anything is made. The console sends the admin's invite after this (the command does not: the admin signs in with the
+ * e-mailed code either way).
+ */
+export async function createBusiness(
+  db: Database,
+  keys: IdentityKeys,
+  input: NewBusiness,
+  clock: Clock = systemClock,
+): Promise<Provisioned & { adminMembershipId: string }> {
+  checkBy(input.by);
+  const plan = input.planCode && input.planCode !== STARTING_PLAN ? input.planCode : null;
+  if (plan) {
+    const known = await db.withPlatform(({ db: tx }) =>
+      tx.selectFrom('platform.plan').select('code').where('code', '=', plan).executeTakeFirst(),
+    );
+    if (!known) throw new ProvisioningRefused('unknown_plan', 'no plan has that code');
+  }
+  const made = await provisionTenantForEmailAdmin(
+    db,
+    keys,
+    {
+      tenant: {
+        name: input.name,
+        countryCode: input.countryCode,
+        locations: input.locations.map((name) => ({
+          name,
+          countryCode: input.countryCode,
+          ...(input.timeZone ? { timeZone: input.timeZone } : {}),
+          ...(input.currency ? { currency: input.currency } : {}),
+        })),
+        ...(input.tenantId !== undefined ? { tenantId: input.tenantId } : {}),
+      },
+      adminEmail: input.adminEmail,
+      by: input.by,
+    },
+    clock,
+  );
+  if (plan) {
+    try {
+      await setTenantPlan(db, {
+        tenantId: made.tenantId,
+        plan,
+        overrides: {},
+        actor: { operator: input.by.operator, ticket: input.by.ticket },
+        confirm: true,
+        clock,
+      });
+    } catch (e) {
+      throw new ProvisioningIncomplete(made.tenantId, e);
+    }
+  }
+  return made;
 }

@@ -6,10 +6,10 @@
 // A correction is a new entry: `replacesBundleId` names the bundle (and so its invoice) the new one replaces. Nothing is
 // ever updated or deleted; the replaced rows read as void from then on.
 import { type Clock, systemClock } from '../clock/index.ts';
-import type { Database } from '../db/index.ts';
+import type { Database, TenantTx } from '../db/index.ts';
 import { sql } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { writeBundle, writeBundlePayment } from '../tenancy/billing.ts';
+import { type BundleChecked, writeBundle, writeBundlePayment } from '../tenancy/billing.ts';
 import { tenantStateOf } from '../tenancy/index.ts';
 
 export const BUNDLE_TERMS = [3, 6, 12] as const;
@@ -57,6 +57,8 @@ export interface RecordBundleInput {
   /** false = dry run: the same checks, nothing written, no audit row */
   confirm: boolean;
   clock?: Clock;
+  /** the online adapters only (PROVIDER_RECORDER): allows a `razorpay:` or `stripe:` recorder */
+  recorder?: typeof PROVIDER_RECORDER | undefined;
 }
 
 export interface RecordBundleResult {
@@ -70,6 +72,18 @@ export interface RecordBundleResult {
 }
 
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+/** `razorpay:` and `stripe:` recorders are the online adapters' (one per provider payment): never an operator's handle */
+const PROVIDER_HANDLE = /^(razorpay|stripe):/i;
+/** Passed only by src/platform/billing/online-work.ts (not exported from the module's index) to record as a provider. */
+export const PROVIDER_RECORDER: unique symbol = Symbol('billing provider recorder');
+function checkActor(actor: { operator: string; ticket: string }, recorder: unknown): void {
+  if (!CODE.test(actor.operator) || !CODE.test(actor.ticket))
+    throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+  if (PROVIDER_HANDLE.test(actor.operator) && recorder !== PROVIDER_RECORDER)
+    throw new Error(
+      'operator handles starting with razorpay: or stripe: are reserved for the payment providers',
+    );
+}
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** startsOn + months, the way PostgreSQL adds a month interval to a date (the 31st becomes the month's last day). */
@@ -90,11 +104,15 @@ function validDate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
+/**
+ * Every refusal is decided before anything is written. A dry run checks as the tenant; a confirmed entry is checked inside
+ * writeBundle, while the business's bundle lock is held (M17-11 review): two entries at the same moment, from any process,
+ * go one at a time and the second is checked against what the first wrote.
+ */
 export async function recordBundle(db: Database, input: RecordBundleInput): Promise<RecordBundleResult> {
   const { tenantId, termMonths, startsOn, amountMinor, currency, actor, confirm } = input;
   if (!isUuid(tenantId)) throw new Error('tenant id must be a uuid');
-  if (!CODE.test(actor.operator) || !CODE.test(actor.ticket))
-    throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+  checkActor(actor, input.recorder);
   if (!(BUNDLE_TERMS as readonly number[]).includes(termMonths)) throw new RecordBundleRefused('bad_term');
   if (!validDate(startsOn)) throw new RecordBundleRefused('bad_start');
   if (!Number.isSafeInteger(amountMinor) || amountMinor < 0) throw new RecordBundleRefused('bad_amount');
@@ -109,69 +127,84 @@ export async function recordBundle(db: Database, input: RecordBundleInput): Prom
   // the tenant first, as the dispatcher role (ids and state only), dry run included: nothing for a tenant that is gone
   await requireBillableTenant(db, tenantId);
 
-  // read as the tenant (row level security): a correction names one of THIS tenant's current bundles, and the new
-  // dates must not overlap another current bundle. The unique keys on replaces_id refuse a racing second correction.
   const replacesId = input.replacesBundleId;
-  const seen = await db.withTenant(tenantId, async (tx) => {
-    const target = replacesId
-      ? (
-          await sql<{ invoice_id: string | null; replaced: boolean }>`
-            select (select i.id from platform.tenant_invoice i where i.bundle_id = b.id) as invoice_id,
-                   exists (select 1 from platform.tenant_bundle r where r.replaces_id = b.id) as replaced
-              from platform.tenant_bundle b where b.id = ${replacesId}`.execute(tx.db)
-        ).rows[0]
-      : undefined;
-    const overlap = await sql<{ n: string }>`
-      select count(*)::text as n from platform.tenant_bundle b
-       where b.payment_state <> 'void'
-         and not exists (select 1 from platform.tenant_bundle r where r.tenant_id = b.tenant_id and r.replaces_id = b.id)
-         and b.starts_on < ${endsOn}::date and ${startsOn}::date < b.ends_on
-         and b.id is distinct from ${replacesId ?? null}::uuid`.execute(tx.db);
-    return { target, overlaps: Number(overlap.rows[0]?.n ?? 0) };
-  });
-  let replaces: { bundleId: string; invoiceId: string | null } | undefined;
-  if (replacesId) {
-    if (!seen.target) throw new RecordBundleRefused('unknown_bundle');
-    if (seen.target.replaced) throw new RecordBundleRefused('already_replaced');
-    replaces = { bundleId: replacesId, invoiceId: seen.target.invoice_id };
-  }
-  if (seen.overlaps > 0) throw new RecordBundleRefused('overlapping_bundle');
-
+  const check = (tx: TenantTx) => checkEntry(tx, { replacesId, startsOn, endsOn });
   const result: RecordBundleResult = { applied: false, termMonths: term, startsOn, endsOn, paymentState };
-  if (!confirm) return result;
+  if (!confirm) {
+    await db.withTenant(tenantId, check);
+    return result;
+  }
 
   const now = (input.clock ?? systemClock).now();
-  const written = await writeBundle(db, tenantId, {
-    termMonths: term,
-    startsOn,
-    endsOn,
-    paid: input.paid,
-    amountMinor,
-    currency,
-    now,
-    recordedBy: actor.operator,
-    replaces,
-    audit: {
-      action: BUNDLE_RECORDED,
-      correlationId: uuidv7(),
-      data: {
-        operator: actor.operator,
-        ticket: actor.ticket,
-        term_months: term,
-        starts_on: startsOn,
-        ends_on: endsOn,
-        payment_state: paymentState,
-        currency,
-        replaces_bundle_id: replaces?.bundleId ?? null,
+  const written = await writeBundle(
+    db,
+    tenantId,
+    {
+      termMonths: term,
+      startsOn,
+      endsOn,
+      paid: input.paid,
+      amountMinor,
+      currency,
+      now,
+      recordedBy: actor.operator,
+      audit: {
+        action: BUNDLE_RECORDED,
+        correlationId: uuidv7(),
+        data: {
+          operator: actor.operator,
+          ticket: actor.ticket,
+          term_months: term,
+          starts_on: startsOn,
+          ends_on: endsOn,
+          payment_state: paymentState,
+          currency,
+          replaces_bundle_id: replacesId ?? null,
+        },
       },
     },
-  });
+    check,
+  );
   return {
     ...result,
     applied: true,
     bundleId: written.bundleId,
     invoiceNumber: written.invoiceNumber,
   };
+}
+
+/**
+ * The checks of one entry, read as the tenant (row level security): a correction names one of THIS tenant's current
+ * bundles, and the new dates must not overlap another current bundle (one not void and not replaced). The unique key on
+ * replaces_id refuses a racing second correction too.
+ */
+async function checkEntry(
+  tx: TenantTx,
+  e: { replacesId: string | undefined; startsOn: string; endsOn: string },
+): Promise<BundleChecked> {
+  const { replacesId, startsOn, endsOn } = e;
+  const target = replacesId
+    ? (
+        await sql<{ invoice_id: string | null; replaced: boolean }>`
+          select (select i.id from platform.tenant_invoice i where i.bundle_id = b.id) as invoice_id,
+                 exists (select 1 from platform.tenant_bundle r where r.replaces_id = b.id) as replaced
+            from platform.tenant_bundle b where b.id = ${replacesId}`.execute(tx.db)
+      ).rows[0]
+    : undefined;
+  const overlap = await sql<{ n: string }>`
+    select count(*)::text as n from platform.tenant_bundle b
+     where b.payment_state <> 'void'
+       and not exists (select 1 from platform.tenant_bundle r where r.tenant_id = b.tenant_id and r.replaces_id = b.id)
+       and b.starts_on < ${endsOn}::date and ${startsOn}::date < b.ends_on
+       and b.id is distinct from ${replacesId ?? null}::uuid`.execute(tx.db);
+  let replaces: BundleChecked['replaces'];
+  if (replacesId) {
+    if (!target) throw new RecordBundleRefused('unknown_bundle');
+    if (target.replaced) throw new RecordBundleRefused('already_replaced');
+    replaces = { bundleId: replacesId, invoiceId: target.invoice_id };
+  }
+  if (Number(overlap.rows[0]?.n ?? 0) > 0) throw new RecordBundleRefused('overlapping_bundle');
+  return { replaces };
 }
 
 async function requireBillableTenant(db: Database, tenantId: string): Promise<void> {
@@ -188,6 +221,8 @@ export interface RecordPaymentInput {
   /** false = dry run: the same checks, nothing written, no audit row */
   confirm: boolean;
   clock?: Clock;
+  /** the online adapters only (PROVIDER_RECORDER): allows a `razorpay:` or `stripe:` recorder */
+  recorder?: typeof PROVIDER_RECORDER | undefined;
 }
 
 /**
@@ -203,8 +238,7 @@ export async function recordBundlePayment(
 ): Promise<{ applied: boolean; bundleId: string }> {
   const { tenantId, bundleId, actor, confirm } = input;
   if (!isUuid(tenantId)) throw new Error('tenant id must be a uuid');
-  if (!CODE.test(actor.operator) || !CODE.test(actor.ticket))
-    throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+  checkActor(actor, input.recorder);
   if (!isUuid(bundleId)) throw new RecordBundleRefused('unknown_bundle');
   await requireBillableTenant(db, tenantId);
   const found = await db.withTenant(tenantId, async (tx) => {
@@ -219,15 +253,21 @@ export async function recordBundlePayment(
   if (found.replaced) throw new RecordBundleRefused('already_replaced');
   if (found.paid || found.payment_state === 'recorded_paid') throw new RecordBundleRefused('already_paid');
   if (!confirm) return { applied: false, bundleId };
-  await writeBundlePayment(db, tenantId, {
-    bundleId,
-    now: (input.clock ?? systemClock).now(),
-    recordedBy: actor.operator,
-    audit: {
-      action: PAYMENT_RECORDED,
-      correlationId: uuidv7(),
-      data: { operator: actor.operator, ticket: actor.ticket, bundle_id: bundleId },
-    },
-  });
+  try {
+    await writeBundlePayment(db, tenantId, {
+      bundleId,
+      now: (input.clock ?? systemClock).now(),
+      recordedBy: actor.operator,
+      audit: {
+        action: PAYMENT_RECORDED,
+        correlationId: uuidv7(),
+        data: { operator: actor.operator, ticket: actor.ticket, bundle_id: bundleId },
+      },
+    });
+  } catch (e) {
+    // a racing second payment of the same bundle meets the unique key: the same refusal as a paid bundle, never a 500
+    if ((e as { code?: unknown }).code === '23505') throw new RecordBundleRefused('already_paid');
+    throw e;
+  }
   return { applied: true, bundleId };
 }

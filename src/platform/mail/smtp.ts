@@ -12,6 +12,7 @@ import type {
   InviteMail,
   LoginCodeMail,
   Mailer,
+  OperatorInviteMail,
   OperatorSignInMail,
   SecondFactorChangedMail,
   TestMail,
@@ -101,5 +102,6 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
     sendOperatorCode: (m: LoginCodeMail) => sendText({ kind: 'operator_code', ...m }),
     sendOperatorSignIn: (m: OperatorSignInMail) => sendText({ kind: 'operator_sign_in', ...m }),
     sendTestMessage: (m: TestMail) => sendText({ kind: 'test_message', ...m }),
+    sendOperatorInvite: (m: OperatorInviteMail) => sendText({ kind: 'operator_invite', ...m }),
   };
 }

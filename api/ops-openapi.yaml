@@ -31,6 +31,17 @@ tags:
     description: E-mail code, then the authenticator code (enrolled at the first sign-in), then the session.
   - name: Session
     description: The signed-in operator's own session.
+  - name: Businesses
+    description: The businesses we run (M17-06, M17-07); platform data and counts only.
+  - name: Money
+    description: >
+      Manual billing, payment links, automatic renewal and the payment providers (M17-11 to M17-13). No card data, ever.
+  - name: People
+    description: Staff users of every business, found by their exact sign-in address (M17-15).
+  - name: Our team
+    description: Our own operators, owners only (M17-18).
+  - name: Activity log
+    description: What our team did in the console; read only (M17-18).
   - name: Platform settings
     description: The sign-up daily limit, the platform app keys (never shown back) and the switches of a business (M17-20).
   - name: Maintenance
@@ -250,6 +261,948 @@ paths:
               schema: { $ref: '#/components/schemas/Me' }
         '401': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses:
+    get:
+      operationId: opsListBusinesses
+      tags: [Businesses]
+      summary: The businesses, filtered, searched and paged (platform data and counts only)
+      description: >
+        Every business with its own facts and counts: name, country, state, mode, kind, plan, staff seats used,
+        Locations used, the last bundle's end, whether it is decision-due, and when it was made. Never a customer, a
+        message or a person's address. Newest id first. Search text never goes in a URL: see `POST /businesses/search`.
+        A business that cannot be read just now comes back as an unreadable row (id, state, mode), never a failed list.
+      x-ops-action: business.read
+      parameters:
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/BusinessState' } }
+        - { name: plan, in: query, schema: { type: string, pattern: '^[a-z0-9_]{1,32}$' } }
+        - { name: country, in: query, schema: { type: string, pattern: '^[A-Z]{2}$' } }
+        - { name: decisionDue, in: query, schema: { type: string, enum: ['true', 'false'] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200':
+          description: One page of businesses.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessListPage' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: opsCreateBusiness
+      tags: [Businesses]
+      summary: Make a new business and send its first admin an invite
+      description: >
+        Calls the same function as `tools/ops/create-tenant.ts` (the business, its first Location, the first admin by
+        e-mail with "Tenant admin", the role templates, the starter workflows, one `tenant.provisioned` audit row in the
+        business), sets the plan when another one than plan1 is chosen (that also needs the owner role, action
+        `plan.set`), then e-mails the admin an invite link. The address is never in an answer or the activity log.
+        409 `conflict` with the shared function's refusal code; 503 when this server cannot make businesses.
+      x-ops-action: business.create
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, countryCode, timeZone, currency, adminEmail, reason, ticket]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                countryCode: { type: string, pattern: '^[A-Z]{2}$' }
+                timeZone: { type: string, minLength: 1, maxLength: 64 }
+                currency: { type: string, pattern: '^[A-Z]{3}$' }
+                planCode: { type: string, pattern: '^[a-z0-9_]{1,32}$' }
+                locationName: { type: string, minLength: 1, maxLength: 200, description: The first Location's name (the business name when left out). }
+                adminEmail: { type: string, minLength: 3, maxLength: 254 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '201':
+          description: Made; the invite is on its way.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [businessId]
+                additionalProperties: false
+                properties:
+                  businessId: { type: string, format: uuid }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/options:
+    get:
+      operationId: opsBusinessOptions
+      tags: [Businesses]
+      summary: What the filters and the new-business form offer (countries with a pack, plan codes)
+      x-ops-action: business.read
+      responses:
+        '200':
+          description: The choices.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [countries, plans, startingPlan]
+                additionalProperties: false
+                properties:
+                  countries:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, timeZone, currency]
+                      additionalProperties: false
+                      properties:
+                        code: { type: string, pattern: '^[A-Z]{2}$' }
+                        timeZone: { type: string }
+                        currency: { type: string, pattern: '^[A-Z]{3}$' }
+                  plans:
+                    type: array
+                    items: { type: string }
+                  startingPlan: { type: string }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/search:
+    post:
+      operationId: opsSearchBusinesses
+      tags: [Businesses]
+      summary: The same list with search text (a name part or a whole id), sent in the body
+      description: >
+        Like `GET /businesses`, with `q` (part of the business name in any case, or a whole business id) in the body so
+        that it is never in a URL, a log of addresses or the browser history. A filter that needs each business's own
+        data (plan, country, decision-due, a name part) stops once the page is full: `total` is then null and `more` true.
+      x-ops-action: business.read
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [q]
+              additionalProperties: false
+              properties:
+                q: { type: string, minLength: 1, maxLength: 200 }
+                state: { $ref: '#/components/schemas/BusinessState' }
+                plan: { type: string, pattern: '^[a-z0-9_]{1,32}$' }
+                country: { type: string, pattern: '^[A-Z]{2}$' }
+                decisionDue: { type: boolean }
+                page: { type: integer, minimum: 1, maximum: 10000, default: 1 }
+                pageSize: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: One page of businesses.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessListPage' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/test:
+    post:
+      operationId: opsCreateTestBusiness
+      tags: [Businesses]
+      summary: Make a test business with made-up data (a partner's sandbox) and invite its admin
+      description: >
+        Calls the same function as `tools/ops/create-sandbox.ts`. Safe to repeat: the business id follows from the partner
+        code and the number; a finished one is left alone (200, `made: false`, no invite). 409 `conflict` with the shared
+        function's refusal code (other_address, other_ticket, not_a_sandbox, sandbox_ended).
+      x-ops-action: business.create_sandbox
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [partner, countryCode, adminEmail, reason, ticket]
+              additionalProperties: false
+              properties:
+                partner: { type: string, minLength: 3, maxLength: 32, pattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$' }
+                number: { type: integer, minimum: 1, maximum: 999, default: 1 }
+                countryCode: { type: string, enum: [AE, IN] }
+                adminEmail: { type: string, minLength: 3, maxLength: 254 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200': { $ref: '#/components/responses/TestBusiness' }
+        '201': { $ref: '#/components/responses/TestBusiness' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}:
+    get:
+      operationId: opsGetBusiness
+      tags: [Businesses]
+      summary: One business's facts, limits, bundle and our recent actions on it
+      x-ops-action: business.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The business page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [business, recentActions]
+                additionalProperties: false
+                properties:
+                  business: { $ref: '#/components/schemas/BusinessFacts' }
+                  recentActions:
+                    type: array
+                    items: { $ref: '#/components/schemas/BusinessAction' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/invite:
+    post:
+      operationId: opsResendBusinessInvite
+      tags: [Businesses]
+      summary: Send the first admin's invite again (the earlier link stops working)
+      description: >
+        For the oldest active "Tenant admin" of the business, to the address on file (never shown). 409 `conflict` with
+        `invite_accepted` once the admin has used an invite (their own team invites people from then on), `no_admin` or
+        `no_address`, or `business_state` when the business is not being set up or active (suspended, closing, closed).
+      x-ops-action: business.invite_resend
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, ticket]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '202':
+          description: Sent.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}/billing:
+    get:
+      operationId: opsGetBusinessBilling
+      tags: [Money]
+      summary: One business's bundles and invoices, payment links, automatic renewal, provider and open payment matters
+      description: >
+        Owner and billing (support is 403). Every bundle (current, replaced and void) with its invoice record, the newest
+        first; payment links; the automatic renewal (the live one, else the last; null when never on); the provider for the
+        business's billing currency (null before any invoice) and whether it is switched on; open payment matters of the
+        decision-due list. Codes, ids, dates and amounts in integer minor units only. A read: no activity-log row.
+      x-ops-action: billing.read
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+      responses:
+        '200':
+          description: The business billing.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessBilling' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/billing/bundles:
+    post:
+      operationId: opsRecordBundle
+      tags: [Money]
+      summary: Record a bundle (3, 6 or 12 months) and issue its invoice, or a correction; `confirm` false is the dry run
+      description: >
+        The same function as `tools/ops/record-bundle.ts` (recordBundle): the same checks and refusals, one invoice number
+        sequence that is never reused, corrections as a new entry (`replacesBundleId`; nothing is updated or deleted). Values
+        are checked by that function: 422 `validation_failed` with errors[0].code `bad_term`, `bad_start`, `bad_amount` or
+        `bad_currency`; 409 `conflict` with `unknown_bundle`, `already_replaced` or `overlapping_bundle`; 404 for a business
+        that is leaving or gone (`unknown_tenant`). `confirm: false` writes nothing and is logged as a `preview` row; 201
+        when written (an `attempted` row first, then the result). The ticket is optional: without one, the business's audit
+        row carries this request's correlation id.
+      x-ops-action: bundle.record
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [termMonths, startsOn, amountMinor, currency, paid, confirm, reason]
+              additionalProperties: false
+              properties:
+                termMonths: { type: integer, description: '3, 6 or 12.' }
+                startsOn: { type: string, maxLength: 10, description: 'yyyy-mm-dd, the first day of the bundle.' }
+                amountMinor: { type: integer, description: 'Integer minor units, as agreed.' }
+                currency: { type: string, maxLength: 3, description: 'ISO 4217.' }
+                paid: { type: boolean, description: 'The payment was received.' }
+                replacesBundleId: { type: string, format: uuid, description: 'A correction: the bundle this entry replaces.' }
+                confirm: { type: boolean, description: 'false: the dry run.' }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: 'The dry run: what would be written.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordBundleResult' }
+        '201':
+          description: Written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordBundleResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/billing/payments:
+    post:
+      operationId: opsRecordPayment
+      tags: [Money]
+      summary: Record the payment of a bundle recorded unpaid; `confirm` false is the dry run
+      description: >
+        The same function as `tools/ops/record-bundle.ts pay` (recordBundlePayment): one payment row and one audit row, the
+        invoice is not issued again. 409 `conflict` with `unknown_bundle`, `already_replaced` or `already_paid`.
+      x-ops-action: payment.record
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bundleId, confirm, reason]
+              additionalProperties: false
+              properties:
+                bundleId: { type: string, format: uuid }
+                confirm: { type: boolean }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: The dry run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPaymentResult' }
+        '201':
+          description: Written.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecordPaymentResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/billing/provider:
+    post:
+      operationId: opsSetBusinessProvider
+      tags: [Money]
+      summary: Choose the payment provider of one business (default by currency, rupees Razorpay, else Stripe)
+      x-ops-action: provider.business_set
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, reason]
+              additionalProperties: false
+              properties:
+                provider: { type: string, enum: [razorpay, stripe] }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: Changed.
+          content:
+            application/json:
+              schema: { type: object, required: [provider], additionalProperties: false, properties: { provider: { type: string, enum: [razorpay, stripe] } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/{businessId}/billing/links:
+    post:
+      operationId: opsRequestPaymentLink
+      tags: [Money]
+      summary: Send a payment link for a bundle recorded unpaid
+      description: >
+        Writes our link row and queues the provider call (202, state `requested`; the hosted page appears on the link when
+        the provider answers). 409 `conflict` with `provider_off` (the provider is switched off: no link can be made;
+        manual billing still works), `unknown_bundle`, `already_paid`, `already_replaced`, `nothing_to_pay` or `link_open`.
+      x-ops-action: payment_link.create
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bundleId, reason]
+              additionalProperties: false
+              properties:
+                bundleId: { type: string, format: uuid }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '202':
+          description: The link is being made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestedLink' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}/billing/renewal:
+    post:
+      operationId: opsStartRenewal
+      tags: [Money]
+      summary: Switch automatic renewal on for a business
+      description: >
+        409 `conflict` with `provider_off` or `renewal_on`; 422 with `bad_term`, `bad_amount` or `bad_currency`. The
+        business agrees on the provider's page; each successful charge records the next bundle and invoice; a failed charge
+        never changes the business's state (it goes on the decision-due list).
+      x-ops-action: renewal.start
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [termMonths, amountMinor, currency, reason]
+              additionalProperties: false
+              properties:
+                termMonths: { type: integer }
+                amountMinor: { type: integer }
+                currency: { type: string, maxLength: 3 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '202':
+          description: Being set up.
+          content:
+            application/json:
+              schema: { type: object, required: [subscriptionId, provider, state], additionalProperties: false, properties: { subscriptionId: { type: string, format: uuid }, provider: { type: string, enum: [razorpay, stripe] }, state: { type: string, const: requested } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /businesses/{businessId}/billing/renewal/stop:
+    post:
+      operationId: opsStopRenewal
+      tags: [Money]
+      summary: Switch automatic renewal off (no further charge)
+      description: 409 `conflict` with `renewal_off` when none is on. Works with the provider switched off.
+      x-ops-action: renewal.stop
+      parameters:
+        - $ref: '#/components/parameters/BusinessId'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '202':
+          description: Being stopped.
+          content:
+            application/json:
+              schema: { type: object, required: [subscriptionId, state], additionalProperties: false, properties: { subscriptionId: { type: string, format: uuid }, state: { type: string, const: cancel_requested } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /billing/invoices:
+    get:
+      operationId: opsListInvoices
+      tags: [Money]
+      summary: The invoice records of every business, the newest number first
+      description: >
+        Each business read in its own transaction; one that cannot be read is counted in `unreadable`. `complete` is false
+        when more businesses exist than one call walks. Business names in the answer only, never in an address.
+      x-ops-action: billing.read
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 10000 } }
+        - { name: pageSize, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: One page of invoices.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoicePage' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /billing/attention:
+    get:
+      operationId: opsListPaymentAttention
+      tags: [Money]
+      summary: Open payment matters of the decision-due list (failed charge, wrong amount, paid twice...), the oldest first
+      x-ops-action: decision_due.read
+      responses:
+        '200':
+          description: Open payment matters.
+          content:
+            application/json:
+              schema: { type: object, required: [items], additionalProperties: false, properties: { items: { type: array, items: { $ref: '#/components/schemas/PaymentAttention' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /billing/attention/{attentionId}/clear:
+    post:
+      operationId: opsClearPaymentAttention
+      tags: [Money]
+      summary: Mark a payment matter dealt with (cleared with the reason code, never deleted)
+      x-ops-action: payment_attention.clear
+      parameters:
+        - { name: attentionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '204':
+          description: Cleared.
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/payments:
+    get:
+      operationId: opsGetPaymentProviders
+      tags: [Money]
+      summary: Razorpay and Stripe, on or off, test or live, keys entered or not (never a key)
+      x-ops-action: billing.read
+      responses:
+        '200':
+          description: The providers.
+          content:
+            application/json:
+              schema: { type: object, required: [providers, production], additionalProperties: false, properties: { providers: { type: array, items: { $ref: '#/components/schemas/ProviderSetting' } }, production: { type: boolean, description: 'This deployment refuses test-mode keys.' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/payments/{provider}/keys:
+    post:
+      operationId: opsStoreProviderKeys
+      tags: [Money]
+      summary: Enter a provider's API keys and callback secret (into the secret store, never shown again)
+      description: >
+        Owner, with the authenticator code within 10 minutes. Razorpay takes `keyId` and `keySecret`, Stripe `secretKey`;
+        both a `hookSecret`. 422 with `bad_keys` or `mode_mismatch` (the key's test or live prefix must match `mode`); 409
+        with `test_keys_in_production`. The answer is the setting only: no key is ever returned or logged.
+      x-ops-action: provider.keys_set
+      parameters:
+        - $ref: '#/components/parameters/Provider'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, hookSecret, reason]
+              additionalProperties: false
+              properties:
+                mode: { type: string, enum: [test, live] }
+                keyId: { type: string, maxLength: 64 }
+                keySecret: { type: string, maxLength: 256 }
+                secretKey: { type: string, maxLength: 260 }
+                hookSecret: { type: string, maxLength: 256 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderSetting' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /platform/payments/{provider}/enabled:
+    post:
+      operationId: opsSetProviderEnabled
+      tags: [Money]
+      summary: Switch a provider on or off
+      description: >
+        Owner, with the authenticator code within 10 minutes. On needs both keys (409 `keys_missing`) and, in production,
+        live mode (409 `test_mode_in_production`). Off always works; manual billing works either way.
+      x-ops-action: provider.enable
+      parameters:
+        - $ref: '#/components/parameters/Provider'
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, reason]
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: Switched.
+          content:
+            application/json:
+              schema: { allOf: [ { $ref: '#/components/schemas/ProviderSetting' } ], type: object, required: [changed], properties: { changed: { type: boolean } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Problem' }
+  # ---------- M17-15 People ----------
+  /staff-users/lookup:
+    post:
+      operationId: opsStaffUserLookup
+      tags: [People]
+      summary: Find a staff user by their exact sign-in address
+      description: >
+        The address goes in the body only (never in the URL) and is never answered back, stored or logged. Only one whole
+        address is accepted: a partial address, a wildcard or a domain alone is refused (422, field `email`, code
+        `exact_email_required`). An unknown address is 404. Every lookup is in the activity log with its reason and ticket.
+      x-ops-action: staff.read
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, reason, ticket]
+              additionalProperties: false
+              properties:
+                email: { type: string, minLength: 1, maxLength: 254 }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: The staff user (ids, business names and states, role names; never an address).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffUser' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /staff-users/{staffUserId}/second-factor-reset:
+    post:
+      operationId: opsStaffUserSecondFactorReset
+      tags: [People]
+      summary: Reset the staff user's second factor (as ops:reset-second-factor)
+      description: >
+        Revokes every second-factor credential, ends their sessions in every business with one audit row in each, and
+        e-mails them the notice. 503 when some business could not be reached: run it again (safe to repeat).
+      x-ops-action: staff.second_factor_reset
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/StaffUserId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: &staffAction
+        '200':
+          description: The staff user after the action.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffUser' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /staff-users/{staffUserId}/sign-out-everywhere:
+    post:
+      operationId: opsStaffUserSignOutEverywhere
+      tags: [People]
+      summary: End every session of the staff user in every business
+      x-ops-action: staff.sign_out_everywhere
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/StaffUserId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: *staffAction
+  /staff-users/{staffUserId}/sign-in-block:
+    post:
+      operationId: opsStaffUserSignInBlock
+      tags: [People]
+      summary: Block the staff user's sign-in everywhere (and end their sessions)
+      x-ops-action: staff.sign_in_block
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/StaffUserId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: *staffAction
+  /staff-users/{staffUserId}/sign-in-unblock:
+    post:
+      operationId: opsStaffUserSignInUnblock
+      tags: [People]
+      summary: Let the staff user sign in again
+      x-ops-action: staff.sign_in_unblock
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/StaffUserId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: *staffAction
+  # ---------- M17-18 Our team ----------
+  /operators:
+    get:
+      operationId: opsOperatorList
+      tags: [Our team]
+      summary: Our operators (owners only)
+      x-ops-action: operator.read
+      responses:
+        '200':
+          description: Every operator, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Operator' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: opsOperatorInvite
+      tags: [Our team]
+      summary: Invite an operator (state invited; they set up an authenticator at their first sign-in)
+      x-ops-action: operator.invite
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role, reason]
+              additionalProperties: false
+              properties:
+                email: { type: string, minLength: 3, maxLength: 254 }
+                role: { $ref: '#/components/schemas/OperatorRole' }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses:
+        '200':
+          description: The address is still invited; the invite is sent again (it works for 7 more days) with this role.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '201':
+          description: Invited; the invite e-mail is sent after the commit. It works for 7 days.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /operators/{operatorId}/role:
+    post:
+      operationId: opsOperatorRoleChange
+      tags: [Our team]
+      summary: Change an operator's role (their sessions end); never the last active owner (409 last_owner)
+      x-ops-action: operator.role_change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role, reason]
+              additionalProperties: false
+              properties:
+                role: { $ref: '#/components/schemas/OperatorRole' }
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses: &operatorAction
+        '200':
+          description: The operator after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /operators/{operatorId}/disable:
+    post:
+      operationId: opsOperatorDisable
+      tags: [Our team]
+      summary: Disable an operator (their sessions end); never the last active owner (409 last_owner)
+      x-ops-action: operator.disable
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { $ref: '#/components/schemas/ReasonCode' }
+                ticket: { $ref: '#/components/schemas/Ticket' }
+      responses: *operatorAction
+  /operators/{operatorId}/second-factor-reset:
+    post:
+      operationId: opsOperatorSecondFactorReset
+      tags: [Our team]
+      summary: Reset another operator's authenticator (their sessions end; they set up a new one at the next sign-in)
+      x-ops-action: operator.second_factor_reset
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody: { $ref: '#/components/requestBodies/ReasonTicket' }
+      responses: *operatorAction
+  # ---------- M17-18 Activity log (read only: no operation changes or removes an entry) ----------
+  /activity:
+    get:
+      operationId: opsActivityList
+      tags: [Activity log]
+      summary: The activity log, newest first, filtered and paged
+      x-ops-action: activity.read
+      parameters:
+        - { name: operatorId, in: query, schema: { type: string, format: uuid } }
+        - { name: action, in: query, schema: { type: string, maxLength: 170 } }
+        - { name: businessId, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, description: 'From this day (UTC), inclusive.', schema: { type: string, format: date } }
+        - { name: to, in: query, description: 'To this day (UTC), inclusive.', schema: { type: string, format: date } }
+        - { name: cursor, in: query, description: 'The nextCursor of the page before.', schema: { type: string, maxLength: 200 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ActivityEntry' }
+                  nextCursor: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /activity/export:
+    get:
+      operationId: opsActivityExport
+      tags: [Activity log]
+      summary: The filtered activity log as CSV (owners; codes, ids and times only; at most 10,000 rows)
+      description: >
+        Newest first. The header `X-Rows-Truncated: true` says more rows matched than the file holds. The download is
+        itself in the activity log.
+      x-ops-action: activity.export
+      parameters:
+        - { name: operatorId, in: query, schema: { type: string, format: uuid } }
+        - { name: action, in: query, schema: { type: string, maxLength: 170 } }
+        - { name: businessId, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: The CSV file.
+          headers:
+            X-Rows-Truncated:
+              description: true when more rows matched than the file holds.
+              schema: { type: string, enum: ['true', 'false'] }
+          content:
+            text/csv:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
   /platform/settings:
     get:
       operationId: opsPlatformSettings
@@ -324,7 +1277,7 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Problem' }
-  /businesses/{id}/switches:
+  /businesses/{businessId}/switches:
     get:
       operationId: opsBusinessSwitches
       tags: [Platform settings]
@@ -468,7 +1421,7 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
-  /businesses/{id}/maintenance/renew-feed:
+  /businesses/{businessId}/maintenance/renew-feed:
     post:
       operationId: opsRenewFeed
       tags: [Maintenance]
@@ -523,7 +1476,7 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
-  /businesses/{id}/maintenance/ad-results-stop:
+  /businesses/{businessId}/maintenance/ad-results-stop:
     post:
       operationId: opsAdResultsStop
       tags: [Maintenance]
@@ -551,7 +1504,7 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
-  /businesses/{id}/maintenance/lead-check:
+  /businesses/{businessId}/maintenance/lead-check:
     post:
       operationId: opsLeadCheck
       tags: [Maintenance]
@@ -579,7 +1532,7 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
-  /businesses/{id}/maintenance/clear-ip-allowlist:
+  /businesses/{businessId}/maintenance/clear-ip-allowlist:
     post:
       operationId: opsClearIpAllowlist
       tags: [Maintenance]
@@ -763,10 +1716,26 @@ components:
       description: The pre-auth cookie after a right e-mail code (10 minutes, makes at most one session).
   parameters:
     BusinessId:
-      name: id
+      name: businessId
       in: path
       required: true
-      description: The business id (never a name in a URL).
+      description: The business id (never its name).
+      schema: { type: string, format: uuid }
+    Provider:
+      name: provider
+      in: path
+      required: true
+      schema: { type: string, enum: [razorpay, stripe] }
+    StaffUserId:
+      name: staffUserId
+      in: path
+      required: true
+      description: The staff user's id from a lookup (never an address).
+      schema: { type: string, format: uuid }
+    OperatorId:
+      name: operatorId
+      in: path
+      required: true
       schema: { type: string, format: uuid }
     Csrf:
       name: X-Ops-CSRF
@@ -779,6 +1748,17 @@ components:
       description: An ops cookie (HttpOnly, Secure, SameSite=Strict, Path=/), or its removal.
       schema: { type: string }
   requestBodies:
+    ReasonTicket:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason, ticket]
+            additionalProperties: false
+            properties:
+              reason: { $ref: '#/components/schemas/ReasonCode' }
+              ticket: { $ref: '#/components/schemas/Ticket' }
     Code:
       required: true
       content:
@@ -790,6 +1770,17 @@ components:
             properties:
               code: { type: string, pattern: '^[0-9]{6}$' }
   responses:
+    TestBusiness:
+      description: The test business (`made` false when it was already finished).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [businessId, made]
+            additionalProperties: false
+            properties:
+              businessId: { type: string, format: uuid }
+              made: { type: boolean }
     SignedIn:
       description: Signed in; sets `__Host-crm_ops_session` and clears `__Host-crm_ops_pre`.
       headers:
@@ -812,6 +1803,374 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    ReasonCode:
+      type: string
+      pattern: '^[a-z][a-z0-9_]{0,63}$'
+      description: A reason code (lower case, no free text).
+    Ticket:
+      type: string
+      pattern: '^[A-Z]{2,10}-[0-9]{1,10}$'
+      description: A ticket reference such as OPS-1234.
+    BusinessState:
+      type: string
+      enum: [provisioning, active, suspended, offboarding, deleted]
+    BusinessListPage:
+      type: object
+      required: [items, total, more, page, pageSize]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/BusinessRow'
+              - $ref: '#/components/schemas/UnreadableBusinessRow'
+        total: { type: [integer, 'null'], minimum: 0, description: Null when a filter inside each business stopped early. }
+        more: { type: boolean, description: There is a next page. }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+    UnreadableBusinessRow:
+      type: object
+      required: [readable, id, state, mode]
+      additionalProperties: false
+      properties:
+        readable: { type: boolean, enum: [false] }
+        id: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        mode: { type: string, enum: [normal, maintenance] }
+    BusinessRow:
+      type: object
+      required: [readable, id, name, countryCode, state, mode, kind, planCode, staffSeatsUsed, locationsUsed, bundleEndsOn, decisionDue, createdAt]
+      additionalProperties: false
+      properties:
+        readable: { type: boolean, enum: [true] }
+        id: { type: string, format: uuid }
+        name: { type: string, description: The business's own name (never in an address or a page title). }
+        countryCode: { type: string }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        mode: { type: string, enum: [normal, maintenance] }
+        kind: { type: string, enum: [standard, sandbox], description: A customer's business or a test business. }
+        planCode: { type: string }
+        staffSeatsUsed: { type: integer, minimum: 0 }
+        locationsUsed: { type: integer, minimum: 0 }
+        bundleEndsOn: { type: [string, 'null'], format: date }
+        decisionDue: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    BusinessFacts:
+      type: object
+      required: [readable, id, name, countryCode, state, mode, kind, planCode, staffSeatsUsed, locationsUsed, bundleEndsOn, decisionDue, createdAt, staffSeatLimit, locationLimit, stateChangedAt, suspendedAt, decisionDueOn, maintenanceSince, bundle, decisionDueReasons]
+      additionalProperties: false
+      properties:
+        readable: { type: boolean, enum: [true] }
+        id: { type: string, format: uuid }
+        name: { type: string }
+        countryCode: { type: string }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        mode: { type: string, enum: [normal, maintenance] }
+        kind: { type: string, enum: [standard, sandbox] }
+        planCode: { type: string }
+        staffSeatsUsed: { type: integer, minimum: 0 }
+        locationsUsed: { type: integer, minimum: 0 }
+        bundleEndsOn: { type: [string, 'null'], format: date }
+        decisionDue: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        staffSeatLimit: { type: integer, minimum: 0 }
+        locationLimit: { type: integer, minimum: 0 }
+        stateChangedAt: { type: string, format: date-time }
+        suspendedAt: { type: [string, 'null'], format: date-time }
+        decisionDueOn: { type: [string, 'null'], format: date }
+        maintenanceSince: { type: [string, 'null'], format: date-time }
+        bundle:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [startsOn, endsOn, termMonths, paymentState]
+              additionalProperties: false
+              properties:
+                startsOn: { type: string, format: date }
+                endsOn: { type: string, format: date }
+                termMonths: { type: integer }
+                paymentState: { type: string, enum: [recorded_paid, recorded_unpaid] }
+        decisionDueReasons:
+          type: array
+          items: { type: string, enum: [bundle_ended, suspension_due] }
+    BusinessAction:
+      type: object
+      required: [at, action, result, resultCode, operatorId, operatorRole, reasonCode, ticket]
+      additionalProperties: false
+      properties:
+        at: { type: string, format: date-time }
+        action: { type: string }
+        result: { type: string, enum: [attempted, done, refused, failed, preview] }
+        resultCode: { type: [string, 'null'] }
+        operatorId: { type: string, format: uuid }
+        operatorRole: { type: string, enum: [owner, support, billing] }
+        reasonCode: { type: [string, 'null'] }
+        ticket: { type: [string, 'null'] }
+    ProviderName:
+      type: string
+      enum: [razorpay, stripe]
+    PanelBundle:
+      type: object
+      required: [id, termMonths, startsOn, endsOn, paymentState, replacedBy, replaces, recordedAt, invoice]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        termMonths: { type: integer, enum: [3, 6, 12] }
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date, description: The first day not covered. }
+        paymentState: { type: string, enum: [recorded_paid, recorded_unpaid, void] }
+        replacedBy: { type: [string, 'null'], format: uuid }
+        replaces: { type: [string, 'null'], format: uuid }
+        recordedAt: { type: string, format: date-time }
+        invoice:
+          oneOf:
+            - type: object
+              required: [number, amountMinor, currency, state]
+              additionalProperties: false
+              properties:
+                number: { type: integer, minimum: 1 }
+                amountMinor: { type: integer, minimum: 0 }
+                currency: { type: string }
+                state: { type: string, enum: [issued, void] }
+            - type: 'null'
+    PaymentLink:
+      type: object
+      required: [id, bundleId, provider, state, url, amountMinor, currency, failureCode, createdAt, paidAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        bundleId: { type: string, format: uuid }
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        state: { type: string, enum: [requested, open, paid, mismatch, failed, cancelled] }
+        url: { type: [string, 'null'] }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        failureCode: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        paidAt: { type: [string, 'null'], format: date-time }
+    AutoRenewal:
+      type: object
+      required: [id, provider, state, termMonths, amountMinor, currency, url, failureCode, lastChargedAt, cancelledAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        state: { type: string, enum: [requested, awaiting_customer, active, past_due, cancel_requested, cancelled, failed] }
+        termMonths: { type: integer }
+        amountMinor: { type: integer }
+        currency: { type: string }
+        url: { type: [string, 'null'] }
+        failureCode: { type: [string, 'null'] }
+        lastChargedAt: { type: [string, 'null'], format: date-time }
+        cancelledAt: { type: [string, 'null'], format: date-time }
+    PaymentAttention:
+      type: object
+      required: [id, businessId, reason, provider, createdAt]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        businessId: { type: string, format: uuid }
+        businessName: { type: [string, 'null'], description: The list across businesses only. }
+        reason: { type: string, description: 'charge_failed, amount_mismatch, paid_twice, charge_after_cancel, unmatched_payment, mode_mismatch, ...' }
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        createdAt: { type: string, format: date-time }
+    BusinessBilling:
+      type: object
+      required: [businessId, state, currency, bundles, links, renewal, attention, provider]
+      additionalProperties: false
+      properties:
+        businessId: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        currency: { type: [string, 'null'] }
+        bundles: { type: array, items: { $ref: '#/components/schemas/PanelBundle' } }
+        links: { type: array, items: { $ref: '#/components/schemas/PaymentLink' } }
+        renewal:
+          oneOf:
+            - $ref: '#/components/schemas/AutoRenewal'
+            - type: 'null'
+        attention: { type: array, items: { $ref: '#/components/schemas/PaymentAttention' } }
+        provider:
+          oneOf:
+            - type: object
+              required: [name, chosen, enabled]
+              additionalProperties: false
+              properties:
+                name: { $ref: '#/components/schemas/ProviderName' }
+                chosen: { type: boolean, description: An owner chose it (else by currency). }
+                enabled: { type: boolean }
+            - type: 'null'
+    RecordBundleResult:
+      type: object
+      required: [applied, termMonths, startsOn, endsOn, paymentState]
+      additionalProperties: false
+      properties:
+        applied: { type: boolean }
+        termMonths: { type: integer, enum: [3, 6, 12] }
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date }
+        paymentState: { type: string, enum: [recorded_paid, recorded_unpaid] }
+        bundleId: { type: string, format: uuid }
+        invoiceNumber: { type: integer, minimum: 1 }
+    RecordPaymentResult:
+      type: object
+      required: [applied, bundleId]
+      additionalProperties: false
+      properties:
+        applied: { type: boolean }
+        bundleId: { type: string, format: uuid }
+    RequestedLink:
+      type: object
+      required: [linkId, provider, state]
+      additionalProperties: false
+      properties:
+        linkId: { type: string, format: uuid }
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        state: { type: string, const: requested }
+    InvoicePage:
+      type: object
+      required: [items, total, unreadable, complete, page, pageSize]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [businessId, businessName, number, periodStart, periodEnd, amountMinor, currency, state, issuedAt, paid]
+            additionalProperties: false
+            properties:
+              businessId: { type: string, format: uuid }
+              businessName: { type: string }
+              number: { type: integer, minimum: 1 }
+              periodStart: { type: string, format: date }
+              periodEnd: { type: string, format: date }
+              amountMinor: { type: integer }
+              currency: { type: string }
+              state: { type: string, enum: [issued, void] }
+              issuedAt: { type: string, format: date-time }
+              paid: { type: boolean }
+        total: { type: integer, minimum: 0 }
+        unreadable: { type: integer, minimum: 0 }
+        complete: { type: boolean }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+    ProviderSetting:
+      type: object
+      required: [provider, enabled, mode, keysEntered, changedAt]
+      additionalProperties: false
+      properties:
+        provider: { $ref: '#/components/schemas/ProviderName' }
+        enabled: { type: boolean }
+        mode: { type: string, enum: [test, live] }
+        keysEntered: { type: boolean, description: Both references are set (never a key). }
+        changedAt: { type: [string, 'null'], format: date-time }
+    Me:
+      type: object
+      required: [operatorId, role, sessionExpiresAt, idleExpiresAt, stepUpValidUntil, csrfToken]
+      additionalProperties: false
+      properties:
+        operatorId: { type: string, format: uuid }
+        role: { type: string, enum: [owner, support, billing] }
+        sessionExpiresAt: { type: string, format: date-time }
+        idleExpiresAt: { type: string, format: date-time }
+        stepUpValidUntil: { type: [string, 'null'], format: date-time }
+        csrfToken: { type: string }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          enum:
+            - validation_failed
+            - code_invalid
+            - totp_invalid
+            - session_required
+            - csrf_failed
+            - role_forbidden
+            - step_up_required
+            - not_found
+            - conflict
+            - last_owner
+            - rate_limited
+            - internal_error
+            - unavailable
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+        retryAfterSeconds: { type: integer, minimum: 1 }
+        stepUpRequired: { type: boolean, const: true }
+    StaffUser:
+      type: object
+      required: [staffUserId, signInBlocked, businesses]
+      additionalProperties: false
+      properties:
+        staffUserId: { type: string, format: uuid }
+        signInBlocked: { type: boolean }
+        businesses:
+          type: array
+          items: { $ref: '#/components/schemas/StaffBusiness' }
+    StaffBusiness:
+      type: object
+      required: [businessId, businessName, businessState, membership, roles]
+      additionalProperties: false
+      properties:
+        businessId: { type: string, format: uuid }
+        businessName: { type: string }
+        businessState: { type: string }
+        membership: { type: string, enum: [active, removed, expired] }
+        roles:
+          type: array
+          items: { type: string }
+    OperatorRole:
+      type: string
+      enum: [owner, support, billing]
+    Operator:
+      type: object
+      required: [operatorId, email, role, state, createdAt, disabledAt, authenticatorSet, inviteExpiresAt]
+      additionalProperties: false
+      properties:
+        operatorId: { type: string, format: uuid }
+        email:
+          type: [string, 'null']
+          description: The operator's address, for owners on Our team only (never in a URL, a log or the activity log).
+        role: { $ref: '#/components/schemas/OperatorRole' }
+        state: { type: string, enum: [invited, active, disabled] }
+        createdAt: { type: string, format: date-time }
+        disabledAt: { type: [string, 'null'], format: date-time }
+        authenticatorSet: { type: boolean }
+        inviteExpiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: For an invited operator, when the invite stops working (an owner can send it again); null otherwise.
+    ActivityEntry:
+      type: object
+      required: [id, at, operatorId, operatorRole, action, businessId, businessName, reasonCode, ticket, result, resultCode, correlationId, durationMinutes]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        operatorId: { type: string, format: uuid }
+        operatorRole: { $ref: '#/components/schemas/OperatorRole' }
+        action: { type: string }
+        businessId: { type: [string, 'null'], format: uuid }
+        businessName:
+          type: [string, 'null']
+          description: The business's name for the list on screen (null when it cannot be read); the CSV keeps the id only.
+        reasonCode: { type: [string, 'null'] }
+        ticket: { type: [string, 'null'] }
+        result: { type: string, enum: [attempted, done, refused, failed, preview] }
+        resultCode: { type: [string, 'null'] }
+        correlationId: { type: [string, 'null'], format: uuid }
+        durationMinutes: { type: [integer, 'null'] }
     ReasonOnly:
       type: object
       required: [reason]
@@ -1094,46 +2453,3 @@ components:
               result: { type: string, enum: [sent, failed, bounced] }
               errorCode: { type: [string, 'null'] }
               businessId: { type: [string, 'null'], format: uuid }
-    Me:
-      type: object
-      required: [operatorId, role, sessionExpiresAt, idleExpiresAt, stepUpValidUntil, csrfToken]
-      additionalProperties: false
-      properties:
-        operatorId: { type: string, format: uuid }
-        role: { type: string, enum: [owner, support, billing] }
-        sessionExpiresAt: { type: string, format: date-time }
-        idleExpiresAt: { type: string, format: date-time }
-        stepUpValidUntil: { type: [string, 'null'], format: date-time }
-        csrfToken: { type: string }
-    Problem:
-      type: object
-      required: [type, title, status, code]
-      properties:
-        type: { type: string }
-        title: { type: string }
-        status: { type: integer }
-        code:
-          type: string
-          enum:
-            - validation_failed
-            - code_invalid
-            - totp_invalid
-            - session_required
-            - csrf_failed
-            - role_forbidden
-            - step_up_required
-            - not_found
-            - conflict
-            - rate_limited
-            - internal_error
-            - unavailable
-        errors:
-          type: array
-          items:
-            type: object
-            required: [field, code]
-            properties:
-              field: { type: string }
-              code: { type: string }
-        retryAfterSeconds: { type: integer, minimum: 1 }
-        stepUpRequired: { type: boolean, const: true }

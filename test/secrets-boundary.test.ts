@@ -19,7 +19,8 @@ const ALLOWED = (rel: string) =>
   rel === 'src/platform/leadads/graph.ts' ||
   rel === 'src/platform/adresults/google-oauth.ts' ||
   rel === 'src/platform/adresults/meta.ts' ||
-  rel === 'src/platform/webhooks/signing.ts';
+  rel === 'src/platform/webhooks/signing.ts' ||
+  rel === 'src/platform/billing/provider-keys.ts';
 
 function revealCallers(files: Record<string, string>): string[] {
   return Object.entries(files)
@@ -37,7 +38,7 @@ describe('M12-06c: who may remove everything of a tenant', () => {
 });
 
 describe('who may reveal a secret', () => {
-  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client, the Google sign-in client, the Meta Conversions API adapter and the webhook signer call `.reveal(`', () => {
+  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client, the Google sign-in client, the Meta Conversions API adapter, the webhook signer and the payment provider key reader call `.reveal(`', () => {
     const files = Object.fromEntries(
       walk(path.join(ROOT, 'src')).map((f) => [path.relative(ROOT, f), readFileSync(f, 'utf8')]),
     );
@@ -52,6 +53,13 @@ describe('who may reveal a secret', () => {
     expect(revealCallers({ 'src/platform/unite/http.ts': 'await secrets.reveal(ref)' })).toEqual([]);
     // the Gallabox client is the third place; no other messaging file may reveal a secret
     expect(revealCallers({ 'src/platform/messaging/gallabox.ts': 'await secrets.reveal(ref)' })).toEqual([]);
+    // M17-12: the payment providers' keys are read in one billing file; no other billing file may reveal a secret
+    expect(revealCallers({ 'src/platform/billing/provider-keys.ts': 'await secrets.reveal(ref)' })).toEqual(
+      [],
+    );
+    expect(revealCallers({ 'src/platform/billing/online.ts': 'await secrets.reveal(ref)' })).toEqual([
+      'src/platform/billing/online.ts',
+    ]);
     // the Meta Graph client is the fourth place (M5-02); no other lead ads file may reveal a secret
     expect(revealCallers({ 'src/platform/leadads/graph.ts': 'await secrets.reveal(ref)' })).toEqual([]);
     // the Google sign-in client reads the refresh token (M16-14a); no other ad results file may reveal a secret

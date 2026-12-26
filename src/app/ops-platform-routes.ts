@@ -74,8 +74,8 @@ const reasonProps = {
 } as const;
 const uuidParam = {
   type: 'object',
-  required: ['id'],
-  properties: { id: { type: 'string', maxLength: 64 } },
+  required: ['businessId'],
+  properties: { businessId: { type: 'string', maxLength: 64 } },
 } as const;
 const mode = { type: 'string', enum: ['preview', 'run'] } as const;
 
@@ -126,13 +126,13 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
     const { db, clock } = router.deps;
     /** a read of one business: unknown (or not a uuid) is 404 */
     const businessOf = async (req: FastifyRequest): Promise<string> => {
-      const { id } = req.params as { id: string };
+      const { businessId: id } = req.params as { businessId: string };
       if (!(await businessExists(db, id))) throw new OpsProblem('not_found');
       return id;
     };
     /** a job on one business: a malformed id is 404 before any log row; an unknown one is refused inside the job (logged) */
     const idOf = (req: FastifyRequest): string => {
-      const { id } = req.params as { id: string };
+      const { businessId: id } = req.params as { businessId: string };
       if (!isUuid(id)) throw new OpsProblem('not_found');
       return id;
     };
@@ -281,7 +281,7 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
 
     router.route(
       'GET',
-      '/businesses/:id/switches',
+      '/businesses/:businessId/switches',
       'business.read',
       { schema: { params: uuidParam } },
       async (req, reply) => {
@@ -473,7 +473,7 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
     );
     router.route<Who>(
       'POST',
-      '/businesses/:id/maintenance/renew-feed',
+      '/businesses/:businessId/maintenance/renew-feed',
       'business.connections',
       { schema: { params: uuidParam, body: whoBody() } },
       async (req, reply, ctx) => reply.send(await renewFeed(ctx, req.body.mode, idOf(req))),
@@ -531,7 +531,7 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
     );
     router.route<StopBody>(
       'POST',
-      '/businesses/:id/maintenance/ad-results-stop',
+      '/businesses/:businessId/maintenance/ad-results-stop',
       'business.connections',
       { schema: { params: uuidParam, body: stopBody } },
       async (req, reply, ctx) => reply.send(await adResults(ctx, req.body, idOf(req))),
@@ -539,7 +539,7 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
 
     router.route<{ reason: string; ticket?: string }>(
       'POST',
-      '/businesses/:id/maintenance/lead-check',
+      '/businesses/:businessId/maintenance/lead-check',
       'business.connections',
       {
         schema: {
@@ -583,7 +583,7 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
 
     router.route<Who>(
       'POST',
-      '/businesses/:id/maintenance/clear-ip-allowlist',
+      '/businesses/:businessId/maintenance/clear-ip-allowlist',
       'staff.ip_allowlist_clear',
       { schema: { params: uuidParam, body: whoBody() } },
       async (req, reply, ctx) => {

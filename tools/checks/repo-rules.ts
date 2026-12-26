@@ -100,6 +100,15 @@ export const RULES: Rule[] = [
       'only src/platform/messaging/connection.ts and src/platform/leadads/connection.ts open a crm_connector transaction',
   },
   {
+    // M17-11 review round 3 (orchestrator ruling, owner's M17 brief): the provisioning write with a check on the app pool
+    // is the one nested transaction, so only the bundle write (and the helper itself) may open it.
+    id: 'provisioner-checked-only-in-billing',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/platform\/(db\/index|tenancy\/billing)\.ts$/,
+    pattern: /\bwithProvisionerChecked\s*\(/,
+    message: 'only src/platform/tenancy/billing.ts opens a checked provisioning write (the one nested transaction)',
+  },
+  {
     id: 'migrations-never-weaken-rls',
     appliesTo: /^migrations\/.*\.sql$/,
     pattern: /(disable\s+row\s+level\s+security|no\s+force\s+row\s+level\s+security|\bbypassrls\b)/i,

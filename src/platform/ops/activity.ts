@@ -82,6 +82,22 @@ export async function recordOpsRefusal(
 }
 
 /**
+ * M17-08: the dry run of an action (the console's preview), as one 'preview' row in its own transaction: who looked at what
+ * an action would do, before doing it. Codes and ids only.
+ */
+export async function recordOpsPreview(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  code: string | null = null,
+): Promise<void> {
+  await db.withPlatform((tx) =>
+    write(tx, clock, actor, meta, 'preview', code, actor.correlationId ?? uuidv7()),
+  );
+}
+
+/**
  * An ops action on platform tables: `fn` and its 'done' row in ONE platform transaction. When `fn` throws, nothing of it
  * is kept, a 'refused' or 'failed' row is written in a transaction of its own, and the error is thrown on.
  */
@@ -125,6 +141,45 @@ export async function runBusinessAction<T>(
   meta: OpsActionMeta & { businessId: string },
   fn: (tx: TenantTx) => Promise<T>,
 ): Promise<T> {
+  return runBusinessSteps(db, clock, actor, meta, () => db.withTenant(meta.businessId, fn));
+}
+
+/**
+ * M17-07: the same rows as runBusinessAction for an action that runs several transactions of its own (making a business:
+ * the provisioning role, then the tenant, then the plan), so it cannot be handed one `withTenant`. The business id is
+ * known first (the caller chooses it), so the 'attempted' row names it even before the business exists.
+ */
+export function runBusinessSteps<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta & { businessId: string },
+  fn: () => Promise<T>,
+): Promise<T> {
+  return runSteps(db, clock, actor, meta, fn);
+}
+
+/**
+ * M17-08: the same rows for a platform action whose write runs as another role than the application role (the plan
+ * editor writes the catalogue as the provisioning role), so the write and the log row cannot share one transaction.
+ */
+export function runPlatformSteps<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return runSteps(db, clock, actor, meta, fn);
+}
+
+async function runSteps<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  fn: () => Promise<T>,
+): Promise<T> {
   const correlationId = actor.correlationId ?? uuidv7();
   try {
     await db.withPlatform((tx) => write(tx, clock, actor, meta, 'attempted', null, correlationId));
@@ -133,7 +188,7 @@ export async function runBusinessAction<T>(
   }
   let out: T;
   try {
-    out = await db.withTenant(meta.businessId, fn);
+    out = await fn();
   } catch (e) {
     const { result, code } = outcomeOf(e);
     await db.withPlatform((tx) => write(tx, clock, actor, meta, result, code, correlationId));
@@ -144,18 +199,35 @@ export async function runBusinessAction<T>(
 }
 
 /**
- * M17-20: a preview (dry run) of an ops action: nothing changed, one 'preview' row in its own platform transaction after the
- * preview was computed. A preview that threw is logged by the caller as a refusal or failure through `runLoggedAction`.
+ * M17-15: an ops action that runs in several transactions of its own across the businesses a person belongs to (sign a staff
+ * user out everywhere, block their sign-in, reset their second factor through the command's own function), so it can be
+ * handed neither one `withPlatform` nor one `withTenant`. The same rows as runBusinessAction: 'attempted' first (the work
+ * does not run when it cannot be written), then 'done', or 'refused' / 'failed' when the work threw. No business id: the
+ * action names a person, and the businesses' own audit rows say where it reached.
  */
-export async function recordOpsPreview(
+export async function runAcrossBusinesses<T>(
   db: Database,
   clock: Clock,
   actor: OpsActor,
   meta: OpsActionMeta,
-): Promise<void> {
-  await db.withPlatform((tx) =>
-    write(tx, clock, actor, meta, 'preview', null, actor.correlationId ?? uuidv7()),
-  );
+  fn: () => Promise<T>,
+): Promise<T> {
+  const correlationId = actor.correlationId ?? uuidv7();
+  try {
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, 'attempted', null, correlationId));
+  } catch {
+    throw new OpsLogUnavailable();
+  }
+  let out: T;
+  try {
+    out = await fn();
+  } catch (e) {
+    const { result, code } = outcomeOf(e);
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, result, code, correlationId));
+    throw e;
+  }
+  await db.withPlatform((tx) => write(tx, clock, actor, meta, 'done', null, correlationId));
+  return out;
 }
 
 /**

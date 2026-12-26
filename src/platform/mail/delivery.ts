@@ -123,6 +123,10 @@ export function recordingMailer(
       () => 'test_message',
       (m) => inner.sendTestMessage(m),
     ),
+    sendOperatorInvite: wrap(
+      () => 'operator_invite',
+      (m) => inner.sendOperatorInvite(m),
+    ),
   };
 
   let writing: Promise<void> = Promise.resolve();

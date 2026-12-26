@@ -86,3 +86,9 @@ begin
   end if;
 end
 $m17_20_nil$ language plpgsql;
+
+-- ===================================================================================================================
+-- 103 WHEN COMMITTED. SUPPORTED_SCHEMA {min: 103, latest: 103}: sign-up reads platform.platform_setting, the mail recorder
+-- writes platform.mail_delivery and the console reads and writes platform.platform_key (42P01 on 102).
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 103';

@@ -11,6 +11,7 @@ import type {
   InviteMail,
   LoginCodeMail,
   Mailer,
+  OperatorInviteMail,
   OperatorSignInMail,
   SecondFactorChangedMail,
   TestMail,
@@ -46,5 +47,7 @@ export function createDevFileMailer(file: string): Mailer {
     sendOperatorSignIn: ({ to, at }: OperatorSignInMail) =>
       write(to, `to: ${to}\noperator sign-in: ${at.toISOString()}\n`),
     sendTestMessage: ({ to, at }: TestMail) => write(to, `to: ${to}\ntest e-mail: ${at.toISOString()}\n`),
+    sendOperatorInvite: ({ to, consoleUrl }: OperatorInviteMail) =>
+      write(to, `to: ${to}\noperator invite: ${consoleUrl}\n`),
   };
 }

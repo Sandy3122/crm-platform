@@ -46,7 +46,10 @@ export type AdResultNoticeKind =
   | 'ad_results_access_expired'
   | 'ad_results_blocked'
   | 'ad_results_none_accepted';
+/** M17-13 (PADR-097 amendment 1): an automatic renewal charge did not go through (a link only) */
+export type PaymentNoticeKind = 'payment_failed';
 export type AdminNoticeKind =
+  | PaymentNoticeKind
   | UsageNoticeKind
   | RenewalNoticeKind
   | LifecycleNoticeKind
@@ -101,6 +104,7 @@ export type AdminNoticeFacts =
 type About = { businessId?: string };
 export type AdminNoticeMail = About &
   (
+    | { to: string; kind: PaymentNoticeKind; facts: LifecycleNoticeFacts }
     | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
     | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
     | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
@@ -123,6 +127,16 @@ export interface TestMail {
   at: Date;
 }
 
+/**
+ * M17-18 (PADR-102 point 3): the invite to our own operator console: its address only (no name, no role, no
+ * code): the person signs in there with this e-mail address and sets up an authenticator app at the first sign-in.
+ */
+export interface OperatorInviteMail {
+  to: string;
+  /** the console's own address, e.g. https://ops.example.com */
+  consoleUrl: string;
+}
+
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
   /** M11-15: the self-serve signup code (its own fixed text: the code and the product name, nothing else) */
@@ -138,4 +152,6 @@ export interface Mailer {
   sendOperatorSignIn(mail: OperatorSignInMail): Promise<void>;
   /** M17-21: the operator console's test send to one address an owner typed */
   sendTestMessage(mail: TestMail): Promise<void>;
+  /** M17-18: the invite to the operator console (its own fixed text) */
+  sendOperatorInvite(mail: OperatorInviteMail): Promise<void>;
 }

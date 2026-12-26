@@ -4,7 +4,7 @@
 import { type Clock, systemClock } from '../clock/index.ts';
 import type { Database } from '../db/index.ts';
 import { isUuid, NIL_UUID, uuidv7 } from '../ids.ts';
-import { findPack, insertSeededLocale } from '../locale/index.ts';
+import { findPack, insertSeededLocale, seedSettings } from '../locale/index.ts';
 import type { TenantKind } from './outside.ts';
 import { insertStartingPlan } from './plan.ts';
 
@@ -14,7 +14,14 @@ export interface ProvisionInput {
   name: string;
   countryCode: string;
   // timeZone and phoneCountry start from the Location country's pack when left out (the tenant edits them later)
-  locations: { name: string; countryCode: string; timeZone?: string; phoneCountry?: string }[];
+  // M17-07: currency, when given, replaces the pack's in the Location's starting locale settings (the operator console's form)
+  locations: {
+    name: string;
+    countryCode: string;
+    timeZone?: string;
+    phoneCountry?: string;
+    currency?: string;
+  }[];
   firstAdmin?: { issuer: string; subject: string };
   /**
    * M11-15: the new tenant's id when the caller chose it first (self-serve signup stores it on the used code before it
@@ -80,7 +87,14 @@ export async function provisionTenant(
     // Starting locale settings come from the country's pack; no pack (another country): the operator sets them up.
     for (const [i, l] of resolved.entries()) {
       const id = locationIds[i];
-      if (id && l.pack) await insertSeededLocale(tx, id, l.pack, clock);
+      if (id && l.pack)
+        await insertSeededLocale(
+          tx,
+          id,
+          l.pack,
+          clock,
+          l.currency ? { ...seedSettings(l.pack), currency: l.currency } : undefined,
+        );
     }
     await tx.insertInto('platform.feed_state').defaultValues().execute();
     // PADR-093 decision 3: a new tenant starts with new free-text custom fields defaulting to health (the only vertical
@@ -145,6 +159,36 @@ export async function runnableTenantIds(db: Database): Promise<string[]> {
     d.selectFrom('platform.tenant').select('id').where('state', 'in', ['active', 'suspended']).execute(),
   );
   return rows.map((r) => r.id);
+}
+
+/** One business's id with what the dispatcher role may see of it (id, state, mode; nothing else of the tenant). */
+export interface BusinessIdState {
+  id: string;
+  state: string;
+  mode: string;
+}
+
+/**
+ * The operator console's list (M17-06): one page of business ids, newest id first, narrowed in SQL by what the dispatcher
+ * may see (state, one whole id), with the total. Read as the dispatcher role; ids, states and modes only.
+ */
+export async function businessIdPage(
+  db: Database,
+  filter: { state?: string | undefined; id?: string | undefined; offset: number; limit: number },
+): Promise<{ rows: BusinessIdState[]; total: number }> {
+  return db.withDispatcher(async ({ db: d }) => {
+    let q = d.selectFrom('platform.tenant');
+    if (filter.state) q = q.where('state', '=', filter.state as never);
+    if (filter.id) q = q.where('id', '=', filter.id);
+    const rows = await q
+      .select(['id', 'state', 'mode'])
+      .orderBy('id', 'desc')
+      .offset(filter.offset)
+      .limit(filter.limit)
+      .execute();
+    const total = await q.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow();
+    return { rows: rows as BusinessIdState[], total: Number(total.n) };
+  });
 }
 
 /**

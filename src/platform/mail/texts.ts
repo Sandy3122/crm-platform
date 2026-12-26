@@ -7,6 +7,7 @@ import type {
   AdminNoticeMail,
   InviteMail,
   LoginCodeMail,
+  OperatorInviteMail,
   OperatorSignInMail,
   SecondFactorChangedMail,
   TestMail,
@@ -31,6 +32,7 @@ export type SystemMail =
   | ({ kind: 'second_factor_changed' } & SecondFactorChangedMail)
   | ({ kind: 'operator_code' } & LoginCodeMail)
   | ({ kind: 'operator_sign_in' } & OperatorSignInMail)
+  | ({ kind: 'operator_invite' } & OperatorInviteMail)
   | ({ kind: 'test_message' } & TestMail)
   | AdminNoticeMail;
 
@@ -41,6 +43,7 @@ export type SystemMailKind =
   | 'second_factor_changed'
   | 'operator_code'
   | 'operator_sign_in'
+  | 'operator_invite'
   | 'test_message'
   | AdminNoticeKind;
 
@@ -77,6 +80,12 @@ export function systemMailText(mail: SystemMail, product = PRODUCT): { subject: 
       return {
         subject: `${product}: new sign-in to the operator console`,
         text: `Your operator account signed in to the ${product} operator console at ${mail.at.toISOString().slice(0, 16).replace('T', ' ')} UTC.\n\nIf this was not you, tell another owner of the console now, so they can disable the account.\n`,
+      };
+    // M17-18: the invite to the console; its address only, then the sign-in steps
+    case 'operator_invite':
+      return {
+        subject: `You are invited to the ${product} operator console`,
+        text: `An owner of the ${product} operator console invited you to join it.\n\nSign in at ${mail.consoleUrl} with this e-mail address. You will get a one-time code by e-mail, then set up an authenticator app.\n\nIf you did not expect this, ignore this e-mail.\n`,
       };
     // M17-21: the operator console's test send; the product and the time only
     case 'test_message':
@@ -139,6 +148,12 @@ export const SYSTEM_MAILS: readonly { kind: SystemMailKind; group: SystemMailGro
     group: 'renewal' as const,
     sample: { kind, to: SAMPLE_TO, facts: { endsOn: SAMPLE_DAY, link: SAMPLE_LINK } },
   })),
+  // M17-12/13: a renewal payment that failed
+  {
+    kind: 'payment_failed',
+    group: 'renewal',
+    sample: { kind: 'payment_failed', to: SAMPLE_TO, facts: { link: SAMPLE_LINK } },
+  },
   ...(['tenant_suspended', 'tenant_reactivated', 'maintenance_ended'] as const).map((kind) => ({
     kind,
     group: 'lifecycle' as const,
@@ -179,6 +194,11 @@ export const SYSTEM_MAILS: readonly { kind: SystemMailKind; group: SystemMailGro
     kind: 'operator_sign_in',
     group: 'operators',
     sample: { kind: 'operator_sign_in', to: SAMPLE_TO, at: new Date('2027-01-01T09:30:00Z') },
+  },
+  {
+    kind: 'operator_invite',
+    group: 'operators',
+    sample: { kind: 'operator_invite', to: SAMPLE_TO, consoleUrl: 'https://ops.example.test' },
   },
   {
     kind: 'test_message',

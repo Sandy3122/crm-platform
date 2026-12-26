@@ -48,6 +48,8 @@ function mailLabel(kind: string): string {
       return t('ops.email.kind.operatorCode', 'Console sign-in code');
     case 'operator_sign_in':
       return t('ops.email.kind.operatorSignIn', 'Console sign-in notice');
+    case 'operator_invite':
+      return t('ops.email.kind.operatorInvite', 'Console invite');
     case 'test_message':
       return t('ops.email.kind.testMessage', 'Test e-mail');
     default:

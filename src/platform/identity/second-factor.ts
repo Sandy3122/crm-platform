@@ -806,7 +806,9 @@ export interface ResetResult {
  * The operator's recovery for a lost second factor (tools/ops/reset-second-factor.ts): revokes EVERY credential of the
  * target (reason `reset_by_operator`, never deleted), then ends the target's live sessions in every tenant it belongs
  * to and writes one audit row there (operator id, ticket, reason). The tenants are the union of iam.identity_tenant and
- * every tenant not deleted (any state, so a provisioning or offboarding tenant is not skipped), because a tenant's first admin made by createTenant has no iam.identity_tenant row; each is
+ * every tenant not deleted (any state, so a provisioning or offboarding tenant is not skipped). Every production path
+ * writes the link (invites and create-tenant's e-mail admin go through ensureIdentity); the scan also reaches an older
+ * issuer/subject first admin (provisionTenant's `firstAdmin`, used by tests), which has no link. Each is
  * entered with withTenant (no BYPASSRLS) and skipped when the person has no Membership there. Refuses (throws, nothing
  * changed) an empty operator-issuer list (CRM_OPERATOR_ISSUERS not set; checked first), an operator that is not on the
  * allow-list, a self-reset, and malformed input. Opens its own
