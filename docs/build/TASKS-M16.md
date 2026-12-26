@@ -910,7 +910,7 @@ Isolation cases: one business per request; the token of one business is never us
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-14c Google: pick the account and conversion actions from lists
-Status: in progress · the server built and joined 2026-12-26 (migration 000099 committed); the screen with the lists to do · Depends on: M16-14b, Google's wider access · Migration: one expand migration, 000099 "99 when joined" (`secret_ref` and `pick_ended_at` on adresult.google_sign_in, a guard trigger, the column grant) · Decisions: PADR-041, 101
+Status: in progress · the server built and joined 2026-12-26 (migration 000099 committed); the screen with the lists built, reviewed and repaired 2026-12-26 · Depends on: M16-14b, Google's wider access · Migration: one expand migration, 000099 "99 when joined" (`secret_ref` and `pick_ended_at` on adresult.google_sign_in, a guard trigger, the column grant) · Decisions: PADR-041, 101
 Typing the numbers stays possible for every business. If Google has not given the access when the rest of M16 is done, this task moves to a follow-up and does not hold the release.
 Steps: (1) read Google's facts on the `adwords` access again; (2) ask for it only when the business presses "Pick from a list"; (3) read account names and conversion actions, nothing else; (4) simulator.
 Built (option B, owner's words "Sign in, then pick from lists"): config `CRM_GOOGLE_ADS_LISTS=on` switches it on (off: the routes 404, no `Ad-Result-Lists` header,
