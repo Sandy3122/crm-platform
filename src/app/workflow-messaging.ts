@@ -177,9 +177,15 @@ export function registerWorkflowMessaging(
       Object.entries(p).some(([k, v]) => k.startsWith(VAR_PREFIX) && v === 'first_name')
         ? [{ field: 'first_name', code: 'first_name_may_be_unknown' }]
         : [],
-    // a message is worth sending only for 24 hours after its step became due (a resumed automation, a long worker stop)
-    stepDropAfterMs: (entityType) =>
-      entityType === 'inquiry' || entityType === 'booking' ? MESSAGE_STEP_WINDOW_MS : undefined,
+    // a message is worth sending only for 24 hours after its step became due (a resumed automation, a long worker stop):
+    // every message about a lead, and a reminder or confirmation of a visit with no window of its own. A marketing message
+    // about a visit keeps the business's own window (a review request: three days) and is held, not lost, while the allowance
+    // is used up (M6-10)
+    stepDropAfterMs: (entityType, step) =>
+      entityType === 'inquiry' ||
+      (entityType === 'booking' && step.params.category === 'transactional' && step.dropAfterMs === undefined)
+        ? MESSAGE_STEP_WINDOW_MS
+        : undefined,
     entityTypes: ['booking', 'inquiry'],
   });
   automation.registerActionImpl('send_message', sendMessageAction(deps));
