@@ -35,10 +35,12 @@ export class OpsError extends Error {
   readonly code: string;
   readonly retryAfterSeconds: number | null;
   readonly errors: FieldProblem[];
+  /** the ids a refusal is about (connections, visits, Locations), when it names some (M17-09) */
+  readonly ids: string[];
   constructor(
     status: number,
     code: string,
-    extra: { retryAfterSeconds?: number | null; errors?: FieldProblem[] } = {},
+    extra: { retryAfterSeconds?: number | null; errors?: FieldProblem[]; ids?: string[] } = {},
   ) {
     super(code);
     this.name = 'OpsError';
@@ -46,6 +48,7 @@ export class OpsError extends Error {
     this.code = code;
     this.retryAfterSeconds = extra.retryAfterSeconds ?? null;
     this.errors = extra.errors ?? [];
+    this.ids = extra.ids ?? [];
   }
 }
 
@@ -93,7 +96,11 @@ function problemOf(status: number, body: unknown): OpsError {
           (e): e is FieldProblem => isObject(e) && typeof e.field === 'string' && typeof e.code === 'string',
         )
       : [];
-  return new OpsError(status, code, { retryAfterSeconds: retry, errors });
+  const ids =
+    isObject(body) && Array.isArray(body.ids)
+      ? body.ids.filter((i): i is string => typeof i === 'string').slice(0, 100)
+      : [];
+  return new OpsError(status, code, { retryAfterSeconds: retry, errors, ids });
 }
 
 export function createOpsClient(deps: OpsClientDeps): OpsClient {
