@@ -20,6 +20,11 @@ export interface OpsActionRule {
   ticket?: true;
   /** the authenticator code within the last 10 minutes */
   stepUp?: true;
+  /**
+   * M17-17 (05f section 49 point 2): the authenticator code entered AT THIS MOMENT, sent in the body as `code` and verified by
+   * the router after this table allowed the action and before the handler runs; an earlier step-up does not count.
+   */
+  codeNow?: true;
 }
 
 const ALL: readonly OperatorRole[] = ['owner', 'support', 'billing'];
@@ -39,7 +44,14 @@ export const OPS_ACTIONS = {
   'business.create_sandbox': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'business.invite_resend': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'business.connections': { roles: OWNER_SUPPORT, reason: true },
-  // plans, state, close, restore, move (M17-08 to M17-10)
+  // plans, state, close, restore, move (M17-08 to M17-10). The commands' ticket is required by these routes' body schema
+  // (it goes into the business's own audit row), so the rules below keep reason only.
+  // M17-08: the plan catalogue and a business's plan and limits are platform data: every role reads them
+  'plan.read': { roles: ALL },
+  // M17-08: Platform -> Plans, the plan editor (limits and their bounds; add a plan)
+  'plan.edit': { roles: OWNER, reason: true },
+  // M17-08 to M17-10: the dry run of an owner-only action (plan, state, close, restore, move); reads only, logged as 'preview'
+  'owner.preview': { roles: OWNER },
   'plan.set': { roles: OWNER, reason: true },
   'business.state_change': { roles: OWNER, reason: true },
   'business.close': { roles: OWNER, reason: true, stepUp: true },
@@ -62,8 +74,20 @@ export const OPS_ACTIONS = {
   // staff of a business, support access, the founder look (M17-15 to M17-17)
   'staff.second_factor_reset': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'staff.ip_allowlist_clear': { roles: OWNER_SUPPORT, reason: true, ticket: true },
-  'support_access.request': { roles: OWNER_SUPPORT, reason: true },
-  'founder_look.start': { roles: OWNER, reason: true, stepUp: true },
+  // M17-16: a ticket too, as the command and requestOperatorAccess ask (it reaches the business's list and audit)
+  'support_access.request': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'support_access.read': { roles: OWNER_SUPPORT },
+  'support_access.open': { roles: OWNER_SUPPORT },
+  // M17-17 (05f section 49): owners only; the start needs the authenticator code at that moment, a reason and a ticket
+  'founder_look.start': { roles: OWNER, reason: true, ticket: true, codeNow: true },
+  'founder_look.read': { roles: OWNER },
+  'founder_look.open': { roles: OWNER },
+  'founder_look.end': { roles: OWNER },
+  // M17-15 People: finding a staff user by their exact address is logged with its reason and ticket like every action on them
+  'staff.read': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_out_everywhere': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_block': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_unblock': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   // our team and the activity log (M17-18)
   'operator.read': { roles: OWNER },
   'operator.invite': { roles: OWNER, reason: true, stepUp: true },
@@ -71,11 +95,25 @@ export const OPS_ACTIONS = {
   'operator.role_change': { roles: OWNER, reason: true, stepUp: true },
   'operator.second_factor_reset': { roles: OWNER, reason: true, ticket: true, stepUp: true },
   'activity.read': { roles: OWNER },
+  // M17-18: the CSV download of the activity log (codes and ids only); the download itself is logged
+  'activity.export': { roles: OWNER },
   // the platform (M17-19 to M17-22)
-  'health.read': { roles: ALL },
+  // M17-19: system health, read by owner and support (support helps businesses; billing's list in PADR-102 point 6 has no
+  // health). Counts and ages only.
+  'health.read': { roles: OWNER_SUPPORT },
   'settings.change': { roles: OWNER, reason: true },
   'maintenance.run': { roles: OWNER, reason: true },
   'notice.send': { roles: OWNER, reason: true },
+  // platform settings, maintenance and e-mail (M17-20, M17-21; panel places in docs/build/TASKS-M17.md). Owners only: the
+  // Platform menu is the owners'. A job on one business's connections or security keeps that business action's rule above
+  // (business.connections, staff.ip_allowlist_clear); a job over every business is maintenance.run.
+  'settings.read': { roles: OWNER },
+  'platform_key.set': { roles: OWNER, reason: true, stepUp: true },
+  'maintenance.read': { roles: OWNER },
+  'partner_key.check': { roles: OWNER, reason: true },
+  'email.read': { roles: OWNER },
+  'email.test_send': { roles: OWNER, reason: true },
+  'email.lookup': { roles: OWNER, reason: true },
   // M17-22: notices to businesses, owner and support (the support team tells businesses about planned work); the list, one
   // notice and the audience count are reads; making, changing and ending one take a reason
   'notice.read': { roles: OWNER_SUPPORT },

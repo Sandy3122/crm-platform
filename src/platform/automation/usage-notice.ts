@@ -242,7 +242,12 @@ function noticeMailKind(deps: UsageNoticeDeps): WorkKind {
       // event code only; the item is retried (a recipient already mailed may get the notice again: at least once)
       for (const to of prepared.to) {
         ctx.signal.throwIfAborted(); // timed out or given back at a stop (M15-B1): no further mail from this attempt
-        await mailer.sendAdminNotice({ to, kind: prepared.kind, facts: prepared.facts });
+        await mailer.sendAdminNotice({
+          to,
+          kind: prepared.kind,
+          facts: prepared.facts,
+          businessId: ctx.item.tenantId,
+        });
       }
       return ctx.inTenant(async (tx) => {
         await audit(tx, {

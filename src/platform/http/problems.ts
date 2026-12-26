@@ -18,6 +18,8 @@ export const PROBLEMS = {
     status: 403,
     title: 'A second-factor verification within the last 10 minutes is required',
   },
+  // M17-16/17 (05f section 49 point 4): a support view or a founder look never writes, exports or downloads
+  operator_read_only: { status: 403, title: 'This session can only read' },
   ip_lockout: { status: 409, title: 'The change would block your own address; confirm it to go ahead' },
   field_owned_by_external_system: { status: 422, title: 'Field owned by an external system' },
   plan_limit_reached: { status: 403, title: 'Plan limit reached' },

@@ -11,12 +11,10 @@
 // Prints tenant ids and counts only. Safe to repeat: a second run finds nothing.
 // Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (some tenants failed: run the same command again).
 import { parseArgs } from 'node:util';
-import { clearEarlierErased } from '../../src/app/message-erasure.ts';
+import { clearErasedMessages } from '../../src/app/ops-maintenance.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { fingerprintKeys } from '../../src/platform/retention/index.ts';
-import { runnableTenantIds } from '../../src/platform/tenancy/index.ts';
 import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
@@ -54,14 +52,16 @@ if (!config.retention.fingerprintRootKey)
 const db = new Database(config.db);
 const correlationId = uuidv7();
 try {
-  const results = await clearEarlierErased(db, systemClock, {
-    tenantIds: await runnableTenantIds(db),
-    keys: fingerprintKeys(config.retention.fingerprintRootKey),
-    dryRun: !args.yes,
-    operator,
-    ticket,
-    correlationId,
-  });
+  // M17-20: the same function the operator console's Maintenance page calls
+  const results = await clearErasedMessages(
+    { db, clock: systemClock, fingerprintRootKey: config.retention.fingerprintRootKey },
+    {
+      dryRun: !args.yes,
+      operator,
+      ticket,
+      correlationId,
+    },
+  );
   const verb = args.yes ? 'cleared' : 'would clear';
   for (const r of results)
     if (!r.error)

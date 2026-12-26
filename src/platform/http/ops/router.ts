@@ -24,12 +24,15 @@ import {
   csrfMatches,
   decideOps,
   isOpsAction,
+  OPS_ACTIONS,
   OPS_CSRF_HEADER,
   OPS_SESSION_COOKIE,
   type OperatorPrincipal,
+  type OpsActionRule,
   type OpsActor,
   type OpsKeys,
   recordOpsRefusal,
+  stepUpOperator,
 } from '../../ops/index.ts';
 import { rejectQueryCredentials } from '../auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
@@ -48,6 +51,8 @@ export const OPS_PROBLEMS = {
   step_up_required: { status: 403, title: 'Enter your authenticator code again' },
   not_found: { status: 404, title: 'Not found' },
   conflict: { status: 409, title: 'Conflict' },
+  // M17-18: the last active owner of the console cannot be disabled or demoted
+  last_owner: { status: 409, title: 'The last active owner cannot be disabled or demoted' },
   rate_limited: { status: 429, title: 'Too many requests' },
   internal_error: { status: 500, title: 'Internal error' },
   unavailable: { status: 503, title: 'Service not ready' },
@@ -58,6 +63,10 @@ export interface OpsProblemExtra {
   errors?: { field: string; code: string }[];
   retryAfterSeconds?: number;
   stepUpRequired?: true;
+  /** M17-09/10: what a refusal of a shared function is about (connection, Location or booking ids; never a person) */
+  ids?: string[];
+  /** M17-09: how many records a refusal is about, where their ids would point at people (erased records) */
+  count?: number;
 }
 
 /** Thrown in an ops route; the ops error handler answers it. A 4xx also tells the activity log it was a refusal. */
@@ -122,6 +131,8 @@ export interface OpsDeps {
   host: string;
   keys: OpsKeys;
   mailer: Mailer;
+  /** M17-16/17: the CRM's web address (the staff app's origin), where a hand-off code is exchanged */
+  crmOrigin?: string;
 }
 
 /** What an ops route with an action gets: the signed-in operator, the checked reason and ticket, the log's actor. */
@@ -343,6 +354,39 @@ export function registerOps(
                 if (decision.code === 'step_up_required')
                   throw new OpsProblem('step_up_required', { stepUpRequired: true });
                 throw new OpsProblem('role_forbidden');
+              }
+              // M17-17: an action that needs the authenticator code at this moment (founder_look.start) checks it here, after
+              // the table allowed it and before the handler; a wrong code is logged by stepUpOperator and as this action's refusal
+              const rule: OpsActionRule = OPS_ACTIONS[action as keyof typeof OPS_ACTIONS];
+              if (rule.codeNow) {
+                const code = (body as { code?: unknown }).code;
+                const refuse = (refusal: string) =>
+                  recordOpsRefusal(
+                    deps.db,
+                    deps.clock,
+                    actor,
+                    { action, reasonCode: decision.reason },
+                    refusal,
+                  );
+                if (typeof code !== 'string' || !/^[0-9]{6}$/.test(code)) {
+                  await refuse('validation_failed');
+                  throw new OpsProblem('validation_failed', {
+                    errors: [{ field: 'code', code: 'required' }],
+                  });
+                }
+                const checked = await stepUpOperator(
+                  { db: deps.db, clock: deps.clock, mailer: deps.mailer, keys: deps.keys },
+                  principal,
+                  { code, source: req.ip },
+                );
+                if (checked.status === 'rate_limited') {
+                  await refuse('rate_limited');
+                  throw new OpsProblem('rate_limited', { retryAfterSeconds: checked.retryAfterSeconds });
+                }
+                if (checked.status !== 'stepped_up') {
+                  await refuse('totp_invalid');
+                  throw new OpsProblem('totp_invalid');
+                }
               }
               return handler(req as FastifyRequest<{ Body: never }>, reply, {
                 principal,

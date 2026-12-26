@@ -5,6 +5,7 @@ import type { Clock } from '../../clock/index.ts';
 import type { Database } from '../../db/index.ts';
 import { type IdentityProvider, InvalidEmail } from '../../identity/index.ts';
 import { isUuid } from '../../ids.ts';
+import { endView } from '../../ops/handoff.ts';
 import { tenantStandingIn } from '../../tenancy/suspension.ts';
 import { csrfTokenOf, type Pipeline, SESSION_OVERALL_MS } from '../auth.ts';
 import { ProblemError } from '../problems.ts';
@@ -130,10 +131,16 @@ export function registerAuthRoutes(
     if (p.kind !== 'membership') throw new ProblemError('forbidden');
     return reply.code(200).send({
       tenant_id: p.tenantId,
-      expires_at: new Date(p.authenticatedAt.getTime() + SESSION_OVERALL_MS).toISOString(),
+      // M17-16/17: a hand-off session ends with its grant or look
+      expires_at: (p.view
+        ? p.view.endsAt
+        : new Date(p.authenticatedAt.getTime() + SESSION_OVERALL_MS)
+      ).toISOString(),
       csrf_token: csrfTokenOf(req),
       // the caller's own Membership id (an id, no name): the staff client needs it for "assign to me"
       membership_id: p.id,
+      // M17-16/17: present only for a read-only operator session made by the hand-off (the staff client shows a banner)
+      ...(p.view ? { operator_view: p.view.kind } : {}),
     });
   });
 
@@ -153,8 +160,10 @@ export function registerAuthRoutes(
   });
 
   app.post('/v1/auth/logout', async (req, reply) => {
-    await pipeline.run(req, async ({ tx, principal }) => {
+    const view = await pipeline.run(req, async ({ tx, principal }) => {
       if (principal.kind !== 'membership') throw new ProblemError('forbidden');
+      // M17-16/17: a hand-off session is a platform row, ended after this transaction; nothing is written in the business
+      if (principal.view) return principal.view;
       await endSession(tx, {
         sessionId: principal.sessionId,
         membershipId: principal.id,
@@ -162,7 +171,9 @@ export function registerAuthRoutes(
         now: clock.now(),
         correlationId: req.id,
       });
+      return undefined;
     });
+    if (view) await endView(db, view.handoffId, clock.now());
     return reply.code(204).header('set-cookie', clearedSessionCookie()).send();
   });
 

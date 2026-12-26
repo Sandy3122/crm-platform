@@ -472,6 +472,16 @@ whole proof.
 | Full browser run | All four browser shards and the report passed, 2026-12-26; the run as a whole is red | GitHub run 51925985360 on `main` `734ac6fe`. Its secret scan stopped at three made-up values in `test/google-oauth-client.test.ts` (#358, open) |
 | The Meta paths end to end with planted click and visitor ids | 11 of 11 on the developer's machine, 2026-12-26; not yet on GitHub | `test/ad-meta-paths-end-to-end.test.ts` (commit `1dd5bf96`), run with `ad-google-end-to-end` (6) and `m16-part-a-end-to-end` (7): 24 of 24. The release-gate privacy scan does not look for click or visitor ids; these tests do |
 
+### M17-16/17 (2026-12-26, branch `m17-16-access-look`, not merged): the read-only operator view
+
+New proof `test/proofs/m17-operator-view-read-only.test.ts` (3 passed, `--maxWorkers=2`, PostgreSQL 18): every non-read `/v1`
+route of the composed API (collected from the server, over 150) answers 403 `operator_read_only` to a founder-look and a
+support session, exports and their downloads too; an operator Membership with an ordinary session is refused every write by
+the pipeline; a sweep of every read with the look session writes no row in the business (no tenant row with a newer
+`xmin`), adds no audit row and logs each admitted read first. A1 rows of the new tables `platform.founder_look`,
+`platform.operator_handoff`, `platform.operator_look_read`: `test/proofs/a1-m17-founder-look.test.ts` (6 passed: no tenant_id,
+exact grants, the read log add-only even for the owner role, ended stays ended, other roles refused, no code in plain text).
+
 ### M17-22 (not closed, 2026-12-26): A1 rows of the notice tables
 
 Run on `m17-22-notices`, PostgreSQL 18, `--maxWorkers=2`, one run. No label changes: A1 stays PARTIAL (its coverage closes at the M17 exit).

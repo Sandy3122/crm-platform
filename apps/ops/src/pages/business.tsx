@@ -6,6 +6,7 @@ import { type BusinessAction, type BusinessFacts, businesses } from '@ops/api/bu
 import { OpsError } from '@ops/api/client';
 import { useFocusFirstError, useFocusOnFailure, WhyFields } from '@ops/components/business-form-parts';
 import { PageStates } from '@ops/components/page-states';
+import { Badge } from '@ops/components/tone-badge';
 import { businessActionsFor, stateTone } from '@ops/lib/business-filters';
 import { byField, TICKET } from '@ops/lib/business-form';
 import {
@@ -39,12 +40,19 @@ import {
 } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 
+// The owner's action panels (plan, state, move, close) load when a business page opens, not with the first page.
+const BusinessActionPanels = lazy(() =>
+  import('@ops/components/business-action-panels').then((m) => ({ default: m.BusinessActionPanels })),
+);
+// M17-16/17: the access panels are used on live businesses by owner and support only; kept out of this page's first load.
+const BusinessAccess = lazy(() => import('@ops/pages/business-access'));
 // M17-11: the billing panel, loaded only for owner and billing (the console's bundle stays small)
 const BusinessBillingPanel = lazy(() => import('@ops/pages/business-billing'));
+// M17-19: the business's health (counts and ages), loaded only for owner and support
+const BusinessHealthPanel = lazy(() => import('@ops/components/business-health'));
 
 type Load =
   | { kind: 'loading' }
@@ -306,6 +314,22 @@ export function BusinessPage() {
         <ResendInvite businessId={b.id} onSent={refreshActions} />
       ) : null}
 
+      <Suspense
+        fallback={
+          <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+            {t('ops.loading', 'Loading…')}
+          </p>
+        }
+      >
+        <BusinessActionPanels business={b} role={me?.role} onChanged={refreshActions} />
+      </Suspense>
+      {/* M17-16/17: support access with the business's approval, and the founder look (owners only) */}
+      {b.state === 'active' ? (
+        <Suspense fallback={null}>
+          <BusinessAccess businessId={b.id} role={me?.role} />
+        </Suspense>
+      ) : null}
+
       {canOpen(me?.role, 'money') ? (
         <Suspense
           fallback={
@@ -315,6 +339,18 @@ export function BusinessPage() {
           }
         >
           <BusinessBillingPanel businessId={b.id} />
+        </Suspense>
+      ) : null}
+
+      {canOpen(me?.role, 'health') ? (
+        <Suspense
+          fallback={
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t('ops.health.loading', 'Checking…')}
+            </p>
+          }
+        >
+          <BusinessHealthPanel businessId={b.id} />
         </Suspense>
       ) : null}
 

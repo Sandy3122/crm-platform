@@ -197,3 +197,71 @@ async function runSteps<T>(
   await db.withPlatform((tx) => write(tx, clock, actor, meta, 'done', null, correlationId));
   return out;
 }
+
+/**
+ * M17-15: an ops action that runs in several transactions of its own across the businesses a person belongs to (sign a staff
+ * user out everywhere, block their sign-in, reset their second factor through the command's own function), so it can be
+ * handed neither one `withPlatform` nor one `withTenant`. The same rows as runBusinessAction: 'attempted' first (the work
+ * does not run when it cannot be written), then 'done', or 'refused' / 'failed' when the work threw. No business id: the
+ * action names a person, and the businesses' own audit rows say where it reached.
+ */
+export async function runAcrossBusinesses<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const correlationId = actor.correlationId ?? uuidv7();
+  try {
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, 'attempted', null, correlationId));
+  } catch {
+    throw new OpsLogUnavailable();
+  }
+  let out: T;
+  try {
+    out = await fn();
+  } catch (e) {
+    const { result, code } = outcomeOf(e);
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, result, code, correlationId));
+    throw e;
+  }
+  await db.withPlatform((tx) => write(tx, clock, actor, meta, 'done', null, correlationId));
+  return out;
+}
+
+/**
+ * M17-20: an ops action that opens its own transactions (a maintenance job over one or many businesses, a mail send), so it
+ * cannot share one with its log row: the 'attempted' row first (the action does not run without it), then the action, then a
+ * row with its result ('done', or 'refused' / 'failed' when it threw), as `runBusinessAction` does for one business. A job
+ * over many businesses that finished but where some businesses failed (`incomplete` answers true) is logged 'failed' with the
+ * code 'incomplete', never 'done'.
+ */
+export async function runLoggedAction<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  fn: () => Promise<T>,
+  incomplete?: (out: T) => boolean,
+): Promise<T> {
+  const correlationId = actor.correlationId ?? uuidv7();
+  try {
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, 'attempted', null, correlationId));
+  } catch {
+    throw new OpsLogUnavailable();
+  }
+  let out: T;
+  try {
+    out = await fn();
+  } catch (e) {
+    const { result, code } = outcomeOf(e);
+    await db.withPlatform((tx) => write(tx, clock, actor, meta, result, code, correlationId));
+    throw e;
+  }
+  const partial = incomplete?.(out) === true;
+  await db.withPlatform((tx) =>
+    write(tx, clock, actor, meta, partial ? 'failed' : 'done', partial ? 'incomplete' : null, correlationId),
+  );
+  return out;
+}

@@ -535,6 +535,984 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/staff-users/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find a staff user by their exact sign-in address
+         * @description The address goes in the body only (never in the URL) and is never answered back, stored or logged. Only one whole address is accepted: a partial address, a wildcard or a domain alone is refused (422, field `email`, code `exact_email_required`). An unknown address is 404. Every lookup is in the activity log with its reason and ticket.
+         */
+        post: operations["opsStaffUserLookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff-users/{staffUserId}/second-factor-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset the staff user's second factor (as ops:reset-second-factor)
+         * @description Revokes every second-factor credential, ends their sessions in every business with one audit row in each, and e-mails them the notice. 503 when some business could not be reached: run it again (safe to repeat).
+         */
+        post: operations["opsStaffUserSecondFactorReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff-users/{staffUserId}/sign-out-everywhere": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End every session of the staff user in every business */
+        post: operations["opsStaffUserSignOutEverywhere"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff-users/{staffUserId}/sign-in-block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Block the staff user's sign-in everywhere (and end their sessions) */
+        post: operations["opsStaffUserSignInBlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff-users/{staffUserId}/sign-in-unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let the staff user sign in again */
+        post: operations["opsStaffUserSignInUnblock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Our operators (owners only) */
+        get: operations["opsOperatorList"];
+        put?: never;
+        /** Invite an operator (state invited; they set up an authenticator at their first sign-in) */
+        post: operations["opsOperatorInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operators/{operatorId}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change an operator's role (their sessions end); never the last active owner (409 last_owner) */
+        post: operations["opsOperatorRoleChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operators/{operatorId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable an operator (their sessions end); never the last active owner (409 last_owner) */
+        post: operations["opsOperatorDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/operators/{operatorId}/second-factor-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset another operator's authenticator (their sessions end; they set up a new one at the next sign-in) */
+        post: operations["opsOperatorSecondFactorReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The activity log, newest first, filtered and paged */
+        get: operations["opsActivityList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The filtered activity log as CSV (owners; codes, ids and times only; at most 10,000 rows)
+         * @description Newest first. The header `X-Rows-Truncated: true` says more rows matched than the file holds. The download is itself in the activity log.
+         */
+        get: operations["opsActivityExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The sign-up daily limit and which platform app keys are set (never a value) */
+        get: operations["opsPlatformSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/settings/signup-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the sign-up daily limit */
+        put: operations["opsSetSignupLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/keys/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put a platform app key into the secret store
+         * @description Owner only, with a reason and the authenticator code within 10 minutes. The value goes into the secret store at the platform scope and is never shown again.
+         */
+        put: operations["opsSetPlatformKey"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/switches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One business's switches (ad results to Meta and Google) */
+        get: operations["opsBusinessSwitches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The deployment's settings that are not secret */
+        get: operations["opsPlatformConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/maintenance/secret-orphans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A business's secrets that no row names (secret-orphans)
+         * @description The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result). A run needs deleteCount, the number the preview showed.
+         */
+        post: operations["opsSecretOrphans"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/maintenance/clear-erased-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Messages of people erased earlier (clear-erased-messages)
+         * @description The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result).
+         */
+        post: operations["opsClearErasedMessages"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/maintenance/backfill-role-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Role templates every business should have (backfill-role-templates)
+         * @description The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result).
+         */
+        post: operations["opsBackfillRoleTemplates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/maintenance/renew-feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new change-feed id for every business (renew-feed --all)
+         * @description The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result).
+         */
+        post: operations["opsRenewFeedAll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/maintenance/renew-feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new change-feed id for one business (renew-feed)
+         * @description The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result).
+         */
+        post: operations["opsRenewFeed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/maintenance/ad-results-stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop or resume one ad platform for every business (ad-results-stop)
+         * @description The same function as the terminal command. mode preview lists the businesses with a setting; stop and resume change them.
+         */
+        post: operations["opsAdResultsStopAll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/maintenance/ad-results-stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop or resume one ad platform for one business (ad-results-stop --tenant)
+         * @description The same function as the terminal command.
+         */
+        post: operations["opsAdResultsStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/maintenance/lead-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * After a move: leads that did not come by themselves (lead-lines, restore-tenant check-leads)
+         * @description Reads only; logged as a preview.
+         */
+        post: operations["opsLeadCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/maintenance/clear-ip-allowlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a business's IP allow-list (clear-ip-allowlist)
+         * @description The same function as the terminal command. mode preview is a dry run (logged as a preview); mode run does it (logged as attempted, then its result). Needs a ticket.
+         */
+        post: operations["opsClearIpAllowlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/maintenance/partner-key-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a partner's public key (register-client)
+         * @description The server's own check of a client key (a private key is refused). Registering the client stays the business administrator's step (M12-18).
+         */
+        post: operations["opsPartnerKeyCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The mail sender (no user or password) and the list of system e-mails */
+        get: operations["opsEmail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/email/mails/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The words of one system e-mail, with made-up sample values */
+        get: operations["opsEmailPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/email/test-send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a test e-mail to one typed address */
+        post: operations["opsEmailTestSend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/email/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Delivery counts per kind and per business (numbers only) */
+        get: operations["opsEmailDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/email/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One address's last deliveries (exact address only)
+         * @description One whole address in the body (never in the URL), found by its keyed hash; anything else is 422.
+         */
+        post: operations["opsEmailLookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What is in trouble, per business and in total (counts and ages only)
+         * @description The work queue is counted for every business in one statement; the rest inside each business's own transaction. The businesses with work in trouble are read first, then the others, newest first, at most 500 per call: `complete` is false when some were not read (`notOpened`) or could not be read (`unreadable`). Only businesses with at least one thing in trouble are listed. No payload, error text, phone number, page or person's name; the business's own name only, never in an address. Reads write no activity-log row.
+         */
+        get: operations["opsSystemHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One business's health (every code, zeros included) */
+        get: operations["opsBusinessHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/support-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The business's operator access requests (pending, approved, ended), newest first
+         * @description Read under the business's row level security: status `ended` is an approved request past its end. `mine` marks the requests of the signed-in operator (only those can be opened). Codes, ids and times only.
+         */
+        get: operations["opsListSupportAccess"];
+        put?: never;
+        /**
+         * Ask the business for read-only access for some minutes (the business approves it in the CRM)
+         * @description The same function as `tools/ops/request-operator-access.ts`: one pending request in the business and one row in the business's own audit log. 1 to 480 minutes (120 by default). `location` is the operator's self-declared location label, checked against the business's allowed list (409 `conflict` with `location_not_allowed`).
+         */
+        post: operations["opsRequestSupportAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/support-access/{grantId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open an approved support access read-only in the CRM (a one-time hand-off address)
+         * @description Only for an approved request of the signed-in operator that has not ended (404 for another operator's or an unknown request, 409 `conflict` with `not_approved` otherwise). Answers the CRM address with a one-time code in its fragment: single use, 60 seconds, bound to this request. The CRM window gets a read-only session that ends with the access.
+         */
+        post: operations["opsOpenSupportAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/looks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The founder looks into this business, newest first (owners only)
+         * @description Looks whose time is over are ended first, each with its end row in our activity log.
+         */
+        get: operations["opsListLooks"];
+        put?: never;
+        /**
+         * Start a founder look (owners only; read only, hidden from the business)
+         * @description Needs the authenticator code entered now (`code`; an earlier step-up does not count: 400 `totp_invalid` when wrong), a reason and a ticket. 60 to 480 minutes, 120 by default; it ends by itself. 409 `conflict` with `look_open` (this owner already has an open look, in this business or another: one at a time), `business_not_active` or `location_not_allowed`. Nothing is written in the business: no Membership, no audit row, nothing in its lists.
+         */
+        post: operations["opsStartLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/looks/{lookId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open my founder look read-only in the CRM (a one-time hand-off address)
+         * @description Only the owner who started the look, while it is open (409 `conflict` with `look_ended` after).
+         */
+        post: operations["opsOpenLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/looks/{lookId}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a founder look now (any owner may end any look of the business)
+         * @description Its CRM windows stop at their next request. 409 `conflict` with `look_ended` when it already ended.
+         */
+        post: operations["opsEndLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every plan with its limits and their bounds, and what each limit is */
+        get: operations["opsListPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Make a plan, or change its limits and their bounds (owner)
+         * @description Every limit named once with its bounds; whole numbers, min <= value <= max (422 `validation_failed` naming the limit: `unknown_limit`, `missing_limit`, `not_whole_number`, `value_outside_bounds`). 409 `overrides_outside_bounds` when a business on the plan holds an override the new bounds exclude. The database refuses the same values again.
+         */
+        put: operations["opsSavePlan"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/plans/{code}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The dry run of a plan edit (checks, new or changed, businesses on the plan) */
+        post: operations["opsPreviewPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A business's plan, its overrides and the limits it has */
+        get: operations["opsGetBusinessPlan"];
+        put?: never;
+        /**
+         * Move a business to a plan and set its overrides (set-plan; owner)
+         * @description The function of tools/ops/set-plan.ts. The overrides given replace the earlier ones. 422 `validation_failed` with `unknown_plan` (planCode), `unknown_limit`, `not_overridable` or `override_out_of_bounds` (overrides).
+         */
+        post: operations["opsSetBusinessPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/plan/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The dry run of set-plan (the limits the business would have) */
+        post: operations["opsPreviewBusinessPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/decision-due": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Needs a decision (the decision-due list; every role)
+         * @description Businesses whose last bundle ended with no renewal recorded, and suspended businesses whose decision day has come. Read only: nothing changes by itself.
+         */
+        get: operations["opsDecisionDue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/state/{command}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend, reactivate, extend, start or end maintenance (tenant-lifecycle; owner)
+         * @description The functions of tools/ops/tenant-lifecycle.ts. 409 `conflict` with the command's code in `errors` (`illegal_transition`, `clinic_phone_missing`, `moved_out`, `move_unfinished`, the opening checks, `waited_too_long`) and the ids it names in `ids`. `extend` needs `days`.
+         */
+        post: operations["opsChangeBusinessState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/state/{command}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The change it would be and its impact (counts only) */
+        post: operations["opsPreviewBusinessState"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/clinic-phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set or clear the phone the holding reply names (suspend needs one)
+         * @description The number is never in an answer, a log line or the activity log.
+         */
+        post: operations["opsSetClinicPhone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the business stands (offboarding step, export, wait, move) */
+        get: operations["opsGetBusinessClose"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/close/{step}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One step of closing the account (offboard-tenant; owner, step-up)
+         * @description request, freeze, export (`adminMembershipId`: the business admin the export is made for), confirm (`sha256`: the checksum of the export's manifest the business admin sent; their own confirmation, never skipped), delete (`acceptNotExported`: every code of what the export does not hold). Each step is refused (409 `out_of_order`) until the one before is recorded. The sign-ins nobody else uses are removed afterwards with the command `npm run ops:offboard-tenant -- identities` (`identitiesPending`).
+         */
+        post: operations["opsCloseStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/close/{step}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether the step is next, and where the business stands */
+        post: operations["opsPreviewCloseStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moves/{step}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export for a move, or cancel a move (restore-tenant; owner, step-up)
+         * @description export_for_move (`fromBusinessId`, `adminMembershipId`) and cancel_move (`fromBusinessId`, `toBusinessId`, `acceptWaiting`). The loads (restore, move) and the outside connection steps stay commands (runbook restore-tenant.md). 409 `conflict` with the command's code.
+         */
+        post: operations["opsMoveStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/moves/{step}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The step's own dry run */
+        post: operations["opsPreviewMoveStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notices": {
         parameters: {
             query?: never;
@@ -657,6 +1635,162 @@ export interface components {
             updatedAt: string;
             /** Format: date-time */
             endedAt: string | null;
+        };
+        /** @description Limit name to a whole number. */
+        LimitValues: {
+            [key: string]: number;
+        };
+        /** @description Limit name to the range an override must stay in. */
+        LimitBounds: {
+            [key: string]: {
+                min: number;
+                max: number;
+                /** @constant */
+                overridable?: false;
+            };
+        };
+        LimitInfo: {
+            name: string;
+            /** @enum {string} */
+            kind: "cap" | "allowance" | "rate";
+            overridable: boolean;
+        };
+        CataloguePlan: {
+            code: string;
+            limits: components["schemas"]["LimitValues"];
+            bounds: components["schemas"]["LimitBounds"];
+        };
+        PlanEditPreview: {
+            code: string;
+            created: boolean;
+            limits: components["schemas"]["LimitValues"];
+            bounds: components["schemas"]["LimitBounds"];
+            businessesOnPlan: number;
+            overridesOutside: number;
+        };
+        BusinessPlan: {
+            planCode: string;
+            overrides: components["schemas"]["LimitValues"];
+            /** Format: date */
+            effectiveFrom: string | null;
+            limits: components["schemas"]["LimitValues"];
+        };
+        DecisionDueItem: {
+            /** Format: uuid */
+            businessId: string;
+            /** @description The business's own name (never in an address or a page title). */
+            name: string | null;
+            state: string | null;
+            /** Format: uuid */
+            bundleId: string | null;
+            /** Format: date */
+            bundleEndedOn: string | null;
+            /** Format: date */
+            decisionDueOn: string | null;
+        };
+        StateExtra: {
+            days?: number;
+            acceptLeftBehind?: string[];
+            acceptNotOnUnite?: string[];
+            acceptEntriesLeft?: boolean;
+            reason?: components["schemas"]["ReasonCode"];
+            ticket?: components["schemas"]["Ticket"];
+        };
+        /** @enum {string} */
+        Phase: "provisioning" | "active" | "suspended" | "offboarding" | "deleted" | "maintenance";
+        StatePreview: {
+            command: string;
+            from: components["schemas"]["Phase"];
+            to: components["schemas"]["Phase"];
+            impact: {
+                remindersDueNext7Days: number;
+                openConversations: number;
+                queuedSends: number;
+            };
+        };
+        StateChanged: {
+            command: string;
+            from: components["schemas"]["Phase"];
+            to: components["schemas"]["Phase"];
+            /** Format: date */
+            decisionDueOn: string | null;
+            notified: boolean;
+            remindersPassed: {
+                /** Format: uuid */
+                bookingId: string;
+                /** Format: date-time */
+                startsAt: string;
+                laterSetup: boolean;
+            }[];
+            messagesUnread: string[];
+        };
+        CloseStanding: {
+            state: components["schemas"]["BusinessState"];
+            /** @enum {string} */
+            mode: "normal" | "maintenance";
+            step: number | null;
+            /** @enum {string|null} */
+            nextStep: "request" | "freeze" | "export" | "confirm" | "delete" | null;
+            /** Format: uuid */
+            exportId: string | null;
+            receiptConfirmed: boolean;
+            /** Format: date-time */
+            waitUntil: string | null;
+            /** Format: date-time */
+            deletedAt: string | null;
+            /** Format: uuid */
+            movedTo: string | null;
+            /** Format: uuid */
+            moveSource: string | null;
+            moveLoaded: boolean;
+            notExported: {
+                code: string;
+            }[];
+        };
+        /** @description The step's own result; codes, counts, ids and times only. */
+        StepResult: {
+            step: number | string;
+        };
+        /**
+         * @description work_dead: background tasks that gave up (age from their last try); work_outcome_unknown: tasks whose outcome must be found out (last try); work_expired: tasks still waiting after their expiry (from the expiry); work_stuck_lease: tasks whose worker went away (from the end of the lease); webhook_endpoint_failing: partner endpoints failing, paused or disabled (since failing); webhook_delivery_dead: partner deliveries that gave up; whatsapp_broken, meta_page_broken, meta_ads_broken, google_ads_broken, unite_broken: connections that need a look (since their last good contact or health change); messages_held: sends still queued an hour after they were asked for.
+         * @enum {string}
+         */
+        HealthCode: "work_dead" | "work_outcome_unknown" | "work_expired" | "work_stuck_lease" | "webhook_endpoint_failing" | "webhook_delivery_dead" | "whatsapp_broken" | "meta_page_broken" | "meta_ads_broken" | "google_ads_broken" | "unite_broken" | "messages_held";
+        HealthEntry: {
+            code: components["schemas"]["HealthCode"];
+            count: number;
+            /** @description Age of the oldest in whole seconds; null when unknown or none. */
+            oldestSeconds: number | null;
+        };
+        BusinessHealthRow: {
+            /** Format: uuid */
+            id: string;
+            /** @description The business's own name. */
+            name: string;
+            state: components["schemas"]["BusinessState"];
+            /** @enum {string} */
+            mode: "normal" | "maintenance";
+            /** @description The codes with a count above zero. */
+            signals: components["schemas"]["HealthEntry"][];
+        };
+        SystemHealth: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** @description Every code, zeros included, over the businesses read. */
+            totals: components["schemas"]["HealthEntry"][];
+            businesses: components["schemas"]["BusinessHealthRow"][];
+            opened: number;
+            notOpened: number;
+            unreadable: number;
+            complete: boolean;
+        };
+        OneBusinessHealth: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** Format: uuid */
+            businessId: string;
+            /** @description Every code, zeros included. */
+            signals: components["schemas"]["HealthEntry"][];
         };
         /** @description A reason code (lower case, no free text). */
         ReasonCode: string;
@@ -914,6 +2048,42 @@ export interface components {
             /** Format: date-time */
             changedAt: string | null;
         };
+        SupportGrant: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "denied" | "revoked" | "ended";
+            mine: boolean;
+            requestedMinutes: number;
+            reasonCode: string;
+            ticket: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** Format: date-time */
+            revokedAt: string | null;
+        };
+        FounderLook: {
+            /** Format: uuid */
+            id: string;
+            mine: boolean;
+            /** @enum {string} */
+            status: "open" | "ended";
+            reasonCode: string;
+            ticket: string;
+            durationMinutes: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            endedAt: string | null;
+            /** @enum {string|null} */
+            endReason: "ended" | "expired" | "operator_disabled" | null;
+        };
         Me: {
             /** Format: uuid */
             operatorId: string;
@@ -932,7 +2102,7 @@ export interface components {
             title: string;
             status: number;
             /** @enum {string} */
-            code: "validation_failed" | "code_invalid" | "totp_invalid" | "session_required" | "csrf_failed" | "role_forbidden" | "step_up_required" | "not_found" | "conflict" | "rate_limited" | "internal_error" | "unavailable";
+            code: "validation_failed" | "code_invalid" | "totp_invalid" | "session_required" | "csrf_failed" | "role_forbidden" | "step_up_required" | "not_found" | "conflict" | "last_owner" | "rate_limited" | "internal_error" | "unavailable";
             errors?: {
                 field: string;
                 code: string;
@@ -940,6 +2110,269 @@ export interface components {
             retryAfterSeconds?: number;
             /** @constant */
             stepUpRequired?: true;
+            /** @description What a refusal is about (connection, Location or booking ids; never a person or an erased record). */
+            ids?: string[];
+            /** @description How many records a refusal is about, where their ids would point at people (erased records). */
+            count?: number;
+        };
+        StaffUser: {
+            /** Format: uuid */
+            staffUserId: string;
+            signInBlocked: boolean;
+            businesses: components["schemas"]["StaffBusiness"][];
+        };
+        StaffBusiness: {
+            /** Format: uuid */
+            businessId: string;
+            businessName: string;
+            businessState: string;
+            /** @enum {string} */
+            membership: "active" | "removed" | "expired";
+            roles: string[];
+        };
+        /** @enum {string} */
+        OperatorRole: "owner" | "support" | "billing";
+        Operator: {
+            /** Format: uuid */
+            operatorId: string;
+            /** @description The operator's address, for owners on Our team only (never in a URL, a log or the activity log). */
+            email: string | null;
+            role: components["schemas"]["OperatorRole"];
+            /** @enum {string} */
+            state: "invited" | "active" | "disabled";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            disabledAt: string | null;
+            authenticatorSet: boolean;
+            /**
+             * Format: date-time
+             * @description For an invited operator, when the invite stops working (an owner can send it again); null otherwise.
+             */
+            inviteExpiresAt: string | null;
+        };
+        ActivityEntry: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            at: string;
+            /** Format: uuid */
+            operatorId: string;
+            operatorRole: components["schemas"]["OperatorRole"];
+            action: string;
+            /** Format: uuid */
+            businessId: string | null;
+            /** @description The business's name for the list on screen (null when it cannot be read); the CSV keeps the id only. */
+            businessName: string | null;
+            reasonCode: string | null;
+            ticket: string | null;
+            /** @enum {string} */
+            result: "attempted" | "done" | "refused" | "failed" | "preview";
+            resultCode: string | null;
+            /** Format: uuid */
+            correlationId: string | null;
+            durationMinutes: number | null;
+        };
+        ReasonOnly: {
+            reason: string;
+            ticket?: string;
+        };
+        SignupLimit: {
+            value: number | null;
+            deploymentValue: number;
+            /** Format: date-time */
+            changedAt: string | null;
+        };
+        SignupLimitChange: {
+            value: number;
+            reason: string;
+            ticket?: string;
+        };
+        PlatformKeyState: {
+            name: string;
+            set: boolean;
+            /** Format: date-time */
+            changedAt: string | null;
+            inDeployment: boolean;
+        };
+        PlatformSettings: {
+            signupDailyLimit: components["schemas"]["SignupLimit"];
+            keys: components["schemas"]["PlatformKeyState"][];
+            secretStore: boolean;
+        };
+        PlatformKeyChange: {
+            value: string;
+            reason: string;
+            ticket?: string;
+        };
+        PlatformKeySaved: {
+            name: string;
+            /** @constant */
+            set: true;
+            /** Format: date-time */
+            changedAt: string;
+        };
+        BusinessSwitches: {
+            /** @enum {string} */
+            adResultsMeta: "none" | "running" | "stopped_business" | "stopped_platform";
+            /** @enum {string} */
+            adResultsGoogle: "none" | "running" | "stopped_business" | "stopped_platform";
+        };
+        ConfigView: {
+            settings: {
+                name: string;
+                value: string;
+            }[];
+        };
+        MaintenanceJob: {
+            /** @enum {string} */
+            mode: "preview" | "run";
+            reason: string;
+            ticket?: string;
+        };
+        SecretOrphansJob: {
+            /** @enum {string} */
+            mode: "preview" | "run";
+            reason: string;
+            ticket?: string;
+            /** Format: uuid */
+            businessId: string;
+            deleteCount?: number;
+        };
+        SecretOrphansResult: {
+            /** @enum {string} */
+            outcome?: "listed" | "deleted";
+            removable?: {
+                purpose?: string;
+                /** Format: date-time */
+                createdAt?: string;
+            }[];
+            unknownPurpose?: number;
+            keptUnknownDay?: number;
+            deleted?: number;
+        };
+        PerBusinessCounts: {
+            businesses: ({
+                /** Format: uuid */
+                businessId: string;
+            } & {
+                [key: string]: number | boolean;
+            })[];
+        };
+        RenewFeedResult: {
+            count: number;
+            businesses: {
+                /** Format: uuid */
+                businessId?: string;
+                failed?: boolean;
+            }[];
+        };
+        AdResultsStopJob: {
+            /** @enum {string} */
+            mode: "preview" | "stop" | "resume";
+            /** @enum {string} */
+            platform: "meta" | "google";
+            /** @enum {string} */
+            stopReason: "incident" | "platform_request" | "abuse" | "other";
+            reason: string;
+            ticket?: string;
+        };
+        AdResultsStopResult: {
+            businesses: {
+                /** Format: uuid */
+                businessId: string;
+                /** @enum {string} */
+                outcome: "would_stop" | "stopped" | "resumed" | "unchanged" | "failed";
+                open?: number;
+            }[];
+        };
+        LeadCheckResult: {
+            moved: boolean;
+            /** Format: date-time */
+            openedAt: string | null;
+            pagesWaiting: number;
+            missing: {
+                id?: string;
+                /** Format: date-time */
+                receivedAt?: string;
+            }[];
+            /** Format: date-time */
+            openBefore: string | null;
+        };
+        ClearIpAllowlistResult: {
+            entries: number;
+            removed: number;
+            state: string;
+        };
+        PartnerKeyCheck: {
+            publicJwk: Record<string, never>;
+            reason: string;
+            ticket?: string;
+        };
+        PartnerKeyCheckResult: {
+            usable: boolean;
+            algorithm: string | null;
+            thumbprint: string | null;
+        };
+        EmailOverview: {
+            sender: {
+                from?: string;
+                server?: string;
+                tls?: string;
+            } | null;
+            mails: {
+                kind: string;
+                group: string;
+            }[];
+        };
+        EmailPreview: {
+            kind: string;
+            group: string;
+            subject: string;
+            text: string;
+        };
+        TestSend: {
+            /** Format: email */
+            to: string;
+            reason: string;
+            ticket?: string;
+        };
+        TestSent: {
+            /** @constant */
+            sent: true;
+        };
+        DeliveryCount: {
+            sent: number;
+            failed: number;
+            bounced: number;
+        };
+        DeliveryCounts: {
+            days: number;
+            byKind: (components["schemas"]["DeliveryCount"] & {
+                kind: string;
+            })[];
+            byBusiness: (components["schemas"]["DeliveryCount"] & {
+                /** Format: uuid */
+                businessId: string;
+            })[];
+        };
+        EmailLookup: {
+            /** Format: email */
+            address: string;
+            reason: string;
+            ticket?: string;
+        };
+        EmailLookupResult: {
+            deliveries: {
+                /** Format: date-time */
+                at: string;
+                kind: string;
+                /** @enum {string} */
+                result: "sent" | "failed" | "bounced";
+                errorCode: string | null;
+                /** Format: uuid */
+                businessId: string | null;
+            }[];
         };
     };
     responses: {
@@ -956,6 +2389,31 @@ export interface components {
                         id: string;
                         name: string;
                     }[];
+                };
+            };
+        };
+        /** @description The plan (`created` true for a new one). */
+        PlanSaved: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    code: string;
+                    created: boolean;
+                };
+            };
+        };
+        /** @description The plan, the overrides and the limits the business has (or would have). */
+        PlanSet: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    planCode: string;
+                    overrides: components["schemas"]["LimitValues"];
+                    limits: components["schemas"]["LimitValues"];
                 };
             };
         };
@@ -982,6 +2440,19 @@ export interface components {
                 "application/json": components["schemas"]["Me"];
             };
         };
+        /** @description The CRM address to open in a new window, with a one-time code in its fragment (never sent to a server; the CRM page clears it at once). Single use, 60 seconds. */
+        Handoff: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    url: string;
+                    /** Format: date-time */
+                    expiresAt: string;
+                };
+            };
+        };
         /** @description A problem with a stable code. */
         Problem: {
             headers: {
@@ -1004,10 +2475,19 @@ export interface components {
         };
     };
     parameters: {
+        NoticeId: string;
         /** @description The business id (never its name). */
         BusinessId: string;
+        /** @description The plan code (lower case, digits, underscore). */
+        PlanCode: string;
+        StateCommand: "suspend" | "reactivate" | "extend" | "start_maintenance" | "end_maintenance";
+        CloseStep: "request" | "freeze" | "export" | "confirm" | "delete";
+        MoveStep: "export_for_move" | "cancel_move";
         Provider: "razorpay" | "stripe";
-        NoticeId: string;
+        /** @description The staff user's id from a lookup (never an address). */
+        StaffUserId: string;
+        OperatorId: string;
+        LookId: string;
         /** @description The csrfToken that belongs to this step (see the API description). */
         Csrf: string;
     };
@@ -1026,6 +2506,60 @@ export interface components {
                     /** @default false */
                     emailAdmins?: boolean;
                     reason: components["schemas"]["ReasonCode"];
+                };
+            };
+        };
+        PlanEdit: {
+            content: {
+                "application/json": {
+                    limits: components["schemas"]["LimitValues"];
+                    bounds: components["schemas"]["LimitBounds"];
+                };
+            };
+        };
+        PlanEditWithReason: {
+            content: {
+                "application/json": {
+                    limits: components["schemas"]["LimitValues"];
+                    bounds: components["schemas"]["LimitBounds"];
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket?: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        Move: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    fromBusinessId: string;
+                    /** Format: uuid */
+                    toBusinessId?: string;
+                    /** Format: uuid */
+                    adminMembershipId?: string;
+                    acceptWaiting?: boolean;
+                };
+            };
+        };
+        MoveWithReason: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    fromBusinessId: string;
+                    /** Format: uuid */
+                    toBusinessId?: string;
+                    /** Format: uuid */
+                    adminMembershipId?: string;
+                    acceptWaiting?: boolean;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        ReasonTicket: {
+            content: {
+                "application/json": {
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
                 };
             };
         };
@@ -2061,6 +3595,1814 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserLookup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description The staff user (ids, business names and states, role names; never an address). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserSecondFactorReset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The staff user's id from a lookup (never an address). */
+                staffUserId: components["parameters"]["StaffUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The staff user after the action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserSignOutEverywhere: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The staff user's id from a lookup (never an address). */
+                staffUserId: components["parameters"]["StaffUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The staff user after the action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserSignInBlock: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The staff user's id from a lookup (never an address). */
+                staffUserId: components["parameters"]["StaffUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The staff user after the action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsStaffUserSignInUnblock: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The staff user's id from a lookup (never an address). */
+                staffUserId: components["parameters"]["StaffUserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The staff user after the action. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffUser"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every operator, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Operator"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    role: components["schemas"]["OperatorRole"];
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket?: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description The address is still invited; the invite is sent again (it works for 7 more days) with this role. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            /** @description Invited; the invite e-mail is sent after the commit. It works for 7 days. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorRoleChange: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                operatorId: components["parameters"]["OperatorId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    role: components["schemas"]["OperatorRole"];
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket?: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description The operator after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorDisable: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                operatorId: components["parameters"]["OperatorId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket?: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description The operator after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsOperatorSecondFactorReset: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                operatorId: components["parameters"]["OperatorId"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["ReasonTicket"];
+        responses: {
+            /** @description The operator after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsActivityList: {
+        parameters: {
+            query?: {
+                operatorId?: string;
+                action?: string;
+                businessId?: string;
+                /** @description From this day (UTC), inclusive. */
+                from?: string;
+                /** @description To this day (UTC), inclusive. */
+                to?: string;
+                /** @description The nextCursor of the page before. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ActivityEntry"][];
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsActivityExport: {
+        parameters: {
+            query?: {
+                operatorId?: string;
+                action?: string;
+                businessId?: string;
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The CSV file. */
+            200: {
+                headers: {
+                    /** @description true when more rows matched than the file holds. */
+                    "X-Rows-Truncated"?: "true" | "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    opsPlatformSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Settings; keys as set / not set and a date only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSettings"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetSignupLimit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupLimitChange"];
+            };
+        };
+        responses: {
+            /** @description The limit in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupLimit"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetPlatformKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                name: "meta_app_secret" | "meta_verify_token" | "google_oauth_client_secret" | "webhook_park_key" | "smtp_password";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformKeyChange"];
+            };
+        };
+        responses: {
+            /** @description Saved. The answer never holds the value, only that it is set and when. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformKeySaved"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsBusinessSwitches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each switch: none, running, stopped_business or stopped_platform. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessSwitches"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsPlatformConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Name and value pairs; a key, password or token appears only as set / not set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigView"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSecretOrphans: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretOrphansJob"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretOrphansResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsClearErasedMessages: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceJob"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerBusinessCounts"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsBackfillRoleTemplates: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceJob"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerBusinessCounts"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsRenewFeedAll: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceJob"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewFeedResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsRenewFeed: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceJob"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewFeedResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsAdResultsStopAll: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdResultsStopJob"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdResultsStopResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsAdResultsStop: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdResultsStopJob"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdResultsStopResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsLeadCheck: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonOnly"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadCheckResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsClearIpAllowlist: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceJob"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearIpAllowlistResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsPartnerKeyCheck: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerKeyCheck"];
+            };
+        };
+        responses: {
+            /** @description The preview (nothing changed) or the result of the run; ids, codes and counts only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerKeyCheckResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sender and mail kinds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailOverview"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsEmailPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Subject and text exactly as sent, with sample values (code 123456, example.test links). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailPreview"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsEmailTestSend: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestSend"];
+            };
+        };
+        responses: {
+            /** @description Sent to the mail server. The activity log has no address. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestSent"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsEmailDeliveries: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Counts of sent, failed and bounced mails; no address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCounts"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsEmailLookup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailLookup"];
+            };
+        };
+        responses: {
+            /** @description The last deliveries to that address; the answer and the activity log never hold the address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailLookupResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsSystemHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description System health. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemHealth"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsBusinessHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The business's health. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OneBusinessHealth"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsListSupportAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SupportGrant"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsRequestSupportAccess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    minutes?: number;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                    location?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Requested; it waits for the business's approval. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsOpenSupportAccess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Handoff"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsListLooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The looks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["FounderLook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsStartLook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    minutes?: number;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                    code: string;
+                    location?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsOpenLook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                lookId: components["parameters"]["LookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Handoff"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsEndLook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                lookId: components["parameters"]["LookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsListPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalogue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        limits: components["schemas"]["LimitInfo"][];
+                        plans: components["schemas"]["CataloguePlan"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSavePlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The plan code (lower case, digits, underscore). */
+                code: components["parameters"]["PlanCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["PlanEditWithReason"];
+        responses: {
+            200: components["responses"]["PlanSaved"];
+            201: components["responses"]["PlanSaved"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsPreviewPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The plan code (lower case, digits, underscore). */
+                code: components["parameters"]["PlanCode"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["PlanEdit"];
+        responses: {
+            /** @description What the edit would do; nothing written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanEditPreview"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsGetBusinessPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessPlan"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetBusinessPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    planCode: string;
+                    overrides?: components["schemas"]["LimitValues"];
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["PlanSet"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsPreviewBusinessPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    planCode: string;
+                    overrides?: components["schemas"]["LimitValues"];
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["PlanSet"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsDecisionDue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["DecisionDueItem"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsChangeBusinessState: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                command: components["parameters"]["StateCommand"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateExtra"] & Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateChanged"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsPreviewBusinessState: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                command: components["parameters"]["StateCommand"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateExtra"];
+            };
+        };
+        responses: {
+            /** @description The change and its impact; nothing written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatePreview"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsSetClinicPhone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    phone: string | null;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description Set (true) or cleared (false). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        set: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsGetBusinessClose: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Codes, ids and times only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloseStanding"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsCloseStep: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                step: components["parameters"]["CloseStep"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    adminMembershipId?: string;
+                    sha256?: string;
+                    acceptNotExported?: string[];
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                };
+            };
+        };
+        responses: {
+            /** @description The step's result (step number, counts, ids, times). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsPreviewCloseStep: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                step: components["parameters"]["CloseStep"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Nothing written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        step: "request" | "freeze" | "export" | "confirm" | "delete";
+                        inOrder: boolean;
+                        standing: components["schemas"]["CloseStanding"];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsMoveStep: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                step: components["parameters"]["MoveStep"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["MoveWithReason"];
+        responses: {
+            /** @description The step's result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    opsPreviewMoveStep: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                step: components["parameters"]["MoveStep"];
+            };
+            cookie?: never;
+        };
+        requestBody: components["requestBodies"]["Move"];
+        responses: {
+            /** @description The dry run; nothing written. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepResult"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];

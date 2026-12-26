@@ -132,7 +132,10 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
           [table],
         )
       ).rows[0].cols;
-    expect(await updatable('platform.operator')).toEqual(['disabled_at', 'role', 'state']);
+    // M17-18: invited_at (an invite sent again) joins the three
+    expect(await updatable('platform.operator')).toEqual(['disabled_at', 'invited_at', 'role', 'state']);
+    // M17-15: of the global identity, the application may change the sign-in block only (never the issuer or subject)
+    expect(await updatable('iam.identity')).toEqual(['sign_in_blocked_at']);
     expect(await updatable('platform.operator_session')).toEqual([
       'end_reason',
       'ended_at',
@@ -290,6 +293,25 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
     expect(await withResult('maybe', null)).toBe('23514');
   });
 
+  it('M17-15: the sign-in block of an identity cannot be changed under a tenant context (42501), even by crm_app', async () => {
+    const staff = uuidv7();
+    const root = await t.raw('postgres');
+    await root.query(`insert into iam.identity (id, issuer, subject) values ($1, 'crm-local', $2)`, [
+      staff,
+      `a1blk-${staff}`,
+    ]);
+    const app = await t.raw('crm_app');
+    await app.query('begin');
+    await app.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
+    const err = await codeOf(
+      app.query('update iam.identity set sign_in_blocked_at = now() where id = $1', [staff]),
+    );
+    await app.query('rollback');
+    expect(err).toBe('42501');
+    const r = await root.query('select sign_in_blocked_at from iam.identity where id = $1', [staff]);
+    expect(r.rows[0].sign_in_blocked_at).toBeNull();
+  });
+
   it("an operator's identity must be its own crm-ops identity: a staff identity is refused (23514); a staff address hashes differently", async () => {
     // the same address as a staff sign-in gets a different lookup value, so the two never collide or match
     const root = await t.raw('postgres');
@@ -333,5 +355,79 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
         owner.query('update platform.operator set identity_id = $1 where id = $2', [staffIdentity, other]),
       ),
     ).toBe('23514');
+  });
+});
+
+describe('A1 coverage: platform.ops_daily_mail (M17-09, the daily owner mail claim)', () => {
+  const TABLE = 'platform.ops_daily_mail';
+
+  it('has no tenant_id column and holds only a code, a day, counts and times', async () => {
+    const root = await t.raw('postgres');
+    const r = await root.query(
+      `select column_name from information_schema.columns where table_schema = 'platform' and table_name = 'ops_daily_mail'
+        order by column_name`,
+    );
+    expect(r.rows.map((c) => c.column_name)).toEqual([
+      'day',
+      'kind',
+      'recipients',
+      'sent_at',
+      'tried_at',
+      'tries',
+    ]);
+  });
+
+  it('crm_app selects and inserts, updates only tries, tried_at, sent_at and recipients, and never deletes', async () => {
+    const root = await t.raw('postgres');
+    const r = (
+      await root.query(
+        `select has_table_privilege('crm_app', $1::regclass, 'SELECT') as sel,
+                has_table_privilege('crm_app', $1::regclass, 'INSERT') as ins,
+                has_table_privilege('crm_app', $1::regclass, 'DELETE') as del,
+                has_table_privilege('crm_app', $1::regclass, 'TRUNCATE') as trunc,
+                array(select a.attname from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0
+                       and not a.attisdropped and has_column_privilege('crm_app', a.attrelid, a.attnum, 'UPDATE')
+                       order by a.attname)::text[] as upd`,
+        [TABLE],
+      )
+    ).rows[0];
+    expect(r).toEqual({
+      sel: true,
+      ins: true,
+      del: false,
+      trunc: false,
+      upd: ['recipients', 'sent_at', 'tried_at', 'tries'],
+    });
+    await t.db.withPlatform((tx) =>
+      sql`insert into platform.ops_daily_mail (kind, day) values ('decision_due', '2026-12-26')`.execute(
+        tx.db,
+      ),
+    );
+    expect(
+      await codeOf(
+        t.db.withPlatform((tx) => sql`update platform.ops_daily_mail set day = '2026-12-27'`.execute(tx.db)),
+      ),
+    ).toBe('42501');
+    expect(
+      await codeOf(t.db.withPlatform((tx) => sql`delete from platform.ops_daily_mail`.execute(tx.db))),
+    ).toBe('42501');
+    expect((await root.query(`select count(*)::int as n from ${TABLE}`)).rows[0].n).toBe(1);
+  });
+
+  it('every other application role is refused, even under a tenant context', async () => {
+    for (const role of OTHER_ROLES) {
+      const c = await t.raw(role);
+      await c.query('begin');
+      await c.query(`select set_config('app.tenant_id', $1, true)`, [tenantId]);
+      const read = await codeOf(c.query(`select 1 from ${TABLE} limit 1`));
+      await c.query('rollback');
+      expect(read, `${role} select`).toBe('42501');
+      await c.query('begin');
+      const write = await codeOf(
+        c.query(`insert into ${TABLE} (kind, day) values ('decision_due', '2026-12-28')`),
+      );
+      await c.query('rollback');
+      expect(write, `${role} insert`).toBe('42501');
+    }
   });
 });

@@ -21,6 +21,10 @@ const COMMANDS: Readonly<Record<string, { command: string; note?: string }>> = {
   [REMINDERS_SET_UP]: { command: 'set-up-reminders', note: HISTORY },
   'retention.earlier_erasures_cleared': { command: 'clear-erased-messages', note: HISTORY },
   'second_factor.reset_by_operator': { command: 'reset-second-factor', note: HISTORY },
+  // M17-15: People in the operator console (sessions and the sign-in block live on the person, not in the export)
+  'auth.sessions_ended_by_operator': { command: 'console-people', note: HISTORY },
+  'auth.sign_in_blocked_by_operator': { command: 'console-people', note: HISTORY },
+  'auth.sign_in_unblocked_by_operator': { command: 'console-people', note: HISTORY },
   'tenant.clinic_phone_set': { command: 'clinic-phone', note: BY_HAND },
   'tenant.plan_set': { command: 'set-plan', note: BY_HAND },
   'billing.bundle_recorded': { command: 'record-bundle', note: BY_HAND },

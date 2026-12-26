@@ -177,7 +177,8 @@ export const asAdmin = (c: Clinic): Record<string, string> => withSession(c.admi
 export const asClient = (c: Clinic): Record<string, string> => ({ authorization: `Bearer ${c.token}` });
 
 /** `mailer`: real sign-in by e-mail code, for a test that signs a person in (default: the routes are only mounted). */
-export async function startWorld(o: { mailer?: Mailer } = {}): Promise<World> {
+/** `env`: extra configuration (M17-16/17: CRM_OPS_HOST turns the operator console and the hand-off sessions on) */
+export async function startWorld(o: { mailer?: Mailer; env?: Record<string, string> } = {}): Promise<World> {
   const t = await createTestDb({ appPoolSize: 8 });
   const dir = mkdtempSync(join(tmpdir(), 'crm-contract-'));
   const clock = new TestClock('2026-12-23T08:00:00Z');
@@ -190,6 +191,7 @@ export async function startWorld(o: { mailer?: Mailer } = {}): Promise<World> {
     CRM_HTTP_PORT: '0',
     CRM_META_APP_SECRET: 'synthetic-app-secret-0001',
     CRM_META_VERIFY_TOKEN: 'synthetic-verify-token-0001',
+    ...o.env,
   } as NodeJS.ProcessEnv);
   const many = { copies: 1, partnerPerMinute: 1e6, clientShare: 1, uiPerMinute: 1e6, preAuthPerMinute: 1e6 };
   const signingKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' });

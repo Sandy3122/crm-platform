@@ -27,7 +27,9 @@ export {
   OUTCOME_UNKNOWN_ALERT_MS,
   type OutcomeUnknownSummary,
   outcomeUnknownSummary,
+  type WorkTrouble,
   workMetrics,
+  workTroubleByTenant,
 } from './telemetry.ts';
 
 export interface EnqueueInput {

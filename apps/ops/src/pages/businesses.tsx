@@ -5,6 +5,7 @@
 
 import { type BusinessOptions, type BusinessPage, businesses } from '@ops/api/businesses';
 import { PageStates } from '@ops/components/page-states';
+import { Badge } from '@ops/components/tone-badge';
 import {
   BUSINESS_STATES,
   type BusinessFilters,
@@ -25,7 +26,6 @@ import { session } from '@ops/session/store';
 import { Building2, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { type FormEvent, useEffect, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Select, SelectItem } from '@/components/ui/select';

@@ -10,7 +10,7 @@ import { createLogger, MetricsRegistry } from '../platform/log/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import { composeApi } from './compose.ts';
 import { erasureKeyStartCheck } from './erasure-key-check.ts';
-import { configuredMailer } from './mailer.ts';
+import { configuredRecordedMailer } from './mailer.ts';
 import { opsBusinessPorts } from './ops-businesses.ts';
 import { createSignupService, signupCapAlert, signupSettings } from './signup.ts';
 import { devSecretStoreInUse, secretDeploymentRefusal, secretStoreFromConfig } from './stores.ts';
@@ -26,7 +26,11 @@ const db = new Database(config.db);
 // Person sign-in (PADR-071) is served only when its keys are configured. Mail goes out over SMTP with TLS required
 // (PADR-094, CRM_SMTP_*; production refuses to start without it); in development CRM_DEV_MAIL_FILE writes the code to a
 // local file, and with neither set the mailer is the loud-failing one (outside production only).
-const mailer = configuredMailer(config);
+// M17-21: every send noted for the operator console's delivery counts (never the address)
+const recorded = configuredRecordedMailer(config, db, systemClock, (code) =>
+  log.error('mail.delivery_record_failed', { error_code: code }),
+);
+const mailer = recorded.mailer;
 const identity = config.identity
   ? createEmailCodeProvider({
       db,
@@ -95,6 +99,8 @@ const { server } = composeApi({
     : {}),
   ...(secrets ? { secrets } : {}),
   mailer,
+  // the delivery notes still held are written after the last request and before the database closes
+  onDrained: recorded.flush,
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

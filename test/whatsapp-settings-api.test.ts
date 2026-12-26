@@ -38,7 +38,7 @@ import {
   registerConnectionRequestKind,
   registerMessagingKinds,
 } from '../src/platform/messaging/index.ts';
-import { type SecretStore } from '../src/platform/secrets/index.ts';
+import type { SecretStore } from '../src/platform/secrets/index.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import {
   type ApiHarness,

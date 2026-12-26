@@ -688,6 +688,8 @@ export async function assignConversation(
           .select('id')
           .where('id', '=', membershipId)
           .where('status', '=', 'active')
+          // M10-02/M17-17: an operator Membership (support access, a founder look) never owns work, as for deals and tasks
+          .where('kind', '=', 'staff')
           .executeTakeFirst()
       : undefined;
     if (!ok) throw new ProblemError('not_found');

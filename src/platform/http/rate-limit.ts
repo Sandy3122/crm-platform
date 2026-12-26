@@ -110,6 +110,9 @@ export function sourceKey(source: string): string {
     .join(':')}::/64`;
 }
 
+/** M17-21: exact-address delivery lookups per operator per minute (the console's E-mail page). */
+const OPS_MAIL_LOOKUPS_PER_MINUTE = 10;
+
 export class RateLimiter {
   readonly #buckets = new Map<string, Bucket>();
   readonly #pinned = new Map<string, Bucket>();
@@ -221,6 +224,14 @@ export class RateLimiter {
         this.#cfg.searchPerUserPerMinute ?? DEFAULT_SEARCH_PER_USER_PER_MINUTE,
       ],
     ]);
+  }
+
+  /**
+   * One exact-address e-mail delivery lookup by one operator (M17-21): ten a minute, keyed by the operator's own id, so the
+   * lookup cannot be used to test many addresses quickly.
+   */
+  opsMailLookup(operatorId: string): void {
+    this.#take([[`ops_mail_lookup:${operatorId}`, OPS_MAIL_LOOKUPS_PER_MINUTE]]);
   }
 
   /** One "try it" by one person (M16-08e): keyed by the tenant and the person's own id. */
@@ -443,5 +454,10 @@ export class RateLimiter {
   /** A signed-in staff user: the tenant's reserved UI bucket. */
   ui(tenantId: string): void {
     this.#take([[`ui:${tenantId}`, this.#cfg.uiPerMinute]]);
+  }
+
+  /** M17-16/17: a read-only operator view session (support view or founder look): its own bucket, never the business's. */
+  view(handoffId: string): void {
+    this.#take([[`view:${handoffId}`, this.#cfg.uiPerMinute]]);
   }
 }

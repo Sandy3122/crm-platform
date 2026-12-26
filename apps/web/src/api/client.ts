@@ -26,6 +26,8 @@ const NO_KEY = new Set([
   '/v1/auth/logout',
   '/v1/auth/switch',
   '/v1/auth/invite',
+  // M17-16/17: the operator hand-off; its answer carries a session secret, like a sign-in
+  '/v1/auth/handoff',
   // self-serve signup (M11-15/16): like sign-in, an e-mailed code, and the answer to /verify carries a session secret
   '/v1/signup/start',
   '/v1/signup/verify',
@@ -41,6 +43,7 @@ const SIGN_IN = new Set([
   '/v1/auth/code',
   '/v1/auth/session',
   '/v1/auth/invite',
+  '/v1/auth/handoff',
   '/v1/signup/start',
   '/v1/signup/verify',
 ]);
