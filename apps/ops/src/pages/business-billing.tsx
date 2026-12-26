@@ -671,7 +671,10 @@ function Renewal({ data, onDone }: { data: BusinessBilling; onDone: () => void }
               {
                 amount: isolate(money$(parseAmount(amount, cur) as number, cur)),
                 term: isolate(months(Number(term))),
-                provider: isolate(providerWord(data.provider?.name ?? 'stripe')),
+                // with none chosen, the one the server picks from the billing currency (online.ts: INR is Razorpay, else Stripe)
+                provider: isolate(
+                  providerWord(data.provider?.name ?? (cur === 'INR' ? 'razorpay' : 'stripe')),
+                ),
               },
             )
           }
