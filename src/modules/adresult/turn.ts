@@ -4,7 +4,8 @@
 //  2. rows `sending` whose lease ended (a worker died during the request) go through the no-answer rules; their first attempt is
 //     the last one when they have none yet;
 //  3. the pace: nothing before `slow_until`, `next_send_at`, or a free place in this process's minute (`ProcessRate`);
-//     M16-12a part 2b: a platform stopped by operations (config CRM_AD_RESULTS_STOPPED) takes nothing and closes nothing (`stop`);
+//     M16-12a part 2b: a platform stopped by operations (config CRM_AD_RESULTS_STOPPED) takes no new row (`stop`); step 2 has run
+//     before, so rows whose lease ended are still closed by the no-answer rules (nothing else is closed);
 //     while this process's daily pause of the platform holds (`DailyPause`, after `daily_limit`), only questions about taken
 //     results are asked, nothing is sent;
 //  4. a channel counts only with a sender that carries it and an active connection that is healthy (main: `results`, or Meta's
@@ -242,7 +243,7 @@ export async function takeAdResultTurn(
   const setting = await lockAdResultSettingRow(tx, now, platform);
   if (!(await tenantOpenIn(tx)).open) return { kind: 'stop' };
   await endLeaseExpired(tx, now, platform, deps.sender, deps.random);
-  // M16-12a part 2b: stopped by operations for this process: nothing taken, nothing closed, no attempt used
+  // M16-12a part 2b: stopped by operations for this process: no new row taken, no attempt used (expired leases are closed above)
   if (deps.stopped?.includes(platform)) return { kind: 'stop' };
   const paused = deps.pause?.until(platform, now) ?? null;
   const paceAt = Math.max(setting.slowUntil?.getTime() ?? 0, setting.nextSendAt?.getTime() ?? 0);

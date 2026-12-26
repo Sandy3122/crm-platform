@@ -182,6 +182,7 @@ async function switchedOn(
       rule: AdRule;
       phone: boolean;
       email: boolean;
+      slowUntil: Date | null;
     }
 > {
   const setting = await getAdResultSetting(tx, r.platform);
@@ -199,6 +200,7 @@ async function switchedOn(
     rule,
     phone: setting.sendPhoneHash,
     email: setting.sendEmailHash,
+    slowUntil: setting.slowUntil,
   };
 }
 
@@ -307,8 +309,27 @@ export async function checkBeforeSending(
   };
 }
 
-/** Right before the request: the business still runs, the lead still has its seed, it is still switched on and not opted out. */
-export async function stillGoes(tx: TenantTx, facts: SendFacts, deps: CheckDeps = {}): Promise<boolean> {
+/**
+ * What the last look read (M16-12a part 2b): the hash switches as they are NOW (not as T1 read them), the person whose answer to
+ * sharing was checked (the hashes are made for this person only, no second read of the lead), and the pace column (a stop marker
+ * of operations written after T1 holds).
+ */
+export interface StillGoes {
+  phone: boolean;
+  email: boolean;
+  contactId: string;
+  slowUntil: Date | null;
+}
+
+/**
+ * Right before the request: the business still runs, the lead still has its seed, it is still switched on in the same mode and not
+ * opted out. Answers what it read, or false.
+ */
+export async function stillGoesNow(
+  tx: TenantTx,
+  facts: SendFacts,
+  deps: CheckDeps = {},
+): Promise<StillGoes | false> {
   const r = facts.result;
   const tenant = await tenantOpenIn(tx);
   if (!tenant.open) return false;
@@ -316,10 +337,18 @@ export async function stillGoes(tx: TenantTx, facts: SendFacts, deps: CheckDeps 
   if (!lead || !(await inquiryResultSeed(tx, r.inquiryId))) return false;
   const row = await getAdResult(tx, r.id);
   if (!row || row.eventId === null || (row.state !== 'waiting' && row.state !== 'sending')) return false;
+  const sharing = await sharingOf(tx, deps, lead.contactId);
+  if (sharing !== 'yes' && sharing !== 'none') return false;
+  // the setting is read LAST (each statement sees what committed before it): the switches and the stop marker it answers are the
+  // newest this look can see, nothing read before a slower statement
   const on = await switchedOn(tx, row, lead.locationId, tenant.lastRestoreAt);
   if (!on.on || on.mode !== facts.mode) return false;
-  const sharing = await sharingOf(tx, deps, lead.contactId);
-  return sharing === 'yes' || sharing === 'none';
+  return { phone: on.phone, email: on.email, contactId: lead.contactId, slowUntil: on.slowUntil };
+}
+
+/** `stillGoesNow` as yes or no. */
+export async function stillGoes(tx: TenantTx, facts: SendFacts, deps: CheckDeps = {}): Promise<boolean> {
+  return (await stillGoesNow(tx, facts, deps)) !== false;
 }
 
 /**
