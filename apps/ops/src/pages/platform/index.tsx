@@ -58,7 +58,7 @@ export function PlatformIndexPage() {
               <Icon
                 icon={ChevronRight}
                 name="ChevronRight"
-                className="mt-0.5 size-4 shrink-0 text-[var(--color-muted)] rtl:rotate-180"
+                className="mt-0.5 size-4 shrink-0 text-[var(--color-muted)]"
               />
             </Link>
           </li>

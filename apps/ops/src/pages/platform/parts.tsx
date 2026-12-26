@@ -7,9 +7,20 @@ import { t } from '@ops/lib/t';
 import { useTitle } from '@ops/lib/use-title';
 import { canOpen } from '@ops/nav/menu';
 import { session } from '@ops/session/store';
-import { type ReactNode, useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { NavLink } from 'react-router';
 import { FormField } from '@/components/patterns/form-pattern';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectItem } from '@/components/ui/select';
 
@@ -222,27 +233,147 @@ export function useReasonFields(ticketRequired = false) {
   return { reason, ticket, check, fields };
 }
 
-/** A date and time in the reader's language (the stored value is UTC). */
+/** A date and time in the reader's language and time zone, with the zone named (the stored value is UTC). */
 export function when(iso: string | null): string {
   if (!iso) return t('ops.platform.never', 'Never');
   return new Intl.DateTimeFormat(document.documentElement.lang || 'en', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
   }).format(new Date(iso));
 }
 
-/** A polite line that announces the result of an action to screen readers too. */
-export function Result({ tone, children }: { tone: 'ok' | 'problem'; children: ReactNode }) {
+/** The same date for a sentence: isolated (FSI ... PDI, as <bdi> does), so it keeps its order in a right-to-left sentence. */
+export function whenInText(iso: string | null): string {
+  return `\u2068${when(iso)}\u2069`;
+}
+
+/** A date on its own (a table cell): a <time> inside <bdi>. */
+export function When({ iso }: { iso: string | null }) {
+  if (!iso) return <>{when(null)}</>;
   return (
-    <p
+    <bdi>
+      <time dateTime={iso}>{when(iso)}</time>
+    </bdi>
+  );
+}
+
+const FOCUS_RING =
+  'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
+
+/**
+ * Moves the keyboard focus to the element when `key` changes to a value (the answer of an action: a new object each time), so a
+ * keyboard or screen reader user lands on the result or the error. After the next frame, so a closing dialog's own focus return
+ * comes first.
+ */
+export function useFocusOn<T extends HTMLElement>(key: unknown): RefObject<T | null> {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    if (key === undefined || key === null || key === false) return;
+    const id = requestAnimationFrame(() => ref.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [key]);
+  return ref;
+}
+
+/** A table that may scroll sideways: a named region the keyboard can reach and scroll (WCAG 2.1.1). */
+export function ScrollRegion({
+  label,
+  focusKey,
+  children,
+}: {
+  label: string;
+  /** focus the region when this changes to a value (it shows an action's answer) */
+  focusKey?: unknown;
+  children: ReactNode;
+}) {
+  const ref = useFocusOn<HTMLElement>(focusKey);
+  return (
+    <section
+      ref={ref}
+      aria-label={label}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must be reachable by keyboard to be scrolled
+      tabIndex={0}
+      className={`overflow-x-auto rounded-[var(--radius-control)] ${FOCUS_RING}`}
+    >
+      {children}
+    </section>
+  );
+}
+
+/**
+ * A button that runs an action: while `busy` it stays focusable and is announced as unavailable (aria-disabled through
+ * react-aria's pending state) instead of becoming disabled, so the keyboard focus is not lost.
+ */
+export function ActionButton({
+  busy,
+  className,
+  ...props
+}: ComponentProps<typeof Button> & { busy: boolean }) {
+  return (
+    <Button
+      {...props}
+      isPending={busy}
+      className={`data-[pending]:cursor-progress data-[pending]:opacity-60 ${typeof className === 'string' ? className : ''}`}
+    />
+  );
+}
+
+/** A line with the result of an action, announced to screen readers; focused when `focusKey` changes to a value. */
+export function Result({
+  tone,
+  focusKey,
+  children,
+}: {
+  tone: 'ok' | 'problem';
+  focusKey?: unknown;
+  children: ReactNode;
+}) {
+  const ref = useFocusOn<HTMLDivElement>(focusKey);
+  return (
+    <div
+      ref={ref}
+      tabIndex={-1}
       role={tone === 'problem' ? 'alert' : 'status'}
-      className={`rounded-[var(--radius-control)] border p-3 text-[length:var(--text-sm)] ${
+      className={`rounded-[var(--radius-control)] border p-3 text-[length:var(--text-sm)] ${FOCUS_RING} ${
         tone === 'problem'
           ? 'border-[color:var(--color-danger)] text-[color:var(--color-danger)]'
           : 'border-[var(--color-line)] bg-[var(--color-canvas)] text-[var(--color-ink)]'
       }`}
     >
       {children}
-    </p>
+    </div>
   );
+}
+
+/** A refusal code of a tool, in words; any code we do not know gets one neutral sentence (never the code itself). */
+export function refusalWords(code: string | undefined): string {
+  switch (code) {
+    case 'no_such_business':
+      return t('ops.platform.refused.noBusiness', 'No business has this id. Nothing changed.');
+    case 'store_cannot_list':
+      return t(
+        'ops.platform.job.storeCannotList',
+        'The secret store of this deployment cannot list its secrets.',
+      );
+    case 'no_secret_store':
+      return t('ops.platform.refused.noStore', 'This deployment has no secret store. Nothing changed.');
+    case 'no_fingerprint_key':
+      return t(
+        'ops.platform.job.noFingerprintKey',
+        'This deployment has no fingerprint key, so this tool cannot run.',
+      );
+    case 'count_mismatch':
+      return t('ops.platform.job.countMismatch', 'The number changed since the preview. Preview again.');
+    case 'stopped_half_way':
+      return t(
+        'ops.platform.refused.halfWay',
+        'It stopped part of the way. Preview again to see what is left; it is safe to repeat.',
+      );
+    default:
+      return t('ops.platform.refused.other', 'The server refused this. Nothing changed.');
+  }
 }
