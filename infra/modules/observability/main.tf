@@ -11,7 +11,10 @@ locals {
 
   topic_arn = "arn:${data.aws_partition.current.partition}:sns:${data.aws_region.current.region}:${local.account}:${local.topic}"
 
-  log_group_names = { for s in ["api", "web", "worker", "ops"] : s => "/${var.name_prefix}/${s}" }
+  deployment_rule     = "${var.name_prefix}-deployment-failed"
+  deployment_rule_arn = "arn:${data.aws_partition.current.partition}:events:${data.aws_region.current.region}:${local.account}:rule/${local.deployment_rule}"
+
+  log_group_names = { for s in ["api", "web", "worker", "ops", "migrate"] : s => "/${var.name_prefix}/${s}" }
 
   # JSON fields of the program's logger (src/platform/log): "event" is the code, "reason_code" the reason
   log_alarms = {
@@ -76,13 +79,14 @@ resource "aws_sns_topic_policy" "alarms" {
         Condition = { StringEquals = { "aws:SourceAccount" = local.account } }
       },
       {
-        # The message about a failed deployment. No condition, as in the example of AWS (EventBridge user guide, "Amazon SNS
-        # permissions"): for an encrypted topic AWS does not support aws:SourceAccount on the key, and a refused message is silent.
+        # The message about a failed deployment, from that one rule. The key of the topic cannot have such a condition (AWS does
+        # not support it there), so the topic does. The AWS example for SNS shows none: see one real message in the dry run.
         Sid       = "EventBridge"
         Effect    = "Allow"
         Principal = { Service = "events.amazonaws.com" }
         Action    = "sns:Publish"
         Resource  = local.topic_arn
+        Condition = { ArnEquals = { "aws:SourceArn" = local.deployment_rule_arn } }
       },
     ]
   })
@@ -217,7 +221,7 @@ resource "aws_cloudwatch_metric_alarm" "worker_stopped" {
 
 # --- a deployment that went back by itself -----------------------------------------------------------------------------------------
 resource "aws_cloudwatch_event_rule" "deployment_failed" {
-  name        = "${var.name_prefix}-deployment-failed"
+  name        = local.deployment_rule
   description = "ECS gave up a deployment and went back to the version before."
   event_pattern = jsonencode({
     source      = ["aws.ecs"]
