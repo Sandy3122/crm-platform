@@ -25,7 +25,13 @@ interface View {
 }
 
 /** The first and last row to draw (overscan included), or null when nothing can be seen (no rows, or a box of no height). */
-export function windowOf(top: number, size: number, count: number, rowHeight: number, overscan: number): [number, number] | null {
+export function windowOf(
+  top: number,
+  size: number,
+  count: number,
+  rowHeight: number,
+  overscan: number,
+): [number, number] | null {
   if (count === 0 || size === 0) return null;
   const last = count - 1;
   const first = Math.max(0, Math.min(last, Math.floor(top / rowHeight)));
@@ -34,7 +40,14 @@ export function windowOf(top: number, size: number, count: number, rowHeight: nu
 }
 
 /** Where to scroll so row `index` is seen with the least movement; null when it already is. Same rule as the library's `auto`. */
-export function offsetFor(index: number, top: number, size: number, count: number, rowHeight: number, maxTop: number): number | null {
+export function offsetFor(
+  index: number,
+  top: number,
+  size: number,
+  count: number,
+  rowHeight: number,
+  maxTop: number,
+): number | null {
   const i = Math.max(0, Math.min(index, count - 1));
   const start = i * rowHeight;
   const end = start + rowHeight;
@@ -58,7 +71,15 @@ export interface FixedRows {
   scrollToIndex: (index: number) => void;
 }
 
-export function useFixedRows({ count, rowHeight, overscan }: { count: number; rowHeight: number; overscan: number }): FixedRows {
+export function useFixedRows({
+  count,
+  rowHeight,
+  overscan,
+}: {
+  count: number;
+  rowHeight: number;
+  overscan: number;
+}): FixedRows {
   const [el, setEl] = useState<HTMLElement | null>(null);
   const [view, setView] = useState<View>({ top: 0, size: 0 });
   const latest = useRef({ count, rowHeight, overscan });
@@ -100,13 +121,23 @@ export function useFixedRows({ count, rowHeight, overscan }: { count: number; ro
     if (el) read(el, false);
   }, [el, read, count, rowHeight]);
 
-  const scrollToIndex = useCallback((index: number) => {
-    const box = el;
-    const { count: n, rowHeight: h } = latest.current;
-    if (!box || n === 0) return;
-    const to = offsetFor(index, box.scrollTop, box.clientHeight, n, h, Math.max(box.scrollHeight - box.clientHeight, 0));
-    if (to !== null) box.scrollTo({ top: to });
-  }, [el]);
+  const scrollToIndex = useCallback(
+    (index: number) => {
+      const box = el;
+      const { count: n, rowHeight: h } = latest.current;
+      if (!box || n === 0) return;
+      const to = offsetFor(
+        index,
+        box.scrollTop,
+        box.clientHeight,
+        n,
+        h,
+        Math.max(box.scrollHeight - box.clientHeight, 0),
+      );
+      if (to !== null) box.scrollTo({ top: to });
+    },
+    [el],
+  );
 
   const range = windowOf(view.top, view.size, count, rowHeight, overscan);
   const [first, last] = range ?? [0, -1];

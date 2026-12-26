@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { useFixedRows } from '@/components/patterns/use-fixed-rows';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -40,7 +41,6 @@ import { Select, SelectItem } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
-import { useFixedRows } from '@/components/patterns/use-fixed-rows';
 
 /** Translate through the Lingui runtime; the English message is the fallback until catalogues are extracted. */
 const t = (id: string, message: string, values?: Record<string, unknown>) => i18n._(id, values, { message });
@@ -375,7 +375,10 @@ export function DataTable<TData>({
   /* Virtual rows: spacer rows keep a real <table> (screen-reader table semantics, sticky header). */
   const virtual = useFixedRows({ count: rows.length, rowHeight, overscan: OVERSCAN });
   const { padStart, padEnd, scrollToIndex, element } = virtual;
-  const virtualItems = Array.from({ length: Math.max(virtual.last - virtual.first + 1, 0) }, (_, n) => virtual.first + n);
+  const virtualItems = Array.from(
+    { length: Math.max(virtual.last - virtual.first + 1, 0) },
+    (_, n) => virtual.first + n,
+  );
 
   /* Keyboard: one tab stop for the rows (roving), Arrow/Home/End move, Enter opens, Space selects. */
   const [activeIndex, setActiveIndex] = useState(0);
