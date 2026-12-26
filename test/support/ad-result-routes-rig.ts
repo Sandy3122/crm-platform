@@ -153,6 +153,8 @@ export async function startRig(
     lists?: boolean;
     /** false: no simulator, as in production */
     simulator?: boolean;
+    /** how many API copies share the limits (config `http.rateLimit.copies`): many copies make the lists' day share small */
+    copies?: number;
   } = {},
 ): Promise<Rig> {
   const t = await createTestDb({ appPoolSize: 12 });
@@ -191,7 +193,7 @@ export async function startRig(
       identity: keys,
       http: {
         ...loaded.http,
-        rateLimit: many,
+        rateLimit: { ...many, copies: o.copies ?? 1 },
         webhookParkKey: 'p'.repeat(48),
         ...(o.google ? { publicBaseUrl: GOOGLE_PUBLIC_BASE } : {}),
       },

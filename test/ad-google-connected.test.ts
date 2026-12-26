@@ -10,7 +10,7 @@ import { googleAdSenders, googleSendersOf } from '../src/app/google-ad-senders.t
 import { GOOGLE_RENEW_BEFORE_MS, GoogleTokens } from '../src/app/google-tokens.ts';
 import { connectAdPlatform, getAdConnection } from '../src/modules/adresult/index.ts';
 import { Concealed, type GoogleRefreshAnswer } from '../src/platform/adresults/google-oauth.ts';
-import { GooglePace, GoogleShareRate } from '../src/platform/adresults/index.ts';
+import { GooglePace, GoogleShareRate, nextPacificMidnight } from '../src/platform/adresults/index.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { SecretRef } from '../src/platform/secrets/index.ts';
 import { customerId } from './support/ad-connection.ts';
@@ -273,6 +273,29 @@ describe('5. the fair share and the day', () => {
     expect(share.take('google', later, 'tenant-b'), 'B still goes').toBe(true);
     // Meta is not shared
     expect(share.take('meta', later, 'tenant-a')).toBe(true);
+  });
+
+  it('the day is shared too (box 904): alone a business uses the whole day; with another waiting it stops at half of what is left, the other gets through, and the next Pacific day starts again', () => {
+    const share = new GoogleShareRate({ perMinute: 1_000, perDay: 20 });
+    const start = new Date('2032-11-01T09:00:00Z');
+    let a = 0;
+    for (let i = 0; i < 10; i++)
+      if (share.take('google', new Date(start.getTime() + i * 2 * MINUTE), 'tenant-a')) a += 1;
+    expect(a, 'alone: no share').toBe(10);
+    const later = new Date(start.getTime() + 30 * MINUTE);
+    expect(share.take('google', later, 'tenant-b'), 'the other business gets through').toBe(true);
+    // A: 10 of the day, B: 1 -> A may hold at most (20 - 1) / 2 = 9.5
+    expect(share.take('google', later, 'tenant-a'), 'over its share of the day').toBe(false);
+    expect(share.freeAt('google', later, 'tenant-a').getTime(), 'looked at again in a minute').toBe(
+      later.getTime() + MINUTE,
+    );
+    let b = 1;
+    while (share.take('google', later, 'tenant-b')) b += 1;
+    // B: at most (20 - 10) / 2 = 5
+    expect(b, 'the other business stops at its own share').toBe(5);
+    const nextDay = nextPacificMidnight(later);
+    expect(share.take('google', nextDay, 'tenant-a'), 'a new Pacific day').toBe(true);
+    expect(share.take('google', nextDay, 'tenant-b')).toBe(true);
   });
 
   it("Google's daily limit of the app pauses every business and alerts once", async () => {

@@ -382,6 +382,91 @@ describe('the warning `may_message_twice`: a new lead also starts the "new conta
   });
 });
 
+// ---- box 643 --------------------------------------------------------------------------------------------------------------
+describe('the warning `marketing_within_hour`: two marketing messages of one automation less than an hour apart', () => {
+  const setup = (id: string, rows: unknown[], conditions: unknown[] = []) => ({
+    id,
+    title: '',
+    mode: conditions.length > 0 ? 'all' : 'none',
+    conditions,
+    steps: rows,
+  });
+  const wait = (id: string, durationMs: number) => ({ id, type: 'wait', durationMs });
+  const twoSetups = (gapMs: number) =>
+    ({
+      setups: [
+        setup('setup_1', [step('m1', 'send_message', MARKETING)]),
+        setup('setup_2', [wait('w2', gapMs), step('m2', 'send_message', MARKETING)]),
+      ],
+    }) as unknown as WorkflowDefinition;
+  const oneSetup = (gapMs: number) =>
+    ({
+      setups: [
+        setup('setup_1', [
+          step('m1', 'send_message', MARKETING),
+          wait('w1', gapMs),
+          step('m2', 'send_message', MARKETING),
+        ]),
+      ],
+    }) as unknown as WorkflowDefinition;
+  const within = async (w: ContactWorld['w'], def: WorkflowDefinition) =>
+    (
+      await w.inTenant(w.admin, (tx, access) =>
+        definitionWarnings(tx, access, def, lab.api.automation, 'contact.created'),
+      )
+    ).filter((x) => x.code === 'marketing_within_hour');
+
+  it('two Setups 30 minutes apart, and two steps of one Setup 59 minutes apart, warn at the later one; the publish is never refused', async () => {
+    const { w } = await contactWorld('within-hour');
+    expect(await within(w, twoSetups(30 * MINUTE))).toEqual([
+      { step_id: 'm2', field: 'm1', code: 'marketing_within_hour' },
+    ]);
+    expect(await within(w, oneSetup(59 * MINUTE))).toEqual([
+      { step_id: 'm2', field: 'm1', code: 'marketing_within_hour' },
+    ]);
+    expect(await w.tryPublish(w.admin, twoSetups(30 * MINUTE), { trigger: 'contact.created' })).toBe(
+      'accepted',
+    );
+  });
+
+  it('two hours apart, after a wait for an event (time not known), or in two Setups that can never both fit: no warning', async () => {
+    const { w } = await contactWorld('two-hours');
+    expect(await within(w, twoSetups(2 * HOUR))).toEqual([]);
+    expect(await within(w, oneSetup(2 * HOUR))).toEqual([]);
+    const unknownWait = {
+      setups: [
+        setup('setup_1', [
+          step('m1', 'send_message', MARKETING),
+          {
+            id: 'we',
+            type: 'wait_event',
+            event: 'contact.updated',
+            timeoutMs: 30 * MINUTE,
+            onTimeout: 'continue',
+          },
+          step('m2', 'send_message', MARKETING),
+        ]),
+      ],
+    } as unknown as WorkflowDefinition;
+    expect(await within(w, unknownWait)).toEqual([]);
+    const source = (id: string, value: string) => ({
+      id,
+      type: 'condition',
+      kind: 'fact',
+      fact: 'contact.source',
+      op: 'eq',
+      value,
+    });
+    const apart = {
+      setups: [
+        setup('setup_1', [step('m1', 'send_message', MARKETING)], [source('c1', 'google')]),
+        setup('setup_2', [step('m2', 'send_message', MARKETING)], [source('c2', 'facebook')]),
+      ],
+    } as unknown as WorkflowDefinition;
+    expect(await within(w, apart)).toEqual([]);
+  });
+});
+
 // ---- 24 hours --------------------------------------------------------------------------------------------------------------
 describe('a message step about a contact', () => {
   it('is worth sending for 24 hours after it became due, as one about a lead or a booking', () => {
