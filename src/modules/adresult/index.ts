@@ -44,11 +44,12 @@ export {
   getAdConnection,
   listAdConnections,
   purgeGoogleSignIns,
-  purposeFor,
+  purposeOf,
   removeAdConnection,
   reserveAdConnection,
   setAdConnectionHealth,
   storeAdConnectionToken,
+  turnAdConnection,
   typedAdId,
 } from './connections.ts';
 export {
@@ -84,15 +85,19 @@ export {
   listAdResultLog,
   resendable,
 } from './log.ts';
+export { adResultValue, buildAdResultMessage, PLATFORM_ID_KIND_OF } from './message.ts';
 export {
+  AD_RESULT_CONNECTION_REF,
   AD_RESULT_RULE_REF,
   AD_RESULTS_NOTICE_KIND,
   AD_RESULTS_NOTICE_PERMISSION,
   type AdResultNoticeDeps,
   adResultNoticeKind,
   ensureAdResultRuleNotices,
+  queueAdResultConnectionNotice,
   queueAdResultNotice,
 } from './notice.ts';
+export { type OutcomeCtx, questionsAsked, type Recorded, recordAdResultAnswer } from './outcome.ts';
 export { AD_RESULTS_MANAGE, AD_RESULTS_VIEW } from './permissions.ts';
 export { sendAdResultAgain } from './resend.ts';
 export {
@@ -124,6 +129,23 @@ export {
   updateAdRule,
 } from './rules.ts';
 export {
+  AD_RESULT_REQUEST_MS,
+  AD_RESULT_RETRY_MS,
+  AD_RESULT_RUN_MS,
+  AD_RESULT_SENDER_REF,
+  AD_RESULTS_SEND_KIND,
+  type AdResultOps,
+  type AdResultOpsCode,
+  type AdResultSendDeps,
+  adResultSenderKey,
+  adResultSendersIn,
+  adResultSendKind,
+  adResultWakeOf,
+  ensureAdResultSenders,
+  type OpenAdSender,
+  wakeAdResultSender,
+} from './sender.ts';
+export {
   type AdResultLocationSwitch,
   type AdResultSetting,
   type AdResultSettingChange,
@@ -134,11 +156,24 @@ export {
   goLiveAdResults,
   listAdResultLocations,
   listAdResultSettings,
+  lockAdResultSettingRow,
   setAdResultLocation,
   setAdResultMode,
   setAdResultSwitches,
   switchOffAfterRestore,
 } from './settings.ts';
+export {
+  AD_RESULT_LEASE_MS,
+  type AdResultTurn,
+  endLeaseExpired,
+  nextAdResultTurnAt,
+  noAnswerStreak,
+  repeatOf,
+  type TakeDeps,
+  type TakeResult,
+  takeAdResultTurn,
+  usableChannels,
+} from './turn.ts';
 export {
   AD_CHANNELS,
   AD_MODES,
@@ -156,6 +191,7 @@ export {
   type AdResultCtx,
   type AdResultReason,
   type AdResultState,
+  type AdResultWake,
   type AdRuleEvent,
   type AdValueMode,
 } from './types.ts';

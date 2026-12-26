@@ -14,7 +14,13 @@
 //  * Its audit row is what lets the clinic open (src/platform/tenancy/reminders-gate.ts).
 // Lock order: lifecycle, runs, timers: that of the timer and of moved-source.ts. Ids, codes, counts and times only leave this file.
 import { audit } from '../audit/index.ts';
-import { ATTENTION_HOLD_KINDS, type HandOn, SETUP_NOT_MATCHED, type Step } from '../automation/engine.ts';
+import {
+  ATTENTION_HOLD_KINDS,
+  DAY_KEY,
+  type HandOn,
+  SETUP_NOT_MATCHED,
+  type Step,
+} from '../automation/engine.ts';
 import {
   armReminderPrune,
   type BookingRun,
@@ -114,6 +120,21 @@ export interface SetUpRemindersDeps {
   // biome-ignore lint/suspicious/noExplicitAny: the row type is the Contact module's own; it only passes through here
   ports: ReminderPorts<any>;
 }
+
+/** The Task to the tenant's administrators the composition root wires (the Task module's `adminAlertTasks`). */
+export type NotifyAdmins = (
+  tx: TenantTx,
+  alert: { code: string; key: string; correlationId?: string },
+) => Promise<void>;
+
+/**
+ * The fixed code (the Task's title) of that Task: visits a quiet poll made after the opening, whose Setups that are not
+ * reminders did not start. Its own code, not the engine's `automation.setups_not_started`: no run and no history line
+ * stands for these visits, so the staff words must not send anyone to the run history.
+ */
+export const NEW_VISITS_NOT_STARTED = 'automation.new_visits_not_started';
+/** The reason in that Task's key (`wf_setups_not_started:<automation>:<reason>:<day>`, the engine's key shape). */
+export const NEW_VISITS_AFTER_OPENING = 'new_visits_after_opening';
 
 /**
  * Audit row per automation (M16-08a2): visits a quiet poll made after the opening, whose Setups that are not reminders will not
@@ -1063,7 +1084,7 @@ async function decide(
  */
 export async function remindNewVisits(
   tx: TenantTx,
-  deps: Omit<SetUpRemindersDeps, 'db'>,
+  deps: Omit<SetUpRemindersDeps, 'db'> & { notifyAdmins?: NotifyAdmins },
   bookingIds: readonly string[],
   correlationId: string,
 ): Promise<Set<string>> {
@@ -1105,7 +1126,7 @@ export async function remindNewVisits(
     l.setups.add(x.setupId);
     l.visits.add(x.bookingId);
   }
-  for (const [workflowId, l] of lost)
+  for (const [workflowId, l] of lost) {
     await audit(tx, {
       actorType: 'system',
       actorId: null,
@@ -1115,6 +1136,14 @@ export async function remindNewVisits(
       correlationId,
       data: { setups: [...l.setups].sort(), visits: l.visits.size },
     });
+    // and the administrators get one Task per automation and day (`NEW_VISITS_NOT_STARTED`), so the audit row is not the
+    // only trace. Its title is the fixed code; the key keeps a second poll that day from adding one
+    await deps.notifyAdmins?.(tx, {
+      code: NEW_VISITS_NOT_STARTED,
+      key: `wf_setups_not_started:${workflowId}:${NEW_VISITS_AFTER_OPENING}:${DAY_KEY(now)}`,
+      correlationId,
+    });
+  }
   const forAPerson = new Set(lines.filter((l) => l.group === 'call').map((l) => l.bookingId));
   return new Set(
     lines.filter((l) => l.group === 'set_up' && !forAPerson.has(l.bookingId)).map((l) => l.bookingId),

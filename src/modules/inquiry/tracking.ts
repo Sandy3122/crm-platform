@@ -24,6 +24,7 @@ import { type FieldDefinition, getFieldDefinition } from '../../platform/fields/
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { SOURCE_CATEGORIES } from './commands.ts';
+import { mapWritable } from './map-writable.ts';
 import {
   ensureTrackingRows,
   STANDARD_SOURCE_RULES,
@@ -39,6 +40,8 @@ import {
   VISIT_CLICK_IDS,
   type VisitInput,
 } from './visit.ts';
+
+export { mapWritable };
 
 // ------------------------------------------------------------------------------------------------------------------------
 // Names and limits
@@ -245,7 +248,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Whether a value matches: present, the same, or starting with the pattern (trimmed; case ignored unless chosen). */
-function matches(
+export function matches(
   rule: { match: RuleMatch; pattern: string | null; caseSensitive: boolean },
   value: string,
 ): boolean {
@@ -295,16 +298,32 @@ export function resolveWith(t: Tracking, raw: VisitInput, now: Date): ResolvedVi
       break;
     }
   }
+  return {
+    visit,
+    category,
+    fields: mappedFields(t.maps, valueNamed),
+    unknownNames: parsed.unknownNames.filter((n) => !known.has(n)),
+  };
+}
+
+/**
+ * THE mapping rule (the intake and the fill of older leads, M16-03b): by position, the first mapping that matches gives a
+ * field its option; `valueNamed` gives a lead's value of a URL name (the first touch, or the latest when the first has none).
+ */
+export function mappedFields(
+  maps: readonly TrackingMap[],
+  valueNamed: (name: string) => string | undefined,
+): { fieldId: string; optionId: string }[] {
   const fields: { fieldId: string; optionId: string }[] = [];
   const done = new Set<string>();
-  for (const m of t.maps) {
+  for (const m of maps) {
     if (done.has(m.fieldId)) continue;
     const v = valueNamed(m.urlName);
     if (v === undefined || !matches(m, v)) continue;
     done.add(m.fieldId);
     fields.push({ fieldId: m.fieldId, optionId: m.optionId });
   }
-  return { visit, category, fields, unknownNames: parsed.unknownNames.filter((n) => !known.has(n)) };
+  return fields;
 }
 
 /** What a lead's visit means for this business: read in the lead's own transaction. */

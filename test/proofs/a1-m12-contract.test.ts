@@ -88,6 +88,7 @@ function query(op: Operation, of: Clinic): string {
     month: '2026-12-01',
     period: '2026-12-01',
     step: 'enquiries',
+    name: 'utm_campaign', // M16-03b: the URL name whose values no mapping matches
   };
   // these two take a moment and availability a local day; the other reports take the first day of a month
   const day = (d: string) =>
@@ -213,6 +214,12 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
     // M16-03b: URL names have no id; the case compares the lists of two businesses
     '/v1/tracking/url-values': ['test/tracking-routes.test.ts', 'each business lists only its own'],
     '/v1/tracking/names-seen': ['test/tracking-routes.test.ts', 'each business its own'],
+    // M16-03b part 2: values come from the leads of one business and carry no id; the state of a fill has none either
+    '/v1/tracking/unmapped-values': ['test/tracking-unmapped-values.test.ts', 'isolation: another business'],
+    '/v1/tracking/fill': [
+      'test/tracking-fill.test.ts',
+      'a run of one business neither fills nor shows in the other',
+    ],
     // no case elsewhere: compared below, in this file
     '/v1/notification-types/{code}/backfill': [import.meta.filename, 'has no id and no other test'],
     '/v1/inquiry-settings/inactivity': [import.meta.filename, 'has no id and no other test'],

@@ -1,7 +1,7 @@
 // M16-12b (plan 6.4, the table of warnings): what the screens show beside a choice. Codes only (the screen has the words and the
 // link). None of them ever blocks: the owner's rule is "show the warning and let the business go on". They are worked out from the
 // stored state, so a list and the answer of a save say the same.
-import { type AdConnection, purposeFor } from './connections.ts';
+import { type AdConnection, purposeOf } from './connections.ts';
 import type { AdRule } from './rules.ts';
 import type { AdResultSetting } from './settings.ts';
 import type { AdChannel, AdPlatform, AdRuleEvent } from './types.ts';
@@ -74,10 +74,7 @@ export function platformWarnings(
     const on = facts.rules.filter((r) => r.platform === platform && r.inForce);
     if (on.length === 0) out.push('no_rule');
     for (const channel of ['main', 'whatsapp'] as const satisfies readonly AdChannel[])
-      if (
-        on.some((r) => r.channel === channel) &&
-        !active(connections, purposeFor(platform, channel, s.mode))
-      )
+      if (on.some((r) => r.channel === channel) && !active(connections, purposeOf(platform, channel, s.mode)))
         out.push(channel === 'main' ? 'no_connection_main' : 'no_connection_whatsapp');
   }
   // nothing can be sent yet by this system: the results wait and end too_old

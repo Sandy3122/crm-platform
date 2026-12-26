@@ -21,7 +21,9 @@ export {
   PER_BUSINESS_PER_MINUTE,
   PER_PROCESS_PER_MINUTE,
   PROBE_AFTER_NO_ANSWERS,
+  ProcessRate,
   REPEAT_MARGIN_MS,
+  SEND_GAP_MS,
   WAIT_SPREAD,
 } from './pace.ts';
 export {
@@ -42,6 +44,7 @@ export {
   type AdResultAnswer,
   type AdResultMessage,
   type AdResultSender,
+  adResultMessageProblem,
   channelOf,
   checkAdResultMessage,
   PLATFORM_ID_KINDS,

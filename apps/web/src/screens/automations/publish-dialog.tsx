@@ -1,6 +1,5 @@
 // "Turn this automation on?" (M6-17, M16-08d). Publishing makes the saved draft the live version, so it asks first, says what
-// the publish checks, and lists what the server said would refuse it (a right you lack, several Setups while that is still
-// closed, a loop). It never publishes unsaved work: the builder saves the draft before it opens this, and Confirm stays off
+// the publish checks, and lists what the server said would refuse it (a right you lack, a loop, a Setup name used before). It never publishes unsaved work: the builder saves the draft before it opens this, and Confirm stays off
 // while the page holds something that was changed after that save.
 import { useState } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';

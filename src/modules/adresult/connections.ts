@@ -46,8 +46,15 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { newSecretRef, SecretError, type SecretRef, type SecretStore } from '../../platform/secrets/index.ts';
-import { getAdResultSetting, lockSetting, setAdResultMode } from './settings.ts';
-import { type AdChannel, type AdMode, type AdPlatform, type AdResultCtx, isAdPlatform } from './types.ts';
+import { getAdResultSetting, lockAdResultSettingRow, setAdResultMode } from './settings.ts';
+import {
+  type AdChannel,
+  type AdMode,
+  type AdPlatform,
+  type AdResultCtx,
+  type AdResultWake,
+  isAdPlatform,
+} from './types.ts';
 
 export const AD_CONNECTION_PURPOSES = ['results', 'test', 'whatsapp'] as const;
 export type AdConnectionPurpose = (typeof AD_CONNECTION_PURPOSES)[number];
@@ -106,6 +113,8 @@ export interface ConnectionDeps {
   secrets: Pick<SecretStore, 'putAt' | 'remove'>;
   clock: Clock;
   actor: AdResultCtx['actor'];
+  /** M16-12a: wakes the sender once a connection works (sender.ts `adResultWakeOf`) */
+  wake?: AdResultWake | undefined;
 }
 
 /** The token could not be kept: nothing is connected. Its message names no reference and no value. */
@@ -181,8 +190,8 @@ export async function getAdConnection(tx: TenantTx, id: string): Promise<AdConne
   return r ? toConnection(r) : undefined;
 }
 
-/** The connection a way of a platform sends over in a mode (the same choice as the sender's; M16-12a's `purposeOf` replaces it with the wake commit). */
-export function purposeFor(
+/** The connection a channel of a platform sends over in a mode: the sender, the log and the warnings ask here. */
+export function purposeOf(
   platform: AdPlatform,
   channel: AdChannel,
   mode: Exclude<AdMode, 'off'>,
@@ -238,6 +247,24 @@ export function typedAdId(field: string, platform: AdPlatform, text: unknown): s
   return v;
 }
 
+/**
+ * M16-12a: the token reference of the connection a sender turn was given, while that connection is still active (a swap, a
+ * Disconnect or a restore since: undefined, and no request goes).
+ */
+export async function turnAdConnection(
+  tx: TenantTx,
+  id: string,
+): Promise<{ id: string; secretRef: SecretRef } | undefined> {
+  if (!isUuid(id)) return undefined;
+  const r = await tx.db
+    .selectFrom('adresult.connection')
+    .select(['id', 'secret_ref'])
+    .where('id', '=', id)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  return r?.secret_ref ? { id: r.id, secretRef: r.secret_ref as SecretRef } : undefined;
+}
+
 const DIGITS = (max: number) => new RegExp(`^[0-9]{1,${max}}$`);
 const TEN = /^[0-9]{10}$/;
 
@@ -277,6 +304,7 @@ export async function reserveAdConnection(
 ): Promise<{ id: string; secretRef: SecretRef }> {
   const i = checked(input);
   const now = c.clock.now();
+  await lockAdResultSettingRow(c.tx, now, i.platform); // the one lock order: setting, connections, results
   await c.tx.db
     .updateTable('adresult.connection')
     .set((eb) => ({ status: 'removed', version: eb('version', '+', 1), updated_at: now }))
@@ -404,12 +432,7 @@ export async function activateAdConnection(
   o: { replaces?: { id: string; version: number } | null } = {},
 ): Promise<{ connection: AdConnection; replaced: string[] }> {
   if (!isUuid(id)) throw new ProblemError('not_found');
-  const cur = await c.tx.db
-    .selectFrom('adresult.connection')
-    .select(['id', 'platform', 'purpose', 'status'])
-    .where('id', '=', id)
-    .forUpdate()
-    .executeTakeFirst();
+  const cur = await lockConnection(c, id);
   if (!cur) throw new ProblemError('not_found');
   if (cur.status !== 'pending')
     throw new ProblemError('precondition_failed', {
@@ -464,7 +487,38 @@ export async function activateAdConnection(
     entityId: id,
     data: { platform: cur.platform, purpose: cur.purpose, replaced: replaced.length },
   });
+  // M16-12a: results that waited for a working connection go now
+  await c.wake?.(c.tx, cur.platform, now);
   return { connection: toConnection(r), replaced: replaced.map((x) => x.id) };
+}
+
+/**
+ * The connection row, locked FOR UPDATE after its platform's setting row (the one lock order: setting, connections, results).
+ * The platform is read first without a lock; it never changes.
+ */
+async function lockConnection(
+  c: Pick<AdResultCtx, 'tx' | 'clock'>,
+  id: string,
+): Promise<
+  | { id: string; platform: AdPlatform; purpose: AdConnectionPurpose; status: string; version: number }
+  | undefined
+> {
+  const seen = await c.tx.db
+    .selectFrom('adresult.connection')
+    .select('platform')
+    .where('id', '=', id)
+    .executeTakeFirst();
+  if (!seen) return undefined;
+  await lockAdResultSettingRow(c.tx, c.clock.now(), seen.platform as AdPlatform);
+  const cur = await c.tx.db
+    .selectFrom('adresult.connection')
+    .select(['id', 'platform', 'purpose', 'status', 'version'])
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+  return cur
+    ? { ...cur, platform: cur.platform as AdPlatform, purpose: cur.purpose as AdConnectionPurpose }
+    : undefined;
 }
 
 /**
@@ -476,7 +530,7 @@ export async function connectAdPlatform(
   input: AdConnectionInput,
   token: string,
 ): Promise<AdConnection> {
-  const ctx = (tx: TenantTx): AdResultCtx => ({ tx, clock: d.clock, actor: d.actor });
+  const ctx = (tx: TenantTx): AdResultCtx => ({ tx, clock: d.clock, actor: d.actor, wake: d.wake });
   const reserved = await d.run((tx) => reserveAdConnection(ctx(tx), input));
   await storeAdConnectionToken(d, reserved, token);
   const { connection } = await d.run((tx) => activateAdConnection(ctx(tx), reserved.id));
@@ -501,12 +555,7 @@ export async function removeAdConnection(
   o: { expectedVersion?: number } = {},
 ): Promise<{ removed: boolean; resultsEnded: number; mode: AdMode }> {
   if (!isUuid(id)) throw new ProblemError('not_found');
-  const cur = await c.tx.db
-    .selectFrom('adresult.connection')
-    .select(['id', 'platform', 'purpose', 'status', 'version'])
-    .where('id', '=', id)
-    .forUpdate()
-    .executeTakeFirst();
+  const cur = await lockConnection(c, id);
   if (!cur) throw new ProblemError('not_found');
   // M16-12b: a connection somebody changed since it was read is not removed (412)
   if (o.expectedVersion !== undefined && cur.version !== o.expectedVersion)
@@ -522,11 +571,11 @@ export async function removeAdConnection(
   // only a working connection sends, and only the one its way sends over in the mode now: the main way's -> the platform goes off
   // (and its rows end); WhatsApp's -> its own rows end. With the platform off, the rows of `results` and `whatsapp` still end.
   let ends = false;
-  // locked: a mode changed at the same moment is seen here, or waits for this
-  let mode = (await lockSetting(c, cur.platform)).mode;
+  // the setting's row is locked since `lockConnection`: a mode changed at the same moment is seen here, or waits for this
+  let mode = (await getAdResultSetting(c.tx, cur.platform)).mode;
   if (cur.status === 'active') {
     const channel = channelOf(cur.purpose);
-    ends = mode === 'off' ? cur.purpose !== 'test' : purposeFor(cur.platform, channel, mode) === cur.purpose;
+    ends = mode === 'off' ? cur.purpose !== 'test' : purposeOf(cur.platform, channel, mode) === cur.purpose;
     if (ends && channel === 'main' && mode !== 'off') {
       await setAdResultMode(c, cur.platform, 'off');
       mode = 'off';
@@ -537,7 +586,9 @@ export async function removeAdConnection(
     const r = await sql<{ id: string }>`
       update adresult.ad_result
          set state = case when state = 'waiting' and attempts = 0 then 'not_sent' else 'unknown' end,
-             reason = 'switched_off', finished_at = ${now}, lease_until = null, next_attempt_at = null
+             reason = 'switched_off', finished_at = ${now}, lease_until = null, next_attempt_at = null,
+             first_attempt_at = case when state = 'sending' then coalesce(first_attempt_at, last_attempt_at)
+                                     else first_attempt_at end
        where platform = ${cur.platform} and channel = ${channelOf(cur.purpose)}
          and state in ('waiting', 'sending', 'checking')
       returning id`.execute(c.tx.db);
@@ -563,22 +614,38 @@ export async function disconnectAdPlatform(
   return out;
 }
 
-/** What the platform answered about a connection, in the caller's transaction; a short code only. */
+/**
+ * What the platform answered about a connection, in the caller's transaction; a short code only. Locks the platform's setting row
+ * first (the one lock order). A connection that becomes healthy again wakes the sender (`wake`, when given).
+ */
 export async function setAdConnectionHealth(
   tx: TenantTx,
   now: Date,
   id: string,
   health: AdConnectionHealth,
   code: string | null = null,
+  wake?: AdResultWake,
 ): Promise<boolean> {
   if (!isUuid(id) || !AD_CONNECTION_HEALTHS.includes(health)) return false;
   if (code !== null && !/^[a-z0-9_]{1,64}$/.test(code)) code = 'unknown';
-  const r = await sql`
-    update adresult.connection
+  const seen = await tx.db
+    .selectFrom('adresult.connection')
+    .select(['platform', 'health'])
+    .where('id', '=', id)
+    .executeTakeFirst();
+  if (!seen) return false;
+  await lockAdResultSettingRow(tx, now, seen.platform as AdPlatform);
+  const r = await sql<{ was: string }>`
+    update adresult.connection c
        set health = ${health}, health_code = ${code}, checked_at = ${now},
-           health_changed_at = case when health is distinct from ${health} then ${now} else health_changed_at end
-     where id = ${id} and status = 'active'`.execute(tx.db);
-  return r.numAffectedRows === 1n;
+           health_changed_at = case when c.health is distinct from ${health} then ${now} else c.health_changed_at end
+      from (select health as was from adresult.connection where id = ${id}) o
+     where c.id = ${id} and c.status = 'active'
+    returning o.was`.execute(tx.db);
+  const was = r.rows[0]?.was;
+  if (was === undefined) return false;
+  if (health === 'ok' && was !== 'ok') await wake?.(tx, seen.platform as AdPlatform, now);
+  return true;
 }
 
 /**

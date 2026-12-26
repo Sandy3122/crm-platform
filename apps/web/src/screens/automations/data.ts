@@ -74,6 +74,17 @@ export function useVersions(id: string | null, enabled = true) {
   });
 }
 
+/** One published version with its definition: what numbers the Setups a run belonged to. Kept for the page's life, read once. */
+export function useVersion(id: string, version: number) {
+  return useQuery({
+    queryKey: [ROOT, 'version', id, version],
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+    queryFn: async () =>
+      unwrap(await api().GET('/v1/workflows/{id}/versions/{version}', { params: { path: { id, version } } })),
+  });
+}
+
 /** The runs of one workflow, newest first. `state` narrows it; undefined is every state. */
 export function useRuns(id: string | null, state?: WorkflowRun['state']) {
   return useCursorList<WorkflowRun>({

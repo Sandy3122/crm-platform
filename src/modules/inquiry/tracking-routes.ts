@@ -10,9 +10,17 @@
 // is archived or gone, or whose option is retired, stays listed with the warning `field_archived` or `option_archived`.
 // A write answers ids, the version and the warnings, never the record: a typed pattern is never kept in a stored idempotent
 // answer. Warnings never refuse. Nothing here logs, and every answer is `no-store`. Audit rows are written by the commands.
+// Part 2: the values of a URL name no mapping matches (`tracking.manage`, and the values come from leads, so only the leads the
+// caller may see count: Location, hold; a name mapped to a field the caller may not read shows nothing), and the fill of older
+// leads (preview, start, state; the work is in tracking-fill.ts). A value is only ever in that one answer, never in an address.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Clock } from '../../platform/clock/index.ts';
-import { catalogueId, catalogueWithPurgedFor, listFieldDefinitions } from '../../platform/fields/index.ts';
+import {
+  catalogueId,
+  catalogueWithPurgedFor,
+  listFieldDefinitions,
+  readableChoiceFields,
+} from '../../platform/fields/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import {
@@ -26,6 +34,8 @@ import {
   type WebsiteStatus,
   type WebsiteView,
 } from '../../platform/inbound/websites.ts';
+import type { WorkRegistry } from '../../platform/work/index.ts';
+import { visibleInquiryIds } from './commands.ts';
 import { ifMatch } from './routes.ts';
 import {
   addSourceRule,
@@ -53,7 +63,16 @@ import {
   updateUrlValueMap,
   warningsOf,
 } from './tracking.ts';
+import {
+  type FillState,
+  previewFill,
+  startFill,
+  trackingFillState,
+  UNMAPPED_SHOWN_MAX,
+  unmappedValues,
+} from './tracking-fill.ts';
 import { ensureTrackingRowsFromRead } from './tracking-setup.ts';
+import { shutUrlNames } from './visit-read.ts';
 
 const MANAGE = 'tracking.manage';
 /** the Integration module's read permission (its own constant is behind that module's interface) */
@@ -110,6 +129,11 @@ const urlValueSchema = obj({
   warnings: WARNINGS,
 });
 const nameSeenSchema = obj({ name: S, first_seen_at: S, last_seen_at: S });
+const fieldSchema = obj({
+  id: S,
+  label: S,
+  options: { type: 'array', items: obj({ id: S, label: S }) },
+});
 const mapSchema = obj({
   id: S,
   url_name: S,
@@ -135,6 +159,28 @@ const ruleSchema = obj({
   warnings: WARNINGS,
 });
 const orderedSchema = list(obj({ id: S, position: INT, version: INT }));
+// M16-03b part 2: values without a mapping and the fill of older leads
+const unmappedSchema = obj({
+  name: S,
+  data: { type: 'array', maxItems: UNMAPPED_SHOWN_MAX, items: obj({ value: S, leads: INT }) },
+  more: BOOL,
+  omitted: BOOL,
+  looks_personal_count: INT,
+});
+const previewSchema = obj({
+  leads_scanned: INT,
+  would_fill: INT,
+  fields: { type: 'array', items: obj({ field_id: S, would_fill: INT }) },
+  complete: BOOL,
+  settings_tag: S,
+});
+const fillStateSchema = obj({ state: S, reason: NULL_S, started_at: NULL_S, finished_at: NULL_S });
+const presentFillState = (f: FillState) => ({
+  state: f.state,
+  reason: f.reason,
+  started_at: f.startedAt ? f.startedAt.toISOString() : null,
+  finished_at: f.finishedAt ? f.finishedAt.toISOString() : null,
+});
 const orderBody = {
   type: 'object',
   required: ['ids'],
@@ -199,6 +245,8 @@ function invalid(err: Error & { validation?: { instancePath: string; keyword: st
 
 export interface TrackingRouteDeps {
   clock: Clock;
+  /** M16-03b part 2: where the fill of older leads is enqueued */
+  registry: WorkRegistry;
 }
 
 type WebsiteBody = {
@@ -228,7 +276,7 @@ export function registerTrackingRoutes(
   pipeline: Pipeline,
   deps: TrackingRouteDeps,
 ): void {
-  const { clock } = deps;
+  const { clock, registry } = deps;
   const notFound = (): never => {
     throw new ProblemError('not_found');
   };
@@ -245,6 +293,15 @@ export function registerTrackingRoutes(
   /** Permission (403) first, then the body (400). */
   async function manager(req: FastifyRequest, p: PipelineContext): Promise<void> {
     await p.access.require(MANAGE);
+    if (req.validationError) throw invalid(req.validationError);
+  }
+  /**
+   * The preview and the start of a fill: `tracking.manage` and `inquiries.view`, both tenant-wide (403 before the body). Their
+   * counts and their writes reach every lead of the business, so a person who may see leads at some Locations only may not.
+   */
+  async function fillManager(req: FastifyRequest, p: PipelineContext): Promise<void> {
+    await p.access.require(MANAGE);
+    if ((await p.access.grants()).locations('inquiries.view') !== 'all') throw new ProblemError('forbidden');
     if (req.validationError) throw invalid(req.validationError);
   }
   /** The websites: `tracking.manage` or `integrations.view`, tenant-wide. */
@@ -457,6 +514,33 @@ export function registerTrackingRoutes(
           first_seen_at: n.firstSeenAt.toISOString(),
           last_seen_at: n.lastSeenAt.toISOString(),
         })),
+      };
+    }),
+  );
+
+  /**
+   * The choice fields a mapping may name, with their active options (M16-07, "Meaning of values"). Who may read a field is
+   * decided by `readableChoiceFields`, the one rule every picker shares (the automation builder's `/v1/workflow-choices`
+   * too); this adds only what `mappableField` (tracking.ts) also asks of a field, so the screen never offers one the save
+   * would refuse. The id is the field's own id, which a mapping takes as `field_id`. Never a value of a lead.
+   */
+  app.get(`${BASE}/fields`, { schema: { response: { 200: list(fieldSchema) } } }, async (req, reply) =>
+    read(req, reply, async (p) => {
+      await p.access.require(MANAGE);
+      const readable = await readableChoiceFields(p.tx, p.access, 'inquiry');
+      const defs = new Map((await listFieldDefinitions(p.tx, 'inquiry')).map((d) => [catalogueId(d), d]));
+      return {
+        data: readable.flatMap((f) => {
+          const d = defs.get(f.id);
+          if (!d?.filterable || d.permission !== null || d.unique || d.externalOwner !== null) return [];
+          return [
+            {
+              id: d.id,
+              label: f.label,
+              options: f.options.filter((o) => !o.retired).map((o) => ({ id: o.id, label: o.label })),
+            },
+          ];
+        }),
       };
     }),
   );
@@ -687,6 +771,111 @@ export function registerTrackingRoutes(
         await p.access.require(MANAGE);
         await removeSourceRule(ctxOf(req, p), req.params.id);
         return { status: 204, body: null };
+      });
+      return send(reply, r);
+    },
+  );
+
+  // ---- values without a mapping, and filling older leads (M16-03b part 2) -------------------------------------------------
+
+  app.get<{ Querystring: { name: string } }>(
+    `${BASE}/unmapped-values`,
+    {
+      attachValidation: true,
+      schema: {
+        querystring: {
+          type: 'object',
+          required: ['name'],
+          additionalProperties: NOTHING,
+          properties: { name: URL_NAME },
+        },
+        response: { 200: unmappedSchema },
+      },
+    },
+    async (req, reply) =>
+      read(req, reply, async (p) => {
+        await manager(req, p);
+        const name = req.query.name;
+        const omitted = { name, data: [], more: false, omitted: true, looks_personal_count: 0 };
+        // the values come from leads: only the leads the caller may see count (Location, hold), and a name whose
+        // mapping points to a field the caller may not read shows nothing, by the visit's own rule (visitShownTo)
+        const grants = await p.access.grants();
+        const locations = grants.locations('inquiries.view');
+        if (locations === 'none') return omitted;
+        if ((await shutUrlNames(p.tx, { grants, permissions: p.access.catalogue })).has(name)) return omitted;
+        const scope =
+          locations === 'all' && grants.has('retention_hold.view')
+            ? ('all' as const)
+            : await visibleInquiryIds(
+                p.tx,
+                { locations: locations === 'all' ? 'all' : locations.locationIds },
+                grants,
+              );
+        const u = await unmappedValues(p.tx, name, scope);
+        return {
+          name,
+          data: u.data,
+          more: u.more,
+          omitted: false,
+          looks_personal_count: u.looksPersonalCount,
+        };
+      }),
+  );
+
+  app.post(
+    `${BASE}/fill/preview`,
+    {
+      attachValidation: true,
+      schema: {
+        body: { type: ['object', 'null'], additionalProperties: NOTHING, properties: {} },
+        response: { 200: previewSchema },
+      },
+    },
+    async (req, reply) =>
+      read(req, reply, async (p) => {
+        await fillManager(req, p);
+        const v = await previewFill(p.tx);
+        // the per-field counts only for fields the caller may read (the one picker rule)
+        const readable = new Set((await readableChoiceFields(p.tx, p.access, 'inquiry')).map((f) => f.id));
+        return {
+          leads_scanned: v.leadsScanned,
+          would_fill: v.wouldFill,
+          fields: [...v.perField]
+            .filter(([id]) => readable.has(catalogueId({ entityType: 'inquiry', id })))
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([id, n]) => ({ field_id: id, would_fill: n })),
+          complete: v.complete,
+          settings_tag: v.settingsTag,
+        };
+      }),
+  );
+
+  app.get(`${BASE}/fill`, { schema: { response: { 200: fillStateSchema } } }, async (req, reply) =>
+    read(req, reply, async (p) => {
+      await p.access.require(MANAGE);
+      return presentFillState(await trackingFillState(p.tx));
+    }),
+  );
+
+  app.post<{ Body: { settings_tag: string } }>(
+    `${BASE}/fill`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['settings_tag'],
+          additionalProperties: NOTHING,
+          properties: { settings_tag: { type: 'string', minLength: 1, maxLength: 100 } },
+        },
+        response: { 202: fillStateSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await fillManager(req, p);
+        const state = await startFill({ ...ctxOf(req, p), registry }, req.body.settings_tag);
+        return { status: 202, body: presentFillState(state) };
       });
       return send(reply, r);
     },

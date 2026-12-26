@@ -13,7 +13,7 @@ import type { Grants } from '../../platform/policy/index.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { bulkCandidates } from '../inquiry/index.ts';
 import { AD_RESULT_LIMITS, beforeLive, beforeRestore } from './checks.ts';
-import { activeAdConnection, purposeFor } from './connections.ts';
+import { activeAdConnection, purposeOf } from './connections.ts';
 import { getAdResultSetting } from './settings.ts';
 import {
   AD_PLATFORMS,
@@ -107,7 +107,7 @@ async function platformNow(
   const ways = new Set<AdChannel>();
   if (s.mode === 'live')
     for (const channel of ['main', 'whatsapp'] as const) {
-      const c = await activeAdConnection(tx, platform, purposeFor(platform, channel, 'live'));
+      const c = await activeAdConnection(tx, platform, purposeOf(platform, channel, 'live'));
       if (c && c.connection.health === 'ok') ways.add(channel);
     }
   return { liveSince: s.liveSince, ways };

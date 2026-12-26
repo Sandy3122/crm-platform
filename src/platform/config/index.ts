@@ -59,6 +59,11 @@ export interface Config {
    */
   devSecrets?: { dir: string; nodeEnv: 'development' | 'test' } | undefined;
   /**
+   * M16-12a: the ad results simulator stands in for Meta and Google, only when NODE_ENV is `development` or `test` and not in
+   * production. Absent: no sender (production until M16-13a and M16-14a): results wait and nothing calls out.
+   */
+  adResultsSimulator?: { nodeEnv: 'development' | 'test' } | undefined;
+  /**
    * M12-12a (PADR-050): CRM_WEBHOOK_LOCAL_RECEIVERS, comma-separated plain-http origins on this machine
    * (`http://localhost:4010`) that webhooks may also be sent to. Everything else still needs https and a public address.
    * Accepted only when NODE_ENV is `development` or `test`; every other value stops the start of the API and the worker.
@@ -627,6 +632,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     devMailFile: devMailFile(env),
     smtp: smtpSender(env),
     devSecrets: devSecrets(env),
+    adResultsSimulator:
+      !isProductionEnv(env) && (env.NODE_ENV === 'development' || env.NODE_ENV === 'test')
+        ? { nodeEnv: env.NODE_ENV }
+        : undefined,
     webhookLocalReceivers: webhookLocalReceivers(env),
     unite: {
       sandboxUrl: env.UNITE_SANDBOX_URL || undefined,

@@ -283,7 +283,7 @@ export interface paths {
         put?: never;
         /**
          * Every mistake and warning of a definition, at its Setup and row
-         * @description Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish by this caller (the rights their actions need, the fields this caller may read, what is still there, and `setups` `not_yet` while several Setups cannot be published, `publish` `forbidden` without `workflows.publish`, and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits` `cycle` when it would close a loop with the live chained automations, leaving out the one named by `workflow_id`); `warnings` never refuse anything (for example `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form) and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given. Ids and codes only: never a value, never a Setup's title.
+         * @description Needs `workflows.manage`. Checks a definition that need not be saved yet, by the very rules of the draft save and of the publish, and writes nothing. `errors` would refuse the save; `publish_errors` would refuse a publish by this caller (the rights their actions need, the fields this caller may read, what is still there, and `setups.id` `reused` for a Setup id a later published version dropped that comes back with other conditions or steps while runs of it are kept (named by `setup_id`), `publish` `forbidden` without `workflows.publish`, and with `allow_chained` true `allow_chained` `forbidden` without `workflows.publish_chained` and `emits` `cycle` when it would close a loop with the live chained automations, leaving out the one named by `workflow_id`); `warnings` never refuse anything (for example `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form) and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given. Ids and codes only: never a value, never a Setup's title.
          */
         post: operations["checkWorkflowDefinition"];
         delete?: never;
@@ -6125,6 +6125,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tracking/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The choice fields a mapping may set, with their options
+         * @description Needs `tracking.manage` tenant-wide. The active choice fields of the Inquiry that a mapping may name (filterable, no right of their own, not unique, not owned by an outside system), each with its active options, in their stored order. Read through the one field catalogue: a field the caller may not read is not listed, and another business's field never is. Never a value of a lead. Each `id` is what `field_id` takes in a mapping, and each option `id` what `option_id` takes.
+         */
+        get: operations["listTrackingFields"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/tracking/value-maps": {
         parameters: {
             query?: never;
@@ -6259,6 +6279,70 @@ export interface paths {
          * @description Needs `tracking.manage` tenant-wide and `If-Match` (428 without, 412 when stale). A new `url_name` makes a new rule at the same place, with a new id: the answer gives it. Another tenant's rule, an unknown id and a malformed id answer the same 404.
          */
         patch: operations["updateTrackingSourceRule"];
+        trace?: never;
+    };
+    "/v1/tracking/unmapped-values": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The values of one URL name that no mapping matches yet
+         * @description Needs `tracking.manage` tenant-wide. Read from the leads at this moment, never copied: erasing the only lead with a value removes the value. One value per lead, by the rule the intake uses: the first visit, or the latest when the first has no such value. A value that any mapping of the name matches is left out. Most leads first, at most 200; `more` says that there are more. The values come from leads, so only the leads the caller may see count: Locations with `inquiries.view`, and a held person's leads only with `retention_hold.view`. A caller with no lead right, or a name with a mapping to a field the caller may not read, gets `omitted: true` and no value. A value that looks like an e-mail address or a long number is never shown: `looks_personal_count` counts such values. A click name and a name the business does not have answer an empty list.
+         */
+        get: operations["listTrackingUnmappedValues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/fill/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count what filling older leads would change
+         * @description Needs `tracking.manage` and `inquiries.view`, both tenant-wide (403 otherwise, before anything is read): the counts are about every lead of the business. Stores nothing. Goes through the leads that have a value of a mapped URL name, by the same rule the fill then uses: only an empty field is filled, never a value a person set; a held, erased or merged person's lead is left alone; a mapping whose URL name is ignored, or whose field or option can no longer be written, does nothing. Source rules are never applied to older leads. `complete: false` means it stopped after `leads_scanned` leads and the numbers are a lower estimate. `fields` lists only fields the caller may read. Give `settings_tag` to `POST /v1/tracking/fill`.
+         */
+        post: operations["previewTrackingFill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/fill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether older leads are being filled
+         * @description Needs `tracking.manage` tenant-wide. No count of leads, only the state. `running` while the work goes on (also while it waits, for example in maintenance); `stopped` with `reason` `settings_changed` (a mapping changed after the start: make a new preview and start again) or `failed`; otherwise `idle`. Starting again is always safe: only empty fields change.
+         */
+        get: operations["getTrackingFill"];
+        put?: never;
+        /**
+         * Fill the empty fields of older leads from their URL values, in the background
+         * @description Needs `tracking.manage` and `inquiries.view`, both tenant-wide (403 otherwise, before anything is read): it changes leads at every Location. Fills what the preview counted: only empty fields, origin `parameter_change`, so no automation starts, no message is sent and the inactivity clock of a lead stays as it was. 409 `preview_stale` when a mapping changed after the preview (`settings_tag` differs), 409 `parameter_change_in_progress` while a fill of the business runs. Follow it with `GET /v1/tracking/fill`.
+         */
+        post: operations["startTrackingFill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/ad-results/platforms": {
@@ -6783,6 +6867,18 @@ export interface components {
         TrackingNameSeenList: {
             data: components["schemas"]["TrackingNameSeen"][];
         };
+        TrackingField: {
+            /** Format: uuid */
+            id: string;
+            label: string;
+            options: {
+                id: string;
+                label: string;
+            }[];
+        };
+        TrackingFieldList: {
+            data: components["schemas"]["TrackingField"][];
+        };
         TrackingValueMap: {
             /** Format: uuid */
             id: string;
@@ -6873,6 +6969,44 @@ export interface components {
                 position: number;
                 version: number;
             }[];
+        };
+        TrackingUnmappedValues: {
+            name: string;
+            data: {
+                value: string;
+                leads: number;
+            }[];
+            more: boolean;
+            /** @description The caller may see none of these values; `data` is empty. */
+            omitted: boolean;
+            /** @description Values left out because they look personal. */
+            looks_personal_count: number;
+        };
+        TrackingFillPreview: {
+            /** @description Leads with a value of a mapped URL name that were looked at. */
+            leads_scanned: number;
+            /** @description Leads that would get at least one value. */
+            would_fill: number;
+            fields: {
+                /** Format: uuid */
+                field_id: string;
+                would_fill: number;
+            }[];
+            complete: boolean;
+            settings_tag: string;
+        };
+        TrackingFillStart: {
+            settings_tag: string;
+        };
+        TrackingFillState: {
+            /** @enum {string} */
+            state: "idle" | "running" | "stopped";
+            /** @enum {string|null} */
+            reason: "settings_changed" | "failed" | null;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
         };
         SignInCodeRequest: {
             email: string;
@@ -9798,7 +9932,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
-        /** @description A definition as it is sent (create, draft save and check). Exactly one of `steps` (the older form: one list of steps) and `setups` (M16-08d: Setups that run from first to last, each with its conditions and its steps); else 400 (`steps` `required`, or `definition` `invalid` for both). The keys below are kept unchanged on save, read and publish; any other key is refused (400), never dropped. The rules of the steps are those of `WorkflowDefinition`; the limits of Setups are the `setup_limits` of `GET /v1/workflow-choices`. Publishing more than one Setup, or a Setup with conditions, is refused for now (400 `setups` `not_yet`). */
+        /** @description A definition as it is sent (create, draft save and check). Exactly one of `steps` (the older form: one list of steps) and `setups` (M16-08d: Setups that run from first to last, each with its conditions and its steps); else 400 (`steps` `required`, or `definition` `invalid` for both). The keys below are kept unchanged on save, read and publish; any other key is refused (400), never dropped. The rules of the steps are those of `WorkflowDefinition`; the limits of Setups are the `setup_limits` of `GET /v1/workflow-choices`. Several Setups, and Setups with conditions, publish: the event starts Setup 1 and each Setup's run hands on to the next once. A publish refuses a Setup id a later published version dropped that comes back with other conditions or steps while runs of it are kept (400 `setups.id` `reused`: add it as a new Setup); the same id with the same content (a version back) publishes. */
         WorkflowDefinitionInput: {
             steps?: {
                 [key: string]: unknown;
@@ -20163,7 +20297,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The fields, by label. */
+            /** @description The fields. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23448,6 +23582,30 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    listTrackingFields: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingFieldList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     listTrackingValueMaps: {
         parameters: {
             query?: never;
@@ -23788,6 +23946,125 @@ export interface operations {
             412: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    listTrackingUnmappedValues: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingUnmappedValues"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    previewTrackingFill: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingFillPreview"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getTrackingFill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingFillState"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    startTrackingFill: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingFillStart"];
+            };
+        };
+        responses: {
+            /** @description Started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingFillState"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };

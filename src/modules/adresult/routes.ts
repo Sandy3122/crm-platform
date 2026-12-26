@@ -82,7 +82,7 @@ import {
   goLiveAdResults,
   listAdResultLocations,
 } from './settings.ts';
-import { AD_PLATFORMS, type AdPlatform, type AdResultCtx, isAdPlatform } from './types.ts';
+import { AD_PLATFORMS, type AdPlatform, type AdResultCtx, type AdResultWake, isAdPlatform } from './types.ts';
 import { connectWarnings, platformWarnings, ruleWarnings } from './warnings.ts';
 
 const BASE = '/v1/ad-results';
@@ -91,9 +91,11 @@ export interface AdResultRouteDeps {
   clock: Clock;
   /**
    * Whether this system can send to a platform at all (a sender is registered). Absent: false, as in production until M16-13a /
-   * 14a; going live then warns `sending_not_available` (results wait and end too_old). The wake commit after M16-12a-2 wires it.
+   * 14a; going live then warns `sending_not_available` (results wait and end too_old).
    */
   sendingAvailable?: ((platform: AdPlatform) => boolean) | undefined;
+  /** starts the sender after Connect, Swap, a mode or "Send again" (sender.ts `adResultWakeOf`); absent: the hourly check does */
+  wake?: AdResultWake | undefined;
   /** where connection tokens are kept; absent = a Connect or Swap answers 503 database_unavailable */
   secrets?: SecretStore | undefined;
 }
@@ -388,6 +390,7 @@ export function registerAdResultRoutes(
   const ctx = (req: FastifyRequest, p: PipelineContext): AdResultCtx => ({
     tx: p.tx,
     clock,
+    wake: deps.wake,
     actor: {
       actorType: p.principal.kind === 'membership' ? 'membership' : 'service_client',
       actorId: p.principal.id,

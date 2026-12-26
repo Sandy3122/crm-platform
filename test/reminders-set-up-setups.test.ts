@@ -15,6 +15,7 @@
 //
 // NOT covered: a visit moved while a Setup run waits (test/workflow-setups-move.test.ts); the reminders of visits a poll makes after the
 // opening (`remindNewVisits`, same judgement); what the operator tool prints beyond the lines named here.
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -61,6 +62,7 @@ import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecy
 import { WorkerPool } from '../src/platform/work/index.ts';
 import { grantPermissions } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
+import { DB_PASSWORD } from './support/env.ts';
 import { testKeys } from './support/identity.ts';
 import { moveEarlierExport as moveTenant, nothingToRelease } from './support/move.ts';
 
@@ -993,5 +995,327 @@ describe('the runtime of an operator tool, at an opening that starts a later Set
     expect(await runsOfVisit(c, b), 'and changed no run').toEqual(before);
     await step(true);
     expect(await noticeTasks(c.tenantId), 'the real run made one').toBe(1);
+  }, 300_000);
+});
+
+// ====================================================================================================================================
+// M16-08d B4: the five low gaps of part 2, written from the outline (.local/m16-plans/m16-08d-b4-outline.md, "Low known gaps").
+//   L1 a quiet poll after the opening that finds a visit whose later Setup cannot start: ONE Task for the administrators per
+//      automation and day (a second poll the same day adds none, the next day one, a paused automation none), besides the audit row
+//   L2 the CALL NOW list: a reminder of a LATER Setup (its conditions were never judged) is marked "may not apply", the run's own is not
+//   L3 an opening whose first try was undone says nothing of a Task it did not make; the one that committed does
+//   L4 a run is never left waiting on a send step by a pass at the opening, a leave-out or a restore (the passed-reminder mark relies on it)
+//   L5 the engine's log lines of an operator tool name the business it works on, not `platform`
+// Not covered: the staff words for these notices (screen), the wording of the lines beyond the marker.
+describe('the low gaps of the restore tools, with several Setups (M16-08d B4)', () => {
+  /** the commands read the host's clock: the test clock is brought up to it (it only moves forward, so it is never set back) */
+  const sync = () => {
+    if (clock.now().getTime() < Date.now()) clock.set(new Date());
+  };
+  const lines = (out: string) => out.split('\n');
+  /** the Tasks of a quiet poll: the key of the automation and the day; the title is the fixed code of the quiet poll */
+  const NEW_VISITS_CODE = 'automation.new_visits_not_started';
+  const noticeKey = 'wf_setups_not_started:%';
+  const day = () => clock.now().toISOString().slice(0, 10);
+  const cli = (tool: string, ...args: string[]) =>
+    new Promise<{ code: number; out: string }>((done) =>
+      execFile(
+        process.execPath,
+        [`tools/ops/${tool}.ts`, ...args, '--operator', 'ops.handle', '--ticket', 'OPS-1202'],
+        {
+          timeout: 120_000,
+          env: {
+            PATH: process.env.PATH ?? '',
+            NODE_ENV: 'test',
+            CRM_DB_HOST: t.config.host,
+            CRM_DB_PORT: String(t.config.port),
+            CRM_DB_NAME: t.name,
+            CRM_DB_PASSWORD: DB_PASSWORD,
+            CRM_DEV_SECRETS_DIR: dir,
+            CRM_ERASURE_FINGERPRINT_KEY: randomBytes(32).toString('base64'),
+            FILES_ROOT: dir,
+            FILES_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+          },
+        },
+        (e, stdout, stderr) => done({ code: e ? Number(e.code) : 0, out: `${stdout}\n${stderr}` }),
+      ),
+    );
+  /** the visit of this business, brought to 90 minutes from the real now (the commands read the host's clock) */
+  const visitSoon = (b: string) =>
+    wipe.query(
+      "update platform.booking set starts_at = $2, ends_at = $2::timestamptz + interval '30 minutes' where id = $1",
+      [b, new Date(Date.now() + 90 * 60_000)],
+    );
+  /**
+   * A closed business whose reminder run (Setup 1, 24 hours before) owes `next`: a pass cut in the middle. Setup 2 is `later`.
+   * The restore's step has set up Setup 1; the visit is 30 hours away on the clock, so nothing is overdue yet.
+   */
+  async function closedOwing(
+    label: string,
+    later: Step[] | Json[],
+    next: string,
+    first: Step[] = reminder('r1', 24),
+    o: { noRunForLater?: boolean } = {},
+  ) {
+    sync();
+    const c = await clinic(label);
+    const p = await patient(c);
+    const b = await book(c, 30, p);
+    await loseAndRestore(c);
+    await storeBelow(c.workflowId, { setups: [setup('s1', first), setup('s2', later)] });
+    await setUp(c.tenantId);
+    // the step's own time is the test clock's, which may be ahead of the host's (the commands read the host's): said an hour back
+    await wipe.query(
+      `update platform.audit_log set data = jsonb_set(data, '{at}', to_jsonb($2::text))
+        where tenant_id = $1 and action = 'tenant.reminders_set_up'`,
+      [c.tenantId, new Date(Date.now() - HOUR).toISOString()],
+    );
+    if (o.noRunForLater) {
+      // the later Setup has not started for this visit (a pass cut in the middle): only the earlier run stands, owing it
+      const ids = `(select id from platform.workflow_run where tenant_id = $1 and entity_id = $2 and setup_id = 's2')`;
+      await wipe.query(`delete from platform.workflow_run_step where run_id in ${ids}`, [c.tenantId, b]);
+      await wipe.query(`delete from platform.work_item where ref_id in ${ids}`, [c.tenantId, b]);
+      await wipe.query(`delete from platform.workflow_run where id in ${ids}`, [c.tenantId, b]);
+    }
+    await root.query(
+      `update platform.workflow_run set next_setup_id = $3
+        where tenant_id = $1 and entity_id = $2 and setup_id = 's1' and state = 'waiting'`,
+      [c.tenantId, b, next],
+    );
+    return { c, p, b };
+  }
+
+  it('L2 + L5 the opening by the real command: a reminder of a LATER Setup is on the CALL NOW list marked "may not apply", the run\'s own is not; the engine\'s log lines name the business', async () => {
+    // Setup 1 has a second reminder (1 hour before) that is not due yet, so its run goes on waiting and Setup 2 is still owed:
+    // its overdue reminder is named on the list without its conditions ever having been judged for this visit
+    const { c, b } = await closedOwing(
+      'cli-later',
+      reminder('r2', 2),
+      's2',
+      [...reminder('r1', 24), ...reminder('r1b', 1)],
+      { noRunForLater: true },
+    );
+    await visitSoon(b);
+    const opened = await cli(
+      'tenant-lifecycle',
+      'end-maintenance',
+      '--tenant',
+      c.tenantId,
+      '--reason',
+      'restore',
+      '--confirm',
+    );
+    expect(opened.code, opened.out).toBe(0);
+    expect(opened.out).toContain('CALL NOW: 2 reminder(s)');
+    const own = lines(opened.out).filter((l) => l.includes(`${c.workflowId}/`) && /\/\w*r1\b/.test(l));
+    const later = lines(opened.out).filter((l) => l.includes(`${c.workflowId}/`) && /\/\w*r2\b/.test(l));
+    expect(own, "the run's own reminder is on the list").toHaveLength(1);
+    expect(later, "and the later Setup's reminder").toHaveLength(1);
+    expect(own[0], 'its own is a sure call').not.toContain('may not apply');
+    expect(later[0], "a later Setup's conditions were never judged for this visit").toContain(
+      'may not apply',
+    );
+    expect(opened.out, 'the visit is named by its id only').not.toContain('Synthetic');
+
+    // L5: a later Setup that is not there: the engine logs it, and the line names THIS business
+    const lost = await closedOwing('cli-log', reminder('r2', 2), 's9');
+    await visitSoon(lost.b);
+    const second = await cli(
+      'tenant-lifecycle',
+      'end-maintenance',
+      '--tenant',
+      lost.c.tenantId,
+      '--reason',
+      'restore',
+      '--confirm',
+    );
+    expect(second.code, second.out).toBe(0);
+    const logged = lines(second.out)
+      .filter((l) => l.startsWith('{') && l.includes('automation.setups_not_started'))
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(logged, `the engine logged it:\n${second.out}`).toHaveLength(1);
+    expect(logged[0]?.tenant_id, 'the line names the business').toBe(lost.c.tenantId);
+    expect(second.out, 'and no line of this tool names `platform`').not.toContain('"tenant_id":"platform"');
+    expect(second.out, 'the committed Task is told').toContain('The administrators have a Task');
+  }, 300_000);
+
+  it('L1 a quiet poll: one Task for the administrators per automation and day, besides the audit row; none for a paused automation; the other business has its own', async () => {
+    sync();
+    const [a, other] = [await clinic('quiet-a'), await clinic('quiet-b')];
+    for (const c of [a, other])
+      await storeBelow(c.workflowId, {
+        setups: [setup('s1', reminder('r1', 24)), setup('s2', afterTheVisit('review'))],
+      });
+    // visits made while the automations are paused: no run, no event for them
+    for (const c of [a, other])
+      await root.query("update platform.workflow set status = 'paused' where id = $1", [c.workflowId]);
+    const visits: Record<string, string[]> = { a: [], b: [] };
+    for (const [k, c] of [
+      ['a', a],
+      ['b', other],
+    ] as const)
+      for (let i = 0; i < 3; i++) visits[k]?.push(await book(c, 100, await patient(c)));
+    for (const c of [a, other])
+      await root.query("update platform.workflow set status = 'active' where id = $1", [c.workflowId]);
+    const poll = (c: Clinic, ids: string[]) =>
+      t.db.withTenant(c.tenantId, (tx) =>
+        remindNew({ clock, registry, handOn: runtime.workflow.handOn })(tx, ids, uuidv7()),
+      );
+    const tasks = (c: Clinic) => count('task.task', c.tenantId, `execution_key like '${noticeKey}'`);
+    const audits = (c: Clinic) =>
+      count('platform.audit_log', c.tenantId, "action = 'workflow.setups_not_started_for_new_visits'");
+
+    expect(await tasks(a)).toBe(0);
+    await poll(a, [visits.a?.[0] as string]);
+    expect(await tasks(a), 'the first poll: one Task').toBe(1);
+    const made = (
+      await root.query(
+        `select execution_key, title from task.task where tenant_id = $1 and execution_key like '${noticeKey}'`,
+        [a.tenantId],
+      )
+    ).rows as { execution_key: string; title: string }[];
+    expect(made[0]?.title, "its title is the fixed code of the quiet poll, not the engine's").toBe(
+      NEW_VISITS_CODE,
+    );
+    expect(made[0]?.execution_key, 'its key is per automation and day').toContain(a.workflowId);
+    expect(made[0]?.execution_key.endsWith(`:${day()}`)).toBe(true);
+    await poll(a, [visits.a?.[1] as string]);
+    expect(await audits(a), 'the second poll of the day has its own audit row').toBe(2);
+    expect(await tasks(a), 'but adds no second Task').toBe(1);
+    // the other business: its own Task, and the first one is not touched
+    expect(await tasks(other)).toBe(0);
+    await poll(other, [visits.b?.[0] as string]);
+    expect(await tasks(other), "the other business's own poll made its own Task").toBe(1);
+    expect(await tasks(a), "and did not add to the first business's").toBe(1);
+    // the next day: one more
+    clock.advance(DAY);
+    await poll(a, [visits.a?.[2] as string]);
+    expect(await tasks(a), 'the next day has its own Task').toBe(2);
+    // a paused automation: nothing, no audit row, no Task
+    await root.query("update platform.workflow set status = 'paused' where id = $1", [a.workflowId]);
+    const before = [await tasks(a), await audits(a)];
+    await poll(a, [visits.a?.[2] as string]);
+    expect([await tasks(a), await audits(a)], 'a paused automation says nothing').toEqual(before);
+    // the Task carries a code and ids only: no visit, no person
+    const everything = JSON.stringify(
+      (await root.query('select * from task.task where tenant_id = $1', [a.tenantId])).rows,
+    );
+    for (const v of visits.a ?? []) expect(everything).not.toContain(v);
+  }, 300_000);
+
+  it('L3 an opening whose first try was undone says nothing of a Task it did not make; the opening that committed does', async () => {
+    const make = async (label: string) => {
+      const x = await closedOwing(label, [message('conf')], 's9'); // a later Setup that is not there: a notice
+      clock.advance(8 * HOUR); // the reminder (6 hours ahead of the visit's 30) is over
+      return x;
+    };
+    const tasksOf = (tenantId: string) =>
+      count('task.task', tenantId, "execution_key like 'wf_setups_not_started:%:setup_not_found:%'");
+    const first = await make('undone');
+    const tool = buildToolRuntime(clock, 'undone-tool', first.c.tenantId);
+    // the first try fails after the engine had its say: the database refuses the opening's own audit row
+    await root.query(`create function public.m16b4_undo() returns trigger language plpgsql as
+      $f$ begin raise exception 'm16b4 planted failure'; end $f$`);
+    await root.query(`create trigger m16b4_undo before insert on platform.audit_log for each row
+      when (new.action = 'tenant.reopening') execute function public.m16b4_undo()`);
+    try {
+      await expect(
+        endMaintenance(t.db, {
+          ...command(first.c.tenantId),
+          acceptNotOnUnite: [],
+          handOn: tool.runtime.workflow.handOn,
+        }),
+      ).rejects.toThrow();
+    } finally {
+      await root.query('drop trigger m16b4_undo on platform.audit_log');
+      await root.query('drop function public.m16b4_undo()');
+    }
+    expect(tool.setupsNotStarted.length, 'the engine did raise the notice in the undone try').toBeGreaterThan(
+      0,
+    );
+    expect(await tasksOf(first.c.tenantId), 'but its Task was undone with it').toBe(0);
+    // what the tool may print is what is in the database: nothing
+    const told = await tool.committedSetupsNotStarted(t.db, first.c.tenantId);
+    expect(told).toEqual([]);
+    expect(setupsNotStartedLines(told)).toEqual([]);
+    // the second try finds the Setup after all (the owner put it back) and starts it: still nothing to say
+    await root.query(
+      `update platform.workflow_run set next_setup_id = 's2'
+        where tenant_id = $1 and entity_id = $2 and setup_id = 's1'`,
+      [first.c.tenantId, first.b],
+    );
+    const opened = await endMaintenance(t.db, {
+      ...command(first.c.tenantId),
+      acceptNotOnUnite: [],
+      handOn: tool.runtime.workflow.handOn,
+    });
+    expect(opened.remindersPassed?.map((x) => x.stepId)).toEqual(['r1']);
+    expect(await count('platform.workflow_run', first.c.tenantId, "setup_id = 's2'"), 'Setup 2 started').toBe(
+      1,
+    );
+    expect(await tool.committedSetupsNotStarted(t.db, first.c.tenantId)).toEqual([]);
+
+    // control: an opening that commits with the notice tells it, once, with the Task it made
+    const kept = await make('kept');
+    const tool2 = buildToolRuntime(clock, 'kept-tool', kept.c.tenantId);
+    await endMaintenance(t.db, {
+      ...command(kept.c.tenantId),
+      acceptNotOnUnite: [],
+      handOn: tool2.runtime.workflow.handOn,
+    });
+    const said2 = await tool2.committedSetupsNotStarted(t.db, kept.c.tenantId);
+    expect(said2.map((x) => [x.workflowId, x.reason])).toEqual([[kept.c.workflowId, 'setup_not_found']]);
+    expect(await tasksOf(kept.c.tenantId)).toBe(1);
+    expect(setupsNotStartedLines(said2).join('\n')).toContain('The administrators have a Task');
+    // and another business's list does not see it
+    expect(await tool2.committedSetupsNotStarted(t.db, first.c.tenantId)).toEqual([]);
+  }, 300_000);
+
+  it('L4 after a pass at the opening, a leave-out and a restore, no run of a visit is left waiting on a send step; what is still due goes once', async () => {
+    sync();
+    const c = await clinic('send-step');
+    // three reminders in Setup 1 and two in Setup 2, so that a pass lands between, on and after the due ones
+    await storeBelow(c.workflowId, {
+      setups: [
+        setup('s1', [...reminder('a48', 48), ...reminder('a24', 24), ...reminder('a2', 2)]),
+        setup('s2', [...reminder('b36', 36), ...reminder('b3', 3)]),
+      ],
+    });
+    const [p1, p2, p3] = [await patient(c), await patient(c), await patient(c)];
+    const visits = [await book(c, 60, p1), await book(c, 60, p2), await book(c, 60, p3)];
+    const onASendStep = async (): Promise<string[]> => {
+      const rows = (
+        await root.query(
+          `select r.id, r.setup_id, r.step_index, v.definition
+             from platform.workflow_run r
+             join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
+            where r.tenant_id = $1 and r.state = 'waiting'`,
+          [c.tenantId],
+        )
+      ).rows as { id: string; setup_id: string | null; step_index: number; definition: { setups: Json[] } }[];
+      return rows
+        .filter((r) => {
+          const s = (r.definition.setups.find((x) => x.id === r.setup_id)?.steps ?? []) as Step[];
+          return s[r.step_index]?.type === 'action';
+        })
+        .map((r) => `${r.setup_id}@${r.step_index}`);
+    };
+    // the visits' runs, from the event, before anything is lost
+    expect(await onASendStep(), 'to begin with').toEqual([]);
+    await loseAndRestore(c);
+    expect(await onASendStep(), 'after the restore').toEqual([]);
+    await setUp(c.tenantId, { leaveOut: [visits[2] as string] }); // a person to call: its reminders end
+    expect(await onASendStep(), 'after the set-up with a leave-out').toEqual([]);
+    clock.advance(30 * HOUR); // 30 hours closed: 48 and 36 hours before the visit are over, 24 hours before is not yet
+    await open(c.tenantId);
+    expect(await onASendStep(), 'after the opening, which passed some reminders').toEqual([]);
+    // every visit still due is reminded once per reminder, and a run is never on a send step on the way
+    for (let h = 0; h < 40; h++) {
+      await live(1);
+      expect(await onASendStep(), `hour ${h + 1} after the opening`).toEqual([]);
+    }
+    for (const p of [p1, p2])
+      expect(sentTo(c, p), 'the three still due (24, 3 and 2 hours before) went once each').toBe(3);
+    expect(sentTo(c, p3), 'the person given to be called is sent nothing').toBe(0);
   }, 300_000);
 });

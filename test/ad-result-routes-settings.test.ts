@@ -924,3 +924,54 @@ describe('the answers are what api/openapi.yaml says', () => {
     );
   });
 });
+
+// ---- the sender starts ------------------------------------------------------------------------------------------------------
+describe('the sender starts at once, not in the hourly check', () => {
+  const woken = async (s: Side): Promise<string[]> =>
+    (
+      await r.root.query(
+        "select ordering_key from platform.work_item where tenant_id = $1 and kind = 'ad_results.send' order by 1",
+        [s.tn.tenantId],
+      )
+    ).rows.map((x: { ordering_key: string }) => x.ordering_key);
+
+  it('Connect, Go live and Send again each wake the sender of that platform, of this business only', async () => {
+    const other = await r.side('Not woken');
+    const connected = await r.side('Woken by Connect');
+    const c = await r.call(connected.admin, 'PUT', `${PATHS.connections}/meta/results`, {
+      body: { account_id: '123456789012345', token: letters(40) },
+    });
+    expect([200, 201], c.text).toContain(c.status);
+    expect(await woken(connected)).toEqual(['ad_results:meta']);
+
+    const live = await r.side('Woken by Go live');
+    const entry = await platformEntry(r, live.admin);
+    expect(entry.sending_available, 'outside production the simulator sends').toBe(true);
+    const g = await r.call(live.admin, 'POST', `${PATHS.platforms}/meta/go-live`, {
+      body: { confirmed: true },
+      etag: versionOf(entry),
+    });
+    expect(g.status, g.text).toBe(200);
+    expect(await woken(live)).toEqual(['ad_results:meta']);
+
+    const again = await r.side('Woken by Send again');
+    const p = await plant(r, again);
+    const before = await woken(again);
+    const x = await r.call(again.admin, 'POST', `${PATHS.log}/${p.refusedId}/send-again`, {});
+    expect(x.status, x.text).toBe(200);
+    expect(before).toEqual([]);
+    expect(await woken(again)).toEqual(['ad_results:meta']);
+    expect(await woken(other)).toEqual([]);
+  });
+
+  it('switching a platform off wakes nobody', async () => {
+    const s = await r.side('Off again');
+    await setMode(r, s, 'live');
+    const x = await r.call(s.admin, 'PATCH', `${PATHS.platforms}/meta`, {
+      body: { mode: 'off' },
+      etag: versionOf(await platformEntry(r, s.admin)),
+    });
+    expect(x.status, x.text).toBe(200);
+    expect(await woken(s)).toEqual([]);
+  });
+});

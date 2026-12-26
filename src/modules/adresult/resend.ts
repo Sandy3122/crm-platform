@@ -9,7 +9,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { AD_RESULT_LIMITS, beforeLive, beforeRestore, resultSwitchedOn } from './checks.ts';
-import { activeAdConnection, purposeFor } from './connections.ts';
+import { activeAdConnection, purposeOf } from './connections.ts';
 import { getAdResultSetting } from './settings.ts';
 import { AD_RESULT_OPEN_STATES, type AdChannel, type AdPlatform, type AdResultCtx } from './types.ts';
 
@@ -42,7 +42,7 @@ export async function sendAdResultAgain(c: AdResultCtx, id: string): Promise<{ c
   if (setting.mode !== 'live') bad('not_live');
   if (beforeLive(occurredAt, setting.liveSince)) bad('before_live');
   if (!(await resultSwitchedOn(c.tx, id))) bad('switched_off');
-  const conn = await activeAdConnection(c.tx, platform, purposeFor(platform, r.channel as AdChannel, 'live'));
+  const conn = await activeAdConnection(c.tx, platform, purposeOf(platform, r.channel as AdChannel, 'live'));
   if (conn?.connection.health !== 'ok') bad('not_connected');
   await c.tx.db
     .updateTable('adresult.ad_result')
@@ -63,5 +63,6 @@ export async function sendAdResultAgain(c: AdResultCtx, id: string): Promise<{ c
     entityId: id,
     data: { platform, channel: r.channel },
   });
+  await c.wake?.(c.tx, platform, now);
   return { changed: true };
 }

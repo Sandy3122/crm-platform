@@ -5,7 +5,10 @@
 //
 // Part 2 has one notice, `ad_results_rule_off`: a rule that is on names a stage that was retired or a value field that was removed,
 // so it counts as switched off (rules.ts; the removal is never refused). The hourly check finds such rules and tells once per rule
-// and rule version: a rule the business changes and that falls off again is told again. M16-12a adds its own notices here.
+// and rule version: a rule the business changes and that falls off again is told again.
+// M16-12a adds two notices about a connection (ref `ad_result_connection`): `ad_results_access_expired` and `ad_results_blocked`,
+// queued by the sender in the transaction that records the answer, at most once a day per connection and code (the key holds the
+// UTC day). Still true when sent: the connection is active and its health still says so.
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
@@ -13,13 +16,17 @@ import { type IdentityKeys, staffSignInEmailsIn } from '../../platform/identity/
 import type { AdResultNoticeKind, Mailer } from '../../platform/mail/index.ts';
 import { type PermissionCatalogue, tenantWideHolders } from '../../platform/policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
+import { getAdConnection } from './connections.ts';
 import { getAdRule, listAdRules } from './rules.ts';
 
 export const AD_RESULTS_NOTICE_KIND = 'ad_results.notice';
 export const AD_RESULT_RULE_REF = 'ad_result_rule';
+/** M16-12a: the ref of a notice about a connection */
+export const AD_RESULT_CONNECTION_REF = 'ad_result_connection';
+const DAY_MS = 86_400_000;
 /** who is told, until M16-12b adds its own permission */
 export const AD_RESULTS_NOTICE_PERMISSION = 'ad_results.manage';
-/** `<notice>:<rule id>:<rule version>` */
+/** `<notice>:<rule id>:<rule version>`, or `<notice>:<connection id>:<UTC day number>` */
 const KEY = /^(ad_results_[a-z_]+):([0-9a-f-]{36}):(\d{1,9})$/;
 
 const keyOf = (code: AdResultNoticeKind, ruleId: string, version: number): string =>
@@ -42,6 +49,36 @@ export async function queueAdResultNotice(
     correlationId: n.correlationId,
     refType: AD_RESULT_RULE_REF,
     refId: n.ruleId,
+    dedupeKey: key,
+  });
+  return true;
+}
+
+/**
+ * M16-12a: a notice about a connection (its access ended, or the platform blocks it), in the caller's transaction; at most once a
+ * day per connection and code.
+ */
+export async function queueAdResultConnectionNotice(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  n: {
+    code: 'ad_results_access_expired' | 'ad_results_blocked';
+    connectionId: string;
+    correlationId: string;
+  },
+): Promise<boolean> {
+  const day = Math.floor(clock.now().getTime() / DAY_MS);
+  const key = `${n.code}:${n.connectionId}:${day}`;
+  const told = await sql<{ told: boolean }>`
+    select exists (select 1 from platform.work_item
+                    where kind = ${AD_RESULTS_NOTICE_KIND} and dedupe_key = ${key}) as told`.execute(tx.db);
+  if (told.rows[0]?.told) return false;
+  await enqueue(tx, registry, clock, {
+    kind: AD_RESULTS_NOTICE_KIND,
+    correlationId: n.correlationId,
+    refType: AD_RESULT_CONNECTION_REF,
+    refId: n.connectionId,
     dedupeKey: key,
   });
   return true;
@@ -84,10 +121,18 @@ export interface AdResultNoticeDeps {
   notifyAdmins: (tx: TenantTx, notice: { code: string; key: string }) => Promise<void>;
 }
 
-/** Is the notice still true? A rule changed or switched back on since is not told. */
-async function stillTrue(tx: TenantTx, code: string, ruleId: string, version: number): Promise<boolean> {
+/** Is the notice still true? A rule changed or switched back on since, or a connection healthy again or removed, is not told. */
+async function stillTrue(tx: TenantTx, code: string, refId: string, version: number): Promise<boolean> {
+  if (code === 'ad_results_access_expired' || code === 'ad_results_blocked') {
+    const c = await getAdConnection(tx, refId);
+    return (
+      c !== undefined &&
+      c.status === 'active' &&
+      c.health === (code === 'ad_results_blocked' ? 'blocked' : 'access_expired')
+    );
+  }
   if (code !== 'ad_results_rule_off') return false;
-  const r = await getAdRule(tx, ruleId);
+  const r = await getAdRule(tx, refId);
   return r !== undefined && r.version === version && r.enabled && !r.inForce;
 }
 
@@ -105,7 +150,7 @@ export function adResultNoticeKind(deps: AdResultNoticeDeps): WorkKind {
     timeoutMs: 120_000,
     deadLetterOwner: 'platform_operations',
     handler: async (ctx) => {
-      const { refId: ruleId, correlationId } = await ctx.details();
+      const { refId: ruleId, refType, correlationId } = await ctx.details();
       const told = await ctx.inTenant(async (tx) => {
         const item = await tx.db
           .selectFrom('platform.work_item')
@@ -136,8 +181,11 @@ export function adResultNoticeKind(deps: AdResultNoticeDeps): WorkKind {
         await audit(tx, {
           actorType: 'system',
           actorId: null,
-          action: 'ad_result_rule.notice_mailed',
-          entityType: AD_RESULT_RULE_REF,
+          action:
+            refType === AD_RESULT_CONNECTION_REF
+              ? 'ad_result_connection.notice_mailed'
+              : 'ad_result_rule.notice_mailed',
+          entityType: refType === AD_RESULT_CONNECTION_REF ? AD_RESULT_CONNECTION_REF : AD_RESULT_RULE_REF,
           entityId: ruleId as string,
           correlationId,
           data: { notice: told.kind, recipients: told.to.length },

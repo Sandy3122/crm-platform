@@ -362,8 +362,8 @@ describe('setups over HTTP: saved, read back and checked with nothing lost or ch
   });
 });
 
-describe('the gate: publishing several Setups, or a Setup with conditions, stays closed in this pull request', () => {
-  it('two Setups, and one Setup with a condition, are refused at publish with `setups` `not_yet`; the draft and the state stay as they were; the older form publishes', async () => {
+describe('the gate is open (B4): publishing several Setups, or a Setup with a condition, works over HTTP', () => {
+  it('two Setups, and one Setup with a condition, publish (200): active, version 1, stored as written; the check has no `not_yet`; saving over a published one and publishing again works too', async () => {
     const { w, cookie } = await business('gate');
     const two: Json = {
       setups: [
@@ -379,44 +379,37 @@ describe('the gate: publishing several Setups, or a Setup with conditions, stays
       ['a Setup with a condition', conditional],
     ] as const) {
       const { id } = await make(cookie, definition);
-      const r = await call(h, cookie, 'POST', `/v1/workflows/${id}/publish`, {});
-      expect(r.status, `${name}: ${r.text}`).toBe(400);
-      expect(errorsOf(r)[0], name).toEqual({ field: 'setups', code: 'not_yet' });
-      const d = (await detail(cookie, id)).body;
-      expect(d.status, name).toBe('draft');
-      expect(d.version, name).toBe(0);
-      expect(
-        (await w.q('select 1 from platform.workflow_version where tenant_id = $1 and workflow_id = $2', [id]))
-          .length,
-        name,
-      ).toBe(0);
-      expect((await stored(cookie, id)).definition, `${name}: the draft is still there`).toEqual(definition);
-      // the check says the same, before anyone tries
+      // the check says nothing about the gate, before anyone tries
       const check = await call(h, cookie, 'POST', '/v1/workflow-checks', {
         trigger_event: TRIGGER,
         definition,
       });
-      expect(check.body.publish_errors, name).toContainEqual({
-        setup_id: null,
-        row_id: null,
-        field: 'setups',
-        code: 'not_yet',
-      });
+      expect(check.status, name).toBe(200);
+      expect(
+        (check.body.publish_errors as { code: string }[]).map((e) => e.code),
+        name,
+      ).not.toContain('not_yet');
+      const r = await call(h, cookie, 'POST', `/v1/workflows/${id}/publish`, {});
+      expect(r.status, `${name}: ${r.text}`).toBe(200);
+      const d = (await detail(cookie, id)).body;
+      expect(d.status, name).toBe('active');
+      expect(d.version, name).toBe(1);
+      expect(d.definition, `${name}: the live definition is the Setups as written`).toEqual(definition);
+      expect(
+        (await w.q('select 1 from platform.workflow_version where tenant_id = $1 and workflow_id = $2', [id]))
+          .length,
+        name,
+      ).toBe(1);
     }
-    // an automation made of Setups, with a stored definition, cannot be started by a publish through a different way either
+    // an older automation turns into Setups: saved over the published one, published again, version 2
     const old = await make(cookie, { steps: [setValue(w, 's1', 'note_a', 'x')] });
     expect((await call(h, cookie, 'POST', `/v1/workflows/${old.id}/publish`, {})).status).toBe(200);
-    // no way around the gate: save the two Setups over the PUBLISHED automation, publish again, still refused
-    expect((await save(cookie, old.id, two)).status).toBe(204);
+    expect((await saveRead(cookie, old.id, two)).status).toBe(204);
     const again = await call(h, cookie, 'POST', `/v1/workflows/${old.id}/publish`, {});
-    expect(again.status).toBe(400);
-    expect(errorsOf(again)[0]).toEqual({ field: 'setups', code: 'not_yet' });
-    expect(
-      (await detail(cookie, old.id)).body.definition,
-      'the live definition is still the older one',
-    ).toEqual({
-      steps: [setValue(w, 's1', 'note_a', 'x')],
-    });
+    expect(again.status, again.text).toBe(200);
+    const live = (await detail(cookie, old.id)).body;
+    expect(live.version).toBe(2);
+    expect(live.definition).toEqual(two);
   });
 });
 
@@ -592,8 +585,8 @@ describe('the check names Setup and row (POST /v1/workflow-checks), and agrees w
     const { id } = await make(weak, definition);
     const refused = await call(h, weak, 'POST', `/v1/workflows/${id}/publish`, {});
     expect(refused.status, refused.text).toBe(403);
-    const gated = await call(h, cookie, 'POST', `/v1/workflows/${id}/publish`, {});
-    expect(errorsOf(gated)[0]).toEqual({ field: 'setups', code: 'not_yet' });
+    const open = await call(h, cookie, 'POST', `/v1/workflows/${id}/publish`, {});
+    expect(open.status, open.text).toBe(200);
   });
 
   it('a warning names its Setup and row (Setup 1 and Setup 2 each have one), never refuses a save, and the saved draft keeps answering GET /warnings', async () => {
