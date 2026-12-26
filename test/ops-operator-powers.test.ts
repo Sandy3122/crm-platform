@@ -103,6 +103,10 @@ describe('with only CRM_OPS_HOST set (no CRM_OPERATOR_ISSUERS)', () => {
       CRM_DB_PASSWORD: randomBytes(12).toString('base64'),
     };
     expect(() => assertApiProductionConfig(env)).not.toThrow();
+    // M17-23: with the console, the hand-off is the only way an operator reaches /v1: an older issuer as well is refused
+    expect(() =>
+      assertApiProductionConfig({ ...env, CRM_OPERATOR_ISSUERS: 'https://id.example.com/realms/ops' }),
+    ).toThrow(/CRM_OPERATOR_ISSUERS and CRM_OPS_HOST cannot both be set in production/);
   });
 
   it('an active console operator resets a staff second factor and asks a business for access', async () => {

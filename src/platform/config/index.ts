@@ -798,6 +798,13 @@ export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env):
     throw new Error(
       'CRM_OPERATOR_ISSUERS or CRM_OPS_HOST must be set in production: the https sign-in issuers of platform operators (comma-separated), or the operator console address',
     );
+  // M17-23 (PADR-102 point 11, isolation audit): with the operator console, the one-time hand-off is the ONLY way an operator
+  // reaches /v1. An older operator issuer would let an operator Membership sign in on /v1 another way (outside the console's
+  // sessions, roles and read log), so production refuses to start with both
+  if (issuers.length > 0 && opsHost(env) !== undefined)
+    throw new Error(
+      'CRM_OPERATOR_ISSUERS and CRM_OPS_HOST cannot both be set in production: with the operator console, its hand-off is the only way an operator reaches the CRM',
+    );
   assertProductionMailSender(env);
   // M10-13a (review HIGH-1): without the identity keys there is no sign-in and no invite route (it would answer 404)
   for (const name of IDENTITY_REQUIRED)
