@@ -44,7 +44,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "boundaries": "depcruise src apps/web/src --config .dependency-cruiser.cjs",
+    "boundaries": "depcruise src apps/web/src apps/ops/src --config .dependency-cruiser.cjs",
     "check:repo": "node tools/checks/repo-rules.ts",
     "branches:check": "bash tools/git/branches.sh check",
     "branches:ready": "bash tools/git/branches.sh ready",

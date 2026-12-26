@@ -19,6 +19,9 @@ apps/web/screenshots/
 apps/web/test-results/
 apps/web/playwright-report/
 apps/web/tests/**/*-darwin.png
+apps/ops/screenshots/
+apps/ops/test-results/
+apps/ops/playwright-report/
 .playwright-mcp/
 .DS_Store
 

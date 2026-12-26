@@ -31,6 +31,7 @@ if (existsSync('apps/web/playwright.config.ts')) {
   steps.push(
     ['web build', 'npm run --workspace apps/web build'],
     ['web bundle budget', 'npx --workspace apps/web size-limit'],
+    ['web bundle holds no ops code', 'node apps/ops/build/check-web-bundle.ts apps/web/dist'],
   );
   if (withBrowser)
     steps.push([
@@ -39,6 +40,11 @@ if (existsSync('apps/web/playwright.config.ts')) {
     ]);
   else console.log('browser gate skipped: it runs only at a milestone close (npm run ci -- --browser)');
 }
+if (existsSync('apps/ops/package.json'))
+  steps.push(
+    ['ops console build', 'npm run --workspace apps/ops build'],
+    ['ops console bundle budget', 'npx --workspace apps/ops size-limit'],
+  );
 if (existsSync('tools/checks/privacy-scan.ts'))
   steps.push([
     'telemetry privacy test',
