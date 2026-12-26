@@ -31,7 +31,9 @@ import type { BearerVerifier } from './identity.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
 import { opsBillingRoutes } from './ops/billing-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
+import { opsPeopleRoutes } from './ops/people-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
+import { opsTeamRoutes } from './ops/team-routes.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
@@ -502,6 +504,8 @@ export function buildServer(deps: {
             registry: deps.registry,
             production: deps.ops.billing?.production ?? isProductionEnv(),
           }),
+          opsPeopleRoutes,
+          opsTeamRoutes,
           ...(deps.ops.routes ?? []),
         ],
       )

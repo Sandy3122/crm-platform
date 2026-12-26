@@ -497,6 +497,8 @@ export interface IdentityTable {
   issuer: string;
   subject: string;
   created_at: Generated<Date>;
+  /** M17-15 (PADR-102): when an operator blocked this person's sign-in; null = not blocked (crm_app updates only this) */
+  sign_in_blocked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 export interface MembershipTable {
@@ -842,6 +844,8 @@ export interface OperatorTable {
   state: Generated<'invited' | 'active' | 'disabled'>;
   created_at: ColumnType<Date, Date | string, never>;
   disabled_at: Timestamp | null;
+  /** M17-18: when the invite was last sent; null = created_at (an invite works for 7 days) */
+  invited_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 /** M17-02 (PADR-102): a server-side operator session; the HMAC of the cookie's secret, never the secret; ended stays ended */

@@ -242,16 +242,20 @@ export async function createFirstOwner(
  * M17-03 (PADR-102 point 5): disables an operator and ends every live session of theirs, in the caller's platform
  * transaction, so a disabled operator is out at once (the session check also refuses any operator that is not active, so a
  * session missed here still ends at its next request). False when the operator was already disabled (nothing changed).
- * The route that calls this (M17-18) checks the last owner and writes the activity-log entry in the same transaction.
+ * M17-18: refuses (LastOwnerRefused, nothing changed) to disable the last active owner; the route writes the activity-log
+ * entry in the same transaction.
  */
 export async function disableOperator(tx: PlatformTx, operatorId: string, now: Date): Promise<boolean> {
   if (!isUuid(operatorId)) return false;
-  const r = await tx.db
-    .updateTable('platform.operator')
-    .set({ state: 'disabled', disabled_at: now })
-    .where('id', '=', operatorId)
-    .where('state', '!=', 'disabled')
-    .executeTakeFirst();
+  await refuseLastActiveOwner(tx, operatorId);
+  const r = await lastOwnerGuarded(() =>
+    tx.db
+      .updateTable('platform.operator')
+      .set({ state: 'disabled', disabled_at: now })
+      .where('id', '=', operatorId)
+      .where('state', '!=', 'disabled')
+      .executeTakeFirst(),
+  );
   if (r.numUpdatedRows !== 1n) return false;
   await tx.db
     .updateTable('platform.operator_session')
@@ -265,7 +269,8 @@ export async function disableOperator(tx: PlatformTx, operatorId: string, now: D
 /**
  * M17-03 (PADR-102 point 5): changes an operator's role and ends every live session of theirs (reason role_changed), in the
  * caller's platform transaction, so the new role holds from the next sign-in. False when nothing changed (no such operator,
- * disabled, or the same role). The route (M17-18) checks the last owner and writes the activity-log entry.
+ * disabled, or the same role). M17-18: refuses (LastOwnerRefused, nothing changed) to demote the last active owner; the
+ * route writes the activity-log entry.
  */
 export async function changeOperatorRole(
   tx: PlatformTx,
@@ -274,13 +279,16 @@ export async function changeOperatorRole(
   now: Date,
 ): Promise<boolean> {
   if (!isUuid(operatorId) || !(OPERATOR_ROLES as readonly string[]).includes(role)) return false;
-  const r = await tx.db
-    .updateTable('platform.operator')
-    .set({ role })
-    .where('id', '=', operatorId)
-    .where('state', '!=', 'disabled')
-    .where('role', '!=', role)
-    .executeTakeFirst();
+  if (role !== 'owner') await refuseLastActiveOwner(tx, operatorId);
+  const r = await lastOwnerGuarded(() =>
+    tx.db
+      .updateTable('platform.operator')
+      .set({ role })
+      .where('id', '=', operatorId)
+      .where('state', '!=', 'disabled')
+      .where('role', '!=', role)
+      .executeTakeFirst(),
+  );
   if (r.numUpdatedRows !== 1n) return false;
   await tx.db
     .updateTable('platform.operator_session')
@@ -289,6 +297,251 @@ export async function changeOperatorRole(
     .where('ended_at', 'is', null)
     .execute();
   return true;
+}
+
+// ---------- M17-18: our team (invite, the last owner, the list, an authenticator reset) ----------
+
+/**
+ * The last active owner would be disabled or demoted (nothing changed). `refusalCode` makes the activity log write it as a
+ * refusal and the ops route answer 409 last_owner. A trigger in the database holds the same rule for every role.
+ */
+export class LastOwnerRefused extends Error {
+  readonly refusalCode = 'last_owner';
+  constructor() {
+    super('the last active owner cannot be disabled or demoted');
+  }
+}
+
+/**
+ * The ONE check of "the last active owner stays" (PADR-102 point 6, M17-18), inside the caller's platform transaction: every
+ * owner row is locked first (FOR UPDATE), so two owners disabling or demoting each other at the same moment are serialised
+ * and the second one sees the first one's change. Refuses when `operatorId` is an active owner and no other active owner
+ * exists. Called by disableOperator and changeOperatorRole, so no caller can skip it.
+ */
+// RULE: every code path that changes an operator's role or state MUST call refuseLastActiveOwner first, in the same
+// transaction (as disableOperator and changeOperatorRole do), so the refusal is a clean 409 last_owner. The database
+// trigger operator_last_owner_guard is the backstop, not the path: its 23514 is mapped by lastOwnerGuarded.
+export async function refuseLastActiveOwner(tx: PlatformTx, operatorId: string): Promise<void> {
+  const owners = await tx.db
+    .selectFrom('platform.operator')
+    .select(['id', 'state'])
+    .where('role', '=', 'owner')
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+  const target = owners.find((o) => o.id === operatorId);
+  if (target?.state !== 'active') return;
+  if (!owners.some((o) => o.id !== operatorId && o.state === 'active')) throw new LastOwnerRefused();
+}
+
+/** The database trigger's refusal of the same rule (a race the code's check did not see), as LastOwnerRefused. */
+export function isLastOwnerTrigger(e: unknown): boolean {
+  const err = e as { code?: string; constraint?: string };
+  return err?.code === '23514' && err.constraint === 'operator_last_owner_guard';
+}
+async function lastOwnerGuarded<T>(update: () => Promise<T>): Promise<T> {
+  try {
+    return await update();
+  } catch (e) {
+    if (isLastOwnerTrigger(e)) throw new LastOwnerRefused();
+    throw e;
+  }
+}
+
+/** An invite works for this long after it was (last) sent; an owner can send it again while the operator is invited. */
+export const INVITE_DAYS = 7;
+const INVITE_MS = INVITE_DAYS * 24 * 60 * 60 * 1000;
+/** When an invited operator's invite stops working: (invited_at, else created_at) + 7 days. */
+export const inviteExpiresAt = (row: { created_at: Date | string; invited_at: Date | string | null }): Date =>
+  new Date(new Date(row.invited_at ?? row.created_at).getTime() + INVITE_MS);
+/**
+ * Whether an operator in this state may take the sign-in steps now: an active operator, or an invited one whose invite has
+ * not run out (M17-18). The sign-in (src/platform/ops/sign-in.ts) asks this at every step.
+ */
+export function maySignIn(
+  row: { state: string; created_at: Date | string; invited_at: Date | string | null },
+  now: Date,
+): boolean {
+  if (row.state === 'active') return true;
+  return row.state === 'invited' && inviteExpiresAt(row).getTime() > now.getTime();
+}
+
+/** An invite was refused (nothing stored): the address already belongs to an operator. */
+export class OperatorInviteRefused extends Error {
+  readonly refusalCode = 'conflict';
+  constructor() {
+    super('this address already belongs to an operator');
+  }
+}
+
+/**
+ * M17-18 (PADR-102 point 3): an owner invites a person to the console, inside the caller's platform transaction: a crm-ops
+ * identity (subject = the operator id) and an operator row in state `invited`, the address sealed under the operator id and
+ * found by its HMAC. The person becomes active at their first sign-in (M17-03), where the authenticator is set up. The
+ * address is never logged or returned by this function; the caller e-mails the invite after the commit.
+ */
+export async function inviteOperator(
+  tx: PlatformTx,
+  keys: IdentityKeys,
+  input: { email: string; role: OperatorRole },
+  now: Date,
+): Promise<{ operatorId: string; identityId: string; resent: boolean }> {
+  const email = normalizeEmail(input.email);
+  if (!(OPERATOR_ROLES as readonly string[]).includes(input.role))
+    throw new OperatorActionInputError('role must be owner, support or billing');
+  const hash = operatorEmailHash(keys, email);
+  const taken = await tx.db
+    .selectFrom('platform.operator')
+    .select(['id', 'identity_id', 'state'])
+    .where('email_hash', '=', hash)
+    .forUpdate()
+    .executeTakeFirst();
+  if (taken) {
+    // still invited (the e-mail was lost, or the 7 days ran out): send it again, with the role asked now
+    if (taken.state !== 'invited') throw new OperatorInviteRefused();
+    await tx.db
+      .updateTable('platform.operator')
+      .set({ invited_at: now, role: input.role })
+      .where('id', '=', taken.id)
+      .where('state', '=', 'invited')
+      .execute();
+    return { operatorId: taken.id, identityId: taken.identity_id, resent: true };
+  }
+  const operatorId = uuidv7();
+  const identityId = uuidv7();
+  await tx.db
+    .insertInto('iam.identity')
+    .values({ id: identityId, issuer: OPERATOR_ISSUER, subject: operatorId })
+    .execute();
+  try {
+    await tx.db
+      .insertInto('platform.operator')
+      .values({
+        id: operatorId,
+        identity_id: identityId,
+        issuer: OPERATOR_ISSUER,
+        email_hash: hash,
+        email_ciphertext: sealOperatorEmail(keys, operatorId, email),
+        role: input.role,
+        state: 'invited',
+        created_at: now,
+        invited_at: now,
+      })
+      .execute();
+  } catch (e) {
+    // the same address invited twice at the same moment: the unique hash refuses the second one
+    if ((e as { code?: string }).code === '23505') throw new OperatorInviteRefused();
+    throw e;
+  }
+  return { operatorId, identityId, resent: false };
+}
+
+/** One operator as an owner sees them on Our team: the address opened for this answer only (no-store), never logged. */
+export interface OperatorView {
+  operatorId: string;
+  /** null when the stored address cannot be opened (a wrong key): the row still shows */
+  email: string | null;
+  role: OperatorRole;
+  state: 'invited' | 'active' | 'disabled';
+  createdAt: Date;
+  disabledAt: Date | null;
+  /** whether an authenticator is set up (an active credential of the crm-ops identity) */
+  authenticatorSet: boolean;
+  /** for an invited operator: when the invite stops working (it can be sent again); null otherwise */
+  inviteExpiresAt: Date | null;
+}
+
+/** Every operator, oldest first (a handful of rows). Owners only (the route's action operator.read). */
+export async function listOperators(
+  tx: PlatformTx,
+  keys: IdentityKeys,
+  operatorId?: string,
+): Promise<OperatorView[]> {
+  let q = tx.db
+    .selectFrom('platform.operator as o')
+    .select((eb) => [
+      'o.id',
+      'o.email_ciphertext',
+      'o.role',
+      'o.state',
+      'o.created_at',
+      'o.disabled_at',
+      'o.invited_at',
+      eb
+        .exists(
+          eb
+            .selectFrom('iam.identity_credential as c')
+            .select('c.id')
+            .whereRef('c.identity_id', '=', 'o.identity_id')
+            .where('c.status', '=', 'active'),
+        )
+        .as('authenticator_set'),
+    ])
+    .orderBy('o.created_at')
+    .orderBy('o.id');
+  if (operatorId !== undefined) q = q.where('o.id', '=', operatorId);
+  const rows = await q.execute();
+  return rows.map((r) => {
+    let email: string | null = null;
+    try {
+      email = openOperatorEmail(keys, r.id, r.email_ciphertext);
+    } catch {
+      email = null;
+    }
+    return {
+      operatorId: r.id,
+      email,
+      role: r.role,
+      state: r.state,
+      createdAt: new Date(r.created_at),
+      disabledAt: r.disabled_at ? new Date(r.disabled_at) : null,
+      authenticatorSet: Boolean(r.authenticator_set),
+      inviteExpiresAt: r.state === 'invited' ? inviteExpiresAt(r) : null,
+    };
+  });
+}
+
+/** An authenticator reset of an operator was refused (nothing changed). */
+export class OperatorResetRefused extends Error {
+  readonly refusalCode: 'conflict' | 'not_found';
+  constructor(code: 'conflict' | 'not_found') {
+    super(code === 'conflict' ? 'an operator cannot reset their own authenticator' : 'no such operator');
+    this.refusalCode = code;
+  }
+}
+
+/**
+ * M17-18 (PADR-102 point 5, section 50: a lost authenticator needs another owner): revokes every authenticator credential of
+ * the operator's crm-ops identity (reason reset_by_operator, never deleted) and ends their live sessions (factor_reset), in
+ * the caller's platform transaction. Their next sign-in sets up a new authenticator. Not yourself (another owner does it).
+ */
+export async function resetOperatorSecondFactor(
+  tx: PlatformTx,
+  input: { operatorId: string; byOperatorId: string },
+  now: Date,
+): Promise<{ credentialsRevoked: number }> {
+  if (!isUuid(input.operatorId)) throw new OperatorResetRefused('not_found');
+  if (input.operatorId === input.byOperatorId) throw new OperatorResetRefused('conflict');
+  const op = await tx.db
+    .selectFrom('platform.operator')
+    .select(['identity_id'])
+    .where('id', '=', input.operatorId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!op) throw new OperatorResetRefused('not_found');
+  const r = await tx.db
+    .updateTable('iam.identity_credential')
+    .set({ status: 'revoked', revoked_at: now, revoked_reason: 'reset_by_operator' })
+    .where('identity_id', '=', op.identity_id)
+    .where('status', 'in', ['pending', 'active'])
+    .executeTakeFirst();
+  await tx.db
+    .updateTable('platform.operator_session')
+    .set({ ended_at: now, end_reason: 'factor_reset' })
+    .where('operator_id', '=', input.operatorId)
+    .where('ended_at', 'is', null)
+    .execute();
+  return { credentialsRevoked: Number(r.numUpdatedRows) };
 }
 
 /**

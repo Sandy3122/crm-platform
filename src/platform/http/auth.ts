@@ -342,7 +342,10 @@ export function createPipeline(deps: {
     const row = await tx.db
       .selectFrom('iam.session as s')
       .innerJoin('iam.membership as m', 'm.id', 's.membership_id')
+      // M17-15: a blocked sign-in stops a live session at its next request too (the block also ends them all)
+      .innerJoin('iam.identity as i', 'i.id', 'm.identity_id')
       .select([
+        'i.sign_in_blocked_at',
         's.id as session_id',
         's.authenticated_at',
         's.last_seen_at',
@@ -362,6 +365,7 @@ export function createPipeline(deps: {
       row &&
       row.status === 'active' &&
       row.removed_at === null &&
+      row.sign_in_blocked_at === null &&
       (row.expires_at === null || new Date(row.expires_at).getTime() > t) &&
       t - new Date(row.authenticated_at).getTime() <= SESSION_OVERALL_MS &&
       t - new Date(row.last_seen_at).getTime() <= SESSION_IDLE_MS;

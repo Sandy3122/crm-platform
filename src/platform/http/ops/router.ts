@@ -48,6 +48,8 @@ export const OPS_PROBLEMS = {
   step_up_required: { status: 403, title: 'Enter your authenticator code again' },
   not_found: { status: 404, title: 'Not found' },
   conflict: { status: 409, title: 'Conflict' },
+  // M17-18: the last active owner of the console cannot be disabled or demoted
+  last_owner: { status: 409, title: 'The last active owner cannot be disabled or demoted' },
   rate_limited: { status: 429, title: 'Too many requests' },
   internal_error: { status: 500, title: 'Internal error' },
   unavailable: { status: 503, title: 'Service not ready' },

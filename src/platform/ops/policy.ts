@@ -62,6 +62,11 @@ export const OPS_ACTIONS = {
   // staff of a business, support access, the founder look (M17-15 to M17-17)
   'staff.second_factor_reset': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'staff.ip_allowlist_clear': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  // M17-15 People: finding a staff user by their exact address is logged with its reason and ticket like every action on them
+  'staff.read': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_out_everywhere': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_block': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_unblock': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'support_access.request': { roles: OWNER_SUPPORT, reason: true },
   'founder_look.start': { roles: OWNER, reason: true, stepUp: true },
   // our team and the activity log (M17-18)
@@ -71,6 +76,8 @@ export const OPS_ACTIONS = {
   'operator.role_change': { roles: OWNER, reason: true, stepUp: true },
   'operator.second_factor_reset': { roles: OWNER, reason: true, ticket: true, stepUp: true },
   'activity.read': { roles: OWNER },
+  // M17-18: the CSV download of the activity log (codes and ids only); the download itself is logged
+  'activity.export': { roles: OWNER },
   // the platform (M17-19 to M17-22)
   'health.read': { roles: ALL },
   'settings.change': { roles: OWNER, reason: true },

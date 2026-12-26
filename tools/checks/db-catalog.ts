@@ -22,7 +22,8 @@ const SKIP_SCHEMAS = ['pg_catalog', 'information_schema', 'graphile_migrate', 'p
 // Tables without tenant_id, each approved with a reason.
 const NON_TENANT_TABLES: Record<string, string> = {
   'platform.tenant': 'the tenant registry itself; row-level policies below',
-  'iam.identity': 'global identity (PADR-010): issuer and subject only, no personal data',
+  'iam.identity':
+    'global identity (PADR-010): issuer and subject only, no personal data; M17-15: when an operator blocked its sign-in (a time)',
   'iam.identity_email': 'sign-in address of a global identity (PADR-071): encrypted, found by HMAC only',
   'iam.identity_tenant':
     'which tenants a global identity may try at sign-in (PADR-071); an index, Membership decides',
