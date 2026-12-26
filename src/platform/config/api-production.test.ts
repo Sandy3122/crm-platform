@@ -27,9 +27,15 @@ const SMTP_SETTINGS: NodeJS.ProcessEnv = {
 };
 
 // M10-13a: production also needs the identity keys (sign-in and invites); the valid cases carry a pair made at run time.
+// M12-20-F2: and the erasure key; it travels with them here so every valid case keeps it (fixture upkeep)
 const IDENTITY_KEYS: NodeJS.ProcessEnv = {
   CRM_IDENTITY_HMAC_KEY: randomBytes(32).toString('base64'),
   CRM_IDENTITY_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
+  CRM_ERASURE_FINGERPRINT_KEY: randomBytes(32).toString('base64'),
+  // M12-29-F2: and the database settings (synthetic host)
+  CRM_DB_HOST: 'db.example.invalid',
+  CRM_DB_NAME: 'crm',
+  CRM_DB_PASSWORD: randomUUID(),
 };
 
 describe('assertApiProductionConfig', () => {
