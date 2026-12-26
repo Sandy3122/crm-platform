@@ -3005,7 +3005,7 @@ export interface paths {
         };
         /**
          * Download one file of a finished tenant export
-         * @description Needs the same five permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`).
+         * @description Needs the same five permissions as starting an export, tenant-wide, and a staff session. `name` is `manifest.json` (served from the stored manifest, as `GET /v1/exports/{id}` shows it) or a file the manifest lists (`<entity>.jsonl`); any other name, an export that is not `done`, an unknown id and another tenant's id all answer the same 404. The file's SHA-256 is checked against the manifest before it is sent. Served as an attachment, never cached. 503 `database_unavailable` when this deployment has no file store. Audited (`export.downloaded`). The files are kept 30 days after `finished_at` and then removed; after that every name answers the same 404 and the export's `error_code` becomes `files_expired` (while the tenant is being offboarded they stay until its deletion).
          */
         get: operations["downloadTenantExportFile"];
         put?: never;
@@ -7727,7 +7727,7 @@ export interface components {
             requested_at: string;
             /** Format: date-time */
             finished_at: string | null;
-            /** @description Why it failed, a short code: `permission_revoked`, `files_unavailable`, `not_delivered`. */
+            /** @description Why it failed, a short code: `permission_revoked`, `files_unavailable`, `not_delivered`. On a `done` export, `files_expired`: its files were removed 30 days after `finished_at`. */
             error_code: string | null;
             manifest: components["schemas"]["TenantExportManifest"] | null;
         };
