@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql } from '../../src/platform/db/index.ts';
+import { emailHash } from '../../src/platform/identity/codes.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
 import {
   createFirstOwner,
@@ -249,6 +250,13 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
         ),
       ),
     ).toBe('23514');
+    expect(
+      await codeOf(
+        t.db.withPlatform((tx) =>
+          sql`update platform.operator_session set last_seen_at = ${clock.now()}`.execute(tx.db),
+        ),
+      ),
+    ).toBe('23514');
   });
 
   it('the log refuses values that are not codes (a sentence, an address) at the database too (23514)', async () => {
@@ -265,19 +273,65 @@ describe('A1 coverage: platform.operator, platform.operator_session, platform.op
     expect(await insert({ reason: 'someone@example.invalid' })).toBe('23514');
     expect(await insert({ ticket: 'ticket for someone' })).toBe('23514');
     // PADR-102: 'attempted' is a result (the row before the result row); the founder look's length is 60 to 480 minutes
-    const withResult = (result: string, minutes: number | null) =>
+    const withResult = (result: string, minutes: number | null, correlation: string | null = uuidv7()) =>
       codeOf(
         t.db.withPlatform((tx) =>
-          sql`insert into platform.operator_action (at, operator_id, operator_role, action, result, duration_minutes)
-              values (${clock.now()}, ${operatorId}::uuid, 'owner', 'business.looked', ${result}, ${minutes})`.execute(
-            tx.db,
-          ),
+          sql`insert into platform.operator_action
+                (at, operator_id, operator_role, action, result, duration_minutes, correlation_id)
+              values (${clock.now()}, ${operatorId}::uuid, 'owner', 'business.looked', ${result}, ${minutes},
+                      ${correlation}::uuid)`.execute(tx.db),
         ),
       );
     expect(await withResult('attempted', 60)).toBe('ok');
+    expect(await withResult('attempted', 60, null)).toBe('23514'); // an attempt is joined to its result by the id
     expect(await withResult('done', 480)).toBe('ok');
     expect(await withResult('done', 59)).toBe('23514');
     expect(await withResult('done', 481)).toBe('23514');
     expect(await withResult('maybe', null)).toBe('23514');
+  });
+
+  it("an operator's identity must be its own crm-ops identity: a staff identity is refused (23514); a staff address hashes differently", async () => {
+    // the same address as a staff sign-in gets a different lookup value, so the two never collide or match
+    const root = await t.raw('postgres');
+    const stored = (await root.query('select email_hash from platform.operator where id = $1', [operatorId]))
+      .rows[0];
+    expect(Buffer.compare(stored.email_hash, emailHash(keys, ADDRESS))).not.toBe(0);
+    const staffIdentity = uuidv7();
+    await t.db.withPlatform((tx) =>
+      sql`insert into iam.identity (id, issuer, subject) values (${staffIdentity}::uuid, 'crm-local', ${`a1m17-${staffIdentity}`})`.execute(
+        tx.db,
+      ),
+    );
+    const insertOperator = (id: string, identityId: string) =>
+      codeOf(
+        t.db.withPlatform((tx) =>
+          sql`insert into platform.operator (id, identity_id, email_hash, email_ciphertext, role, created_at)
+              values (${id}::uuid, ${identityId}::uuid, ${randomBytes(32)}, ${randomBytes(60)}, 'support', ${clock.now()})`.execute(
+            tx.db,
+          ),
+        ),
+      );
+    expect(await insertOperator(uuidv7(), staffIdentity)).toBe('23514');
+    // a crm-ops identity whose subject is another operator id is refused too
+    const other = uuidv7();
+    const opsIdentity = uuidv7();
+    await t.db.withPlatform((tx) =>
+      sql`insert into iam.identity (id, issuer, subject) values (${opsIdentity}::uuid, 'crm-ops', ${other})`.execute(
+        tx.db,
+      ),
+    );
+    expect(await insertOperator(uuidv7(), opsIdentity)).toBe('23514');
+    // control: the matching operator id is accepted, and may be 'invited'
+    expect(await insertOperator(other, opsIdentity)).toBe('ok');
+    await t.db.withPlatform((tx) =>
+      sql`update platform.operator set state = 'invited' where id = ${other}::uuid`.execute(tx.db),
+    );
+    // even the owner role cannot point an operator at the staff identity
+    const owner = await t.raw('crm_owner');
+    expect(
+      await codeOf(
+        owner.query('update platform.operator set identity_id = $1 where id = $2', [staffIdentity, other]),
+      ),
+    ).toBe('23514');
   });
 });
