@@ -34,6 +34,7 @@
     "ops:secret-orphans": "node tools/ops/secret-orphans.ts",
     "ops:offboard-tenant": "node tools/ops/offboard-tenant.ts",
     "ops:create-operator-identity": "node tools/ops/create-operator-identity.ts",
+    "ops:create-first-owner": "node tools/ops/create-first-owner.ts",
     "ops:create-tenant": "node tools/ops/create-tenant.ts",
     "ops:create-sandbox": "node tools/ops/create-sandbox.ts",
     "ops:reset-second-factor": "node tools/ops/reset-second-factor.ts",

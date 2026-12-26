@@ -97,7 +97,9 @@
 // inquiry.campaign_cost, which schema 97 does not have (42P01 on 97).
 // M16-14c: both move to 99. The sign-in, the pick, the hourly clean-up and the offboarding read
 // adresult.google_sign_in.secret_ref and pick_ended_at, which schema 98 does not have (42703 on 98).
-export const SUPPORTED_SCHEMA = { min: 99, latest: 99 } as const;
+// M17-02: both move to 100. The operator bootstrap command, and from M17-03 the operator sign-in and the ops routes, read and
+// write platform.operator, operator_session and operator_action, which schema 99 does not have (42P01 on 99).
+export const SUPPORTED_SCHEMA = { min: 100, latest: 100 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
