@@ -47,6 +47,75 @@ export async function listOutcomeUnknown(
   return rows.rows.map((r) => ({ id: r.id, tenantId: r.tenant_id, kind: r.kind }));
 }
 
+/** One business's work items in trouble (M17-19 system health): counts, and the oldest moment each trouble is measured from. */
+export interface WorkTrouble {
+  tenantId: string;
+  /** gave up (dead letters); the oldest is measured from its last claim (the dispatcher cannot read finished_at) */
+  dead: number;
+  deadOldestAt: Date | null;
+  /** waiting for a person to find out what happened; from the last claim */
+  outcomeUnknown: number;
+  outcomeUnknownOldestAt: Date | null;
+  /** still waiting after their expiry (drop_after passed: held, they will be dropped, never sent late); from drop_after */
+  expired: number;
+  expiredOldestAt: Date | null;
+  /** claimed, and the lease ended without an outcome (the worker went away); from the end of the lease */
+  stuckLeases: number;
+  stuckLeasesOldestAt: Date | null;
+}
+
+/**
+ * The work items in trouble of every business (or one), counted per business in ONE statement by the dispatcher role, the
+ * one role that may see every tenant's scheduling columns (PADR-019 approved deviation): ids, states and times only, never a
+ * payload, a reference or an error code. Only businesses with at least one item in trouble come back.
+ */
+export async function workTroubleByTenant(
+  db: Database,
+  now: Date,
+  tenantId?: string,
+): Promise<WorkTrouble[]> {
+  const rows = await db.withDispatcher(({ db: d }) =>
+    sql<{
+      tenant_id: string;
+      dead: string;
+      dead_at: Date | null;
+      unknown: string;
+      unknown_at: Date | null;
+      expired: string;
+      expired_at: Date | null;
+      stuck: string;
+      stuck_at: Date | null;
+    }>`
+      select tenant_id,
+             count(*) filter (where state = 'dead') as dead,
+             min(claimed_at) filter (where state = 'dead') as dead_at,
+             count(*) filter (where state = 'outcome_unknown') as unknown,
+             min(claimed_at) filter (where state = 'outcome_unknown') as unknown_at,
+             count(*) filter (where state = 'ready' and drop_after < ${now}) as expired,
+             min(drop_after) filter (where state = 'ready' and drop_after < ${now}) as expired_at,
+             count(*) filter (where state = 'claimed' and lease_until < ${now}) as stuck,
+             min(lease_until) filter (where state = 'claimed' and lease_until < ${now}) as stuck_at
+        from platform.work_item
+       where (state in ('dead', 'outcome_unknown')
+              or (state = 'ready' and drop_after < ${now})
+              or (state = 'claimed' and lease_until < ${now}))
+         and (${tenantId ?? null}::uuid is null or tenant_id = ${tenantId ?? null}::uuid)
+       group by tenant_id`.execute(d),
+  );
+  const at = (d: Date | null) => (d ? new Date(d) : null);
+  return rows.rows.map((r) => ({
+    tenantId: r.tenant_id,
+    dead: Number(r.dead),
+    deadOldestAt: at(r.dead_at),
+    outcomeUnknown: Number(r.unknown),
+    outcomeUnknownOldestAt: at(r.unknown_at),
+    expired: Number(r.expired),
+    expiredOldestAt: at(r.expired_at),
+    stuckLeases: Number(r.stuck),
+    stuckLeasesOldestAt: at(r.stuck_at),
+  }));
+}
+
 export function workMetrics(
   metrics: MetricsRegistry,
   registry: WorkRegistry,

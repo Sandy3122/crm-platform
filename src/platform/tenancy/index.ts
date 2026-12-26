@@ -2,7 +2,7 @@
 // which creates the tenant's first rows inside the new tenant's context but cannot read tenant data.
 
 import { type Clock, systemClock } from '../clock/index.ts';
-import type { Database } from '../db/index.ts';
+import { type Database, sql } from '../db/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { findPack, insertSeededLocale, seedSettings } from '../locale/index.ts';
 import type { TenantKind } from './outside.ts';
@@ -183,6 +183,29 @@ export async function businessIdPage(
       .orderBy('id', 'desc')
       .offset(filter.offset)
       .limit(filter.limit)
+      .execute();
+    const total = await q.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow();
+    return { rows: rows as BusinessIdState[], total: Number(total.n) };
+  });
+}
+
+/**
+ * System health (M17-19): every business that is not closed, the ids in `first` before the others, then newest id first,
+ * with what the dispatcher may see of it (id, state, mode), at most `limit`, and how many there are in all. Read as the
+ * dispatcher role; nothing else of a tenant.
+ */
+export async function liveBusinessIds(
+  db: Database,
+  limit: number,
+  first: readonly string[] = [],
+): Promise<{ rows: BusinessIdState[]; total: number }> {
+  return db.withDispatcher(async ({ db: d }) => {
+    const q = d.selectFrom('platform.tenant').where('state', '!=', 'deleted');
+    const rows = await q
+      .select(['id', 'state', 'mode'])
+      .orderBy(sql`id = any(${[...first]}::uuid[])`, 'desc')
+      .orderBy('id', 'desc')
+      .limit(limit)
       .execute();
     const total = await q.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow();
     return { rows: rows as BusinessIdState[], total: Number(total.n) };
