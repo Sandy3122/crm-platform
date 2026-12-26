@@ -29,6 +29,9 @@ import { FormSheet } from '@/records/form-sheet';
 import { num, t } from '@/records/t';
 import { SettingsPage } from '../settings/frame';
 import { useMayChangeTracking, useUrlValues } from './data';
+import { useFillState } from './fill-data';
+import { FillDialog } from './fill-dialog';
+import { fillButton, waitingTab } from './fill-words';
 import {
   deleteOne,
   type Kind,
@@ -61,6 +64,7 @@ import {
 } from './meaning-words';
 import { AdsProblem, NoMatch, QUIET, QueryBody, Region, SearchBox, SectionProblem } from './parts';
 import { matching, needsSearch } from './rules';
+import { WaitingTab } from './waiting';
 import { leadWord } from './words';
 
 /** One row of either list, as the table draws it. */
@@ -420,9 +424,15 @@ function RemoveDialog({
 
 /* ---- the page ---- */
 
-type Part = 'maps' | 'rules';
+type Part = 'maps' | 'rules' | 'waiting';
 /** `row` is the row as it was when the sheet opened: the sheet works from it, not from the live list */
-type Target = { kind: Kind; id?: string; row?: MapRow | RuleRow };
+type Target = {
+  kind: Kind;
+  id?: string;
+  row?: MapRow | RuleRow;
+  /** an add that starts from a waiting value */
+  initial?: { urlName: string; pattern: string };
+};
 
 export function Component() {
   const values = useUrlValues();
@@ -433,9 +443,12 @@ export function Component() {
   const { announce, region } = useAnnouncer();
   const [tab, setTab] = useState<Part>('maps');
   const [sheet, setSheet] = useState<Target | null>(null);
+  const [fill, setFill] = useState<'button' | 'after' | null>(null);
   const [removing, setRemoving] = useState<{ kind: Kind; id: string } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const refused = values.error instanceof ApiError && isForbidden(values.error);
+  const filling = useFillState(!refused);
+  const kindOfTab: Kind = tab === 'rules' ? 'rule' : 'map';
 
   // the sheet works from the row as it was when it opened, so a list read again behind it (a colleague's change) never
   // changes what is saved; if the row is deleted meanwhile, the sheet stays open with what was typed, and says so
@@ -449,10 +462,17 @@ export function Component() {
 
   const names = values.data ?? [];
   const add = (may || waiting) && !refused && (
-    <Button isDisabled={waiting} onPress={() => setSheet({ kind: tab === 'maps' ? 'map' : 'rule' })}>
-      <Icon icon={Plus} name="Plus" className="size-4" />
-      {tab === 'maps' ? t('ads.meaning.add.map', 'Add a meaning') : t('ads.meaning.add.rule', 'Add a rule')}
-    </Button>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" isDisabled={waiting} onPress={() => setFill('button')}>
+        {fillButton(filling.data?.state === 'running')}
+      </Button>
+      <Button isDisabled={waiting} onPress={() => setSheet({ kind: kindOfTab })}>
+        <Icon icon={Plus} name="Plus" className="size-4" />
+        {tab === 'rules'
+          ? t('ads.meaning.add.rule', 'Add a rule')
+          : t('ads.meaning.add.map', 'Add a meaning')}
+      </Button>
+    </div>
   );
   const common: TabProps = {
     mayChange: may,
@@ -460,11 +480,11 @@ export function Component() {
     headingRef: heading,
     announce,
     onEdit: (id) => {
-      const kind = tab === 'maps' ? 'map' : 'rule';
+      const kind = kindOfTab;
       const row = kind === 'map' ? maps.data?.find((m) => m.id === id) : rules.data?.find((r) => r.id === id);
       if (row) setSheet({ kind, id, row });
     },
-    onDelete: (id) => setRemoving({ kind: tab === 'maps' ? 'map' : 'rule', id }),
+    onDelete: (id) => setRemoving({ kind: kindOfTab, id }),
   };
   const form = sheet?.kind === 'rule' ? 'rule' : 'map';
   return (
@@ -473,16 +493,27 @@ export function Component() {
       {refused ? (
         <AdsProblem error={values.error} onRetry={() => void values.refetch()} />
       ) : (
-        <Tabs selectedKey={tab} onSelectionChange={(k) => setTab(k === 'rules' ? 'rules' : 'maps')}>
+        <Tabs
+          selectedKey={tab}
+          onSelectionChange={(k) => setTab(k === 'rules' ? 'rules' : k === 'waiting' ? 'waiting' : 'maps')}
+        >
           <TabList aria-label={pageTitle()} className="w-fit max-w-full">
             <Tab id="maps">{t('ads.meaning.tab.maps', 'Meanings')}</Tab>
             <Tab id="rules">{sourceTitle()}</Tab>
+            <Tab id="waiting">{waitingTab()}</Tab>
           </TabList>
           <TabPanel id="maps">
             <MapsTab {...common} />
           </TabPanel>
           <TabPanel id="rules">
             <RulesTab {...common} />
+          </TabPanel>
+          <TabPanel id="waiting">
+            <WaitingTab
+              headingRef={heading}
+              mayChange={may}
+              onGive={(urlName, pattern) => setSheet({ kind: 'map', initial: { urlName, pattern } })}
+            />
           </TabPanel>
         </Tabs>
       )}
@@ -506,12 +537,23 @@ export function Component() {
           gone={gone}
           fieldsReady={fields.status === 'success'}
           {...(sheet?.row ? { row: sheet.row } : {})}
+          {...(sheet?.initial ? { initial: sheet.initial } : {})}
           names={form === 'map' ? names.filter((n) => !n.click_id) : names}
           fields={fields.data ?? []}
           onClose={() => setSheet(null)}
-          onSaved={(saved) => toast(savedToast(saved.warnings))}
+          onSaved={(saved) => {
+            toast(savedToast(saved.warnings));
+            // a meaning is saved: offer to give it to the older leads too (a source rule never reaches them)
+            if (form === 'map') setFill('after');
+          }}
         />
       </FormSheet>
+      <FillDialog
+        open={fill !== null}
+        afterSave={fill === 'after'}
+        onClose={() => setFill(null)}
+        fallbackFocus={() => heading.current}
+      />
       <RemoveDialog
         target={removing}
         onClose={() => setRemoving(null)}
