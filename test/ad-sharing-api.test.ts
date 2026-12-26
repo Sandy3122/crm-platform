@@ -365,7 +365,9 @@ describe('permissions', () => {
     const viewer = await makeOther(A, ['locations.view', 'contacts.view']);
     const got = await get(viewer, p.id);
     expect(got.status).toBe(200);
-    expect(await got.json()).toMatchObject({ state: 'no', can_record: false });
+    // whether the caller may record is in the `Allow` header, never in the closed body
+    expect(got.headers.get('allow')).toBe('GET');
+    expect(await got.json()).toMatchObject({ state: 'no' });
     const denied = await post(viewer, p.id, { choice: 'yes' });
     expect(denied.status).toBe(403);
     expect(await rows(A, p.id)).toHaveLength(1);
@@ -375,11 +377,11 @@ describe('permissions', () => {
     expect(await rows(A, p.id)).toHaveLength(1);
     // the one who may manage can
     const manager = await makeOther(A, ['locations.view', 'contacts.view', 'contacts.manage']);
-    expect((await get(manager, p.id).then((x) => x.json())).can_record).toBe(true);
+    expect((await get(manager, p.id)).headers.get('allow')).toBe('GET, POST');
     const said = await post(manager, p.id, { choice: 'yes' });
     expect(ok(said.status)).toBe(true);
     // kept for replays: nothing in it depends on the rights of who asks
-    expect(await said.json()).not.toHaveProperty('can_record');
+    expect(said.headers.get('allow')).toBeNull();
   });
 
   it('a user limited to one Location: a person of that Location works, a person elsewhere answers like an unknown one and nothing is written', async () => {

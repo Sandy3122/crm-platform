@@ -10,7 +10,7 @@ import { busy, formId, map, visit } from './support/lead-forms';
 import { type Answer, contact, forbidden, json, mockApi, serverError } from './support/synthetic';
 
 type S = components['schemas'];
-type Sharing = S['ContactAdSharing'];
+type Sharing = S['ContactAdSharing'] & { can_record?: boolean };
 type Entry = Sharing['history'][number];
 
 const CONTACT = contact(1);
@@ -32,6 +32,9 @@ const said = (state: Sharing['state'], reason: Sharing['reason'], history: Entry
   can_record: can,
 });
 
+/** the answer's body: whether the caller may record is in the `Allow` header of the GET, never in the body */
+const body = ({ can_record: _header, ...answer }: Sharing) => answer;
+
 /** The sharing API: the answer now, every write kept, a write adds a record of the caller (staff) and answers the new state. */
 function server(initial: Sharing, opts: { delayMs?: number } = {}) {
   const w = { current: initial, reads: 0, refuseRead: undefined as Answer | undefined, refuseWrite: undefined as Answer | undefined };
@@ -39,15 +42,13 @@ function server(initial: Sharing, opts: { delayMs?: number } = {}) {
     if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
     if (route.request().method() === 'GET') {
       w.reads += 1;
-      return w.refuseRead ? w.refuseRead(route) : route.fulfill({ json: w.current });
+      return w.refuseRead ? w.refuseRead(route) : route.fulfill({ json: body(w.current), headers: { allow: w.current.can_record ? 'GET, POST' : 'GET' } });
     }
     if (w.refuseWrite) return w.refuseWrite(route);
     const choice = (route.request().postDataJSON() as { choice: Entry['choice'] }).choice;
     const at = new Date(Date.UTC(2030, 2, 20, 8, w.current.history.length)).toISOString();
     w.current = said(choice, 'own_choice', [rec(choice, at), ...w.current.history], w.current.can_record);
-    // `can_record` is in the answer to GET only
-    const { can_record: _only, ...written } = w.current;
-    return route.fulfill({ status: 201, json: written });
+    return route.fulfill({ status: 201, json: body(w.current) });
   };
   const handler = recordWrites(answer);
   return Object.assign(w, { handler, sent: handler.sent });
