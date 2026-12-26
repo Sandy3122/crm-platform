@@ -165,6 +165,8 @@ export interface Config {
       /** staff invites per admin and per tenant per hour (M10-20); defaults in src/platform/http/rate-limit.ts */
       invitesPerInviterPerHour?: number;
       invitesPerTenantPerHour?: number;
+      /** "try it" checks per person per minute (M16-08e); default in src/platform/http/rate-limit.ts, set lower by tests */
+      workflowTriesPerUserPerMinute?: number;
     };
   };
   db: {

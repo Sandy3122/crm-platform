@@ -22,6 +22,7 @@ import {
   type AdResultAnswer,
   busySlowdown,
   CHECK_AFTER_MS,
+  CHECK_END_MS,
   CHECK_SPREAD,
   type DailyPause,
   nextCheckAt,
@@ -231,6 +232,7 @@ async function recordSend(
       return run(sql`state = 'waiting', lease_until = null, ${GIVE_BACK}, next_attempt_at = ${until}`);
     }
     case 'no_answer':
+    case 'not_known': // an answer to a question only; from a send it is treated as no answer
       return noAnswer();
   }
 }
@@ -254,6 +256,11 @@ async function recordCheck(
     if (next === null) return run(sql`state = 'unknown', reason = 'no_answer', ${ended}`);
     return run(sql`next_attempt_at = ${new Date(Math.max(next.getTime(), now.getTime()))}`);
   };
+  // M16-14b: the 24 hours of questions are over: an answer that would ask again (busy, access gone) ends the row, so no row stays
+  // `checking` for ever
+  const windowOver = now.getTime() - (turn.takenAt ?? now).getTime() >= CHECK_END_MS;
+  if (windowOver && (answer.kind === 'busy' || answer.kind === 'access_expired'))
+    return run(sql`state = 'unknown', reason = 'no_answer', ${ended}`);
   switch (answer.kind) {
     case 'accepted':
       return run(sql`state = ${turn.mode === 'test' ? 'tested' : 'accepted'}, reason = null, ${ended}`);
@@ -278,6 +285,9 @@ async function recordCheck(
       return run(sql`next_attempt_at = ${turn.dueAt ?? now}`);
     case 'blocked':
       return run(sql`state = 'unknown', reason = 'platform_blocked', ${ended}`);
+    case 'not_known':
+      // M16-14b: the platform cannot say what became of it (an earlier send may count): never accepted, never refused
+      return run(sql`state = 'unknown', reason = 'no_answer', ${ended}`);
     case 'busy': {
       const until = await slowDown(answer.retryAt);
       return run(sql`next_attempt_at = ${until}`);

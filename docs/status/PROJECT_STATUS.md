@@ -64,7 +64,7 @@ The first free migration number is 000097.
 | M16-07 | Screens for tracking and webhooks | Websites and URL values, incoming webhooks and Meaning of values done 2026-12-25 (side menus "Ads" and "Integrations"); the screen for values waiting for a meaning and for filling older leads done 2026-12-26 |
 | M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
 | M16-08a2 | The engine runs the Setups of an automation in order, each once | Parts 1 and 2 of 3 (the engine; reminders, restore and reports) done 2026-12-24; part 3 (publishing several Setups, and the five small gaps) built 2026-12-26 with M16-08d B4, reviews still to run |
-| M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Part 1 of 2 (the ordinary fields, custom fields, typed values) done 2026-12-24; part 2 (URL values, click ids) to do |
+| M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Done 2026-12-26 (the ordinary fields, custom fields, typed values; URL values such as UTM Source, and whether there is a click id) |
 | M16-08c | Automations: actions that change the lead | Done 2026-12-25 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id into a field; the ready-made field "Working source"), except the warning row on the screen, which comes with M16-08d |
 | M16-08d, 08e | The new builder screen; trying an automation | The server side of the screen done 2026-12-25; the screen done and reviewed 2026-12-25; turning on several Setups and trying an automation (08e) to do |
 | M16-08f | Automations that answer a new lead with a message | In progress: done are the limit that protects a phone number from too many messages, and how each new lead came in (both 2026-12-26); next the message action itself |
@@ -75,8 +75,8 @@ The first free migration number is 000097.
 | M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |
 | M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
 | M16-12a, 12b | The sending engine and its screens (off by default) | 12a done 2026-12-26: the sender with its limits, emergency stop and notices, on the simulator only; 12b part 1 (the routes behind the screens) done 2026-12-26; the screens follow |
-| M16-13a to 13c | Results to Meta | 13a part 1 done 2026-12-26 (the piece that speaks to Meta, tested on a made-up Meta only; not connected to the product yet); part 2, 13b and 13c to do |
-| M16-14a to 14c | Results to Google | To do |
+| M16-13a to 13c | Results to Meta | 13a done 2026-12-26 (connected to the product, tested on a made-up Meta only; calls to the real Meta happen in production only); 13b (WhatsApp ads) and 13c (website leads) to do |
+| M16-14a to 14c | Results to Google | The sign-in helper (14a) and the piece that speaks to Google (14b), each part 1, done 2026-12-26, tested on a made-up Google only; not connected to the product yet; the rest to do |
 | M16-15 | Exit of M16 | To do |
 
 M12, the last closed milestone: task file `docs/build/TASKS-M12.md`, close note `docs/status/M12-CLOSE.md` (what was built, what is not proven, every follow-up with its date).

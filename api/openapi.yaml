@@ -1099,6 +1099,45 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflows/{id}/try:
+    post:
+      operationId: tryWorkflow
+      tags: [Workflows]
+      summary: What this automation would do for one lead, without doing it
+      description: >
+        Staff only (a service client gets 403); needs `workflows.manage`; 20 tries a minute per person (then 429). Judges
+        the Setups of the draft (or, with `version` `published`, of the live version; with `definition`, of unsaved work,
+        checked as a save checks it) for one lead, by the same rules a run uses, on the lead as it is now and at the
+        platform's time. It changes nothing, sends nothing and leaves no run, task, event, notice or audit entry. The lead
+        must be one the caller may open: another business's, an unknown, another Location's, a held or an erased lead is
+        404. A condition on a field the caller may not read, on the tags of a Contact they may not open, or on visits
+        without `bookings.view` for the whole business (a visit condition reads the Contact's bookings in every Location) is
+        `not_shown`, and so is its Setup. Only automations that start from a lead can be tried (else 400
+        `trigger_event` `not_supported`). Ids, positions and codes only: never a value of the lead, never a Setup's title.
+        `not_checked` lists what a try cannot tell (messages are checked again when they are sent).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowTryInput' }
+      responses:
+        '200':
+          description: The verdict of each Setup and of each of its conditions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowTry' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/workflows/{id}/versions:
     get:
       operationId: listWorkflowVersions
@@ -2703,6 +2742,7 @@ paths:
         no fragment) and the URL values the business keeps, with their labels. A value is left out when a mapping of
         its URL name points to a field the caller may not read at the Inquiry's Location (also an archived or purged
         one, by its right). Never a click id, a visitor id or a lead id of another platform. Not cached (`no-store`).
+        The header `Click-Ids-Kept` says which click ids of the Inquiry are kept now and until which day, never an id.
       parameters:
         - name: id
           in: path
@@ -2711,6 +2751,13 @@ paths:
       responses:
         '200':
           description: The visit.
+          headers:
+            Click-Ids-Kept:
+              description: >
+                The click ids the Inquiry has now (for example `gclid`, `fbclid`, `msclkid`), as an RFC 9651 list, each with
+                the day (UTC) the 90-day deletion takes it: `gclid;until="2027-03-14", msclkid;until="2027-02-01"`. A
+                name without `until` is due now. Absent when the Inquiry has none. Never the id itself.
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InquiryVisit' }
@@ -12835,9 +12882,15 @@ paths:
         Needs `ad_results.view` for the whole business. Meta first, then Google: the setting (mode, the moments, the switches,
         its version), every Location with its switch, how many results wait or are being checked by the platform (the whole
         business), the connections (never a token or its reference, only `token_set`) and the warnings. A warning never blocks.
+        The `Allow` header says what the caller may do: `GET, PATCH` with `ad_results.manage`, `GET` without, so a page can hide
+        the changes the server would refuse.
       responses:
         '200':
           description: Both platforms.
+          headers:
+            Allow:
+              description: What the caller may do here, `GET, PATCH` or `GET`.
+              schema: { type: string }
           content:
             application/json:
               schema:
@@ -13193,8 +13246,11 @@ paths:
         the same purpose runs at that moment). A connection with status `needs_token` (Meta refused its token) is mended the same
         way: enter a new token with that connection's ETag. 412 with errors[] `connection` / `connect_ended` when this Connect was
         ended while its token was being stored (start again). The dataset id (and for `whatsapp` the WhatsApp account id) may be typed with
-        spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited, and Meta is not
-        called here. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
+        spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited. Before anything is
+        stored, Meta is asked once whether it takes the token (in production): when Meta refuses the token, nothing is kept and
+        the answer is 400 with errors[] `token` / `refused_by_meta`; when Meta does not let us check it or does not answer, the
+        connection is saved with `health_code` `not_checked` and the warning `token_not_checked` (the first result shows whether
+        it works). For `whatsapp` the check can only refuse: any other answer is saved as `not_checked` with that warning. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
       parameters:
         - name: purpose
           in: path
@@ -13379,7 +13435,10 @@ components:
       type: object
       required: [id, platform, purpose, account_id, wa_account_id, status, health, health_code, health_changed_at, connected_at, token_set, version, warnings]
       additionalProperties: false
-      description: The working connection after a Connect or a Swap, with its warnings (`health_categories`, `new_dataset`, `whatsapp_double_count`).
+      description: >
+        The working connection after a Connect or a Swap, with its warnings (`health_categories`, `new_dataset`,
+        `whatsapp_double_count`, `token_not_checked`, `test_dataset_is_live`, that is Meta's test and results connections name one
+        dataset, so test events would count live).
       properties:
         id: { type: string, format: uuid }
         platform: { type: string, enum: [meta, google] }
@@ -13431,7 +13490,10 @@ components:
             `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is),
             `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on:
             a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system
-            cannot send to the platform yet).
+            cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test
+            events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that
+            connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the
+            same way, and not for a token that was only not checked).
           items: { type: string }
     AdResultPlatformChange:
       type: object
@@ -17806,6 +17868,80 @@ components:
         trigger_event: { type: string, minLength: 1, maxLength: 80 }
         definition: { $ref: '#/components/schemas/WorkflowDefinitionInput' }
         allow_chained: { type: boolean, default: false }
+    WorkflowTryInput:
+      type: object
+      required: [entity_id]
+      additionalProperties: false
+      properties:
+        entity_id: { type: string, format: uuid, description: The lead to try with. }
+        version:
+          type: string
+          enum: [draft, published]
+          default: draft
+          description: The draft (the live version when there is no draft), or the live version.
+        definition:
+          $ref: '#/components/schemas/WorkflowDefinitionInput'
+          description: Unsaved work of the builder, tried with the trigger of the stored draft; not with `published`.
+    WorkflowTry:
+      type: object
+      required: [version, trigger_event, judged_at, blocked, start_filter, setups, not_checked]
+      properties:
+        version:
+          description: '`draft`, or the number of the live version that was tried.'
+          oneOf:
+            - { type: string, enum: [draft] }
+            - { type: integer }
+        trigger_event: { type: string }
+        judged_at: { type: string, format: date-time }
+        blocked:
+          type: [string, 'null']
+          description: '`blocked_unreadable` when the definition cannot be read at all (a run would be blocked); else null.'
+        start_filter:
+          type: [object, 'null']
+          description: The field a field-changed start waits for; a try has no change, so it is not judged.
+          required: [field, result]
+          properties:
+            field: { type: string }
+            result: { type: string, enum: [not_judged] }
+        setups:
+          type: array
+          items:
+            type: object
+            required: [setup_id, position, result, reason, conditions, steps]
+            properties:
+              setup_id: { type: string, description: The id the builder gave the Setup (`setup_1` for the older form). }
+              position: { type: integer, minimum: 1 }
+              result: { type: string, enum: [match, no_match, blocked, not_shown] }
+              reason:
+                type: [string, 'null']
+                description: '`setup_not_matched`, or the blocking code (`blocked_*`), as the run history names them; null when it fits.'
+              conditions:
+                type: array
+                items:
+                  type: object
+                  required: [condition_id, position, result, reason]
+                  properties:
+                    condition_id: { type: [string, 'null'], description: The id the builder gave the condition. }
+                    position: { type: integer, minimum: 1 }
+                    result: { type: string, enum: ['true', 'false', blocked, not_shown] }
+                    reason:
+                      type: [string, 'null']
+                      description: '`condition_true`, `setup_condition_false` or a `blocked_*` code, as the run history names them; null when not shown.'
+              steps:
+                type: array
+                description: The steps a fitting Setup would take; empty for any other result.
+                items:
+                  type: object
+                  required: [step_id, type, action]
+                  properties:
+                    step_id: { type: [string, 'null'] }
+                    type: { type: string }
+                    action: { type: [string, 'null'] }
+        not_checked:
+          type: array
+          items:
+            type: string
+            enum: [messages_checked_when_it_runs, changes_by_earlier_setups, already_running, step_guards]
     WorkflowDraftCreate:
       type: object
       required: [name, trigger_event, definition]

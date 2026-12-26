@@ -571,14 +571,14 @@ Isolation cases: the changed table in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M16-08b Conditions on every ordinary field
-Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-08b-conditions`) · Depends on: M16-08a2, M16-02 · Migration: no · Decisions: PADR-004, 036, 051, 101
+Status: done 2026-12-26 (Claude Code; part 1 2026-12-24, part 2 2026-12-26) · Depends on: M16-08a2, M16-02 · Migration: no · Decisions: PADR-004, 036, 051, 101
 Steps: (0) URL values and lead facts are read through a port given at start-up, as visits are; without it the Setup is blocked; (1) UTM values and other kept URL values, directly, without a mapping: the first visit, or "latest visit" when chosen; (2) lead facts: stage, lost reason, Location, assigned person, source, new or existing customer, a repeated lead (the
 person had a lead before); (3) custom fields; (4) operators by type: equals, does not equal, contains, does not contain, is one of, is none of, greater, less, is filled in, is empty; text ignores
 capital letters and outer spaces; (5) typed values: at most 200 characters, only on allowed fields; (6) a value that looks like a phone number or e-mail address is refused; (7) office hours for leads too.
-- [ ] "UTM Source equals google and UTM Campaign contains implants" matches the right leads and no other.
-- [ ] A lead without UTM values matches "is empty" and never "contains".
+- [x] "UTM Source equals google and UTM Campaign contains implants" matches the right leads and no other.
+- [x] A lead without UTM values matches "is empty" and never "contains".
 - [x] Name, phone, e-mail, note and message are not offered, and the API refuses them. Sensitive and health fields are not offered either; the API refuses typed values and new operators on them, and the conditions of today keep running with the right they need today (amendment 3 to PADR-101).
-- [ ] Click ids can only be asked "is there one"; their value is never compared or shown.
+- [x] Click ids can only be asked "is there one"; their value is never compared or shown.
 - [x] No typed value and no field value is in run history, logs or audit.
 - [x] A viewer who may not read a field never learns the result of a condition on it: such runs are left out of the run list, a single one answers 404, and the list says that some are not shown (a gap that existed before; first planned as a code `condition_hidden`, but a run's id and time still led to the person).
 - [x] After an erasure no condition of any kind reads "empty": the Setup is blocked. In a booking with several people it goes on for the others, and no step acts for the erased one.
@@ -590,6 +590,18 @@ Persian, Hindi, full-width digits) are recognised; a name typed as a value canno
 Accepted (low, review): the counts per state and the monthly run report still count hidden runs, as totals without a record.
 UI review 2026-12-24: saving in the present editor keeps everything stored next to the steps, and an automation made of Setups cannot be changed there (before, saving would have thrown the Setups away).
 Contract: one more approved line in `api/oasdiff-ignore.txt` for the optional `some_hidden`, used under the owner's "never stop for any kind of approvals" (2026-12-24).
+Part 2 built 2026-12-26 (no migration; outline `.local/m16-plans/m16-08b2-outline.md`): the URL values a business keeps are facts of the lead's port, per business:
+`inquiry.latest_url.<name>` and `inquiry.first_url.<name>`, read by the one rule of `visitValue` (latest = the latest touch or the only one; first = the first, no fallback), text with every
+text operator; a typed value may be plain digits (campaign ids, amendment 3 to PADR-101, with the `plain_number` warning). A name like `email` or `phone` offers only "is filled in" and "is
+empty". A URL name whose mapping points to a field with a right is no condition field (as for the paths of M16-08c). Click ids (`inquiry.click.<name>`: the kept click names, and `fbc`, `fbp`,
+`ctwa_clid`) can only be asked "is there one"; the database is asked only whether one is there (`click-kept.ts`), so an id never reaches a run. "None" is answered only while none can have
+been deleted yet (the lead's visit, its first touch or the time it was stored, is less than 90 days old); else `blocked_value_expired`. Known gap until the
+mark `had_click` (next migration): a click older than the lead (a click time told by the website script, or a WhatsApp click of up to 89 days copied from the thread by chat-fill)
+can be deleted while the lead is young, and then reads "empty". The clock's time reaches the port as a parameter of
+`read`. A URL name that is later ignored, removed or mapped to a field with a right is no longer a fact: publish answers `unknown_field`, a run `blocked_unknown_field`, never "empty". The rights
+are those of every lead fact (`inquiries.view` for the whole business), so the list of condition fields, the run history and "Try it" treat them alike. Extra: GET /v1/inquiries/{id}/visit sends
+the header `Click-Ids-Kept` (`gclid;until="2027-03-14"`, the names and deletion days of the kept click ids, never an id; a header because the answer's schema is closed); one CHANGELOG point.
+Tests (test-writer): `test/workflow-url-value-conditions.test.ts`, `test/inquiry-visit-click-header.test.ts`. Reviewed 2026-12-26 by isolation-auditor: safe to merge.
 Isolation cases: a field, stage, person, source or Location of another tenant is refused at publish.
 Reviewers: isolation-auditor, independent-reviewer.
 
@@ -645,13 +657,22 @@ steps while runs of it are kept is refused (400 `setups.id` `reused`, also in th
 Reviewers: ui-reviewer, isolation-auditor.
 
 ## M16-08e Try it, starting examples and run history
-Status: todo · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
+Status: in progress (Claude Code; part 1, the server of "try it", built 2026-12-26 on branch `m16-08e-try-it`; open: the try panel, run history, examples) · Depends on: M16-08d · Migration: no · Decisions: PADR-051, 070
 Steps: (1) "Try with a lead": which Setups match and which condition failed, only for a lead the person may see; (2) run history per Setup; (3) four examples, off: Google lead, Facebook lead, lead without
 source, repeated lead.
 - [ ] A try changes nothing, sends nothing and leaves no run.
 - [ ] The history names the Setup and the condition that failed, without values.
 Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
+Part 1 built 2026-12-26 (server only, no migration; outline `.local/m16-plans/m16-08e-try-outline.md`): `POST /v1/workflows/{id}/try` with `entity_id`, `version` (draft, or the live
+version) or the builder's unsaved `definition` (checked as a save checks it). Staff only, `workflows.manage`, 20 tries a minute per person. The request's transaction is made read-only before
+anything is read (`readOnlyFromHere` in `src/platform/db`: PostgreSQL then refuses every write, and refuses to switch back; refused inside a savepoint), so a try cannot write a run, a work
+item, an event, a notice or an audit row. The conditions are judged by the engine's own function, moved unchanged out of the timer into `src/platform/automation/judge.ts`. The lead
+follows the Lead page's rule (`leadForViewer`, now shared with the Lead routes); a held lead (also for a holder, so nothing is audited) or an erased one is 404 like another business's. A
+condition on a field the person may not read (the run-history rule), on the tags of a Contact whose tags the tags route would refuse them (a treating relationship is not enough there) or on visits without `bookings.view` for the whole business
+(a visit condition reads the Contact's bookings in every Location) answers `not_shown`, and so does its Setup. The answer holds the builder's Setup and condition ids, positions and codes, never a value or a title, and
+lists what a try cannot tell (`messages_checked_when_it_runs`, `changes_by_earlier_setups`, `already_running`, `step_guards`); a start filter is `not_judged`. Leads only: another start is 400
+`trigger_event` `not_supported`. Tests (test-writer): `test/db-read-only.test.ts`, `test/workflow-try-api.test.ts`. Reviewed 2026-12-26 by isolation-auditor (two rounds; the tags rule repaired in the second): safe to merge.
 
 ## M16-08f Messages in lead automations
 Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2a done 2026-12-26 (migration 000096); F2b to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
@@ -786,7 +807,7 @@ Reviewers: isolation-auditor, ui-reviewer.
 # Part C — Meta results
 
 ## M16-13a Connect Meta and send results of lead-form leads
-Status: in progress · part 1 (the adapter: exact requests, answers, token check; nothing calls it yet) done 2026-12-26; part 2 (account lookup per business, wiring, check when connecting, texts) is to do · Depends on: M16-12b · Migration: no (its table came with C0, 000093) · Decisions: PADR-041, 045, 101
+Status: done 2026-12-26 (two parts: the adapter; account lookup per business, wiring, check when connecting; audit: safe to merge). Tested on a made-up Meta only; the first real send waits for a real account · Depends on: M16-12b · Migration: no (its table came with C0, 000093) · Decisions: PADR-041, 045, 101
 Steps: (1) read Meta's facts again; (2) connect with a dataset id and an Events Manager token, kept in the secret store; (3) the exact fields of the table, one event per request; (4) error
 classes: expired, refused, blocked, busy; (5) the go-live check list: the business opens "Manage categories" in Events Manager and says what is limited; (6) simulator.
 - [ ] The request holds exactly the fields of the table; a test fails on any extra field.
@@ -801,6 +822,7 @@ Meta's facts read again 2026-12-26 (recommended options taken under the owner's 
 - Connecting checks the token once by reading the dataset's name. Only "Meta did not accept this token" saves nothing; any other answer is saved with "Meta did not let us check it. The first result will show whether it works."
 - For part 2 (safety review 2026-12-26): the account is read in the turn's own business, from the active row only, with purpose, dataset and secret reference of the same row; one sender per business; test seams never from configuration; the token check runs before anything is stored; the same dataset typed for test and live gets a warning (test events would count live), never a block.
 - Go-live check list (words with links, nothing blocks): choose the data source category (Meta gives 60 days, then limits by itself); on a limited dataset someone confirms our event names in Events Manager; Meta's test code is not a sandbox, so a test uses a second dataset; do not change the dataset later.
+Part 2 built 2026-12-26 (no migration; outline `.local/m16-plans/m16-13a2-outline.md` with the orchestrator's points on top): the account of a turn is read by `adConnectionAccount(tx, platform, id)` in the work item's business only, from the one active row (purpose, account, WhatsApp account, secret reference of that row); `metaAdSenders` makes one Meta adapter per business in the production worker (outside production the simulator as before, or no sender); the adapter refuses Meta's host outside production (`refused_outside_production`, also with NODE_ENV unset). Connect and Swap ask Meta once, after the checks and before anything is stored, with no transaction open: a refused token keeps nothing (400 `token` `refused_by_meta`); "not checked" or no answer saves it with `health_code` `not_checked` and the warning `token_not_checked`. Warning `test_dataset_is_live` (connection and platform) when Meta's test and results connections name one dataset. A result with only a hashed phone or e-mail goes to Meta as a non-web event (`matchKeys`: 7 days, repeats within 48 hours; accepted by inference from Meta's pages, no example). The go-live check list stays fixed words on the Meta card (no new answer field). The lead event source is "CRM" until the owner names the product.
 Isolation cases: the token of one business is never used for another; another tenant's connection answers 404.
 Reviewers: migration-reviewer, isolation-auditor.
 
@@ -843,8 +865,9 @@ Isolation cases: the sign-in belongs to the business that started it; another te
 Reviewers: migration-reviewer, isolation-auditor, ui-reviewer.
 
 ## M16-14b Send results to Google by click id
-Status: todo · Depends on: M16-14a · Migration: no · Decisions: PADR-049, 101
+Status: in progress · part 1 (the adapter alone: exact requests, first answers, status questions, value 0, pace; nothing calls it yet) done 2026-12-26; part 2 (account lookup and access token cache per business, wiring, value frozen at the first attempt, share of the day per business, Swap ends `checking` rows) is to do after M16-14a part 2 · Depends on: M16-14a · Migration: no · Decisions: PADR-049, 101; decisions `.local/m16-plans/m16-14b-decisions.md`
 Steps: (1) the exact fields of the table; (2) keep `request_id`, ask for the result after 30 minutes and up to 24 hours; (3) "test" uses validate-only; (4) value 0 for a wrong event; (5) simulator.
+Part 1 (branch `m16-14b-google-adapter`): `src/platform/adresults/google.ts` (fixed host `datamanager.googleapis.com`, one event per request, token handed in and sent in the Authorization header only, `GooglePace`: 250 a minute for sending and 250 for status questions apart, at most 10 in flight, per process) and `google-errors.ts` (reason first, then status; codes only). The port has a new check answer `not_known` (a duplicate transaction id, or the status is gone): the row ends `unknown` (`no_answer`), never accepted or refused; the simulator and the contract know it. Tests: `test/ad-google-adapter.test.ts` on the fake `test/support/google-ads-fake.ts`, and the shared contract over the adapter (`answersLater`: a live send is `taken`, the result comes from the status question). The adapter says `daily_limit` with scope `app` for every per-day limit (Google documents only per-project limits; see the item on scope `account` below), so the contract's `account` case is skipped for Google.
 - [ ] The request holds exactly the fields of the table: no phone or e-mail unless the business switched it on, and then only hashed.
 - [ ] "Accepted" is shown only after Google's result, not after its first answer.
 - [ ] A click older than 90 days is `too_old` (63 days when only a hashed phone or e-mail is sent); expired access loses no result that is still young enough.

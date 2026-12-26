@@ -22,6 +22,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Pipeline, PipelineContext } from '../http/auth.ts';
 import { ProblemError } from '../http/problems.ts';
+import type { RateLimiter } from '../http/rate-limit.ts';
 import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
 import { isUuid } from '../ids.ts';
 import type { Actor } from '../policy/index.ts';
@@ -61,6 +62,7 @@ import {
 } from './reads.ts';
 import type { AutomationRegistry } from './registry.ts';
 import { SETUP_LIMITS } from './setups.ts';
+import { tryWorkflow } from './try.ts';
 import { TYPED_VALUE_MAX, VALUES_MAX } from './typed-value.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -248,6 +250,8 @@ export interface WorkflowRouteDeps {
    * `members.manage` (who reads the same on GET /v1/members). Without it every person's label is null.
    */
   identityKeys?: IdentityKeys;
+  /** M16-08e: the server's rate limiter, for the "try it" bucket (20 a minute per person) */
+  limiter?: RateLimiter;
 }
 
 const encode = (id: string) => Buffer.from(id).toString('base64url');
@@ -1024,6 +1028,105 @@ export function registerWorkflowRoutes(
       });
       if (r.replayed) reply.header('idempotent-replayed', 'true');
       return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  // M16-08e: "try it" - what this automation would do for one lead, judged by the engine's own function, in a read-only
+  // transaction (try.ts). No Idempotency-Key: it changes nothing, like a preview. Ids and codes only; never cached.
+  const nullableText = { type: ['string', 'null'] } as const;
+  app.post<{
+    Params: { id: string };
+    Body: { entity_id: string; version?: 'draft' | 'published'; definition?: WorkflowDefinition };
+  }>(
+    '/v1/workflows/:id/try',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['entity_id'],
+          additionalProperties: NOTHING,
+          properties: {
+            entity_id: { type: 'string', format: 'uuid' },
+            version: { type: 'string', enum: ['draft', 'published'] },
+            definition: definitionSchema,
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: [
+              'version',
+              'trigger_event',
+              'judged_at',
+              'blocked',
+              'start_filter',
+              'setups',
+              'not_checked',
+            ],
+            properties: {
+              version: { anyOf: [{ type: 'string', enum: ['draft'] }, { type: 'integer' }] },
+              trigger_event: { type: 'string' },
+              judged_at: { type: 'string' },
+              blocked: nullableText,
+              start_filter: {
+                type: ['object', 'null'],
+                required: ['field', 'result'],
+                properties: { field: { type: 'string' }, result: { type: 'string' } },
+              },
+              setups: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['setup_id', 'position', 'result', 'reason', 'conditions', 'steps'],
+                  properties: {
+                    setup_id: { type: 'string' },
+                    position: { type: 'integer' },
+                    result: { type: 'string' },
+                    reason: nullableText,
+                    conditions: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['condition_id', 'position', 'result', 'reason'],
+                        properties: {
+                          condition_id: nullableText,
+                          position: { type: 'integer' },
+                          result: { type: 'string' },
+                          reason: nullableText,
+                        },
+                      },
+                    },
+                    steps: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['step_id', 'type', 'action'],
+                        properties: { step_id: nullableText, type: { type: 'string' }, action: nullableText },
+                      },
+                    },
+                  },
+                },
+              },
+              not_checked: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, (p) =>
+        tryWorkflow(
+          p,
+          { clock, automation, ...(deps.limiter ? { limiter: deps.limiter } : {}) },
+          {
+            workflowId: req.params.id,
+            entityId: req.body.entity_id,
+            ...(req.body.version !== undefined ? { version: req.body.version } : {}),
+            ...(req.body.definition !== undefined ? { definition: req.body.definition } : {}),
+          },
+        ),
+      );
+      return reply.header('cache-control', 'no-store').send(body);
     },
   );
 

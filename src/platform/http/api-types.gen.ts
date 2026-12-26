@@ -484,6 +484,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workflows/{id}/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What this automation would do for one lead, without doing it
+         * @description Staff only (a service client gets 403); needs `workflows.manage`; 20 tries a minute per person (then 429). Judges the Setups of the draft (or, with `version` `published`, of the live version; with `definition`, of unsaved work, checked as a save checks it) for one lead, by the same rules a run uses, on the lead as it is now and at the platform's time. It changes nothing, sends nothing and leaves no run, task, event, notice or audit entry. The lead must be one the caller may open: another business's, an unknown, another Location's, a held or an erased lead is 404. A condition on a field the caller may not read, on the tags of a Contact they may not open, or on visits without `bookings.view` for the whole business (a visit condition reads the Contact's bookings in every Location) is `not_shown`, and so is its Setup. Only automations that start from a lead can be tried (else 400 `trigger_event` `not_supported`). Ids, positions and codes only: never a value of the lead, never a Setup's title. `not_checked` lists what a try cannot tell (messages are checked again when they are sent).
+         */
+        post: operations["tryWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workflows/{id}/versions": {
         parameters: {
             query?: never;
@@ -1241,7 +1261,7 @@ export interface paths {
         };
         /**
          * The website visit of an Inquiry
-         * @description Needs `inquiries.view` in the Inquiry's Location; another tenant's id, an unknown id, a malformed id, an Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the same 404, and a holder's read is audited. The first and the latest touch of the visit that came with the Inquiry, each `null` when there was none: when it was, the page and the referring site (cleaned: no query, no fragment) and the URL values the business keeps, with their labels. A value is left out when a mapping of its URL name points to a field the caller may not read at the Inquiry's Location (also an archived or purged one, by its right). Never a click id, a visitor id or a lead id of another platform. Not cached (`no-store`).
+         * @description Needs `inquiries.view` in the Inquiry's Location; another tenant's id, an unknown id, a malformed id, an Inquiry outside the caller's Locations and a held Contact's Inquiry (without `retention_hold.view`) answer the same 404, and a holder's read is audited. The first and the latest touch of the visit that came with the Inquiry, each `null` when there was none: when it was, the page and the referring site (cleaned: no query, no fragment) and the URL values the business keeps, with their labels. A value is left out when a mapping of its URL name points to a field the caller may not read at the Inquiry's Location (also an archived or purged one, by its right). Never a click id, a visitor id or a lead id of another platform. Not cached (`no-store`). The header `Click-Ids-Kept` says which click ids of the Inquiry are kept now and until which day, never an id.
          */
         get: operations["getInquiryVisit"];
         put?: never;
@@ -6354,7 +6374,7 @@ export interface paths {
         };
         /**
          * The ad platforms and what is sent to them
-         * @description Needs `ad_results.view` for the whole business. Meta first, then Google: the setting (mode, the moments, the switches, its version), every Location with its switch, how many results wait or are being checked by the platform (the whole business), the connections (never a token or its reference, only `token_set`) and the warnings. A warning never blocks.
+         * @description Needs `ad_results.view` for the whole business. Meta first, then Google: the setting (mode, the moments, the switches, its version), every Location with its switch, how many results wait or are being checked by the platform (the whole business), the connections (never a token or its reference, only `token_set`) and the warnings. A warning never blocks. The `Allow` header says what the caller may do: `GET, PATCH` with `ad_results.manage`, `GET` without, so a page can hide the changes the server would refuse.
          */
         get: operations["listAdResultPlatforms"];
         put?: never;
@@ -6503,7 +6523,7 @@ export interface paths {
         get?: never;
         /**
          * Connect or swap a Meta connection
-         * @description Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The first Connect sends no `If-Match`; a Swap sends the ETag of the connection shown for this purpose (428 without, 412 when another was made or changed meanwhile, or another Connect of the same purpose runs at that moment). A connection with status `needs_token` (Meta refused its token) is mended the same way: enter a new token with that connection's ETag. 412 with errors[] `connection` / `connect_ended` when this Connect was ended while its token was being stored (start again). The dataset id (and for `whatsapp` the WhatsApp account id) may be typed with spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited, and Meta is not called here. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
+         * @description Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a second-factor verification within the last 10 minutes. The first Connect sends no `If-Match`; a Swap sends the ETag of the connection shown for this purpose (428 without, 412 when another was made or changed meanwhile, or another Connect of the same purpose runs at that moment). A connection with status `needs_token` (Meta refused its token) is mended the same way: enter a new token with that connection's ETag. 412 with errors[] `connection` / `connect_ended` when this Connect was ended while its token was being stored (start again). The dataset id (and for `whatsapp` the WhatsApp account id) may be typed with spaces or dashes. The token goes to the secret store only: it is never answered, logged or audited. Before anything is stored, Meta is asked once whether it takes the token (in production): when Meta refuses the token, nothing is kept and the answer is 400 with errors[] `token` / `refused_by_meta`; when Meta does not let us check it or does not answer, the connection is saved with `health_code` `not_checked` and the warning `token_not_checked` (the first result shows whether it works). For `whatsapp` the check can only refuse: any other answer is saved as `not_checked` with that warning. 503 `database_unavailable` when no secret store is set up. Audited as `ad_result_connection.connected`.
          */
         put: operations["connectMetaAdResults"];
         post?: never;
@@ -6565,7 +6585,7 @@ export interface components {
             token_set: boolean;
             version: number;
         };
-        /** @description The working connection after a Connect or a Swap, with its warnings (`health_categories`, `new_dataset`, `whatsapp_double_count`). */
+        /** @description The working connection after a Connect or a Swap, with its warnings (`health_categories`, `new_dataset`, `whatsapp_double_count`, `token_not_checked`, `test_dataset_is_live`, that is Meta's test and results connections name one dataset, so test events would count live). */
         AdResultConnectionMade: {
             /** Format: uuid */
             id: string;
@@ -6620,7 +6640,7 @@ export interface components {
             connections: components["schemas"]["AdResultConnection"][];
             /** @description Whether this system can send to this platform at all yet. While false, results wait and end `too_old`. */
             sending_available: boolean;
-            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`, `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is), `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet). */
+            /** @description Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`, `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is), `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on: a lead won again after the restore can count twice in WhatsApp ads), `sending_not_available` (on, but this system cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the same way, and not for a token that was only not checked). */
             warnings: string[];
         };
         AdResultPlatformChange: {
@@ -10107,6 +10127,61 @@ export interface components {
             /** @default false */
             allow_chained: boolean;
         };
+        WorkflowTryInput: {
+            /**
+             * Format: uuid
+             * @description The lead to try with.
+             */
+            entity_id: string;
+            /**
+             * @description The draft (the live version when there is no draft), or the live version.
+             * @default draft
+             * @enum {string}
+             */
+            version: "draft" | "published";
+            /** @description Unsaved work of the builder, tried with the trigger of the stored draft; not with `published`. */
+            definition?: components["schemas"]["WorkflowDefinitionInput"];
+        };
+        WorkflowTry: {
+            /** @description `draft`, or the number of the live version that was tried. */
+            version: "draft" | number;
+            trigger_event: string;
+            /** Format: date-time */
+            judged_at: string;
+            /** @description `blocked_unreadable` when the definition cannot be read at all (a run would be blocked); else null. */
+            blocked: string | null;
+            /** @description The field a field-changed start waits for; a try has no change, so it is not judged. */
+            start_filter: {
+                field: string;
+                /** @enum {string} */
+                result: "not_judged";
+            } | null;
+            setups: {
+                /** @description The id the builder gave the Setup (`setup_1` for the older form). */
+                setup_id: string;
+                position: number;
+                /** @enum {string} */
+                result: "match" | "no_match" | "blocked" | "not_shown";
+                /** @description `setup_not_matched`, or the blocking code (`blocked_*`), as the run history names them; null when it fits. */
+                reason: string | null;
+                conditions: {
+                    /** @description The id the builder gave the condition. */
+                    condition_id: string | null;
+                    position: number;
+                    /** @enum {string} */
+                    result: "true" | "false" | "blocked" | "not_shown";
+                    /** @description `condition_true`, `setup_condition_false` or a `blocked_*` code, as the run history names them; null when not shown. */
+                    reason: string | null;
+                }[];
+                /** @description The steps a fitting Setup would take; empty for any other result. */
+                steps: {
+                    step_id: string | null;
+                    type: string;
+                    action: string | null;
+                }[];
+            }[];
+            not_checked: ("messages_checked_when_it_runs" | "changes_by_earlier_setups" | "already_running" | "step_guards")[];
+        };
         WorkflowDraftCreate: {
             name: string;
             trigger_event: string;
@@ -11685,6 +11760,41 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    tryWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowTryInput"];
+            };
+        };
+        responses: {
+            /** @description The verdict of each Setup and of each of its conditions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowTry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
@@ -13367,6 +13477,8 @@ export interface operations {
             /** @description The visit. */
             200: {
                 headers: {
+                    /** @description The click ids the Inquiry has now (for example `gclid`, `fbclid`, `msclkid`), as an RFC 9651 list, each with the day (UTC) the 90-day deletion takes it: `gclid;until="2027-03-14", msclkid;until="2027-02-01"`. A name without `until` is due now. Absent when the Inquiry has none. Never the id itself. */
+                    "Click-Ids-Kept"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -24083,6 +24195,8 @@ export interface operations {
             /** @description Both platforms. */
             200: {
                 headers: {
+                    /** @description What the caller may do here, `GET, PATCH` or `GET`. */
+                    Allow?: string;
                     [name: string]: unknown;
                 };
                 content: {

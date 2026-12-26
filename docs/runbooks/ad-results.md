@@ -44,6 +44,14 @@ How it works: the tool writes a marker far ahead into the pace column `slow_unti
 platform-wide, about 200 years for one business). Every writer of that column keeps the later time, so no answer of a platform can
 shorten a stop. Exit code 3 means some businesses failed (their ids are printed): run the same command again, it is safe to repeat.
 
+## Meta in production
+
+Only the production worker sends to Meta; development, tests and CI cannot (the adapter refuses Meta's address outside production).
+A Connect or Swap asks Meta once whether it takes the token, before anything is stored. "Meta did not accept this token" keeps
+nothing. Any other answer, or none, saves the connection with `health_code` `not_checked`; the first result shows whether it works.
+Before the first real business: the owner's own test dataset (a second dataset: Meta's test code is not a sandbox), one lead-form
+lead, and Events Manager shows the event.
+
 ## Daily limits
 
 A platform's `daily_limit` answer says whose limit it is:

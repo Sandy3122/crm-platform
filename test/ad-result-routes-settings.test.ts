@@ -333,6 +333,38 @@ describe('Go live', () => {
     expect(await platformEntry(r, s.admin, 'google')).toMatchObject({ mode: 'off' });
   });
 
+  it('a connection that cannot send (blocked, access expired, token to enter again) warns `connection_not_working`, never beside `no_connection_main`; not_checked does not', async () => {
+    const s = await r.side('Live not working');
+    const p = await plant(r, s);
+    const codes = async () => warningCodes(await platformEntry(r, s.admin));
+    const set = (sql: string) =>
+      r.root.query(`update adresult.connection set ${sql} where id = $1`, [p.connectionId]);
+    expect(await codes()).not.toContain('connection_not_working');
+    await set(`health_code = 'not_checked'`);
+    expect(await codes()).not.toContain('connection_not_working');
+    for (const sql of [
+      `health = 'blocked', health_code = null`,
+      `health = 'access_expired', health_code = 'token_expired'`,
+      `status = 'needs_token', secret_ref = null, health = 'ok', health_code = null`,
+    ]) {
+      await set(sql);
+      const c = await codes();
+      expect(c, sql).toContain('connection_not_working');
+      expect(c, sql).not.toContain('no_connection_main');
+    }
+  });
+
+  it('the platforms answer says in `Allow` what the person may do: `GET, PATCH` with ad_results.manage, `GET` with only view', async () => {
+    const s = await r.side('Allow header');
+    const viewer = await s.as([VIEW]);
+    const manager = await s.as([VIEW, MANAGE]);
+    const v = await r.call(viewer.cookie, 'GET', PATHS.platforms);
+    expect(v.status, v.text).toBe(200);
+    expect(v.headers.get('allow')).toBe('GET');
+    const m = await r.call(manager.cookie, 'GET', PATHS.platforms);
+    expect(m.headers.get('allow')).toBe('GET, PATCH');
+  });
+
   it('only what happens after it is sent: a lead made before, whose event is handled after going live, is not sent; one made after is', async () => {
     const s = await r.side('Live later');
     const ev = eventsRig(r);

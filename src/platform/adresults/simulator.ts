@@ -86,7 +86,11 @@ export type SimCheckBehaviour =
   /** the click is too new: the event was not kept (no longer counted); send again at `retryAt`, same event id */
   | { readonly kind: 'later'; readonly retryAt: Date }
   /** the event was refused after all (an expired or unknown click): no longer counted */
-  | { readonly kind: 'refuse'; readonly code: string };
+  | { readonly kind: 'refuse'; readonly code: string }
+  /** M16-14b: the platform cannot say what became of it (a duplicate id): it stays counted as it was */
+  | { readonly kind: 'not_known' }
+  /** M16-14b: too many questions now (nothing changes; asked again later) */
+  | { readonly kind: 'busy' };
 
 export interface ReceivedMessage {
   readonly message: AdResultMessage;
@@ -263,6 +267,11 @@ export function createSimulatedAdResults(opts: AdResultsSimulatorOptions): {
       if (t.state === 'done') return { kind: 'accepted' };
       const b = checkQueue.shift();
       if (!b) return { kind: 'taken', requestId }; // still working: ask later
+      if (b.kind === 'busy') return { kind: 'busy', retryAt: null, taken: 'no' };
+      if (b.kind === 'not_known') {
+        taken.delete(requestId);
+        return { kind: 'not_known' };
+      }
       // the platform did not keep this request after all; a copy an earlier lost try brought stays counted
       taken.delete(requestId);
       const c = counts.get(t.key);
