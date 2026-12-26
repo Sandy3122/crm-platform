@@ -570,14 +570,14 @@ Isolation cases: the changed table in the A1 catalogue test.
 Reviewers: migration-reviewer, isolation-auditor, independent-reviewer.
 
 ## M16-08b Conditions on every ordinary field
-Status: in progress 2026-12-24 (Claude Code; part 1 on branch `m16-08b-conditions`) · Depends on: M16-08a2, M16-02 · Migration: no · Decisions: PADR-004, 036, 051, 101
+Status: done 2026-12-26 (Claude Code; part 1 2026-12-24, part 2 2026-12-26) · Depends on: M16-08a2, M16-02 · Migration: no · Decisions: PADR-004, 036, 051, 101
 Steps: (0) URL values and lead facts are read through a port given at start-up, as visits are; without it the Setup is blocked; (1) UTM values and other kept URL values, directly, without a mapping: the first visit, or "latest visit" when chosen; (2) lead facts: stage, lost reason, Location, assigned person, source, new or existing customer, a repeated lead (the
 person had a lead before); (3) custom fields; (4) operators by type: equals, does not equal, contains, does not contain, is one of, is none of, greater, less, is filled in, is empty; text ignores
 capital letters and outer spaces; (5) typed values: at most 200 characters, only on allowed fields; (6) a value that looks like a phone number or e-mail address is refused; (7) office hours for leads too.
-- [ ] "UTM Source equals google and UTM Campaign contains implants" matches the right leads and no other.
-- [ ] A lead without UTM values matches "is empty" and never "contains".
+- [x] "UTM Source equals google and UTM Campaign contains implants" matches the right leads and no other.
+- [x] A lead without UTM values matches "is empty" and never "contains".
 - [x] Name, phone, e-mail, note and message are not offered, and the API refuses them. Sensitive and health fields are not offered either; the API refuses typed values and new operators on them, and the conditions of today keep running with the right they need today (amendment 3 to PADR-101).
-- [ ] Click ids can only be asked "is there one"; their value is never compared or shown.
+- [x] Click ids can only be asked "is there one"; their value is never compared or shown.
 - [x] No typed value and no field value is in run history, logs or audit.
 - [x] A viewer who may not read a field never learns the result of a condition on it: such runs are left out of the run list, a single one answers 404, and the list says that some are not shown (a gap that existed before; first planned as a code `condition_hidden`, but a run's id and time still led to the person).
 - [x] After an erasure no condition of any kind reads "empty": the Setup is blocked. In a booking with several people it goes on for the others, and no step acts for the erased one.
@@ -589,6 +589,18 @@ Persian, Hindi, full-width digits) are recognised; a name typed as a value canno
 Accepted (low, review): the counts per state and the monthly run report still count hidden runs, as totals without a record.
 UI review 2026-12-24: saving in the present editor keeps everything stored next to the steps, and an automation made of Setups cannot be changed there (before, saving would have thrown the Setups away).
 Contract: one more approved line in `api/oasdiff-ignore.txt` for the optional `some_hidden`, used under the owner's "never stop for any kind of approvals" (2026-12-24).
+Part 2 built 2026-12-26 (no migration; outline `.local/m16-plans/m16-08b2-outline.md`): the URL values a business keeps are facts of the lead's port, per business:
+`inquiry.latest_url.<name>` and `inquiry.first_url.<name>`, read by the one rule of `visitValue` (latest = the latest touch or the only one; first = the first, no fallback), text with every
+text operator; a typed value may be plain digits (campaign ids, amendment 3 to PADR-101, with the `plain_number` warning). A name like `email` or `phone` offers only "is filled in" and "is
+empty". A URL name whose mapping points to a field with a right is no condition field (as for the paths of M16-08c). Click ids (`inquiry.click.<name>`: the kept click names, and `fbc`, `fbp`,
+`ctwa_clid`) can only be asked "is there one"; the database is asked only whether one is there (`click-kept.ts`), so an id never reaches a run. "None" is answered only while none can have
+been deleted yet (the lead's visit, its first touch or the time it was stored, is less than 90 days old); else `blocked_value_expired`. Known gap until the
+mark `had_click` (next migration): a click older than the lead (a click time told by the website script, or a WhatsApp click of up to 89 days copied from the thread by chat-fill)
+can be deleted while the lead is young, and then reads "empty". The clock's time reaches the port as a parameter of
+`read`. A URL name that is later ignored, removed or mapped to a field with a right is no longer a fact: publish answers `unknown_field`, a run `blocked_unknown_field`, never "empty". The rights
+are those of every lead fact (`inquiries.view` for the whole business), so the list of condition fields, the run history and "Try it" treat them alike. Extra: GET /v1/inquiries/{id}/visit sends
+the header `Click-Ids-Kept` (`gclid;until="2027-03-14"`, the names and deletion days of the kept click ids, never an id; a header because the answer's schema is closed); one CHANGELOG point.
+Tests (test-writer): `test/workflow-url-value-conditions.test.ts`, `test/inquiry-visit-click-header.test.ts`. Reviewed 2026-12-26 by isolation-auditor: safe to merge.
 Isolation cases: a field, stage, person, source or Location of another tenant is refused at publish.
 Reviewers: isolation-auditor, independent-reviewer.
 
