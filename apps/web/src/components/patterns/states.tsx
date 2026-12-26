@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { maintenanceWords, suspendedWords } from '@/api/errors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,6 +24,7 @@ import {
 } from '@/components/ui/empty-state';
 import { Icon } from '@/components/ui/icon';
 import { Skeleton } from '@/components/ui/skeleton';
+import { maintenanceWords, suspendedWords } from '@/lib/standing-words';
 import { cn } from '@/lib/utils';
 
 /** Translate through the Lingui runtime; the English message is the fallback until catalogues are extracted. */
