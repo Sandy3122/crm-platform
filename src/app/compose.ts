@@ -129,7 +129,7 @@ import {
 } from '../platform/policy/index.ts';
 import { deleteServiceRelationshipsOfContacts } from '../platform/relationship/index.ts';
 import { createAdNameLookup } from '../platform/reporting/index.ts';
-import { erasureKeyMissing, fingerprintKeys } from '../platform/retention/index.ts';
+import { erasureKeyMissing, type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
@@ -202,22 +202,29 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
  * Erasure of a Contact also removes who-treats-them (M2-08, PADR-033): the projection holds a Contact id per doctor, so
  * the erased person must leave it. The platform owns the table; this hook is the composition root's glue.
  */
-const serviceRelationshipErasureHook: ErasureHook = async (c, e) => {
-  // M2 audit F2: the free text staff typed about the person's visits (seat, cancel and slot reasons) goes with them.
-  // FIRST: it locks the person's Bookings, and the booking commands take the Booking before the relationship lock
-  // below, so the two run in the same order (no deadlock).
-  const bookingText = await scrubBookingTextOfContacts(c.tx, e.erasedIds, async (ids) => {
-    const erased = new Set<string>();
-    for (const id of ids) if ((await getContact(c.tx, id))?.status === 'erased') erased.add(id);
-    return erased;
-  });
-  return {
-    service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
-    // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
-    break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
-    ...bookingText,
+const serviceRelationshipErasureHook =
+  (keys: FingerprintKeys | undefined): ErasureHook =>
+  async (c, e) => {
+    // M2 audit F2: the free text staff typed about the person's visits (seat, cancel and slot reasons) goes with them.
+    // FIRST: it locks the person's Bookings, and the booking commands take the Booking before the relationship lock
+    // below, so the two run in the same order (no deadlock).
+    const bookingText = await scrubBookingTextOfContacts(
+      c.tx,
+      e.erasedIds,
+      async (ids) => {
+        const erased = new Set<string>();
+        for (const id of ids) if ((await getContact(c.tx, id))?.status === 'erased') erased.add(id);
+        return erased;
+      },
+      keys,
+    );
+    return {
+      service_relationships: await deleteServiceRelationshipsOfContacts(c.tx, e.erasedIds),
+      // M2-09: the note of a break-glass grant is free text about the person; it goes with them, the grants end
+      break_glass_grants: await scrubBreakGlassGrantsOfContacts(c.tx, e.erasedIds, c.clock),
+      ...bookingText,
+    };
   };
-};
 
 /**
  * M4-10 (review M1): erasing a Contact overwrites it in place (it keeps its id), so its contact-time preference (a
@@ -781,7 +788,7 @@ export function composeApi(deps: {
       taskErasureHook,
       conversationErasureHook,
       dealErasureHook,
-      serviceRelationshipErasureHook,
+      serviceRelationshipErasureHook(keys),
       contactTimeErasureHook,
       unmappedAnswerErasureHook,
       leadSourceTestErasureHook,
