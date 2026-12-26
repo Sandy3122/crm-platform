@@ -694,3 +694,55 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - The way back (`/ads/connections?google=connected|cancelled|failed|lists_refused`): one calm sentence in the Google card (`role="status"`, takes focus, can be dismissed), the parameter is removed from the address at once, the page is read again.
 - No Google client on this system (server warning `google_sign_in_not_available`): a sentence and no button. The folded "Before you go live with Google" list (`GoogleChecklist`, shared `Checklist` with the Meta one) holds three facts with a source: a sent value cannot be taken back, hashed phone and e-mail stay off unless wanted, a click with only gbraid or wbraid sends neither. Test: `tests/ads-google.spec.ts` (4 browser tests; part B adds at most one more).
 - "Choose from a list" (M16-14c, part B): its own lazy chunk (`google-lists.tsx`, with `google-lists-data.ts` and `google-lists-words.ts`), opened by a button that is drawn only when the platforms answer carries `Ad-Result-Lists: google`. Step 1 says in one sentence what the wider access is and goes to Google (a sign-in with no numbers); `?google=pick` brings the person back and the sheet opens at the accounts. Step 2 lists the accounts (managers and test accounts named, an account below a manager says so), step 3 the conversion actions with their notes and the account that owns them, then "Save account" (second factor, the connection's version). The daily limit (429 with a time, shown at once: the client no longer waits when the time is longer than 30 seconds), 2-step verification, no access, Google not answering, truncated and `google_lists_limit_near` each have words; none blocks typing the numbers. Lists are read live, kept under a key outside the ad-result root, dropped when the sheet closes; Cancel ends the pick (`DELETE .../google/pick`). The routes are typed by hand through one loose client until the generated types of the 14c server branch arrive. Tests: `tests/ads-google.spec.ts` (5 browser tests in all, the limit).
+
+## Operator console (M17-05): its own components, and what it reuses from here
+
+The console (`apps/ops`, PADR-102) imports this app's `components/ui`, `components/patterns` and `lib` through its `@/`
+alias and copies none of them; dependency-cruiser keeps it from reaching anything else here, even through indirect
+imports (`ops-never-reaches-web-internals`). Its own components live in `apps/ops/src/components/` and are listed here,
+so one register holds every component the two apps ship. Bundle figures are the console's (`apps/ops`, `size-limit`,
+measured 2026-12-26): all JavaScript 157.9 of 175 kB gzip, CSS 10.2 of 15 kB. The CRM's bundle is checked to hold no
+console code (`apps/ops/build/check-web-bundle.ts`).
+
+### uqr (library, console only)
+- Source: npm `uqr` (QR code encoder) · URL: https://www.npmjs.com/package/uqr · Version: 0.1.3, pulled 2026-12-26
+- Licence: MIT (checked 2026-12-26 in its package.json and LICENSE)
+- Dependencies added: `uqr` 0.1.3 in `apps/ops` only; it has no dependencies of its own · Bundle cost: about 3.7 kB gzip
+  (only `encode`, minified)
+- Adaptations: none to the library; `QrCode` draws its grid of squares as SVG in React. The authenticator address is
+  never sent anywhere to be drawn (no QR service, no third-party request).
+- Gallery: none (console) · Tests: `apps/ops/tests/sign-in.spec.ts` (set-up step)
+- Used in: `apps/ops/src/components/qr-code.tsx`
+
+### CodeField
+- Source: project (on `FormField` + `Input`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.3 kB gzip
+- Adaptations: one field for a 6-digit code (`inputMode="numeric"`, `autocomplete="one-time-code"`, `maxLength` 6,
+  `dir="ltr"` so the digits read left to right in Arabic too); its error comes from the form, said once
+- Gallery: none (console) · Tests: `apps/ops/tests/sign-in.spec.ts`
+- Used in: `apps/ops/src/pages/sign-in.tsx`, `apps/ops/src/components/step-up-dialog.tsx`
+
+### QrCode
+- Source: project (on `uqr`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: `uqr` 0.1.3 (above) · Bundle cost: under 0.3 kB gzip besides `uqr`
+- Adaptations: an SVG with `role="img"` and a label; dark squares on a white field in both themes (scanners need the
+  contrast), the quiet border kept; drawn from the `otpauthUri` on the device only
+- Gallery: none (console) · Tests: `apps/ops/tests/sign-in.spec.ts`
+- Used in: `apps/ops/src/pages/sign-in.tsx` (authenticator set-up)
+
+### IdleWatch
+- Source: project (on `DialogContent` with `role="alertdialog"`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.5 kB gzip
+- Adaptations: a warning 2 minutes before the 30-minute idle limit, then sign-out; activity in any open tab counts (one
+  BroadcastChannel, no personal data); while the warning is open keys and clicks do not count, so only "Stay signed in"
+  or Escape keep the session and the keyboard can reach "Sign out now"
+- Gallery: none (console) · Tests: `apps/ops/src/session/idle.test.ts`, `apps/ops/tests/screenshots.spec.ts` (local only)
+- Used in: `apps/ops/src/components/layout.tsx`
+
+### StepUpDialog
+- Source: project (on `DialogContent`, `CodeField`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.5 kB gzip
+- Adaptations: the one authenticator prompt the fetch client opens on `403 step_up_required`; requests that need it at
+  the same time share one prompt; closing it (or the session ending) cancels the waiting request
+- Gallery: none (console) · Tests: `apps/ops/src/api/client.test.ts`, `apps/ops/src/session/store.test.ts`
+- Used in: `apps/ops/src/main.tsx`
