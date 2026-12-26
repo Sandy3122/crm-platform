@@ -46,6 +46,10 @@ export const platformExportSources: readonly ExportSource[] = [
     entity: 'memberships',
     table: 'iam.membership',
     columns: ['id', 'kind', 'status', 'expires_at', 'created_at', 'removed_at'],
+    // M17-17 (05f section 49 point 6): staff, and operator Memberships the business itself approved (support access, its
+    // own list shows them); a founder look's Membership was never the business's to see, so its export leaves it out
+    where: sql`(t.kind = 'staff' or exists (select 1 from iam.operator_access_request r
+                where r.tenant_id = t.tenant_id and r.membership_id = t.id))`,
   }),
   tableSource({
     entity: 'roles',
