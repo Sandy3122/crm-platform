@@ -10,6 +10,7 @@ import { expect, it } from 'vitest';
 /** Each calls one fixed vendor host from our own configuration, never an address a customer typed. */
 const ALLOWED = [
   'src/modules/integration/unite-kinds.ts', // Unite
+  'src/platform/adresults/google-ads-read.ts', // Google Ads lists (M16-14c): googleads.googleapis.com, production only, test seams otherwise
   'src/platform/adresults/google-oauth.ts', // Google sign-in (accounts.google.com, oauth2.googleapis.com)
   'src/platform/adresults/google.ts', // Google Data Manager (M16-14b): one fixed host, the test address only through test seams
   'src/platform/adresults/meta.ts', // Meta Conversions API (M16-13a): one fixed host, the test address only through test seams
