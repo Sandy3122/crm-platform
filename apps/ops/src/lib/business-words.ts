@@ -4,6 +4,7 @@ import { OpsError } from '@ops/api/client';
 import type { BusinessState } from '@ops/lib/business-filters';
 import { i18n } from '@ops/lib/i18n';
 import { problemWords } from '@ops/lib/problem-words';
+import { laterActionWord } from '@ops/lib/step-words';
 import { t } from '@ops/lib/t';
 
 export function stateWord(state: BusinessState): string {
@@ -64,7 +65,7 @@ export function actionWord(action: string): string {
     'bundle.record': t('ops.action.bundleRecord', 'Bundle recorded'),
     'payment.record': t('ops.action.paymentRecord', 'Payment recorded'),
   };
-  return words[action] ?? action;
+  return words[action] ?? laterActionWord(action) ?? action;
 }
 
 export function resultWord(result: BusinessAction['result']): string {
