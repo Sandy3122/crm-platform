@@ -11,7 +11,9 @@
 --    when the mail names one, and the keyed hash of the address (HMAC, the identity key; never the address). Never rewritten;
 --    rows older than 90 days are deleted by the recorder, so crm_app may delete but never update.
 --  * platform.tenant gets a check that its id is never the nil uuid: the secret store keeps platform app keys at that scope
---    (PLATFORM_SECRET_SCOPE), so no business may ever have it as its id. Added NOT VALID, then validated (a short lock only).
+--    (PLATFORM_SECRET_SCOPE), so no business may ever have it as its id. Added NOT VALID under an ACCESS EXCLUSIVE lock that
+--    is held for a moment only and waited for at most 1 s (lock_timeout), then validated under SHARE UPDATE EXCLUSIVE, which
+--    lets reads and writes of platform.tenant go on while every row is checked.
 -- Expand only: new tables and one check every existing row already meets; nothing reads the tables in the previous release.
 set local lock_timeout = '5s';
 
@@ -20,14 +22,14 @@ begin
   -- re-runnable: graphile-migrate applies current.sql again on every watch
   if to_regclass('platform.platform_setting') is null then
     create table platform.platform_setting (
-      name        text primary key check (name in ('signup_daily_cap')),
+      -- a pattern only: the list of known settings is the code's (PLATFORM_SETTINGS), which refuses any other name
+      name        text primary key check (name ~ '^[a-z][a-z0-9_]{1,63}$'),
       value_int   integer not null check (value_int between 0 and 100000),
       changed_at  timestamptz not null,
       changed_by  uuid not null references platform.operator (id)
     );
     comment on table platform.platform_setting is
       'M17-20/PADR-102: platform-wide numbers an owner sets in the operator console; no row = the deployment setting';
-    grant select, insert, update (value_int, changed_at, changed_by) on platform.platform_setting to crm_app;
   end if;
 
   if to_regclass('platform.platform_key') is null then
@@ -40,8 +42,6 @@ begin
     );
     comment on table platform.platform_key is
       'M17-20/PADR-102: platform app keys in the secret store: the opaque reference and the change time only, never a value';
-    -- delete: a new key's row is removed again when the store refuses its value (src/platform/settings/index.ts)
-    grant select, insert, update (changed_at, changed_by), delete on platform.platform_key to crm_app;
     -- the reference is in src/app/secret-references.ts (the one list of reference columns); its secret is at the platform
     -- scope, so no business's orphan report ever offers it
   end if;
@@ -62,9 +62,20 @@ begin
     create index mail_delivery_address on platform.mail_delivery (address_hash, at desc);
     comment on table platform.mail_delivery is
       'M17-21/PADR-102: system e-mail attempts: kind, result, error code, business id and the HMAC of the address; never an address; kept 90 days';
-    grant select, insert, delete on platform.mail_delivery to crm_app;
   end if;
+end
+$m17_20$ language plpgsql;
 
+-- the grants outside the guards, so a re-run (graphile-migrate watch) always ends with exactly these rights
+grant select, insert, update (value_int, changed_at, changed_by) on platform.platform_setting to crm_app;
+-- delete: a new key's row is removed again when the store refuses its value (src/platform/settings/index.ts)
+grant select, insert, update (changed_at, changed_by), delete on platform.platform_key to crm_app;
+grant select, insert, delete on platform.mail_delivery to crm_app;
+
+-- platform.tenant: never the nil uuid as a business id
+set local lock_timeout = '1s';
+do $m17_20_nil$
+begin
   if not exists (
     select 1 from pg_constraint where conrelid = 'platform.tenant'::regclass and conname = 'tenant_id_not_nil'
   ) then
@@ -73,4 +84,4 @@ begin
     alter table platform.tenant validate constraint tenant_id_not_nil;
   end if;
 end
-$m17_20$ language plpgsql;
+$m17_20_nil$ language plpgsql;
