@@ -23,9 +23,12 @@ import {
   NOT_A_MESSAGE,
   planIds,
   pureHelpers,
+  readCodeTable,
   scanApp,
   scanFile,
-  idHash,
+  checkCodeTable,
+  codeOf,
+  CODES_FILE,
   sourceFiles,
   transformFile,
   uncompilable,
@@ -33,6 +36,7 @@ import {
 
 const SRC = posix.resolve(import.meta.dirname.replaceAll('\\', '/'), '..');
 const app = scanApp(SRC);
+const TABLE = readCodeTable(SRC);
 
 /** The development way: the full compiler, the message as written. */
 function development(locale: string) {
@@ -148,7 +152,7 @@ describe('the scan of the source', () => {
 
 describe('every message reads in the code the step writes as in development, en and ar', () => {
   it('the real transform, with the short ids: no difference', () => {
-    const ids = planIds(app.sites, app.strings).map;
+    const ids = planIds(app.sites, app.strings, undefined, undefined, TABLE).map;
     const bad = differences((file, code) => transformFile(file, code, undefined, ids), ids);
     expect(bad.slice(0, 5)).toEqual([]);
   }, 30_000);
@@ -364,7 +368,7 @@ describe('the step on a small app of its own', () => {
       writeFileSync(posix.join(dir, name), code);
     }
     const src = posix.join(dir, 'src');
-    const step = createMessageStep(src);
+    const step = createMessageStep(src, { 'a.b': '0', 'c.d': '1' });
     const started = step.start();
     const ids = Object.keys(files).map((name) => posix.join(dir, name));
     for (const id of ids) {
@@ -494,14 +498,14 @@ describe('short ids (M16-18): the built app reads as the development app, in eve
     for (const [id, final] of plan.map) {
       if (plan.kept.has(id)) expect(final).toBe(id);
       else {
-        // a code is the start of the id's hash: 3 characters, a few more for ids that start alike
-        expect(final).toMatch(/^[0-9a-z]{3,6}$/);
-        expect(idHash(id).startsWith(final)).toBe(true);
+        // a code is the place of the id's line in the file of codes, in base 36
+        expect(final).toBe(TABLE[id]);
+        expect(final).toMatch(/^[0-9a-z]{1,4}$/);
       }
     }
-    expect([...plan.map].filter(([id, final]) => final.length === 3 && id !== final).length).toBeGreaterThan(4000);
-    // the same id gives the same code (so a catalogue is never renamed by hand), whatever order the ids come in
-    const again = planIds([...app.sites].reverse(), [...app.strings].reverse()).map;
+    expect([...plan.map].filter(([id, final]) => id !== final).length).toBeGreaterThan(4000);
+    // the same id gives the same code whatever order the ids come in (a catalogue is never renamed by hand)
+    const again = planIds([...app.sites].reverse(), [...app.strings].reverse(), undefined, undefined, TABLE).map;
     expect([...again].sort()).toEqual([...plan.map].sort());
     expect(new Set([...plan.map.values()]).size).toBe(plan.map.size);
   });
@@ -567,7 +571,11 @@ describe('short ids (M16-18): the built app reads as the development app, in eve
             const a = dev[locale]?._(s.id, values, { message: s.message });
             const b = prod[locale]?._(w.id ?? 'x', values, { message: (w.compiled ?? w.message) as never });
             if (a !== b) bad.push(`DIFF ${file}:${s.line} ${locale} ${JSON.stringify(values)} dev=${a} built=${b}`);
-            if (b !== undefined && everyId.has(b)) bad.push(`ID SHOWN ${file}:${s.line} ${locale}: ${b}`);
+            // an id on the screen is the fault, unless the text itself is that word ("is", "no" are also codes)
+            const english = dev.en?._(s.id, values, { message: s.message });
+            if (b !== undefined && everyId.has(b) && b !== english && !(s.id in (made[locale] ?? {}))) {
+              bad.push(`ID SHOWN ${file}:${s.line} ${locale}: ${b}`);
+            }
             if (locale !== 'en' && s.id in (made[locale] ?? {})) translated++;
           }
         }
@@ -577,25 +585,43 @@ describe('short ids (M16-18): the built app reads as the development app, in eve
     expect(translated).toBeGreaterThan(10);
   }, 60_000);
 
+  const two = [
+    { file: 'a.ts', line: 1, id: 'a.one', lookup: true, message: 'One', messageRange: [0, 0] },
+    { file: 'a.ts', line: 2, id: 'a.two', lookup: true, message: 'Two', messageRange: [0, 0] },
+  ] as never;
+
   it('two ids with one code stop the build, naming both', () => {
-    const sites = [
-      { file: 'a.ts', line: 1, id: 'a.one', lookup: true, message: 'One', messageRange: [0, 0] },
-      { file: 'a.ts', line: 2, id: 'a.two', lookup: true, message: 'Two', messageRange: [0, 0] },
-    ] as never;
-    const out = planIds(sites, [], [], {}, () => 'samesamesame');
-    expect(out.problems.length).toBeGreaterThan(0);
-    expect(out.problems[0]?.text).toMatch(/two ids with one code/);
-    // two ids whose hashes start alike are told apart by one more character, not refused
-    const apart = planIds(sites, [], [], {}, (id) => (id === 'a.one' ? 'abcd1' : 'abcd2'));
-    expect(apart.problems).toEqual([]);
-    expect([apart.map.get('a.one'), apart.map.get('a.two')]).toEqual(['abcd1', 'abcd2']);
+    const out = planIds(two, [], [], {}, { 'a.one': '0', 'a.two': '0' });
+    expect(out.problems.some((p) => /"a\.one" and "a\.two" would both be "0"|"a\.two" and "a\.one"/.test(p.text))).toBe(true);
+  });
+
+  it('an id that has no code yet stops the build and names the way out', () => {
+    const out = planIds(two, [], [], {}, { 'a.one': '0' });
+    expect(out.missing).toEqual(['a.two']);
+    expect(out.problems[0]?.text).toMatch(/1 ids have no code yet \(a\.two\).*update-message-codes\.ts/);
+    expect(planIds(two, [], [], {}, { 'a.one': '0', 'a.two': '1' }).problems).toEqual([]);
+    // the real app: no id lacks a code (add a message, run `node apps/web/build/update-message-codes.ts`)
+    expect(planIds(app.sites, app.strings, undefined, undefined, TABLE).missing).toEqual([]);
+  });
+
+  it('a code file that was edited stops the build: a removed, moved or changed line', () => {
+    expect(checkCodeTable({ a: '0', b: '1', c: '2' })).toEqual([]);
+    expect(checkCodeTable(TABLE)).toEqual([]);
+    expect(checkCodeTable({ a: '0', c: '2' })[0]).toMatch(/"c" is line 2 and has the code "2", it must have "1".*append-only/); // b removed
+    expect(checkCodeTable({ b: '1', a: '0' }).length).toBeGreaterThan(0); // moved
+    expect(checkCodeTable({ a: '0', b: 'x' })[0]).toMatch(/"b"/); // changed
+    expect(codeOf(0)).toBe('0');
+    expect(codeOf(36)).toBe('10');
+    // the file of the app is read and checked when the build starts
+    const step = createMessageStep(SRC, { ...TABLE, extra: 'zz' });
+    expect(step.start().problems.map((p) => p.file)).toContain(CODES_FILE);
   });
 
   it('an id the build cannot see stops it, unless every id it can take is listed', () => {
     const sites = [
       { file: 'a.ts', line: 7, id: null, computed: '`x.y.${n}`', lookup: true, message: 'M', messageRange: [0, 0] },
     ] as never;
-    expect(planIds(sites, [], [], {}).problems[0]?.text).toMatch(/`x\.y\.\$\{n\}`.*COMPUTED_IDS/);
+    expect(planIds(sites, [], [], {}, {}).problems[0]?.text).toMatch(/`x\.y\.\$\{n\}`.*COMPUTED_IDS/);
     const listed = planIds(sites, [], [], { '`x.y.${n}`': ['x.y.a', 'x.y.b'] });
     expect(listed.problems).toEqual([]);
     expect([listed.map.get('x.y.a'), listed.map.get('x.y.b')]).toEqual(['x.y.a', 'x.y.b']);
@@ -607,19 +633,20 @@ describe('short ids (M16-18): the built app reads as the development app, in eve
       { file: 'a.ts', line: 2, id: 'a.two', lookup: true, message: 'Two', messageRange: [0, 0] },
       { file: 'a.ts', line: 3, id: 'a.three', lookup: true, message: 'Three', messageRange: [0, 0] },
     ] as never;
-    const out = planIds(sites, [{ text: 'a.one', line: 9, file: 'b.ts' }], ['a.two'], {});
+    const out = planIds(sites, [{ text: 'a.one', line: 9, file: 'b.ts' }], ['a.two'], {}, { 'a.three': '0' });
+    expect(out.problems).toEqual([]);
     expect(out.map.get('a.one')).toBe('a.one');
     expect(out.map.get('a.two')).toBe('a.two');
-    expect(out.map.get('a.three')).not.toBe('a.three');
+    expect(out.map.get('a.three')).toBe('0');
   });
 
   it('a catalogue id that no message of the code has stops the build', () => {
-    const map = new Map([['a.one', 'Zk3-9a']]);
+    const map = new Map([['a.one', '2k']]);
     expect(() => compileCatalogue('locales/ar/messages.ts', 'export const messages = { "a.one": "x", "a.old": "y" };', map)).toThrow(
       /a\.old.*no message of the code/,
     );
     const out = compileCatalogue('locales/ar/messages.ts', 'export const messages = { "a.one": "x" };', map);
-    expect(out).toContain('"Zk3-9a":"x"');
+    expect(out).toContain('"2k":"x"');
   });
 
   it('a long id that is still in the built files stops the build', () => {

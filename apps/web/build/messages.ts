@@ -20,15 +20,17 @@
 // also stop the build (`verify`).
 //
 // Short ids (M16-18). The id of a message is only a key to look its text up (in the catalogue of a language). In the built
-// app every such id becomes a code of 3 or more characters, the start of a hash of the id (`idHash`; ids that start alike take one more
-// character: the same id gives the same code in every build unless another id now starts the same, so a catalogue never has to be renamed by hand), in the code AND in the catalogues. The source files, `lingui extract`,
-// the tests and the development server keep the long ids. An id is shortened only when every place that uses it is a plain
-// lookup (`t(...)`, `i18n._(id, values, { message })`, a helper that only passes the id on to those). It stays long when it
-// is also a key of something else: a `{ id, message }` object (the tenant's own words are found by that id, a table may
-// read it), a plain string of the same text somewhere else, or an id in `KEEP_LONG_IDS` / `COMPUTED_IDS`. The build stops:
-// on two ids with one code, on an id it cannot see (a `t(`x.${n}`, ...)` that is not listed in `COMPUTED_IDS`), on an id in
-// a catalogue that no message of the code has, and on a long id that is still in the built files.
-import { createHash } from 'node:crypto';
+// app every such id becomes a short code, in the code AND in the catalogues: the n-th id of `build/message-codes.json` gets
+// the code n in base 36 ("0", "1", ... "z", "10", ...). That file only ever grows (append-only: `node build/update-message-codes.ts`
+// adds the new ids at its end), so an id keeps its code in every release, and the codes of neighbours are alike, which
+// compresses far better than random codes. The source files, `lingui extract`, the tests and the development server keep
+// the long ids. An id is shortened only when every place that uses it is a plain lookup (`t(...)`, `i18n._(id, values,
+// { message })`, a helper that only passes the id on to those). It stays long when it is also a key of something else: a
+// `{ id, message }` object (the tenant's own words are found by that id, a table may read it), a plain string of the same text
+// somewhere else, or an id in `KEEP_LONG_IDS` / `COMPUTED_IDS`. The build stops: on a shortened id that has no code yet, on a
+// code file that was edited (a code that is not its place, a removed or moved line), on two ids with one code, on an id it
+// cannot see (a `t(`x.${n}`, ...)` that is not listed in `COMPUTED_IDS`), on an id in a catalogue that no message of the code
+// has, and on a long id that is still in the built files.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { compileMessageOrThrow } from '@lingui/message-utils/compileMessage';
@@ -431,17 +433,40 @@ export const COMPUTED_IDS: Readonly<Record<string, readonly string[]>> = {
 /** Ids that stay long although they are only looked up, for a reason that is written next to the id. */
 export const KEEP_LONG_IDS: readonly string[] = [];
 
-/** The long hash an id's code is cut from (SHA-256 in base 36: digits and lower-case letters, about 50 characters, the evenly spread end of the number first): the same id always gives the same one. */
-export const idHash = (id: string): string => BigInt(`0x${createHash('sha256').update(id).digest('hex')}`).toString(36).split('').reverse().join('');
+/** The file of codes: `{ "<id>": "<code>", ... }`, one line per id; the code of the n-th line is n in base 36. Append-only. */
+export const CODES_FILE = 'build/message-codes.json';
 
-/** The fewest characters a code has. A code is the start of the id's hash; the ids that share a start take more characters. */
-export const MIN_CODE = 3;
+/** The code of the n-th id. */
+export const codeOf = (n: number): string => n.toString(36);
+
+/** What is wrong with a file of codes (a code that is not its place means a line was removed, moved or edited); empty when fine. */
+export function checkCodeTable(table: Readonly<Record<string, string>>): string[] {
+  const problems: string[] = [];
+  Object.entries(table).forEach(([id, code], n) => {
+    if (code !== codeOf(n)) {
+      problems.push(
+        `${CODES_FILE}: the id "${id}" is line ${n + 1} and has the code "${code}", it must have "${codeOf(n)}". The file is append-only: ` +
+          `never remove, move or edit a line. Restore it from git, then run \`node apps/web/build/update-message-codes.ts\``,
+      );
+    }
+  });
+  return problems.slice(0, 5);
+}
+
+/** The codes file of an app (`<src>/../build/message-codes.json`); an empty table when there is none. */
+export function readCodeTable(srcDir: string): Record<string, string> {
+  const path = posix.join(normalizePath(srcDir), '..', CODES_FILE);
+  if (!existsSync(path)) return {};
+  return JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>;
+}
 
 export interface IdPlan {
   /** every id the code knows -> the id the built app uses (the same id when it stays long) */
   map: Map<string, string>;
   /** the ids that stay long, with why */
   kept: Map<string, string>;
+  /** ids that are to be shortened and have no code yet, in order (what `update-message-codes.ts` adds) */
+  missing: string[];
   problems: Problem[];
 }
 
@@ -455,8 +480,7 @@ export function planIds(
   strings: readonly { text: string; line: number; file: string }[],
   keepLong: readonly string[] = KEEP_LONG_IDS,
   computed: Readonly<Record<string, readonly string[]>> = COMPUTED_IDS,
-  hash: (id: string) => string = idHash,
-  minCode: number = MIN_CODE,
+  table: Readonly<Record<string, string>> = {},
 ): IdPlan {
   const problems: Problem[] = [];
   const kept = new Map<string, string>();
@@ -496,28 +520,23 @@ export function planIds(
     map.set(id, final);
   };
   for (const id of [...known].sort()) if (kept.has(id)) claim(id, id);
-  // a code is the start of the id's hash, as short as is still its own: ids that share a start all take one more
-  // character, so adding an id changes the code of another only when the two now start the same (about 1 in 260 000)
-  let open = [...known].filter((id) => !kept.has(id)).sort();
-  for (let n = minCode; open.length > 0; n++) {
-    const groups = new Map<string, string[]>();
-    for (const id of open) {
-      const h = hash(id);
-      if (n > h.length) {
-        problems.push({ file: '', line: 0, text: `the ids "${id}" and another one have the same hash: two ids with one code` });
-        continue;
-      }
-      groups.set(h.slice(0, n), [...(groups.get(h.slice(0, n)) ?? []), id]);
-    }
-    open = [];
-    for (const [code, ids] of groups) {
-      if (ids.length === 1 && ids[0] !== undefined) claim(ids[0], code);
-      else open.push(...ids);
-    }
-    open.sort();
-    if (n > 60) break;
+  const missing: string[] = [];
+  for (const id of [...known].sort()) {
+    if (kept.has(id)) continue;
+    const code = table[id];
+    if (code === undefined) {
+      missing.push(id);
+      map.set(id, id);
+    } else claim(id, code);
   }
-  return { map, kept, problems };
+  if (missing.length > 0) {
+    problems.push({
+      file: CODES_FILE,
+      line: 0,
+      text: `${missing.length} ids have no code yet (${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', ...' : ''}): run \`node apps/web/build/update-message-codes.ts\` and keep the changed ${CODES_FILE}`,
+    });
+  }
+  return { map, kept, missing, problems };
 }
 
 /**
@@ -592,12 +611,12 @@ export function compileCatalogue(file: string, code: string, ids?: ReadonlyMap<s
 const isCatalogue = (file: string) => /(^|\/)locales\/[^/]+\/messages\.ts$/.test(file);
 
 /** The step without Vite: the plugin calls these, and the tests call them the same way. */
-export function createMessageStep(srcDir: string) {
+export function createMessageStep(srcDir: string, codes?: Readonly<Record<string, string>>) {
   const root = normalizePath(srcDir);
   const scans = new Map<string, { code: string; scan: Scan }>(); // by absolute posix path
   const written = new Set<string>(); // absolute posix paths the transform wrote (or checked)
   let hookAdded = false;
-  let plan: IdPlan = { map: new Map(), kept: new Map(), problems: [] };
+  let plan: IdPlan = { map: new Map(), kept: new Map(), missing: [], problems: [] };
   const relOf = (id: string): string | null => {
     const path = normalizePath(id.split('?')[0] ?? id);
     return path.startsWith(`${root}/`) ? path.slice(root.length + 1) : null;
@@ -625,7 +644,9 @@ export function createMessageStep(srcDir: string) {
         all.strings.push(...scan.strings);
       }
       all.problems.push(...uncompilable(all.sites));
-      plan = planIds(all.sites, all.strings);
+      const table = codes ?? readCodeTable(root);
+      all.problems.push(...checkCodeTable(table).map((text) => ({ file: CODES_FILE, line: 0, text })));
+      plan = planIds(all.sites, all.strings, undefined, undefined, table);
       all.problems.push(...plan.problems);
       for (const { file, code } of catalogues) {
         try {
