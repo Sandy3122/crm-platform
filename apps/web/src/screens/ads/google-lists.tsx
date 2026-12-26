@@ -28,6 +28,7 @@ import {
   useGoogleActions,
 } from './google-lists-data';
 import {
+  actionTypeWords,
   type ListFailure,
   listFailure,
   listWarningWords,
@@ -37,11 +38,16 @@ import {
 } from './google-lists-words';
 import { ROOT, useAdWrite } from './results-data';
 import { Notes, stepUpAction } from './results-parts';
-import type { AdConnection } from './results-rules';
+import { type AdConnection, type AdPlatformRow, connectionFor } from './results-rules';
 import { savedNothingSent } from './results-words';
 
 type Step = 'intro' | 'accounts' | 'actions' | 'done';
 type Made = { warnings: string[] };
+
+/** The same account can sit under two managers, so a choice is the manager and the account together. */
+const keyOf = (a: GoogleAccount): string => `${a.login_account_id ?? ''}/${a.id}`;
+/** how far an account below a manager is moved in (levels 0 to 3) */
+const INDENT = ['ps-0', 'ps-4', 'ps-8', 'ps-12'] as const;
 
 const NOTE =
   'flex items-start gap-2 rounded-[var(--radius-control)] border border-[var(--color-line)] p-3 text-[length:var(--text-sm)] text-[var(--color-ink)]';
@@ -87,7 +93,7 @@ function Failure({ failure, onAgain }: { failure: ListFailure; onAgain: () => vo
 
 function AccountName({ a }: { a: GoogleAccount }) {
   return (
-    <span className="flex min-w-0 flex-col" style={{ paddingInlineStart: `${Math.min(a.level, 3)}rem` }}>
+    <span className={`flex min-w-0 flex-col ${INDENT[Math.min(Math.max(a.level, 0), 3)]}`}>
       <span className="flex flex-wrap items-center gap-2">
         <span className="break-words font-medium">{a.name || t('ads.google.list.unnamed', 'No name')}</span>
         {a.manager ? <Badge variant="secondary">{t('ads.google.list.manager', 'Manager')}</Badge> : null}
@@ -108,6 +114,7 @@ export default function GoogleLists({
   start,
   sendingAvailable,
   onClose,
+  onTypeNumbers,
 }: {
   /** the Google connection that is shown, as it was when the sheet opened: its version goes with the save */
   connection?: AdConnection;
@@ -115,26 +122,36 @@ export default function GoogleLists({
   start: 'intro' | 'accounts';
   sendingAvailable: boolean;
   onClose: () => void;
+  /** opens the sheet where the numbers are typed (the pick ends first) */
+  onTypeNumbers: () => void;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>(start);
   const [notice, setNotice] = useState<string | null>(null);
   const [stepUp, setStepUp] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
+  const [needChoice, setNeedChoice] = useState(false);
+  // the connection's version goes with the save; "Reload" after a 412 takes the newest one (as the numbers form does)
+  const [base, setBase] = useState<{ id: string; version: number } | null>(
+    connection ? { id: connection.id, version: connection.version } : null,
+  );
   const [leaving, setLeaving] = useState(false);
   const [made, setMade] = useState<Made | null>(null);
 
   const accounts = useGoogleAccounts(step === 'accounts');
-  const picked = (accounts.data as GoogleAccounts | undefined)?.data.find((a) => a.id === chosen) ?? null;
+  const picked = (accounts.data as GoogleAccounts | undefined)?.data.find((a) => keyOf(a) === chosen) ?? null;
   const actions = useGoogleActions(
     step === 'actions' && picked ? picked.id : null,
     picked?.login_account_id ?? null,
   );
 
   // no access yet (no pick, no usable sign-in): back to the first step, with the reason
+  // (the conversion actions step too: the pick may end while the list is open)
   const accountsFailure = accounts.error ? listFailure(accounts.error) : null;
+  const actionsFailure = actions.error ? listFailure(actions.error) : null;
+  const lost = accountsFailure?.kind === 'needs_wider' || actionsFailure?.kind === 'needs_wider';
   useEffect(() => {
-    if (accountsFailure?.kind === 'needs_wider') {
+    if (lost) {
       setStep('intro');
       setNotice(
         t(
@@ -143,7 +160,7 @@ export default function GoogleLists({
         ),
       );
     }
-  }, [accountsFailure?.kind]);
+  }, [lost]);
 
   const wider = useAdWrite<object, { address: string }>({
     send: startWiderSignIn,
@@ -152,15 +169,15 @@ export default function GoogleLists({
     onStepUp: setStepUp,
   });
   const save = useAdWrite<{ account_id: string; login_account_id?: string | null }, Made>({
-    ...(connection ? { recordId: connection.id, version: connection.version } : {}),
+    ...(base ? { recordId: base.id, version: base.version } : {}),
     send: savePick,
     inSheet: true,
     typed: 'kept',
     onStepUp: setStepUp,
   });
 
+  // the page ends the pick for every way out of the sheet (Cancel, the close button, Escape)
   const cancel = () => {
-    if (step !== 'intro') endPick();
     queryClient.removeQueries({ queryKey: ['google-lists'] });
     onClose();
   };
@@ -180,10 +197,29 @@ export default function GoogleLists({
     window.location.assign(answer.address);
   };
 
+  // 412 or 428: read the page again; the next save carries the newest version of the connection (or none, when it is gone)
   const reloadVersion = async () => {
     await save.refresh();
+    const google = queryClient
+      .getQueryData<{ rows: AdPlatformRow[] }>([ROOT, 'platforms'])
+      ?.rows.find((p) => p.platform === 'google');
+    const latest = google ? connectionFor(google, 'results') : undefined;
+    setBase(latest ? { id: latest.id, version: latest.version } : null);
     save.reset();
   };
+
+  const typeNumbers = () => {
+    if (step !== 'intro') endPick();
+    queryClient.removeQueries({ queryKey: ['google-lists'] });
+    onTypeNumbers();
+  };
+  const typeNumbersButton = (
+    <div>
+      <Button variant="link" size="sm" data-type-numbers onPress={typeNumbers}>
+        {t('ads.google.list.typeNumbers', 'Type the numbers instead')}
+      </Button>
+    </div>
+  );
 
   if (step === 'done' && made) {
     return (
@@ -254,6 +290,7 @@ export default function GoogleLists({
             </p>
           </div>
         ) : null}
+        {typeNumbersButton}
       </SheetForm>
     );
   }
@@ -273,6 +310,7 @@ export default function GoogleLists({
       onSubmit={() => {
         if (step === 'accounts') {
           if (picked) setStep('actions');
+          else setNeedChoice(true);
           return;
         }
         if (!picked) return;
@@ -324,17 +362,25 @@ export default function GoogleLists({
                 <RadioGroup
                   aria-label={t('ads.google.list.accounts', 'Google Ads accounts')}
                   value={chosen ?? ''}
-                  onChange={setChosen}
+                  onChange={(v) => {
+                    setChosen(v);
+                    setNeedChoice(false);
+                  }}
                   className="gap-3"
                 >
                   {list.data.map((a) => (
-                    <Radio key={`${a.login_account_id ?? ''}-${a.id}`} value={a.id} data-account={a.id}>
+                    <Radio key={keyOf(a)} value={keyOf(a)} data-account={a.id}>
                       <AccountName a={a} />
                     </Radio>
                   ))}
                 </RadioGroup>
               )}
             </>
+          ) : null}
+          {needChoice ? (
+            <p role="alert" className={NOTE} data-list-choose>
+              {t('ads.google.list.choose', 'Choose an account')}
+            </p>
           ) : null}
         </>
       ) : (
@@ -349,8 +395,8 @@ export default function GoogleLists({
               {t('ads.google.list.loadingActions', 'Asking Google for the conversion actions…')}
             </p>
           ) : null}
-          {actions.error ? (
-            <Failure failure={listFailure(actions.error)} onAgain={() => void actions.refetch()} />
+          {actionsFailure ? (
+            <Failure failure={actionsFailure} onAgain={() => void actions.refetch()} />
           ) : null}
           {acts ? (
             <>
@@ -376,7 +422,7 @@ export default function GoogleLists({
                   <p className={QUIET}>
                     {t(
                       'ads.google.list.useName',
-                      'To send results to one of these, type its name as the name sent in a rule.',
+                      'In a rule, type one of these names under “Name sent”.',
                     )}
                   </p>
                   <ul className="flex flex-col gap-3" data-list-actions>
@@ -384,10 +430,16 @@ export default function GoogleLists({
                       <li key={x.id} className="flex flex-col gap-0.5" data-action={x.id}>
                         <span className="break-words font-medium text-[var(--color-ink)]">{x.name}</span>
                         <span className={QUIET}>
-                          {x.type}
-                          {x.click_window_days
-                            ? ` · ${t('ads.google.list.window', 'click window {days} days', { days: x.click_window_days })}`
-                            : ''}
+                          {[
+                            actionTypeWords(x.type),
+                            x.click_window_days
+                              ? t('ads.google.list.window', 'click window {days} days', {
+                                  days: x.click_window_days,
+                                })
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </span>
                         <Lines codes={x.warnings} />
                       </li>
@@ -405,6 +457,7 @@ export default function GoogleLists({
           </div>
         </>
       )}
+      {typeNumbersButton}
     </SheetForm>
   );
 }
