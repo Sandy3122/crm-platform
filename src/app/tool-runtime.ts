@@ -6,8 +6,9 @@
 // later Setups did not start are kept for the tool to print. The actions themselves run in the worker, never here.
 import { engineNoticeTasks } from '../modules/task/index.ts';
 import { type EngineNotice, SETUPS_NOT_STARTED } from '../platform/automation/engine.ts';
+import { listRunSteps } from '../platform/automation/reads.ts';
 import type { Clock } from '../platform/clock/index.ts';
-import type { TenantTx } from '../platform/db/index.ts';
+import type { Database, TenantTx } from '../platform/db/index.ts';
 import { createLogger } from '../platform/log/index.ts';
 import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { registerWorkflowTriggers } from './workflow-triggers.ts';
@@ -21,12 +22,22 @@ export interface SetupNotStarted {
 
 export interface ToolRuntime {
   runtime: Runtime;
-  /** what this tool's engine could not start, once per notice key; printed by the tool on its check list */
+  /** what this tool's engine could not start, once per notice key; a dry run prints it on its check list */
   setupsNotStarted: SetupNotStarted[];
+  /**
+   * Those of `setupsNotStarted` whose line on the run's history is in the database: what the transaction that committed
+   * wrote, with the administrators' Task beside it. A try that was undone leaves no line, so its entry is not printed as
+   * done (a second try that started the Setup after all said nothing). Read after the tool's step returned, never inside it.
+   */
+  committedSetupsNotStarted(db: Database, tenantId: string): Promise<SetupNotStarted[]>;
 }
 
-export function buildToolRuntime(clock: Clock, tool: string): ToolRuntime {
-  const log = createLogger({ clock }).with({ tenantId: 'platform', correlationId: tool });
+/**
+ * `tenantId`: the business the tool works on (its `--tenant`), so that the engine's log lines name that business and not
+ * `platform`. Left out only by a test that reads no log line.
+ */
+export function buildToolRuntime(clock: Clock, tool: string, tenantId = 'platform'): ToolRuntime {
+  const log = createLogger({ clock }).with({ tenantId, correlationId: tool });
   const runtime = buildRuntime(clock, log);
   registerWorkflowTriggers(runtime.automation);
   const tasks = engineNoticeTasks({ clock, registry: runtime.registry });
@@ -49,7 +60,17 @@ export function buildToolRuntime(clock: Clock, tool: string): ToolRuntime {
       reason: String(notice.data.reason ?? ''),
     });
   };
-  return { runtime, setupsNotStarted };
+  const committedSetupsNotStarted = async (db: Database, tenantId: string): Promise<SetupNotStarted[]> => {
+    if (setupsNotStarted.length === 0) return [];
+    const list = [...setupsNotStarted];
+    return db.withTenant(tenantId, async (tx) => {
+      const kept: SetupNotStarted[] = [];
+      for (const x of list)
+        if ((await listRunSteps(tx, x.runId)).some((l) => l.outcomeCode === x.reason)) kept.push(x);
+      return kept;
+    });
+  };
+  return { runtime, setupsNotStarted, committedSetupsNotStarted };
 }
 
 /** The tool's lines for them; none when every later Setup started. A dry run wrote nothing: it says what would happen. */

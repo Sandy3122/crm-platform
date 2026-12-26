@@ -51,6 +51,7 @@ import {
   type EditorStep,
   idsOfDefinition,
   limitReason,
+  mayTakeFirstId,
   misfitProblems,
   moveRow,
   moveSetup,
@@ -371,7 +372,12 @@ export function BuilderPage(props: BuilderPageProps) {
   };
 
   const removeNow = (setupId: string) => {
-    const next = removeSetup(doc, setupId, publishedIds);
+    // never renamed to an id an earlier version dropped: the server refuses a Setup id that comes back
+    const next = removeSetup(
+      doc,
+      setupId,
+      mayTakeFirstId(workflow.version, publishedIds) ? publishedIds : undefined,
+    );
     if (next === doc) return;
     const to = neighbourOf(doc, next, setupId);
     change(() => next);

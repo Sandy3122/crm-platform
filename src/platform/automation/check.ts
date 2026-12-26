@@ -30,6 +30,7 @@ import {
   placedWarnings,
 } from './publish-check.ts';
 import type { AutomationRegistry } from './registry.ts';
+import { reusedSetupId } from './setup-ids.ts';
 import {
   assertSetupsPublishable,
   definitionFormatError,
@@ -168,6 +169,11 @@ export async function checkDefinition(
       );
       if (loop) publishErrors.push({ setup_id: null, row_id: null, ...loop });
     }
+    // a Setup id a later version of this automation dropped, back as another Setup while runs of it are kept (B4)
+    const reused =
+      input.workflowId !== undefined ? await reusedSetupId(tx, input.workflowId, definition) : null;
+    if (reused !== null)
+      publishErrors.push({ setup_id: reused, row_id: null, field: 'setups.id', code: 'reused' });
     const gate = await refusalOf(() => assertSetupsPublishable(definition));
     if (gate) publishErrors.push({ setup_id: null, row_id: null, ...gate });
   }

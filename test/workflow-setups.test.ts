@@ -629,7 +629,7 @@ describe('the same refusals for a thing that is only in Setup 2 as in a straight
 });
 
 // ====================================================================================================================
-describe('the gate: more than one Setup, or a Setup with conditions, is refused last, on every way to publish or resume', () => {
+describe('the gate is open (M16-08d B4): more than one Setup, or a Setup with conditions, publishes and resumes on every way; a wrong one is still refused', () => {
   /** every piece of it valid: a readable field in a condition, a real date anchor, an action */
   const clean = (fx: Fx) => ({
     two: twoSetups(
@@ -639,39 +639,33 @@ describe('the gate: more than one Setup, or a Setup with conditions, is refused 
     oneWithConditions: oneSetup([act('a_act')], [fieldCondition('only_if', catalogueId(fx.textField))]),
   });
 
-  it('a clean definition with two Setups, or one Setup with conditions, answers `setups` / `not_yet` when published or drafted and published', async () => {
+  it('a clean definition with two Setups, or one Setup with conditions, is accepted when published or drafted and published (no `not_yet` any more)', async () => {
     const fx = await fixture('gate');
     const c = clean(fx);
-    // the control: the same pieces, as one straight automation, are accepted; so nothing but the gate refuses below
-    expect(
-      await outcome(fx, {
-        steps: [
-          fieldCondition('only_if', catalogueId(fx.textField)),
-          { id: 'w', type: 'wait_anchor', anchor: catalogueId(fx.dateField), offsetMs: HOUR },
-          act('b_act'),
-        ],
-      }),
-    ).toBe('accepted');
     for (const via of VIAS) {
-      expect(await outcome(fx, c.two, { via }), `two Setups, ${via}`).toBe('bad_request:setups:not_yet');
-      expect(await outcome(fx, c.oneWithConditions, { via }), `conditions, ${via}`).toBe(
-        'bad_request:setups:not_yet',
-      );
+      expect(await outcome(fx, c.two, { via }), `two Setups, ${via}`).toBe('accepted');
+      expect(await outcome(fx, c.oneWithConditions, { via }), `conditions, ${via}`).toBe('accepted');
     }
-    // nothing was published by the refused tries
+    // each accepted try published something: the answer is not "accepted" while nothing was stored
     const published = await inTenantAs(fx.tenant, fx.full, async (tx) =>
       Number(
         (
           await sql<{
             n: string;
-          }>`select count(*) as n from platform.workflow where status <> 'draft'`.execute(tx.db)
+          }>`select count(*) as n from platform.workflow where status = 'active'`.execute(tx.db)
         ).rows[0]?.n,
       ),
     );
-    expect(published).toBe(1); // only the straight control
+    expect(published).toBe(VIAS.length * 2);
+    // the other refusals are still there: a thing the publisher may not do, in Setup 2, is refused as before
+    const refused = await outcome(
+      fx,
+      twoSetups([{ id: 'w', type: 'wait_anchor', anchor: ZERO_FIELD, offsetMs: HOUR }]),
+    );
+    expect(refused).toBe('bad_request:steps.anchor:unknown_field');
   });
 
-  it('resume: a paused automation whose stored definition has two Setups, or conditions, stays paused', async () => {
+  it('resume: a paused automation whose stored definition has two Setups, or conditions, is resumed and active', async () => {
     const fx = await fixture('resume');
     const c = clean(fx);
     for (const [what, stored] of [
@@ -707,14 +701,14 @@ describe('the gate: more than one Setup, or a Setup with conditions, is refused 
           return `${e.code}:${first?.field}:${first?.code}`;
         }
       });
-      expect(answer, what).toBe('bad_request:setups:not_yet');
+      expect(answer, what).toBe('resumed');
       const status = (await root.query('select status from platform.workflow where id = $1', [id])).rows[0]
         ?.status;
-      expect(status, what).toBe('paused');
+      expect(status, what).toBe('active');
     }
   });
 
-  it('the gate is last: a definition that is wrong AND has two Setups gets the wrong thing named, not `not_yet`', async () => {
+  it('a definition that is wrong AND has two Setups gets the wrong thing named', async () => {
     const fx = await fixture('gate-last');
     const refusal = await outcome(
       fx,
