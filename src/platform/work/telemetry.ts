@@ -74,6 +74,8 @@ export async function workTroubleByTenant(
   now: Date,
   tenantId?: string,
 ): Promise<WorkTrouble[]> {
+  // one business: a plain equality on tenant_id, so the planner can use the tenant index (no "is null or" filter)
+  const oneTenant = tenantId ? sql`and tenant_id = ${tenantId}::uuid` : sql``;
   const rows = await db.withDispatcher(({ db: d }) =>
     sql<{
       tenant_id: string;
@@ -99,7 +101,7 @@ export async function workTroubleByTenant(
        where (state in ('dead', 'outcome_unknown')
               or (state = 'ready' and drop_after < ${now})
               or (state = 'claimed' and lease_until < ${now}))
-         and (${tenantId ?? null}::uuid is null or tenant_id = ${tenantId ?? null}::uuid)
+         ${oneTenant}
        group by tenant_id`.execute(d),
   );
   const at = (d: Date | null) => (d ? new Date(d) : null);

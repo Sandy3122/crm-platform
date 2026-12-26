@@ -211,9 +211,7 @@ function entries(signals: readonly HealthSignal[], now: Date, all: boolean): Hea
     out.push({
       code,
       count: e?.count ?? 0,
-      oldestSeconds: e?.oldest
-        ? Math.max(0, Math.floor((now.getTime() - e.oldest.getTime()) / 1000))
-        : null,
+      oldestSeconds: e?.oldest ? Math.max(0, Math.floor((now.getTime() - e.oldest.getTime()) / 1000)) : null,
     });
   }
   return out;
@@ -270,6 +268,31 @@ async function mapLimited<T, R>(items: readonly T[], n: number, fn: (item: T) =>
 const total = (signals: readonly HealthEntry[]) => signals.reduce((n, s) => n + s.count, 0);
 
 /** System health across every business (the System health page). */
+/** Background tasks and broken connections stop work, so they come before deliveries and held messages. */
+const URGENT: ReadonlySet<HealthCode> = new Set<HealthCode>([
+  'work_dead',
+  'work_outcome_unknown',
+  'work_expired',
+  'work_stuck_lease',
+  'whatsapp_broken',
+  'meta_page_broken',
+  'meta_ads_broken',
+  'google_ads_broken',
+  'unite_broken',
+]);
+const urgent = (r: BusinessHealthRow) => (r.signals.some((s) => URGENT.has(s.code)) ? 1 : 0);
+const oldest = (r: BusinessHealthRow) => Math.max(0, ...r.signals.map((s) => s.oldestSeconds ?? 0));
+
+/** Worst first: urgent areas first, then the oldest trouble, then the most, then by id (a stable order). */
+function worstFirst(a: BusinessHealthRow, b: BusinessHealthRow): number {
+  return (
+    urgent(b) - urgent(a) ||
+    oldest(b) - oldest(a) ||
+    total(b.signals) - total(a.signals) ||
+    (a.id < b.id ? 1 : -1)
+  );
+}
+
 export async function systemHealth(
   db: Database,
   now: Date,
@@ -303,7 +326,7 @@ export async function systemHealth(
       signals,
     });
   });
-  businesses.sort((a, b) => total(b.signals) - total(a.signals) || (a.id < b.id ? 1 : -1));
+  businesses.sort(worstFirst);
   const notOpened = Math.max(0, all - rows.length);
   return {
     checkedAt: now.toISOString(),
@@ -325,7 +348,8 @@ export async function businessHealth(
   sources: readonly OpsHealthSource[] = [],
 ): Promise<OneBusinessHealth | null> {
   if (!isUuid(businessId)) return null;
-  if ((await tenantStateOf(db, businessId)) === null) return null;
+  const state = await tenantStateOf(db, businessId);
+  if (state === null || state === 'deleted') return null; // a deleted business answers like an unknown one
   const [work] = await workTroubleByTenant(db, now, businessId);
   const found = await readBusiness(db, businessId, now, sources);
   if (!found) return null;
