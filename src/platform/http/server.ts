@@ -8,11 +8,12 @@ import { type Config, isProductionEnv, type ServiceTokenConfig } from '../config
 import { type Database, isRetryableConflict } from '../db/index.ts';
 import type { FeedRules } from '../feed/index.ts';
 import type { Files } from '../files/index.ts';
-import type { IdentityProvider } from '../identity/index.ts';
+import type { IdentityKeys, IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
 import type { SignupService } from '../identity/signup.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
+import type { Mailer } from '../mail/index.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
@@ -25,6 +26,8 @@ import { createDeprecations, type DeprecatedPart } from './deprecation.ts';
 import { checkReadiness } from './health.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
+import { opsAuthRoutes } from './ops/auth-routes.ts';
+import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
@@ -98,6 +101,8 @@ export interface ApiServer {
   readonly limiter: RateLimiter;
   /** M12-16: the usage counts of service clients; undefined when no writer was given (tests write them at once) */
   readonly usage: ClientUsage | undefined;
+  /** M17-04: every /ops/v1 route and the action it declared (filled when the app is ready; empty without `ops`) */
+  readonly opsRoutes: readonly OpsRouteInfo[];
   /** start listening; resolves to the bound port */
   listen(): Promise<number>;
   shutdown(): Promise<void>;
@@ -173,6 +178,12 @@ export function buildServer(deps: {
   webhookEndpoints?: Pick<WebhookEndpointDeps, 'egress' | 'secrets'>;
   /** M12-16: the deprecated routes and fields (default: the one table in deprecation.ts); tests pass their own */
   deprecations?: readonly DeprecatedPart[];
+  /**
+   * M17-03/04 (PADR-102): the operator console's API under /ops/v1, answered only for `host` (CRM_OPS_HOST). Its sign-in
+   * uses the identity keys (code hashes, sealed addresses, the session HMAC), the second factor's keys and the mailer.
+   * Absent: no /ops/v1 route. `routes`: later tasks' ops routes (each declares an action of src/platform/ops/policy.ts).
+   */
+  ops?: { host: string; identityKeys: IdentityKeys; mailer: Mailer; routes?: readonly OpsRoutes[] };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -328,11 +339,12 @@ export function buildServer(deps: {
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
   // The signed-in person's second factor (M10-04, PADR-091); the approval of operator access reads its stamp
+  const sfKeys = secondFactorKeys(deps.secondFactor);
   registerSecondFactorRoutes(app, {
     pipeline,
     clock,
     db,
-    keys: secondFactorKeys(deps.secondFactor),
+    keys: sfKeys,
     site: passkeySite(deps.webauthn),
     log,
     ...(deps.secondFactor?.notices ? { notices: deps.secondFactor.notices } : {}),
@@ -433,6 +445,23 @@ export function buildServer(deps: {
     });
   }
 
+  // M17-03/04 (PADR-102): the operator console's API, its own plugin with its own rules (src/platform/http/ops/router.ts)
+  const opsRoutes: OpsRouteInfo[] = deps.ops
+    ? registerOps(
+        app,
+        {
+          db,
+          clock,
+          log,
+          limiter,
+          host: deps.ops.host,
+          keys: { identity: deps.ops.identityKeys, secondFactor: sfKeys },
+          mailer: deps.ops.mailer,
+        },
+        [opsAuthRoutes, ...(deps.ops.routes ?? [])],
+      )
+    : [];
+
   app.get(LIVENESS_PATH, async (_req, reply) =>
     reply.header('cache-control', 'no-store').send({ status: 'ok' }),
   );
@@ -453,6 +482,7 @@ export function buildServer(deps: {
     pipeline,
     limiter,
     usage,
+    opsRoutes,
     async listen() {
       if (tokens) await tokens; // a service-token key that does not import stops the start, loudly
       await app.listen({ host: config.host, port: config.port });

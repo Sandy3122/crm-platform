@@ -7,7 +7,14 @@ import { rootCertificates } from 'node:tls';
 import { createTransport } from 'nodemailer';
 import { isPlainAddress } from './address.ts';
 import { adminNoticeText } from './notice-text.ts';
-import type { AdminNoticeMail, InviteMail, LoginCodeMail, Mailer, SecondFactorChangedMail } from './types.ts';
+import type {
+  AdminNoticeMail,
+  InviteMail,
+  LoginCodeMail,
+  Mailer,
+  OperatorSignInMail,
+  SecondFactorChangedMail,
+} from './types.ts';
 
 /** The deployment's one SMTP sender (from CRM_SMTP_*; see `src/platform/config`). */
 export interface SmtpConfig {
@@ -117,5 +124,18 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
       const { subject, text } = adminNoticeText(PRODUCT, mail);
       return send(mail.to, subject, text);
     },
+    // M17-03 (PADR-102): the operator console's own texts; the code and the product only, then the time only
+    sendOperatorCode: ({ to, code }: LoginCodeMail) =>
+      send(
+        to,
+        `Your ${PRODUCT} operator console code`,
+        `Your ${PRODUCT} operator console sign-in code is ${code}\n\nIt works once and expires in 10 minutes. You will also need your authenticator app. If you did not ask for it, tell another owner of the operator console now\n`,
+      ),
+    sendOperatorSignIn: ({ to, at }: OperatorSignInMail) =>
+      send(
+        to,
+        `${PRODUCT}: new sign-in to the operator console`,
+        `Your operator account signed in to the ${PRODUCT} operator console at ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC.\n\nIf this was not you, tell another owner of the console now, so they can disable the account.\n`,
+      ),
   };
 }

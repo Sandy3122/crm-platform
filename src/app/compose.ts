@@ -581,6 +581,10 @@ export function composeApi(deps: {
           }
         : {}),
     },
+    // M17-03/04 (PADR-102): the operator console's API on its own address (CRM_OPS_HOST), with the identity keys and the mailer
+    ...(config.identity && deps.mailer && config.http.opsHost
+      ? { ops: { host: config.http.opsHost, identityKeys: config.identity, mailer: deps.mailer } }
+      : {}),
     // M10-04c (PADR-091): the one platform-wide passkey site; absent outside production = the development one
     ...(config.webauthn ? { webauthn: config.webauthn } : {}),
     // the Meta lead ads receiver (M5-03) exists only when the platform's Meta app is configured

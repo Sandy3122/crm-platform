@@ -1,0 +1,346 @@
+openapi: 3.1.0
+info:
+  title: CRM platform operator console API
+  version: 1.0.0
+  summary: >
+    The operator console's own API (PADR-102). Not public: not in the partner documentation and not in
+    docs/api/CHANGELOG.md. Answered only on the operator console's own address; on any other address every path
+    answers like an unknown route.
+  description: >
+    Our own team's API: sign-in with an e-mail code plus an authenticator code, then a platform-wide session.
+    JSON only; errors are `application/problem+json` with a stable lower-case `code`. Every request other than
+    GET carries the header `X-Ops-CSRF`: the `csrfToken` of the last `GET /auth/start` (code routes), of the
+    code-verify answer (authenticator routes) or of the last sign-in or `GET /me` answer (everything after
+    sign-in); missing or wrong is 403 `csrf_failed`. Cookies `__Host-crm_ops_pre` (10 minutes, after the e-mail
+    code) and `__Host-crm_ops_session` (30 minutes idle, 8 hours at most) are HttpOnly, Secure, SameSite=Strict,
+    Path=/. A CRM session is never accepted here, and an operator session is never accepted on /v1.
+    Each operation that needs a session names its action in `x-ops-action` (src/platform/ops/policy.ts); the operations
+    that skip the role check (the sign-in steps and sign-out) carry `x-ops-public: true`. Generic answers of later routes: 401 `session_required`, 403
+    `role_forbidden`, 403 `step_up_required` (body `stepUpRequired: true`: enter the authenticator code at
+    `/auth/step-up`, then repeat the request once), 404 `not_found`, 409 `conflict`, 422 `validation_failed`
+    with `errors`. Sensitive actions take `{reason, ticket?}` in the body.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: /ops/v1
+security:
+  - opsSession: []
+tags:
+  - name: Sign-in
+    description: E-mail code, then the authenticator code (enrolled at the first sign-in), then the session.
+  - name: Session
+    description: The signed-in operator's own session.
+paths:
+  /auth/start:
+    get:
+      operationId: opsAuthStart
+      tags: [Sign-in]
+      summary: Start a sign-in (the CSRF token of the code routes)
+      x-ops-public: true
+      security: []
+      responses:
+        '200':
+          description: The token to send in X-Ops-CSRF with the code routes (valid one hour).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [csrfToken]
+                additionalProperties: false
+                properties:
+                  csrfToken: { type: string }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/code-request:
+    post:
+      operationId: opsAuthCodeRequest
+      tags: [Sign-in]
+      summary: Ask for an e-mail code
+      description: >
+        Always 202 with an empty object: an unknown address answers the same, with the same work. A code is e-mailed
+        only to an operator who may sign in. Limited per address and per internet address.
+      x-ops-public: true
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email: { type: string, minLength: 3, maxLength: 254 }
+      responses:
+        '202':
+          description: Accepted (whatever the address).
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/code-verify:
+    post:
+      operationId: opsAuthCodeVerify
+      tags: [Sign-in]
+      summary: Check the e-mail code
+      description: >
+        Right code: 200 with the next step and the pre-auth cookie. `totp_enrol` when the operator has no authenticator
+        yet (first sign-in), else `totp`. Any wrong, used, expired or unknown code is one 400 `code_invalid`.
+      x-ops-public: true
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              additionalProperties: false
+              properties:
+                email: { type: string, minLength: 3, maxLength: 254 }
+                code: { type: string, pattern: '^[0-9]{6}$' }
+      responses:
+        '200':
+          description: The next step; sets `__Host-crm_ops_pre`.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetCookie' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [next, csrfToken]
+                additionalProperties: false
+                properties:
+                  next: { type: string, enum: [totp_enrol, totp] }
+                  csrfToken: { type: string }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/totp/enrol/start:
+    post:
+      operationId: opsAuthTotpEnrolStart
+      tags: [Sign-in]
+      summary: Begin the first authenticator
+      description: >
+        Only with the pre-auth cookie and only while the operator has no active authenticator (else 409 `conflict`).
+        The secret is shown once.
+      x-ops-public: true
+      security:
+        - opsPre: []
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '200':
+          description: The otpauth URI (for a QR code) and the same key to type in.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [otpauthUri, manualKey]
+                additionalProperties: false
+                properties:
+                  otpauthUri: { type: string }
+                  manualKey: { type: string }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/totp/enrol/confirm:
+    post:
+      operationId: opsAuthTotpEnrolConfirm
+      tags: [Sign-in]
+      summary: Confirm the first authenticator and sign in
+      x-ops-public: true
+      security:
+        - opsPre: []
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody: { $ref: '#/components/requestBodies/Code' }
+      responses:
+        '200': { $ref: '#/components/responses/SignedIn' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/totp/verify:
+    post:
+      operationId: opsAuthTotpVerify
+      tags: [Sign-in]
+      summary: Enter the authenticator code and sign in
+      x-ops-public: true
+      security:
+        - opsPre: []
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody: { $ref: '#/components/requestBodies/Code' }
+      responses:
+        '200': { $ref: '#/components/responses/SignedIn' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/step-up:
+    post:
+      operationId: opsAuthStepUp
+      tags: [Session]
+      summary: Enter the authenticator code again (sensitive actions for 10 minutes)
+      x-ops-action: session.step_up
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody: { $ref: '#/components/requestBodies/Code' }
+      responses:
+        '200':
+          description: Sensitive actions are allowed until the given time.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stepUpValidUntil]
+                additionalProperties: false
+                properties:
+                  stepUpValidUntil: { type: [string, 'null'], format: date-time }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/sign-out:
+    post:
+      operationId: opsAuthSignOut
+      tags: [Session]
+      summary: Sign out
+      description: Ends the session (if any) and clears the cookies. 204 also without a session.
+      x-ops-action: session.sign_out
+      x-ops-public: true
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      responses:
+        '204':
+          description: Signed out.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetCookie' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /me:
+    get:
+      operationId: opsMe
+      tags: [Session]
+      summary: The signed-in operator (ids, role and times only)
+      x-ops-action: session.read
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+components:
+  securitySchemes:
+    opsSession:
+      type: apiKey
+      in: cookie
+      name: __Host-crm_ops_session
+      description: Opaque server-side operator session. Non-GET requests also send its csrfToken in X-Ops-CSRF.
+    opsPre:
+      type: apiKey
+      in: cookie
+      name: __Host-crm_ops_pre
+      description: The pre-auth cookie after a right e-mail code (10 minutes, makes at most one session).
+  parameters:
+    Csrf:
+      name: X-Ops-CSRF
+      in: header
+      required: true
+      description: The csrfToken that belongs to this step (see the API description).
+      schema: { type: string }
+  headers:
+    SetCookie:
+      description: An ops cookie (HttpOnly, Secure, SameSite=Strict, Path=/), or its removal.
+      schema: { type: string }
+  requestBodies:
+    Code:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            additionalProperties: false
+            properties:
+              code: { type: string, pattern: '^[0-9]{6}$' }
+  responses:
+    SignedIn:
+      description: Signed in; sets `__Host-crm_ops_session` and clears `__Host-crm_ops_pre`.
+      headers:
+        Set-Cookie: { $ref: '#/components/headers/SetCookie' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Me' }
+    Problem:
+      description: A problem with a stable code.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RateLimited:
+      description: Too many requests (429 `rate_limited`); Retry-After and `retryAfterSeconds` say how long to wait.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Me:
+      type: object
+      required: [operatorId, role, sessionExpiresAt, idleExpiresAt, stepUpValidUntil, csrfToken]
+      additionalProperties: false
+      properties:
+        operatorId: { type: string, format: uuid }
+        role: { type: string, enum: [owner, support, billing] }
+        sessionExpiresAt: { type: string, format: date-time }
+        idleExpiresAt: { type: string, format: date-time }
+        stepUpValidUntil: { type: [string, 'null'], format: date-time }
+        csrfToken: { type: string }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          enum:
+            - validation_failed
+            - code_invalid
+            - totp_invalid
+            - session_required
+            - csrf_failed
+            - role_forbidden
+            - step_up_required
+            - not_found
+            - conflict
+            - rate_limited
+            - internal_error
+            - unavailable
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+        retryAfterSeconds: { type: integer, minimum: 1 }
+        stepUpRequired: { type: boolean, const: true }

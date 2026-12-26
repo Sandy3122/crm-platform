@@ -10,11 +10,11 @@
 import type { Clock } from '../clock/index.ts';
 import { type Database, type PlatformTx, sql } from '../db/index.ts';
 import { mac } from '../identity/codes.ts';
-import { type IdentityKeys, normalizeEmail } from '../identity/index.ts';
+import { CONSOLE_OPERATOR_ISSUER, type IdentityKeys, normalizeEmail } from '../identity/index.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import { open, seal } from '../security/seal.ts';
 
-export const OPERATOR_ISSUER = 'crm-ops';
+export const OPERATOR_ISSUER = CONSOLE_OPERATOR_ISSUER;
 export const OPERATOR_ROLES = ['owner', 'support', 'billing'] as const;
 export type OperatorRole = (typeof OPERATOR_ROLES)[number];
 export const OPERATOR_ACTION_RESULTS = ['attempted', 'done', 'refused', 'failed', 'preview'] as const;
@@ -235,5 +235,143 @@ export async function createFirstOwner(
       clock,
     );
     return { operatorId, identityId };
+  });
+}
+
+/**
+ * M17-03 (PADR-102 point 5): disables an operator and ends every live session of theirs, in the caller's platform
+ * transaction, so a disabled operator is out at once (the session check also refuses any operator that is not active, so a
+ * session missed here still ends at its next request). False when the operator was already disabled (nothing changed).
+ * The route that calls this (M17-18) checks the last owner and writes the activity-log entry in the same transaction.
+ */
+export async function disableOperator(tx: PlatformTx, operatorId: string, now: Date): Promise<boolean> {
+  if (!isUuid(operatorId)) return false;
+  const r = await tx.db
+    .updateTable('platform.operator')
+    .set({ state: 'disabled', disabled_at: now })
+    .where('id', '=', operatorId)
+    .where('state', '!=', 'disabled')
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) return false;
+  await tx.db
+    .updateTable('platform.operator_session')
+    .set({ ended_at: now, end_reason: 'disabled' })
+    .where('operator_id', '=', operatorId)
+    .where('ended_at', 'is', null)
+    .execute();
+  return true;
+}
+
+/**
+ * M17-03 (PADR-102 point 5): changes an operator's role and ends every live session of theirs (reason role_changed), in the
+ * caller's platform transaction, so the new role holds from the next sign-in. False when nothing changed (no such operator,
+ * disabled, or the same role). The route (M17-18) checks the last owner and writes the activity-log entry.
+ */
+export async function changeOperatorRole(
+  tx: PlatformTx,
+  operatorId: string,
+  role: OperatorRole,
+  now: Date,
+): Promise<boolean> {
+  if (!isUuid(operatorId) || !(OPERATOR_ROLES as readonly string[]).includes(role)) return false;
+  const r = await tx.db
+    .updateTable('platform.operator')
+    .set({ role })
+    .where('id', '=', operatorId)
+    .where('state', '!=', 'disabled')
+    .where('role', '!=', role)
+    .executeTakeFirst();
+  if (r.numUpdatedRows !== 1n) return false;
+  await tx.db
+    .updateTable('platform.operator_session')
+    .set({ ended_at: now, end_reason: 'role_changed' })
+    .where('operator_id', '=', operatorId)
+    .where('ended_at', 'is', null)
+    .execute();
+  return true;
+}
+
+/**
+ * The break-glass reset (orchestrator decision 2026-12-26, under PADR-102 point 12): the terminal command
+ * tools/ops/reset-operator-factor.ts resets ONE operator's authenticator when nobody can do it from the console, also when
+ * that operator is the only owner. Same trust as the bootstrap (database and identity keys on an operations host); never
+ * reachable over HTTP. In ONE platform transaction: every pending or active authenticator of the operator's crm-ops
+ * identity is revoked, every live console session ends (factor_reset), and one activity-log row is written (the operator
+ * itself as the subject, since the log names an operator). The next sign-in enrols a new app. An unknown address and a
+ * disabled operator are refused the same way (`refused`), and nothing changes. `dryRun` checks and changes nothing.
+ */
+export async function resetOperatorFactorBreakGlass(
+  db: Database,
+  keys: IdentityKeys,
+  input: { email: string; reasonCode: string; ticket: string; correlationId: string; dryRun: boolean },
+  clock: Clock,
+): Promise<
+  | { status: 'refused' }
+  | { status: 'would_reset' | 'reset'; operatorId: string; credentialsRevoked: number; sessionsEnded: number }
+> {
+  if (!CODE.test(input.reasonCode))
+    throw new OperatorActionInputError('reason must be a short lower-case code');
+  if (!TICKET.test(input.ticket)) throw new OperatorActionInputError('ticket must look like OPS-1234');
+  const hash = operatorEmailHash(keys, normalizeEmail(input.email));
+  const now = clock.now();
+  return db.withPlatform(async (tx) => {
+    const op = await tx.db
+      .selectFrom('platform.operator')
+      .select(['id', 'identity_id', 'role', 'state'])
+      .where('email_hash', '=', hash)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!op || op.state === 'disabled') return { status: 'refused' } as const;
+    if (input.dryRun) {
+      const creds = await tx.db
+        .selectFrom('iam.identity_credential')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('identity_id', '=', op.identity_id)
+        .where('status', 'in', ['pending', 'active'])
+        .executeTakeFirstOrThrow();
+      const live = await tx.db
+        .selectFrom('platform.operator_session')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('operator_id', '=', op.id)
+        .where('ended_at', 'is', null)
+        .executeTakeFirstOrThrow();
+      return {
+        status: 'would_reset',
+        operatorId: op.id,
+        credentialsRevoked: Number(creds.n),
+        sessionsEnded: Number(live.n),
+      } as const;
+    }
+    const revoked = await tx.db
+      .updateTable('iam.identity_credential')
+      .set({ status: 'revoked', revoked_at: now, revoked_reason: 'break_glass_reset' })
+      .where('identity_id', '=', op.identity_id)
+      .where('status', 'in', ['pending', 'active'])
+      .executeTakeFirst();
+    const ended = await tx.db
+      .updateTable('platform.operator_session')
+      .set({ ended_at: now, end_reason: 'factor_reset' })
+      .where('operator_id', '=', op.id)
+      .where('ended_at', 'is', null)
+      .executeTakeFirst();
+    await recordOperatorAction(
+      tx,
+      {
+        operatorId: op.id,
+        operatorRole: op.role,
+        action: 'operator.factor_reset_break_glass',
+        reasonCode: input.reasonCode,
+        ticket: input.ticket,
+        result: 'done',
+        correlationId: input.correlationId,
+      },
+      clock,
+    );
+    return {
+      status: 'reset',
+      operatorId: op.id,
+      credentialsRevoked: Number(revoked.numUpdatedRows),
+      sessionsEnded: Number(ended.numUpdatedRows),
+    } as const;
   });
 }
