@@ -145,10 +145,12 @@ const headersOf = (method: string, o: Send) => ({
  * router (support/ad-google-product.ts) BEFORE this call. `production`: the API is composed as production composes it (config.production, with a secret store): the routes then get Meta's
  * token check (M16-13a part 2). The test must make the check reach the fake (support/ad-meta-product.ts), never the network.
  */
+/** `lists` (M16-14c): also config `googleAdsLists` ("Pick from a list"), with `google`; outside production the reading simulator. */
 export async function startRig(
   o: {
     production?: boolean;
     google?: boolean;
+    lists?: boolean;
     /** false: no simulator, as in production */
     simulator?: boolean;
   } = {},
@@ -182,6 +184,7 @@ export async function startRig(
       ...(o.google
         ? {
             googleOAuth: { clientId: FAKE_CLIENT_ID, clientSecret: () => FAKE_CLIENT_SECRET },
+            ...(o.lists ? { googleAdsLists: true } : {}),
           }
         : {}),
       ...(o.simulator === false ? { adResultsSimulator: undefined } : {}),

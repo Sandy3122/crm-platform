@@ -19,6 +19,20 @@ export {
   googleIngestBody,
 } from './google.ts';
 export {
+  createGoogleAdsRead,
+  createSimulatedGoogleAdsRead,
+  GOOGLE_ADS_API_VERSION,
+  GOOGLE_ADS_HOST,
+  GOOGLE_ADS_QUERIES,
+  type GoogleAdsClient,
+  type GoogleAdsQueryName,
+  type GoogleAdsRead,
+  type GoogleAdsReadAnswer,
+  type GoogleAdsReadSeams,
+  type GoogleConversionAction,
+  type GoogleConversionOwner,
+} from './google-ads-read.ts';
+export {
   classifyGoogleError,
   GOOGLE_INTERNAL_WAIT_MS,
   GOOGLE_TOO_NEW_WAIT_MS,
@@ -31,6 +45,7 @@ export {
 } from './google-errors.ts';
 export { GOOGLE_EVENTS_PER_DAY, GoogleShareRate } from './google-share.ts';
 export {
+  ADWORDS_SCOPE,
   Concealed,
   createGoogleOAuthClient,
   DATAMANAGER_SCOPE,

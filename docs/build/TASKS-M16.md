@@ -905,9 +905,17 @@ Isolation cases: one business per request; the token of one business is never us
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M16-14c Google: pick the account and conversion actions from lists
-Status: todo · Depends on: M16-14b, Google's wider access · Migration: no · Decisions: PADR-041, 101
+Status: in progress (backend built in worktree m16-14c, not committed) · Depends on: M16-14b, Google's wider access · Migration: one expand migration, 000099 "99 when joined" (`secret_ref` and `pick_ended_at` on adresult.google_sign_in, a guard trigger, the column grant) · Decisions: PADR-041, 101
 Typing the numbers stays possible for every business. If Google has not given the access when the rest of M16 is done, this task moves to a follow-up and does not hold the release.
 Steps: (1) read Google's facts on the `adwords` access again; (2) ask for it only when the business presses "Pick from a list"; (3) read account names and conversion actions, nothing else; (4) simulator.
+Built (option B, owner's words "Sign in, then pick from lists"): config `CRM_GOOGLE_ADS_LISTS=on` switches it on (off: the routes 404, no `Ad-Result-Lists` header,
+`wider` refused). Sign-in with `wider: true` and no numbers; the return keeps the refresh token on the sign-in row for 30 minutes (reserve, then store); GET
+`.../google/accounts`, GET `.../google/accounts/{id}/conversion-actions`, PUT `.../google/account` (saves the conversion OWNER, 12b-1 order), DELETE `.../google/pick`.
+The pick's token goes at a new sign-in, cancel, the save, the connection removed, its work item `ad_results.google_pick_end` (runs in maintenance, suspended
+and offboarding), the hourly clean-up and the offboarding; a restore makes older picks unusable. Limit: in memory per API copy, 2,500 a day shared, 20% per
+business, a warning near the end, 429 with Retry-After; Google's day is taken as UTC midnight (not proven). Files: src/modules/adresult/google-pick.ts,
+google-list-routes.ts, google-lists-quota.ts, src/platform/adresults/google-ads-read.ts, src/app/google-lists.ts. Tests: test/ad-google-lists.test.ts.
+When joined: SUPPORTED_SCHEMA moves to {min: 99, latest: 99} (src/platform/db/schema-version.ts), the schema number in current.sql stays 99.
 - [ ] A business that says no to the wider access can still type its numbers and send.
 - [ ] No request changes anything in the business's Google Ads account.
 Isolation cases: the lists of one business are never shown to another.

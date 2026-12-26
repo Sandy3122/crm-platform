@@ -145,6 +145,7 @@ import { createBookingReplyWiring } from './booking-reply.ts';
 import { feedRules } from './feed-rules.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 import { googleSendingOn } from './google-ad-senders.ts';
+import { googleListsOf } from './google-lists.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
@@ -713,6 +714,8 @@ export function composeApi(deps: {
     // M16-14a part 2: Google sign-in only with the OAuth client AND the public address (the return address is registered at
     // Google exactly). Its token call reaches Google's real host from production only (google-oauth.ts)
     google: googleOAuth,
+    // M16-14c: "Pick from a list", only once Google approved the wider access (config googleAdsLists)
+    googleLists: googleListsOf(config, clock, registry),
   });
   // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
   // contact-time windows; a connect's key pair only in the secret store, the webhook address from the public base URL

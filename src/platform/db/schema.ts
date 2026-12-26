@@ -327,6 +327,10 @@ export interface AdResultGoogleSignInTable {
   // M16-14a (migration 000097): the Google connection and its version when the sign-in began; insert only
   seen_connection_id: ColumnType<string | null, string | null | undefined, never>;
   seen_version: ColumnType<number | null, number | null | undefined, never>;
+  /** M16-14c (99 when joined): the reference of a pick's refresh token, written once with the use; never the token */
+  secret_ref: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M16-14c (99 when joined): when the pick was ended early; its row goes after the 30 minutes */
+  pick_ended_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 /** M16-11b: on or off per platform and Location; no row means "on". */
