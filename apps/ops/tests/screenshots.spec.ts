@@ -79,6 +79,9 @@ for (const look of looks) {
     await page.screenshot({ path: `${OUT}/people-empty-${look.name}.png` });
     await page.locator('input[name="staff-email"]').fill(STAFF_ADDRESS);
     await page.locator('input[name="ticket"]').fill('OPS-4101');
+    // no reason is chosen for the operator: pick the first one (language-free: the list's trigger, then its first option)
+    await page.locator('form button[aria-haspopup="listbox"]').click();
+    await page.getByRole('option').first().click();
     await page.locator('form button[type="submit"]').click();
     await page.locator('#people-result').waitFor();
     await page.screenshot({ path: `${OUT}/people-found-${look.name}.png`, fullPage: true });
