@@ -15,6 +15,7 @@ export type {
   LifecycleNoticeKind,
   LoginCodeMail,
   Mailer,
+  PaymentNoticeKind,
   RenewalNoticeFacts,
   RenewalNoticeKind,
   SecondFactorChangedMail,
