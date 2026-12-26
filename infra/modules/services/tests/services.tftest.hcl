@@ -32,7 +32,7 @@ variables {
   private_subnet_ids   = ["subnet-1", "subnet-2", "subnet-3"]
   security_group_ids   = { api = "sg-api", web = "sg-web", worker = "sg-worker", ops = "sg-ops" }
   target_group_arns    = { api = "arn:aws:elasticloadbalancing:ap-south-1:111111111111:targetgroup/api/1", web = "arn:aws:elasticloadbalancing:ap-south-1:111111111111:targetgroup/web/2" }
-  log_group_names      = { api = "/crm-test/api", web = "/crm-test/web", worker = "/crm-test/worker", ops = "/crm-test/ops" }
+  log_group_names      = { api = "/crm-test/api", web = "/crm-test/web", worker = "/crm-test/worker", ops = "/crm-test/ops", migrate = "/crm-test/migrate" }
   domain_name          = "app.example.com"
   deployment_id        = "crm-test-mumbai"
   operator_issuers     = "https://operators.example.com"
@@ -41,7 +41,7 @@ variables {
   database_name        = "crm"
   master_secret_arn    = "arn:aws:secretsmanager:ap-south-1:111111111111:secret:rds-master-aaaaaa"
   secret_arns = { for n in [
-    "CRM_DB_PASSWORD", "CRM_DB_IDENTITY_REMOVER_PASSWORD", "CRM_IDENTITY_HMAC_KEY", "CRM_IDENTITY_ENCRYPTION_KEY",
+    "CRM_DB_PASSWORD", "CRM_DB_OWNER_PASSWORD", "CRM_DB_IDENTITY_REMOVER_PASSWORD", "CRM_IDENTITY_HMAC_KEY", "CRM_IDENTITY_ENCRYPTION_KEY",
     "CRM_SECOND_FACTOR_ENCRYPTION_KEY", "CRM_ERASURE_FINGERPRINT_KEY", "CRM_SERVICE_TOKEN_SIGNING_KEY", "CRM_WEBHOOK_PARK_KEY",
     "FILES_ENCRYPTION_KEY", "CRM_META_APP_SECRET", "CRM_META_VERIFY_TOKEN",
   ] : n => "arn:aws:secretsmanager:ap-south-1:111111111111:secret:crm-test/${n}-aaaaaa" }
@@ -57,7 +57,7 @@ run "the_identity_remover_password_stays_with_the_operator_tasks" {
   command = plan
 
   assert {
-    condition = alltrue([for t in ["api", "web", "worker"] :
+    condition = alltrue([for t in ["api", "web", "worker", "migrate"] :
       !strcontains(aws_ecs_task_definition.this[t].container_definitions, "IDENTITY_REMOVER") &&
       !strcontains(aws_iam_role_policy.execution[t].policy, "IDENTITY_REMOVER")
     ])
@@ -73,7 +73,7 @@ run "the_master_user_is_for_the_bootstrap_only" {
   command = plan
 
   assert {
-    condition = alltrue([for t in ["api", "web", "worker", "ops"] :
+    condition = alltrue([for t in ["api", "web", "worker", "ops", "migrate"] :
       !strcontains(aws_ecs_task_definition.this[t].container_definitions, "rds-master") &&
       !strcontains(aws_iam_role_policy.execution[t].policy, "rds-master")
     ])
@@ -147,7 +147,7 @@ run "settings_that_must_hold" {
   command = plan
 
   assert {
-    condition = alltrue([for t in ["api", "worker", "ops", "bootstrap"] :
+    condition = alltrue([for t in ["api", "worker", "ops", "migrate", "bootstrap"] :
       { for e in jsondecode(aws_ecs_task_definition.this[t].container_definitions)[0].environment : e.name => e.value }["PGSSLMODE"] == "verify-full" &&
       { for e in jsondecode(aws_ecs_task_definition.this[t].container_definitions)[0].environment : e.name => e.value }["NODE_EXTRA_CA_CERTS"] == "/etc/ssl/rds/global-bundle.pem" &&
       { for e in jsondecode(aws_ecs_task_definition.this[t].container_definitions)[0].environment : e.name => e.value }["NODE_ENV"] == "production"
@@ -171,7 +171,7 @@ run "rights_of_the_programs" {
 
   assert {
     condition     = toset(keys(aws_iam_role_policy.task)) == toset(["api", "worker", "ops"])
-    error_message = "web and bootstrap have no right in AWS."
+    error_message = "web, migrate and bootstrap have no right in AWS."
   }
   assert {
     condition = alltrue(flatten([for p in concat(values(aws_iam_role_policy.task), values(aws_iam_role_policy.execution)) : [
@@ -250,27 +250,81 @@ run "zeros_are_no_image" {
   expect_failures = [aws_ecs_service.worker]
 }
 
-run "the_bootstrap_has_an_image_of_its_own" {
+run "a_release_moves_migrate_but_not_ops_or_bootstrap" {
   command = plan
 
   variables {
-    bootstrap_image_digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    operator_image_digest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
   }
 
   assert {
-    condition = (
-      jsondecode(aws_ecs_task_definition.this["bootstrap"].container_definitions)[0].image == "registry.example/ops@${var.bootstrap_image_digest}" &&
-      jsondecode(aws_ecs_task_definition.this["ops"].container_definitions)[0].image == "registry.example/ops@${var.image_digests.ops}"
-    )
-    error_message = "Only the bootstrap task uses bootstrap_image_digest; ops keeps its own."
+    condition = alltrue([for t in ["ops", "bootstrap"] :
+      jsondecode(aws_ecs_task_definition.this[t].container_definitions)[0].image == "registry.example/ops@${var.operator_image_digest}"
+    ])
+    error_message = "The tasks a person starts use operator_image_digest."
+  }
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.this["migrate"].container_definitions)[0].image == "registry.example/ops@${var.image_digests.ops}"
+    error_message = "migrate goes with the release."
   }
 }
 
-run "without_it_the_bootstrap_uses_the_ops_image" {
+run "without_an_operator_image_all_three_use_the_ops_image" {
   command = plan
 
   assert {
-    condition     = jsondecode(aws_ecs_task_definition.this["bootstrap"].container_definitions)[0].image == "registry.example/ops@${var.image_digests.ops}"
+    condition = alltrue([for t in ["ops", "bootstrap", "migrate"] :
+      jsondecode(aws_ecs_task_definition.this[t].container_definitions)[0].image == "registry.example/ops@${var.image_digests.ops}"
+    ])
     error_message = "null means image_digests.ops."
+  }
+}
+
+run "the_owner_of_the_tables_is_for_migrate_and_bootstrap_only" {
+  command = plan
+
+  assert {
+    condition = alltrue([for t in ["api", "web", "worker", "ops"] :
+      !strcontains(aws_ecs_task_definition.this[t].container_definitions, "OWNER_PASSWORD") &&
+      !strcontains(aws_ecs_task_definition.this[t].container_definitions, "crm_owner") &&
+      !strcontains(aws_iam_role_policy.execution[t].policy, "OWNER_PASSWORD")
+    ])
+    error_message = "api, web, worker and ops must neither get the owner's password nor be able to read it."
+  }
+  assert {
+    condition     = strcontains(aws_ecs_task_definition.this["bootstrap"].container_definitions, "\"CRM_DB_OWNER_PASSWORD\"")
+    error_message = "The bootstrap sets the owner's password."
+  }
+}
+
+run "migrate_does_one_thing_with_one_secret" {
+  command = plan
+
+  assert {
+    condition = (
+      jsonencode(jsondecode(aws_ecs_task_definition.this["migrate"].container_definitions)[0].entryPoint) == jsonencode(["node", "node_modules/.bin/graphile-migrate", "migrate"]) &&
+      length(jsondecode(aws_ecs_task_definition.this["migrate"].container_definitions)[0].command) == 0
+    )
+    error_message = "The command of migrate is fixed in its entry point."
+  }
+  assert {
+    condition = jsonencode({ for s in jsondecode(aws_ecs_task_definition.this["migrate"].container_definitions)[0].secrets : s.name => s.valueFrom }) == jsonencode({
+      PGPASSWORD = var.secret_arns["CRM_DB_OWNER_PASSWORD"]
+    })
+    error_message = "migrate gets the owner's password and no other secret."
+  }
+  assert {
+    condition = jsonencode(flatten([for s in jsondecode(aws_iam_role_policy.execution["migrate"].policy).Statement :
+    s.Resource if contains(s.Action, "secretsmanager:GetSecretValue")])) == jsonencode([var.secret_arns["CRM_DB_OWNER_PASSWORD"]])
+    error_message = "The role that starts migrate reads that one secret."
+  }
+  assert {
+    condition = (
+      aws_ecs_task_definition.this["migrate"].family == "crm-test-migrate" &&
+      aws_iam_role.execution["migrate"].name == "crm-test-migrate-start" &&
+      aws_iam_role.task["migrate"].name == "crm-test-migrate-task" &&
+      jsondecode(aws_ecs_task_definition.this["migrate"].container_definitions)[0].logConfiguration.options["awslogs-group"] == "/crm-test/migrate"
+    )
+    error_message = "The deploy role is written for these names, and reads only this log."
   }
 }
