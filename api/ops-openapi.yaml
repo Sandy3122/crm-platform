@@ -14,8 +14,8 @@ info:
     sign-in); missing or wrong is 403 `csrf_failed`. Cookies `__Host-crm_ops_pre` (10 minutes, after the e-mail
     code) and `__Host-crm_ops_session` (30 minutes idle, 8 hours at most) are HttpOnly, Secure, SameSite=Strict,
     Path=/. A CRM session is never accepted here, and an operator session is never accepted on /v1.
-    Each operation that needs a session names its action in `x-ops-action` (src/platform/ops/policy.ts); the sign-in
-    operations carry `x-ops-sign-in: true`. Generic answers of later routes: 401 `session_required`, 403
+    Each operation that needs a session names its action in `x-ops-action` (src/platform/ops/policy.ts); the operations
+    that skip the role check (the sign-in steps and sign-out) carry `x-ops-public: true`. Generic answers of later routes: 401 `session_required`, 403
     `role_forbidden`, 403 `step_up_required` (body `stepUpRequired: true`: enter the authenticator code at
     `/auth/step-up`, then repeat the request once), 404 `not_found`, 409 `conflict`, 422 `validation_failed`
     with `errors`. Sensitive actions take `{reason, ticket?}` in the body.
@@ -37,7 +37,7 @@ paths:
       operationId: opsAuthStart
       tags: [Sign-in]
       summary: Start a sign-in (the CSRF token of the code routes)
-      x-ops-sign-in: true
+      x-ops-public: true
       security: []
       responses:
         '200':
@@ -59,7 +59,7 @@ paths:
       description: >
         Always 202 with an empty object: an unknown address answers the same, with the same work. A code is e-mailed
         only to an operator who may sign in. Limited per address and per internet address.
-      x-ops-sign-in: true
+      x-ops-public: true
       security: []
       parameters:
         - $ref: '#/components/parameters/Csrf'
@@ -90,7 +90,7 @@ paths:
       description: >
         Right code: 200 with the next step and the pre-auth cookie. `totp_enrol` when the operator has no authenticator
         yet (first sign-in), else `totp`. Any wrong, used, expired or unknown code is one 400 `code_invalid`.
-      x-ops-sign-in: true
+      x-ops-public: true
       security: []
       parameters:
         - $ref: '#/components/parameters/Csrf'
@@ -131,7 +131,7 @@ paths:
       description: >
         Only with the pre-auth cookie and only while the operator has no active authenticator (else 409 `conflict`).
         The secret is shown once.
-      x-ops-sign-in: true
+      x-ops-public: true
       security:
         - opsPre: []
       parameters:
@@ -157,7 +157,7 @@ paths:
       operationId: opsAuthTotpEnrolConfirm
       tags: [Sign-in]
       summary: Confirm the first authenticator and sign in
-      x-ops-sign-in: true
+      x-ops-public: true
       security:
         - opsPre: []
       parameters:
@@ -175,7 +175,7 @@ paths:
       operationId: opsAuthTotpVerify
       tags: [Sign-in]
       summary: Enter the authenticator code and sign in
-      x-ops-sign-in: true
+      x-ops-public: true
       security:
         - opsPre: []
       parameters:
@@ -220,6 +220,7 @@ paths:
       summary: Sign out
       description: Ends the session (if any) and clears the cookies. 204 also without a session.
       x-ops-action: session.sign_out
+      x-ops-public: true
       parameters:
         - $ref: '#/components/parameters/Csrf'
       responses:
