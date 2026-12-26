@@ -49,6 +49,26 @@ not checked by anybody, so check them yourself:**
 - `CRM_DB_PASSWORD`. The bootstrap refuses the development password; the API and the worker do not look.
 - `CRM_HTTP_HOST`. Without it the API listens on `127.0.0.1` only and the load balancer cannot reach it. `CRM_HTTP_PORT`: the port, 3000 when it is not set. It must be the port the load balancer asks.
 - `CRM_API_COPIES`: the number of API copies. The call limits are counted with it.
+- `CRM_WORKER_POOLS` (M15 C4, PADR-055 A): which work pools one worker runs, for example `a`, `b` or `c,d`. Not set: every pool, as one worker did before.
+  An empty value, an unknown name or a name given twice stops the start with a message that names the setting. One deployment per pool:
+  - **(a)** sends and writes to outside systems, **(b)** polls, inbox, sequencer, timers, most purges **and the scheduler**, **(c)** webhooks and the
+    ad-result sender, **(d)** exports, imports, recomputes, search rebuilds and notices, **(e)** AI, 0 copies until AI is on.
+  - **The scheduler goes with pool b.** It is every loop that belongs to no pool: the hourly checks of `startHourlySweeps` (admin role top-up, then per
+    business the arms of the inactivity and overdue sweeps, usage and renewal notices, purges of raw messages, feed, click ids, WhatsApp codes,
+    usage counts and webhooks, tracking and "Working source" setup, webhook keys and senders, Unite watches and the quiet check, ad connections,
+    rules and senders, search rebuilds; the clearing of offboarded clinics; the daily decision-due count; the messaging checks), and the 15-second
+    loop of `startWorkers` (reporting arms, oldest waiting item per pool, outcome-unknown and reporting alerts). All of them are safe when two copies
+    run them at once (dedupe keys and writes that can repeat; at most a warning line twice).
+  - **Every pool letter that has work must be in exactly one deployment, and `b` must be in one.** A pool in no deployment: its work waits and
+    nothing runs it. Pool b in no deployment: the scheduler runs nowhere either. Each worker without `b` writes `worker.scheduler_elsewhere`
+    at its start; a named pool with no work kinds (`e` today) writes `worker.pool_without_kinds`.
+  - **Run one copy per pool, above all of `c`.** The places per pool, per business, per webhook endpoint and per ad platform are counted in the memory
+    of one process: a second copy of the same pool doubles them.
+  - **Database connections:** every process, API or worker, opens up to 18 with the default sizes (`CRM_DB_APP_POOL` 10, dispatcher 2, router 2,
+    provisioner, eraser, connector and deleter 1 each), whatever pools it runs. Add up all processes, twice during a rolling deployment, and
+    keep the sum below `max_connections` of the database; make `CRM_DB_APP_POOL` smaller for small deployments.
+  - **Metrics:** the oldest waiting item per pool comes from the process with `b`, the counters from each pool's own process: collect from every
+    deployment, and set an alarm on the oldest waiting item of every pool (the one sign that a pool runs nowhere).
 - `CRM_ERASURE_FINGERPRINT_KEY`: the same on the API, the worker and the operations host. **Set it before the first start and never change it later.**
   Without the erasure key no customer with an own number or e-mail can be erased: the request fails and nothing is changed. In a business that already erased somebody, new visits, leads and older messages of unknown people wait until the key is set.
   Today the program starts without it; it will refuse once M12-20-F2 is built, and that is due before the first deployment.
@@ -239,7 +259,7 @@ NODE_ENV=production npm run start:api
 
 Both with all settings of step 3 in their environment. The API needs `CRM_HTTP_HOST` and `CRM_HTTP_PORT`; the load balancer and the `curl` below ask that port.
 
-- Worker: you must see `worker.started` in the log. `worker.schema_not_usable` with exit code 1: the schema is below `min`. Back to B7. No work is lost, it waits.
+- Worker: you must see `worker.started` in the log; its `pool` field names the pools of that copy and `reason_code` says `scheduler_here` in exactly one deployment (the one with b). `worker.schema_not_usable` with exit code 1: the schema is below `min`. Back to B7. No work is lost, it waits.
 - API: `curl -s http://<copy>:<CRM_HTTP_PORT>/readyz` must say `{"status":"ready"}`. 503 `schema_out_of_range`: back to B7. 503 `database_unavailable`: address, password or
   encryption of the database. No answer at all: the process ended; the last log line names the missing setting.
 
