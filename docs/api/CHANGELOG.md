@@ -2,6 +2,10 @@
 
 What has changed for partners, newest first. A change of wording is not listed.
 
+## 2026-12-26
+
+- `GET /v1/inquiries/{id}/visit` sends the header `Click-Ids-Kept` when the Inquiry has click ids: their names (for example `gclid`, `msclkid`), each with the day (UTC) it will be deleted, as `gclid;until="2027-03-14"`. Never the id itself. Without click ids the header is not there.
+
 ## 2026-12-25
 
 - New: `GET /v1/contacts/{id}/ad-sharing` says whether a Contact's results may be shared with ad platforms (Meta, Google): `state` `no`, `yes` or `none` (no record: may be shared), why, and the person's records, newest first (the schema `ContactAdSharing`). `POST /v1/contacts/{id}/ad-sharing` records a `yes` or a `no` (the schema `ContactAdSharingSet`); on the same moment a `no` wins, and an opt-out from marketing messages keeps the state `no`. Reading needs `contacts.view`, recording `contacts.manage`.

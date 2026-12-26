@@ -44,7 +44,7 @@
     "1547f5882adf0736 GET /v1/inquiries/bulk-jobs/{id}/items",
     "c30673a5ad289883 GET /v1/inquiries/{id}",
     "4e689de61d333850 GET /v1/inquiries/{id}/stage-history",
-    "8b557fa265b02842 GET /v1/inquiries/{id}/visit",
+    "b106851cf8856d5f GET /v1/inquiries/{id}/visit",
     "f29c2f90c35a0b99 GET /v1/inquiry-lost-reasons",
     "a8518d54ad071bb5 GET /v1/inquiry-settings/inactivity",
     "91768edad2790d01 GET /v1/inquiry-settings/inactivity/changes/{id}",
@@ -408,6 +408,7 @@
     "9acc6ea0f70bb6ae",
     "ba06dc83f08a00c6",
     "eb05d77b388e95c8",
-    "ef8fca2d598ceb18"
+    "ef8fca2d598ceb18",
+    "f487f041a561c3bf"
   ]
 }
