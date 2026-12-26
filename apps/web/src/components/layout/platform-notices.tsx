@@ -81,7 +81,9 @@ export function PlatformNotices() {
               <span className="sr-only">{t('notices.from', 'From the platform team:')} </span>
               {n.title}
             </p>
-            <p className="whitespace-pre-line text-[var(--color-ink)]" dir="auto">{n.text}</p>
+            <p className="whitespace-pre-line text-[var(--color-ink)]" dir="auto">
+              {n.text}
+            </p>
             <p className="text-xs text-[var(--color-muted)]">
               {t('notices.untilLabel', 'Shown until')} <bdi>{until(n.ends_at)}</bdi>
             </p>
