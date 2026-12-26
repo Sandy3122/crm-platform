@@ -18,6 +18,26 @@ variable "account_ids" {
   }
 }
 
+variable "smtp_user_names" {
+  description = "The user that sends mail (modules/mail, smtp_user_name), per account with programs. Its group has the same name."
+  type        = object({ nonproduction = string, production = string })
+
+  validation {
+    condition     = alltrue([for n in values(var.smtp_user_names) : can(regex("^[a-z0-9-]+$", n))])
+    error_message = "smtp_user_names are exact names, without a path or a wildcard."
+  }
+}
+
+variable "break_glass_role_arn" {
+  description = "The one role of the backup account that may remove copies, the lock of the vault or its key. The same value as in envs/backup."
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws:iam::${var.account_ids.backup}:role/[^*?]+$", var.break_glass_role_arn))
+    error_message = "break_glass_role_arn is the ARN of one role of the backup account, without wildcards."
+  }
+}
+
 variable "region_rule_on" {
   description = "Where the region rule holds. Non-production first (M15-D2); production and backup after it was tried there."
   type        = set(string)

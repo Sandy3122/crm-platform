@@ -44,6 +44,43 @@ locals {
     }]
   }
 
+  # The user that sends mail (modules/mail): the only one in the organization that may have a long-lived key.
+  smtp_users  = [for name, user in var.smtp_user_names : "arn:aws:iam::${var.account_ids[name]}:user/${user}"]
+  smtp_groups = [for name, user in var.smtp_user_names : "arn:aws:iam::${var.account_ids[name]}:group/${user}"]
+
+  # In the backup account an administrator is not enough to lose the copies. The vault and its key say the same in their own policies
+  # (modules/backup, backup-key); this rule stands outside the account. It does not bind the service-linked role with which AWS
+  # Backup removes expired copies (docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html, read 2026-12-26).
+  backup_rule = {
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "OnlyBreakGlassTouchesTheCopies"
+        Effect = "Deny"
+        Action = [
+          "backup:DeleteBackupVault", "backup:DeleteBackupVaultAccessPolicy", "backup:DeleteBackupVaultLockConfiguration",
+          "backup:DeleteRecoveryPoint", "backup:DisassociateRecoveryPoint", "backup:DisassociateRecoveryPointFromParent",
+          "backup:PutBackupVaultAccessPolicy", "backup:PutBackupVaultLockConfiguration", "backup:UpdateRecoveryPointLifecycle",
+          "kms:DisableKey", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion",
+        ]
+        Resource  = "*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.break_glass_role_arn } }
+      },
+      {
+        # Or an administrator would open the role for themselves, or delete it and make it again. The role must therefore be
+        # complete before this rule is applied.
+        Sid    = "NobodyElseChangesBreakGlass"
+        Effect = "Deny"
+        Action = [
+          "iam:AttachRolePolicy", "iam:DeleteRole", "iam:DeleteRolePermissionsBoundary", "iam:DeleteRolePolicy", "iam:DetachRolePolicy",
+          "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole",
+        ]
+        Resource  = var.break_glass_role_arn
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.break_glass_role_arn } }
+      },
+    ]
+  }
+
   base_rule = {
     Version = "2012-10-17"
     Statement = [
@@ -71,7 +108,27 @@ locals {
         Sid         = "NoLongLivedKeys"
         Effect      = "Deny"
         Action      = ["iam:CreateAccessKey"]
-        NotResource = "arn:aws:iam::*:user/*-smtp"
+        NotResource = local.smtp_users
+      },
+      {
+        # holds whatever policy or group somebody gives that user
+        Sid       = "TheMailUserOnlySendsMail"
+        Effect    = "Deny"
+        NotAction = ["ses:SendRawEmail"]
+        Resource  = "*"
+        Condition = { ArnEquals = { "aws:PrincipalArn" = local.smtp_users } }
+      },
+      {
+        Sid      = "NoPolicyOnAUser"
+        Effect   = "Deny"
+        Action   = ["iam:AttachUserPolicy", "iam:PutUserPolicy"]
+        Resource = "*"
+      },
+      {
+        Sid         = "NoGroupButTheOneOfTheMailUser"
+        Effect      = "Deny"
+        Action      = ["iam:AddUserToGroup"]
+        NotResource = local.smtp_groups
       },
       {
         Sid      = "NoPasswordUsers"
@@ -116,6 +173,21 @@ resource "aws_organizations_policy" "regions" {
   tags        = var.tags
 
   depends_on = [aws_organizations_organization.this]
+}
+
+resource "aws_organizations_policy" "backup" {
+  name        = "${var.name_prefix}-backup"
+  description = "Nobody but the break-glass role removes copies, the lock of the vault or its key"
+  type        = "SERVICE_CONTROL_POLICY"
+  content     = jsonencode(local.backup_rule)
+  tags        = var.tags
+
+  depends_on = [aws_organizations_organization.this]
+}
+
+resource "aws_organizations_policy_attachment" "backup" {
+  policy_id = aws_organizations_policy.backup.id
+  target_id = var.account_ids.backup
 }
 
 resource "aws_organizations_policy_attachment" "base" {
