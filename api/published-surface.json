@@ -21,7 +21,7 @@
     "444b1a7256accffe GET /v1/contact-tags",
     "a18749e99aba6817 GET /v1/contacts",
     "a61fdb38cf6eeb95 GET /v1/contacts/{id}",
-    "c61e7e86e03f4cea GET /v1/contacts/{id}/ad-sharing",
+    "f67d4a86c7eca7e0 GET /v1/contacts/{id}/ad-sharing",
     "b837cb0382751397 GET /v1/contacts/{id}/companies",
     "a2e71b884bc70226 GET /v1/contacts/{id}/contact-time",
     "bc35428fc6cd2a9f GET /v1/contacts/{id}/conversations",
@@ -230,7 +230,7 @@
     "293ca26681ca9b55 CompanyList",
     "ab40e740ced040af CompanyPage",
     "236eed0162f94107 Contact",
-    "8d55288ce707fa1a ContactAdSharing",
+    "28ddb7b6733cf92e ContactAdSharing",
     "851f86b929774f8a ContactAdSharingSet",
     "089d795151546b2f ContactCreate",
     "bb756f9ae60c51c4 ContactMerge",
@@ -396,6 +396,7 @@
   ],
   "points": [
     "0c2484911aaefb7f",
+    "0d99be562da9cbdf",
     "14d29fc01b7c1f71",
     "2ec31cddab8a5770",
     "31c2ca2f555ea49b",
@@ -408,7 +409,6 @@
     "9acc6ea0f70bb6ae",
     "ba06dc83f08a00c6",
     "eb05d77b388e95c8",
-    "ed765453ffd8ec28",
     "ef8fca2d598ceb18"
   ]
 }
