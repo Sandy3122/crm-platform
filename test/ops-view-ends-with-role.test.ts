@@ -7,6 +7,7 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
+import { VIEW_ROLES } from '../src/platform/ops/handoff.ts';
 import {
   admitView,
   changeOperatorRole,
@@ -15,6 +16,7 @@ import {
   resetOperatorSecondFactor,
   startLook,
 } from '../src/platform/ops/index.ts';
+import { OPS_ACTIONS } from '../src/platform/ops/policy.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
 import { makeOperator } from './support/ops.ts';
@@ -83,6 +85,11 @@ const openViews = async (operatorId: string) =>
   );
 
 describe("an operator's CRM windows end with what allowed them", () => {
+  it("the view check's roles are the policy table's", () => {
+    expect([...VIEW_ROLES.look]).toEqual([...OPS_ACTIONS['founder_look.open'].roles]);
+    expect([...VIEW_ROLES.support]).toEqual([...OPS_ACTIONS['support_access.open'].roles]);
+  });
+
   it('an owner moved to support: the look is refused at its next request', async () => {
     const { operatorId, secret } = await ownerWithOpenLook();
     expect(await admit(secret)).not.toBeNull();

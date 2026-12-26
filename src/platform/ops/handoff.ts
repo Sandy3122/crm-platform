@@ -19,13 +19,15 @@ import type { IdentityKeys } from '../identity/index.ts';
 import { isMembershipActive } from '../identity/index.ts';
 import { isUuid } from '../ids.ts';
 import { lifecycleLock } from '../tenancy/lifecycle-lock.ts';
-import { OPS_ACTIONS } from './policy.ts';
 
-/** M17-23: whether the operator's CURRENT role may open this kind of view (a founder look is owner-only), from the one table */
+/**
+ * M17-23: the roles that may hold each kind of view NOW (a founder look is owner-only). The same lists as the policy table's
+ * founder_look.open and support_access.open (src/platform/ops/policy.ts; not imported, it would close an import circle):
+ * test/ops-view-ends-with-role.test.ts holds them equal.
+ */
+export const VIEW_ROLES = { look: ['owner'], support: ['owner', 'support'] } as const;
 const viewAllowedFor = (role: string, lookId: string | null): boolean =>
-  (
-    OPS_ACTIONS[lookId !== null ? 'founder_look.open' : 'support_access.open'].roles as readonly string[]
-  ).includes(role);
+  (VIEW_ROLES[lookId !== null ? 'look' : 'support'] as readonly string[]).includes(role);
 
 /** the code is good for about 60 seconds (PADR-102 point 11); the table caps it at 2 minutes */
 export const HANDOFF_CODE_TTL_MS = 60_000;
