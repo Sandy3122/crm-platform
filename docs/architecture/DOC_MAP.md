@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (449 KB, 4518 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (454 KB, 4541 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1529,53 +1529,53 @@
     - 4180: Amendment line (2026-12-26, M16-08f part F5: messages about a customer)
   - 4193: 48. PADR-102 — Operator console: our own team works in a separate app on its own address, with platform-wide operator sessions, three roles,
     - 4206: Changes to accepted texts
-    - 4218: Decision
-    - 4257: Five layers
-    - 4261: Problem/Context
-    - 4266: Alternatives
-    - 4277: Reason
-    - 4281: Trade-offs
-    - 4287: Risks
-    - 4294: Operational Impact
-    - 4298: Security/Scalability Impact
-    - 4303: Future Migration Path
-    - 4307: Sources (read 2026-12-26)
-  - 4312: 49. Amendment 1 to PADR-023: owners may open a business read-only without its approval, hidden from the business (the founder look) (AMENDME
-    - 4318: Exact text that changes
-    - 4331: Decision
-    - 4348: Problem/Context
-    - 4352: Alternatives
-    - 4359: Reason
-    - 4363: Trade-offs
-    - 4367: Risks
-    - 4373: Operational Impact
-    - 4376: Security/Scalability Impact
-    - 4380: Future Migration Path
-    - 4383: Sources (read 2026-12-26)
-  - 4387: 50. Amendment 1 to PADR-091, and to M10-14: operators sign in with our e-mail code under their own issuer `crm-ops`, with an authenticator c
-    - 4392: Exact text that changes
-    - 4402: Decision
-    - 4412: Problem/Context
-    - 4416: Alternatives
-    - 4421: Reason
-    - 4424: Trade-offs
-    - 4427: Risks
-    - 4431: Operational Impact
-    - 4434: Security/Scalability Impact
-    - 4437: Future Migration Path
-    - 4440: Sources (read 2026-12-26)
-  - 4443: 51. Amendment 1 to PADR-097: Razorpay and Stripe behind the payment port, off until an owner switches them on (AMENDMENT; answers Q-052)
-    - 4450: Exact text that changes
-    - 4461: Decision
-    - 4483: Problem/Context
-    - 4487: Alternatives
-    - 4493: Reason
-    - 4496: Trade-offs
-    - 4499: Risks
-    - 4504: Operational Impact
-    - 4507: Security/Scalability Impact
-    - 4511: Future Migration Path
-    - 4514: Sources (read 2026-12-26)
+    - 4221: Decision
+    - 4270: Five layers
+    - 4274: Problem/Context
+    - 4279: Alternatives
+    - 4290: Reason
+    - 4294: Trade-offs
+    - 4300: Risks
+    - 4307: Operational Impact
+    - 4311: Security/Scalability Impact
+    - 4316: Future Migration Path
+    - 4320: Sources (read 2026-12-26)
+  - 4325: 49. Amendment 1 to PADR-023: owners may open a business read-only without its approval, hidden from the business (the founder look) (AMENDME
+    - 4331: Exact text that changes
+    - 4344: Decision
+    - 4366: Problem/Context
+    - 4370: Alternatives
+    - 4377: Reason
+    - 4381: Trade-offs
+    - 4385: Risks
+    - 4391: Operational Impact
+    - 4394: Security/Scalability Impact
+    - 4398: Future Migration Path
+    - 4401: Sources (read 2026-12-26)
+  - 4405: 50. Amendment 1 to PADR-091, and to M10-14: operators sign in with our e-mail code under their own issuer `crm-ops`, with an authenticator c
+    - 4410: Exact text that changes
+    - 4420: Decision
+    - 4432: Problem/Context
+    - 4436: Alternatives
+    - 4441: Reason
+    - 4444: Trade-offs
+    - 4447: Risks
+    - 4452: Operational Impact
+    - 4455: Security/Scalability Impact
+    - 4458: Future Migration Path
+    - 4461: Sources (read 2026-12-26)
+  - 4464: 51. Amendment 1 to PADR-097: Razorpay and Stripe behind the payment port, off until an owner switches them on (AMENDMENT; answers Q-052)
+    - 4471: Exact text that changes
+    - 4482: Decision
+    - 4506: Problem/Context
+    - 4510: Alternatives
+    - 4516: Reason
+    - 4519: Trade-offs
+    - 4522: Risks
+    - 4527: Operational Impact
+    - 4530: Security/Scalability Impact
+    - 4534: Future Migration Path
+    - 4537: Sources (read 2026-12-26)
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
