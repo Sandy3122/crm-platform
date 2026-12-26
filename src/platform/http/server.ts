@@ -174,6 +174,11 @@ export function buildServer(deps: {
   files?: Files;
   /** M12-16: where the usage counts of service clients are written; absent: nothing is counted */
   clientUsage?: UsageFlushPort;
+  /**
+   * M17-21: called once on shutdown after the in-flight requests are done and before the database closes (the mail delivery
+   * notes still held in memory); its failure is ignored
+   */
+  onDrained?: () => Promise<void>;
   /** M12-12b: the webhook endpoint routes exist only when it is given; without a secret store no key can be made (503) */
   webhookEndpoints?: Pick<WebhookEndpointDeps, 'egress' | 'secrets'>;
   /** M12-16: the deprecated routes and fields (default: the one table in deprecation.ts); tests pass their own */
@@ -506,6 +511,7 @@ export function buildServer(deps: {
         } finally {
           clearTimeout(timer);
           await usage?.stop(); // the last counts, for a bounded time; never rejects
+          await deps.onDrained?.().catch(() => undefined);
           await db.close();
         }
         log.info('http.shutdown_finished', { outcome });

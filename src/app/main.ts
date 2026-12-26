@@ -25,9 +25,10 @@ const db = new Database(config.db);
 // (PADR-094, CRM_SMTP_*; production refuses to start without it); in development CRM_DEV_MAIL_FILE writes the code to a
 // local file, and with neither set the mailer is the loud-failing one (outside production only).
 // M17-21: every send noted for the operator console's delivery counts (never the address)
-const mailer = configuredRecordedMailer(config, db, systemClock, (code) =>
+const recorded = configuredRecordedMailer(config, db, systemClock, (code) =>
   log.error('mail.delivery_record_failed', { error_code: code }),
 );
+const mailer = recorded.mailer;
 const identity = config.identity
   ? createEmailCodeProvider({
       db,
@@ -89,6 +90,8 @@ const { server } = composeApi({
   ...(signup ? { signup } : {}),
   ...(secrets ? { secrets } : {}),
   mailer,
+  // the delivery notes still held are written after the last request and before the database closes
+  onDrained: recorded.flush,
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

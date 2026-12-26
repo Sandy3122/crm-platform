@@ -460,6 +460,8 @@ export function composeApi(deps: {
    * which itself uses this file, so it cannot be built here); absent = the routes are not served.
    */
   signup?: SignupService;
+  /** M17-21: on shutdown, after the requests are done and before the database closes (the mail delivery notes) */
+  onDrained?: () => Promise<void>;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
   // M10-13a (review HIGH-1): production refuses to start without staff invites rather than answer 404 to every invite
@@ -533,6 +535,7 @@ export function composeApi(deps: {
     },
     // M12-16: calls per service client, counted in memory and written once a minute
     clientUsage: clientUsageWriter(db, clock),
+    ...(deps.onDrained ? { onDrained: deps.onDrained } : {}),
     ...(tokens
       ? {
           serviceTokens: tokens,
