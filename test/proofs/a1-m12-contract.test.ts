@@ -211,6 +211,11 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
         'campaigns',
       ].map((r) => [`/v1/reports/${r}`, [M7, `path: '/v1/reports/${r}'`]]),
     ),
+    // M16-16: the read takes a field of the clinic (the table's field id is a made-up one); the case reads another business's field
+    '/v1/reports/campaigns/costs': [
+      'test/campaign-costs.test.ts',
+      "another business's field reads as omitted, a write naming it or another business's cost is 404",
+    ],
     // M16-03b: URL names have no id; the case compares the lists of two businesses
     '/v1/tracking/url-values': ['test/tracking-routes.test.ts', 'each business lists only its own'],
     '/v1/tracking/names-seen': ['test/tracking-routes.test.ts', 'each business its own'],
