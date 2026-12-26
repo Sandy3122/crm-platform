@@ -3,14 +3,22 @@
 // no tenant_id (approved platform tables in the catalog). What must hold:
 //   - only crm_app has rights on them, and only the listed ones; every other application role is refused (42501);
 //   - the read log is add-only: crm_app's UPDATE and DELETE are refused by the grants (42501), and even the owner role is
-//     refused by the trigger (23514), TRUNCATE included;
-//   - an ended look and an ended hand-off stay ended; a hand-off code is spent once;
+//     refused by the trigger (23514), TRUNCATE included. One exception, for crm_app's one column grant: when the business is
+//     being deleted (offboarding step 5) its rows lose their record ids, and only then;
+//   - a read row names its session, operator and business together (foreign key);
+//   - an ended look and an ended hand-off stay ended; a hand-off code is spent once, also while its session is live;
 //   - nothing in them is a code in plain text: the hand-off stores only hashes.
 // Synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestClock } from '../../src/platform/clock/index.ts';
 import { sql } from '../../src/platform/db/index.ts';
-import { admitView, exchangeHandoff, openLook, startLook } from '../../src/platform/ops/index.ts';
+import {
+  admitView,
+  exchangeHandoff,
+  forgetOperatorViewsOf,
+  openLook,
+  startLook,
+} from '../../src/platform/ops/index.ts';
 import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 import { testKeys } from '../support/identity.ts';
 import { makeOperator } from '../support/ops.ts';
@@ -108,7 +116,7 @@ describe('A1 coverage: platform.founder_look, platform.operator_handoff, platfor
       ins: true,
       del: false,
       trunc: false,
-      upd: [],
+      upd: ['path_ids'],
     });
     expect(await rights('platform.founder_look')).toEqual({
       sel: true,
@@ -142,13 +150,87 @@ describe('A1 coverage: platform.founder_look, platform.operator_handoff, platfor
     const root = await t.raw('postgres');
     const row = (await root.query('select method, route, path_ids from platform.operator_look_read')).rows[0];
     expect(row).toEqual({ method: 'GET', route: '/v1/locations/:id', path_ids: [tenantId] });
+    // owner role: even the one allowed change is refused while the business is active
+    expect(await codeOf(owner.query(`update platform.operator_look_read set path_ids = '{}'`))).toBe('23514');
   });
 
+  it('a read row names a real session of that operator and business (foreign key, 23503)', async () => {
+    const root = await t.raw('postgres');
+    const row = (await root.query('select * from platform.operator_look_read limit 1')).rows[0];
+    expect(
+      await codeOf(
+        root.query(
+          `insert into platform.operator_look_read (at, handoff_id, look_id, operator_id, business_id, method, route)
+           values ($1, $2, $3, $4, $5, 'GET', '/v1/locations')`,
+          [clock.now(), row.handoff_id, row.look_id, row.operator_id, '01900000-0000-7000-8000-0000000000ff'],
+        ),
+      ),
+    ).toBe('23503');
+  });
+
+  it('a used code is not used again while its session is live (23514)', async () => {
+    const root = await t.raw('postgres');
+    const live = (
+      await root.query('select id, used_at from platform.operator_handoff where ended_at is null')
+    ).rows;
+    expect(live).toHaveLength(1);
+    expect(live[0].used_at).not.toBeNull();
+    expect(
+      await codeOf(
+        root.query('update platform.operator_handoff set used_at = $1 where id = $2', [
+          new Date(clock.now().getTime() + 1000),
+          live[0].id,
+        ]),
+      ),
+    ).toBe('23514');
+  });
+
+  it('the read rows lose their record ids only when the business is being deleted (offboarding step 5)', async () => {
+    const root = await t.raw('postgres');
+    // the business is active: the application role may not empty them
+    expect(
+      await codeOf(
+        t.db.withTenant(tenantId, (tx) =>
+          sql`update platform.operator_look_read set path_ids = '{}' where business_id = ${tenantId}`.execute(
+            tx.db,
+          ),
+        ),
+      ),
+    ).toBe('23514');
+    await root.query(`update platform.tenant set state = 'offboarding', offboarding_step = 5 where id = $1`, [
+      tenantId,
+    ]);
+    try {
+      expect(await forgetOperatorViewsOf(t.db, tenantId, clock.now())).toBe(1);
+      const rows = (await root.query('select path_ids, route from platform.operator_look_read')).rows;
+      expect(rows).toEqual([{ path_ids: [], route: '/v1/locations/:id' }]);
+      const live = await root.query(
+        'select count(*)::int n from platform.operator_handoff where ended_at is null',
+      );
+      expect(live.rows[0].n).toBe(0);
+      // nothing else of a row may change, even then
+      expect(
+        await codeOf(
+          t.db.withTenant(tenantId, (tx) =>
+            sql`update platform.operator_look_read set method = 'HEAD'`.execute(tx.db),
+          ),
+        ),
+      ).toBe('42501');
+    } finally {
+      await root.query(`update platform.tenant set state = 'active', offboarding_step = null where id = $1`, [
+        tenantId,
+      ]);
+    }
+  });
   it('an ended look and an ended hand-off stay ended; a spent code is not spent again (23514)', async () => {
     const root = await t.raw('postgres');
     const at = clock.now();
     await root.query(`update platform.founder_look set ended_at = $1, end_reason = 'ended'`, [at]);
-    await root.query(`update platform.operator_handoff set ended_at = $1, end_reason = 'logout'`, [at]);
+    // (offboarding above ended it already)
+    await root.query(
+      `update platform.operator_handoff set ended_at = $1, end_reason = 'logout' where ended_at is null`,
+      [at],
+    );
     expect(
       await codeOf(root.query('update platform.founder_look set ended_at = null, end_reason = null')),
     ).toBe('23514');

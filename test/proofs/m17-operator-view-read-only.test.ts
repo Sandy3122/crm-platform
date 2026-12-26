@@ -4,8 +4,9 @@
 //   - every /v1 route other than reads (GET/HEAD) and the read-only POSTs that write nothing answers 403 operator_read_only to a
 //     look session and to a support session; so do the export and download routes and the audited held search;
 //   - an operator Membership's ordinary session (cookie s1, signed in another way) is refused the same way by the pipeline;
-//   - a sweep of every GET route with the look session writes nothing in the business (no tenant row inserted or changed,
-//     no audit row) and logs each admitted read first in platform.operator_look_read.
+//   - a sweep of every GET route and every POST a view may call (the read-only POSTs) with the look session writes nothing
+//     in the business (no tenant row inserted or changed, no audit row) and logs each admitted read first in
+//     platform.operator_look_read. The founder look has no Membership at all.
 // Synthetic data only (the demo clinics of the contract world).
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { csrfToken, operatorMayCall } from '../../src/platform/http/auth.ts';
@@ -20,6 +21,12 @@ import { setStamp } from '../support/second-factor.ts';
 /** the public routes that start a new session in place of a hand-off cookie (src/platform/http/auth.ts SIGN_IN_POSTS) */
 const SIGN_IN_POSTS = new Set(['POST /v1/auth/code', 'POST /v1/auth/session', 'POST /v1/auth/handoff']);
 const EXPORTS = ['/v1/exports', '/v1/exports/:id', '/v1/exports/:id/files/:name'];
+/** a body for each POST a view may call (a new one fails the proof until it is given a body here) */
+const READ_POST_BODIES: Record<string, unknown> = {
+  '/v1/search': { entity_type: 'contact', name: 'Te' },
+  '/v1/search/suggest': { entity_type: 'contact', prefix: 'Te' },
+  '/v1/inquiries/bulk/preview': { inquiry_ids: [], stage_id: '00000000-0000-7000-8000-000000000000' },
+};
 
 let w: World;
 let look = '';
@@ -214,6 +221,28 @@ it('a sweep of every read with the look session writes nothing in the business a
     if (res.status >= 500 && anonymous.status < 500) failed.push(`${r.url} -> ${res.status}`);
     if (anonymous.status === 401 && operatorMayCall('GET', r.url)) admitted++;
   }
+  // every POST a view may call, with a real body (sign-out aside: it ends the session)
+  const readPosts = routes().filter(
+    (x) => x.method === 'POST' && x.url !== '/v1/auth/logout' && operatorMayCall('POST', x.url),
+  );
+  expect(readPosts.map((x) => x.url).sort()).toEqual(Object.keys(READ_POST_BODIES).sort());
+  const posted: string[] = [];
+  for (const r of readPosts) {
+    const res = await fetch(`${w.base}${r.url}`, {
+      method: 'POST',
+      headers: {
+        cookie: `__Host-crm_session=${look}`,
+        'x-csrf-token': csrfToken(look.split('.')[2] as string),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(READ_POST_BODIES[r.url]),
+    });
+    const body = (await res.json().catch(() => ({}))) as { code?: string };
+    posted.push(`${r.url} ${res.status} ${body.code ?? ''}`.trim());
+    admitted++;
+  }
+  // each reached its handler (the read-only template may lack the permission: 403 forbidden, never a write)
+  for (const p of posted) expect(p).toMatch(/ (200|201|403 forbidden|422 [a-z_]+)$/);
   expect(failed).toEqual([]);
   expect(admitted).toBeGreaterThan(100);
   expect(await audit()).toBe(auditBefore);
