@@ -40,7 +40,7 @@ import {
   MESSAGING_SILENCE_KIND,
   type MessagingChannel,
 } from '../src/platform/messaging/index.ts';
-import { parkedIdentifier } from '../src/platform/messaging/limits.ts';
+import { recipientHash } from '../src/platform/messaging/send.ts';
 import type { Runtime } from '../src/platform/runtime/index.ts';
 import { LocalFileSecretStore, type SecretRef } from '../src/platform/secrets/index.ts';
 import { endMaintenance, startMaintenance } from '../src/platform/tenancy/lifecycle.ts';
@@ -56,9 +56,16 @@ type Json = any;
 
 const BASE_URL = 'https://crm.example.test';
 const FINGERPRINT_KEY = Buffer.alloc(32, 7).toString('base64');
-/** The keyed hash the send path stores for a phone recipient (the same derivation as the API's). */
-const recipientHashOf = (digits: string): string =>
-  parkedIdentifier(digits, sendRecipientKey(Buffer.from(FINGERPRINT_KEY, 'base64')) as string);
+/**
+ * The keyed hash the send path stores for a phone recipient (the same derivation as the API's). Keyed per business since
+ * M12-06b-F2: business A's code, also where a test puts it into B's rows (then only row level security keeps it from matching).
+ */
+const recipientHashOf = (digits: string, tenantId: string = A.tenantId): string =>
+  recipientHash(
+    { kind: 'phone', digits },
+    sendRecipientKey(Buffer.from(FINGERPRINT_KEY, 'base64')) as string,
+    tenantId,
+  );
 const PARK_KEY = 'park-key-synthetic-'.padEnd(48, 'x');
 const WA = '/v1/integrations/whatsapp';
 const PERMS = [
