@@ -75,9 +75,52 @@ const lettersOf = (name: string): string => name.toLowerCase().replace(/[^a-z]/g
 /** Whether a query parameter of this name is refused as a credential. */
 export const isCredentialParam = (name: string): boolean => CREDENTIAL_PARAMS.has(lettersOf(name));
 
+/**
+ * M17-16/17 (PADR-102 point 11): a session made by the hand-off for one support-access grant or one founder look. Its
+ * Membership is the grant's or look's temporary operator Membership; it ends with it. `sessionId` of such a principal is
+ * the hand-off row (platform.operator_handoff), not an iam.session row.
+ */
+export interface OperatorView {
+  kind: 'support' | 'look';
+  handoffId: string;
+  /** when the grant or look ends */
+  endsAt: Date;
+}
+
 export type Principal =
-  | { kind: 'membership'; id: string; tenantId: string; sessionId: string; authenticatedAt: Date }
+  | {
+      kind: 'membership';
+      id: string;
+      tenantId: string;
+      sessionId: string;
+      authenticatedAt: Date;
+      /** set only for a hand-off session (support view or founder look) */
+      view?: OperatorView;
+    }
   | { kind: 'service_client'; id: string; tenantId: string };
+
+/** What the pipeline needs of the hand-off (src/platform/ops/handoff.ts admitView), injected so http does not own it. */
+export interface OperatorViewGate {
+  /**
+   * Finds the live view session of this secret in this business and writes the read row FIRST, before the business's
+   * transaction opens; null when there is none. Throws when the read row cannot be written (the request is then refused).
+   */
+  admit(input: {
+    businessId: string;
+    secret: string;
+    method: string;
+    route: string;
+    params: unknown;
+    now: Date;
+  }): Promise<{
+    handoffId: string;
+    membershipId: string;
+    kind: 'support' | 'look';
+    grantId: string | null;
+    lookEndsAt: Date | null;
+    createdAt: Date;
+  } | null>;
+}
 
 export interface PipelineContext {
   /**
@@ -90,7 +133,9 @@ export interface PipelineContext {
   access: Access;
 }
 
-type Credential = { kind: 'session'; tenantId: string; secret: string } | { kind: 'bearer'; token: string };
+type Credential =
+  | { kind: 'session'; tenantId: string; secret: string; view: boolean }
+  | { kind: 'bearer'; token: string };
 
 /** What the sign-in second-factor gate needs to know about a session, read with the session itself (no extra query). */
 interface SessionFacts {
@@ -135,6 +180,49 @@ function allowedWhileOffboarding(req: FastifyRequest): boolean {
     return true;
   return allowedWhileRestricted(req) || leavingTenant(req) || readingOwnSession(req);
 }
+
+/**
+ * M17-17 (05f section 49 point 4): GET routes an operator session may never call even though they only read: every export
+ * and download route (a look and a support view never take data out). Route patterns, never raw URLs.
+ */
+const OPERATOR_REFUSED_READS: ReadonlySet<string> = new Set([
+  '/v1/exports',
+  '/v1/exports/:id',
+  '/v1/exports/:id/files/:name',
+]);
+/** M17-17: read-only POSTs that still write the business's audit on every use (the held-records search): never for operators */
+const AUDITED_READ_POSTS: ReadonlySet<string> = new Set(['/v1/search/held']);
+
+/**
+ * M17-16/17 (05f section 49 point 4, PADR-102 point 11): what a session of an operator Membership (a support view or a founder
+ * look) may call, whatever its template holds: reads (GET, HEAD) other than exports and downloads, the read-only POSTs that
+ * write nothing (search, previews), and its own sign-out. Every other route, every write, is 403 operator_read_only. Route
+ * patterns, never raw URLs. test/proofs/m17-operator-view-read-only.test.ts calls every write route of the composed API.
+ */
+export function operatorMayCall(method: string, route: string): boolean {
+  if (method === 'GET' || method === 'HEAD') return !OPERATOR_REFUSED_READS.has(route);
+  if (method !== 'POST') return false;
+  if (route === '/v1/auth/logout') return true;
+  return READ_ONLY_POSTS.has(route) && !AUDITED_READ_POSTS.has(route);
+}
+
+/**
+ * M17-16/17: the first refusal of a hand-off session (cookie `h1.`), as a Fastify onRequest hook: before the body is read
+ * or validated, before any database work, a request with a hand-off cookie to any /v1 route an operator may not call is
+ * 403 operator_read_only. Every route counts, public ones too: the window of a support view or a founder look only reads.
+ * The pipeline checks the same rule again after it authenticated the session (and for every operator Membership).
+ */
+export function refuseOperatorViewWrites(req: FastifyRequest): void {
+  const route = req.routeOptions.url;
+  if (!route?.startsWith('/v1/')) return;
+  const cookie = readCookie(req.headers.cookie, SESSION_COOKIE);
+  if (!cookie?.startsWith('h1.')) return;
+  // a new sign-in or hand-off REPLACES the cookie (after a look was ended early its cookie is still in the browser)
+  if (req.method === 'POST' && SIGN_IN_POSTS.has(route)) return;
+  if (!operatorMayCall(req.method, route)) throw new ProblemError('operator_read_only');
+}
+/** M17-16/17: the public routes that start a new session in place of a hand-off cookie */
+const SIGN_IN_POSTS: ReadonlySet<string> = new Set(['/v1/auth/code', '/v1/auth/session', '/v1/auth/handoff']);
 
 /** M11-09: the Retry-After of a 503 tenant_maintenance when configuration gives none (seconds) */
 export const DEFAULT_MAINTENANCE_RETRY_AFTER_SECONDS = 300;
@@ -252,10 +340,13 @@ function parseCredential(req: FastifyRequest): Credential {
     return { kind: 'bearer', token: m[1] };
   }
   const cookie = readCookie(req.headers.cookie, SESSION_COOKIE);
-  const m = cookie ? /^s1\.([0-9a-f-]{36})\.([A-Za-z0-9_-]+)$/.exec(cookie) : null;
-  if (!m?.[1] || !m[2] || !isUuid(m[1]) || !SECRET.test(m[2])) throw new ProblemError('unauthenticated');
-  return { kind: 'session', tenantId: m[1], secret: m[2] };
+  const m = cookie ? /^(s1|h1)\.([0-9a-f-]{36})\.([A-Za-z0-9_-]+)$/.exec(cookie) : null;
+  if (!m?.[2] || !m[3] || !isUuid(m[2]) || !SECRET.test(m[3])) throw new ProblemError('unauthenticated');
+  // h1: a hand-off session (M17-16/17), admitted through the operator view gate before the tenant transaction
+  return { kind: 'session', tenantId: m[2], secret: m[3], view: m[1] === 'h1' };
 }
+
+type ViewAdmitted = NonNullable<Awaited<ReturnType<OperatorViewGate['admit']>>>;
 
 export interface Pipeline {
   run<T>(req: FastifyRequest, fn: (ctx: PipelineContext) => Promise<T>): Promise<T>;
@@ -294,6 +385,8 @@ export function createPipeline(deps: {
   maintenanceRetryAfterSeconds?: number;
   /** M12-16: the usage counts of service clients (in memory only; it can neither fail nor slow a call) */
   usage?: ClientUsage;
+  /** M17-16/17: the hand-off sessions' gate; without it every hand-off cookie is a plain 401 */
+  views?: OperatorViewGate;
 }): Pipeline {
   const { db, clock, bearer, limiter, registry, idempotencyLockTimeoutMs } = deps;
   const maintenanceRetryAfter = Math.max(
@@ -307,8 +400,13 @@ export function createPipeline(deps: {
     tx: TenantTx,
     cred: Credential,
     identity: { clientId: string; keyThumbprint: string } | undefined,
+    admitted: ViewAdmitted | null,
   ): Promise<{ principal: Principal; session?: SessionFacts }> {
     const now = clock.now();
+    if (cred.kind === 'session' && cred.view) {
+      if (!admitted) throw new ProblemError('unauthenticated');
+      return authenticateView(tx, admitted, now);
+    }
     if (cred.kind === 'bearer' && identity) {
       const client = await tx.db
         .selectFrom('iam.service_client')
@@ -386,6 +484,68 @@ export function createPipeline(deps: {
   }
 
   /**
+   * M17-16/17: a hand-off session, re-checked inside the business on every request (the per-request Membership check of
+   * PADR-102 point 11): the grant's or look's temporary operator Membership is active and not past its end; a support view's
+   * grant is still approved, not revoked and not past its end; a look's Membership still ends exactly when the look ends
+   * (a later support grant that took the same Membership over ends the look's sessions). The operator signed in to the console
+   * with the authenticator code, so the view carries a 'totp' stamp for the operator second-factor rule.
+   */
+  async function authenticateView(
+    tx: TenantTx,
+    a: ViewAdmitted,
+    now: Date,
+  ): Promise<{ principal: Principal; session: SessionFacts }> {
+    const t = now.getTime();
+    const m = await tx.db
+      .selectFrom('iam.membership')
+      .select(['id', 'kind', 'status', 'removed_at', 'expires_at'])
+      .where('id', '=', a.membershipId)
+      .executeTakeFirst();
+    if (
+      !m ||
+      m.kind !== 'operator' ||
+      m.status !== 'active' ||
+      m.removed_at !== null ||
+      m.expires_at === null ||
+      new Date(m.expires_at).getTime() <= t
+    )
+      throw new ProblemError('unauthenticated');
+    let endsAt = new Date(m.expires_at).getTime();
+    if (a.kind === 'look') {
+      if (a.lookEndsAt === null || a.lookEndsAt.getTime() !== endsAt)
+        throw new ProblemError('unauthenticated');
+    } else {
+      const grant = a.grantId
+        ? await tx.db
+            .selectFrom('iam.operator_access_request')
+            .select(['status', 'membership_id', 'expires_at'])
+            .where('id', '=', a.grantId)
+            .executeTakeFirst()
+        : undefined;
+      if (
+        !grant ||
+        grant.status !== 'approved' ||
+        grant.membership_id !== m.id ||
+        grant.expires_at === null ||
+        new Date(grant.expires_at).getTime() <= t
+      )
+        throw new ProblemError('unauthenticated');
+      endsAt = Math.min(endsAt, new Date(grant.expires_at).getTime());
+    }
+    return {
+      principal: {
+        kind: 'membership',
+        id: m.id,
+        tenantId: tx.tenantId,
+        sessionId: a.handoffId,
+        authenticatedAt: a.createdAt,
+        view: { kind: a.kind, handoffId: a.handoffId, endsAt: new Date(endsAt) },
+      },
+      session: { membershipKind: 'operator', stampKind: 'totp' },
+    };
+  }
+
+  /**
    * The sign-in second-factor gate (M10-04b, PADR-091 Future Migration Path 1, PADR-071 D5/D6), the one place it is
    * enforced. Only for Membership sessions: a bearer (service-client) call never reaches it. An operator Membership needs
    * a second-factor stamp on this session whatever the tenant's policy says (a platform rule, 05f section 7.2). Any other
@@ -432,13 +592,41 @@ export function createPipeline(deps: {
       }
       const header = req.headers[TENANT_HEADER];
       if (header !== undefined && header !== tenantId) throw new ProblemError('tenant_mismatch');
+      // M17-16/17: a hand-off session. A write is refused before anything is read or logged; a read is logged FIRST in its
+      // own platform transaction (05f section 49 point 6), and when that row cannot be written the read does not run
+      let admitted: ViewAdmitted | null = null;
+      if (cred.kind === 'session' && cred.view) {
+        const route = req.routeOptions.url ?? '';
+        if (!operatorMayCall(req.method, route)) throw new ProblemError('operator_read_only');
+        if (!deps.views) throw new ProblemError('unauthenticated');
+        try {
+          admitted = await deps.views.admit({
+            businessId: tenantId,
+            secret: cred.secret,
+            method: req.method,
+            route,
+            params: req.params,
+            now: clock.now(),
+          });
+        } catch {
+          throw new ProblemError('database_unavailable');
+        }
+        if (!admitted) throw new ProblemError('unauthenticated');
+      }
 
       return db.withTenant(tenantId, async (tx) => {
         // M12-02d: a write holds the lifecycle lock (shared) to its commit, so the mode it reads below is still true when it
         // commits: maintenance or a freeze begins before it or after it, never during it. A statement of its own, and the
         // first: the read below must see what the command it waited for has written, and no row may be locked before it.
         if (!allowedInMaintenance(req)) await lifecycleLock(tx, tenantId, 'shared');
-        const { principal, session } = await authenticate(tx, cred, identity);
+        const { principal, session } = await authenticate(tx, cred, identity, admitted);
+        // M17-16/17 (05f section 49 point 4): an operator Membership never writes, exports or downloads, whatever its
+        // template holds; the one enforcement point refuses it here, before the tenant's state, the handler or any key row
+        if (
+          session?.membershipKind === 'operator' &&
+          !operatorMayCall(req.method, req.routeOptions.url ?? '')
+        )
+          throw new ProblemError('operator_read_only');
         const tenant = await tx.db.selectFrom('platform.tenant').select(['state', 'mode']).executeTakeFirst();
         if (!tenant) throw new ProblemError('unauthenticated');
         // M11-14 (PADR-031): a deleted tenant answers like an unknown one, for every caller
