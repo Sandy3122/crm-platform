@@ -10,7 +10,9 @@
 --  * platform.mail_delivery: one row per system e-mail the platform tried to send: kind, result, an error code, the business
 --    when the mail names one, and the keyed hash of the address (HMAC, the identity key; never the address). Never rewritten;
 --    rows older than 90 days are deleted by the recorder, so crm_app may delete but never update.
--- Expand only: new tables; nothing reads them in the previous release.
+--  * platform.tenant gets a check that its id is never the nil uuid: the secret store keeps platform app keys at that scope
+--    (PLATFORM_SECRET_SCOPE), so no business may ever have it as its id. Added NOT VALID, then validated (a short lock only).
+-- Expand only: new tables and one check every existing row already meets; nothing reads the tables in the previous release.
 set local lock_timeout = '5s';
 
 do $m17_20$
@@ -38,7 +40,8 @@ begin
     );
     comment on table platform.platform_key is
       'M17-20/PADR-102: platform app keys in the secret store: the opaque reference and the change time only, never a value';
-    grant select, insert, update (changed_at, changed_by) on platform.platform_key to crm_app;
+    -- delete: a new key's row is removed again when the store refuses its value (src/platform/settings/index.ts)
+    grant select, insert, update (changed_at, changed_by), delete on platform.platform_key to crm_app;
     -- the reference is in src/app/secret-references.ts (the one list of reference columns); its secret is at the platform
     -- scope, so no business's orphan report ever offers it
   end if;
@@ -60,6 +63,14 @@ begin
     comment on table platform.mail_delivery is
       'M17-21/PADR-102: system e-mail attempts: kind, result, error code, business id and the HMAC of the address; never an address; kept 90 days';
     grant select, insert, delete on platform.mail_delivery to crm_app;
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint where conrelid = 'platform.tenant'::regclass and conname = 'tenant_id_not_nil'
+  ) then
+    alter table platform.tenant
+      add constraint tenant_id_not_nil check (id <> '00000000-0000-0000-0000-000000000000'::uuid) not valid;
+    alter table platform.tenant validate constraint tenant_id_not_nil;
   end if;
 end
 $m17_20$ language plpgsql;
