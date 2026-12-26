@@ -1,6 +1,34 @@
 // Ad results (PADR-101; M16-12a): the port for sending lead results to an ad platform, its errors, the pace of sending
-// and the simulator. The Meta and Google adapters plug in behind the same port (M16-13a, M16-14b).
+// and the simulator. The Meta and Google adapters plug in behind the same port (M16-13a, M16-14b). google-oauth.ts (the sign-in
+// client) is not exported here: part 2 imports it where it opens the connection.
 export { AdResultsError, type AdResultsErrorCode, isAdResultsError, safeRefusalCode } from './errors.ts';
+export {
+  createGoogleSender,
+  DATAMANAGER_HOST,
+  GOOGLE_EVENT_SOURCE,
+  GOOGLE_IN_FLIGHT,
+  GOOGLE_LIMITS,
+  GOOGLE_MATCH_KEYS,
+  GOOGLE_PER_MINUTE,
+  type GoogleAccessAnswer,
+  type GoogleAccount,
+  type GoogleBucket,
+  GooglePace,
+  type GoogleSenderOptions,
+  type GoogleTestSeams,
+  googleIngestBody,
+} from './google.ts';
+export {
+  classifyGoogleError,
+  GOOGLE_INTERNAL_WAIT_MS,
+  GOOGLE_TOO_NEW_WAIT_MS,
+  type GoogleErrorClass,
+  type GoogleErrorFacts,
+  googleAnswerOf,
+  googleErrorFacts,
+  googleRetryAt,
+  googleStatusAnswer,
+} from './google-errors.ts';
 export {
   checkMetaToken,
   createMetaSender,

@@ -44,6 +44,11 @@ export interface AdResultsHarness {
   unreadableRefusal?: string;
   /** id kinds that have no test way at all: the case "test mode is never counted live" skips them (the sender must refuse them) */
   noTestMode?: readonly PlatformIdKind[];
+  /**
+   * M16-14b: a live send is never `accepted` at once, only `taken`, and `check` gives the result (Google). Where the contract
+   * expects an accepted send, `final` settles the platform and asks once.
+   */
+  answersLater?: boolean;
 }
 
 export interface AdResultsCase {
@@ -122,6 +127,18 @@ export async function errorCode(p: Promise<unknown>): Promise<AdResultsErrorCode
 
 const expectedAfterTwo = (l: SenderLimits): number => (l.repeat.kind === 'never' ? 2 : 1);
 
+/**
+ * The end result of a live send: as it is, or, for a sender whose live sends are answered later (`answersLater`), the answer of
+ * one question after the platform has finished.
+ */
+export async function final(h: AdResultsHarness, p: Promise<AdResultAnswer>): Promise<AdResultAnswer> {
+  const a = await p;
+  const check = h.sender.check?.bind(h.sender);
+  if (!h.answersLater || a.kind !== 'taken' || !check) return a;
+  h.settleTaken();
+  return check(a.requestId, live());
+}
+
 export const adResultsContract: AdResultsCase[] = [
   {
     name: 'an accepted result is counted once, for every id kind the sender carries',
@@ -129,7 +146,9 @@ export const adResultsContract: AdResultsCase[] = [
       expect(kindsOf(h.sender).length).toBeGreaterThan(0);
       for (const kind of kindsOf(h.sender)) {
         const eventId = `ev_accepted_${kind}_000000`;
-        expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({ kind: 'accepted' });
+        expect(await final(h, h.sender.send(message(h, kind, { eventId }), live()))).toEqual({
+          kind: 'accepted',
+        });
         expect(h.counted(h.target, eventId)).toBe(1);
       }
     },
@@ -223,7 +242,9 @@ export const adResultsContract: AdResultsCase[] = [
         h.will({ kind: 'lose' });
         expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({ kind: 'no_answer' });
         expect(h.counted(h.target, eventId)).toBe(1);
-        expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({ kind: 'accepted' });
+        expect(await final(h, h.sender.send(message(h, kind, { eventId }), live()))).toEqual({
+          kind: 'accepted',
+        });
         expect(h.counted(h.target, eventId)).toBe(expectedAfterTwo(limitsOf(h.sender, kind)));
       }
     },
@@ -242,7 +263,7 @@ export const adResultsContract: AdResultsCase[] = [
       ac.abort();
       expect(await first).toEqual({ kind: 'no_answer' });
       h.release();
-      expect(await second).toEqual({ kind: 'accepted' });
+      expect(await final(h, second)).toEqual({ kind: 'accepted' });
       expect(h.hanging()).toBe(0);
     },
   },
@@ -272,7 +293,7 @@ export const adResultsContract: AdResultsCase[] = [
         expect(h.counted(h.target, EVENT_ID)).toBe(0);
       }
       h.reconnect();
-      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'accepted' });
+      expect(await final(h, h.sender.send(message(h, kind), live()))).toEqual({ kind: 'accepted' });
       expect(h.counted(h.target, EVENT_ID)).toBe(1);
     },
   },
@@ -402,7 +423,7 @@ export const adResultsContract: AdResultsCase[] = [
         emailSha256: 'b'.repeat(64),
         consent: 'granted',
       });
-      expect(await h.sender.send(m, live())).toEqual({ kind: 'accepted' });
+      expect(await final(h, h.sender.send(m, live()))).toEqual({ kind: 'accepted' });
     },
   },
   {
@@ -457,7 +478,7 @@ export const adResultsContract: AdResultsCase[] = [
       expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'later', retryAt });
       expect(h.counted(h.target, EVENT_ID)).toBe(0);
       h.clock.set(retryAt);
-      expect(await h.sender.send(message(h, kind), live())).toEqual({ kind: 'accepted' });
+      expect(await final(h, h.sender.send(message(h, kind), live()))).toEqual({ kind: 'accepted' });
       expect(h.counted(h.target, EVENT_ID)).toBe(1);
     },
   },
@@ -510,7 +531,7 @@ export const adResultsContract: AdResultsCase[] = [
           continue;
         }
         const eventId = `ev_hash_only_${field}_1`;
-        expect(await h.sender.send(only(eventId, field), live())).toEqual({ kind: 'accepted' });
+        expect(await final(h, h.sender.send(only(eventId, field), live()))).toEqual({ kind: 'accepted' });
         await h.sender.send(only(eventId, field), live());
         expect(h.counted(h.target, eventId), `the repeat rule of ${field}`).toBe(expectedAfterTwo(rule));
         // the platform has no click age rule for a hash: nothing but the event's own age refuses it
@@ -552,6 +573,21 @@ export const adResultsContract: AdResultsCase[] = [
       expect(h.requests()).toBe(before);
     },
   },
+  // M16-14b: the platform cannot say what became of a taken request
+  {
+    name: 'a check that answers not_known: the result is not known (never accepted, never refused), and nothing more is asked of the request',
+    async run(h) {
+      const check = h.sender.check?.bind(h.sender);
+      if (!check) return;
+      const [kind] = kindsOf(h.sender);
+      if (!kind) throw new Error('no kind');
+      h.will({ kind: 'take' });
+      h.checkWill({ kind: 'not_known' });
+      const first = await h.sender.send(message(h, kind), live());
+      if (first.kind !== 'taken') throw new Error(`expected taken, got ${first.kind}`);
+      expect(await check(first.requestId, live())).toEqual({ kind: 'not_known' });
+    },
+  },
   ...(['app', 'account'] as const).map(
     (scope): AdResultsCase => ({
       name: `daily_limit, scope ${scope}: the platform certainly did not count it; the answer names the scope, nothing is counted, and the same event id is accepted after`,
@@ -565,7 +601,9 @@ export const adResultsContract: AdResultsCase[] = [
           scope,
         });
         expect(h.counted(h.target, eventId)).toBe(0);
-        expect(await h.sender.send(message(h, kind, { eventId }), live())).toEqual({ kind: 'accepted' });
+        expect(await final(h, h.sender.send(message(h, kind, { eventId }), live()))).toEqual({
+          kind: 'accepted',
+        });
         expect(h.counted(h.target, eventId)).toBe(1);
       },
     }),
