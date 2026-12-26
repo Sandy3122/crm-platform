@@ -13,18 +13,24 @@ export interface NewSession {
   csrfToken: string;
 }
 
-/** The identity's usable Membership in this tenant (active, not removed, not expired), or null. The one rule for it. */
+/**
+ * The identity's usable Membership in this tenant (active, not removed, not expired), or null. The one rule for it.
+ * M17-15 (PADR-102): a person whose sign-in an operator blocked (iam.identity.sign_in_blocked_at, global) has none in any
+ * tenant, so no sign-in path makes a session for them.
+ */
 export async function activeMembership(
   tx: TenantTx,
   identityId: string,
   now: Date,
 ): Promise<{ id: string } | null> {
   const m = await tx.db
-    .selectFrom('iam.membership')
-    .select(['id', 'expires_at'])
-    .where('identity_id', '=', identityId)
-    .where('status', '=', 'active')
-    .where('removed_at', 'is', null)
+    .selectFrom('iam.membership as m')
+    .innerJoin('iam.identity as i', 'i.id', 'm.identity_id')
+    .select(['m.id', 'm.expires_at'])
+    .where('m.identity_id', '=', identityId)
+    .where('m.status', '=', 'active')
+    .where('m.removed_at', 'is', null)
+    .where('i.sign_in_blocked_at', 'is', null)
     .executeTakeFirst();
   if (!m || (m.expires_at !== null && new Date(m.expires_at).getTime() <= now.getTime())) return null;
   return { id: m.id };
