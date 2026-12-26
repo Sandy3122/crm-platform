@@ -33,7 +33,7 @@ test.describe('operator sign-in', () => {
     await codeField.fill('246810');
     await page.getByRole('button', { name: 'Continue' }).click();
 
-    await expect(page.getByRole('heading', { level: 1, name: 'Set up your authenticator app' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Set up your authenticator app' })).toBeFocused();
     const qr = page.getByRole('img', { name: 'QR code for your authenticator app' });
     await expect(qr).toBeVisible();
     expect(await qr.evaluate((el) => el.tagName.toLowerCase())).toBe('svg');

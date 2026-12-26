@@ -63,6 +63,7 @@ export function SignInPage() {
   const [ready, setReady] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const summary = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const { announce, region } = useAnnouncer();
 
   // the CSRF token for the sign-in calls (GET /auth/start); the form waits for it
@@ -84,6 +85,12 @@ export function SignInPage() {
   useEffect(() => {
     if (failure) summary.current?.focus();
   }, [failure]);
+
+  // The set-up step replaces the form the person was in: focus goes to its heading, so a screen reader starts at the
+  // top (heading, QR code, key) instead of losing its place; the other steps focus their field (autoFocus).
+  useEffect(() => {
+    if (step.kind === 'enrol') heading.current?.focus();
+  }, [step.kind]);
 
   if (me) return <Navigate to="/" replace />;
 
@@ -198,7 +205,11 @@ export function SignInPage() {
           <p className="text-[length:var(--text-sm)] font-medium text-[var(--color-muted)]">
             {t('ops.app.name', 'Operator console')}
           </p>
-          <h1 className="mt-1 text-[length:var(--text-xl)] font-semibold text-[var(--color-ink)]">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="mt-1 text-[length:var(--text-xl)] font-semibold text-[var(--color-ink)] outline-none"
+          >
             {step.kind === 'enrol'
               ? t('ops.signIn.enrol.heading', 'Set up your authenticator app')
               : t('ops.signIn.heading', 'Sign in')}
@@ -375,7 +386,7 @@ export function SignInPage() {
             <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
               {t(
                 'ops.signIn.totp.lost',
-                'Lost your authenticator app? Another owner can reset it for you in Our team.',
+                'Lost your authenticator app? An owner can reset it for you in Our team.',
               )}
             </p>
           </form>
