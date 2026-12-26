@@ -72,7 +72,9 @@ export const OPS_ACTIONS = {
   'operator.second_factor_reset': { roles: OWNER, reason: true, ticket: true, stepUp: true },
   'activity.read': { roles: OWNER },
   // the platform (M17-19 to M17-22)
-  'health.read': { roles: ALL },
+  // M17-19: system health, read by owner and support (support helps businesses; billing's list in PADR-102 point 6 has no
+  // health). Counts and ages only.
+  'health.read': { roles: OWNER_SUPPORT },
   'settings.change': { roles: OWNER, reason: true },
   'maintenance.run': { roles: OWNER, reason: true },
   'notice.send': { roles: OWNER, reason: true },

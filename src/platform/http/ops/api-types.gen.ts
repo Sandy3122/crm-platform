@@ -535,10 +535,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What is in trouble, per business and in total (counts and ages only)
+         * @description The work queue is counted for every business in one statement; the rest inside each business's own transaction. The businesses with work in trouble are read first, then the others, newest first, at most 500 per call: `complete` is false when some were not read (`notOpened`) or could not be read (`unreadable`). Only businesses with at least one thing in trouble are listed. No payload, error text, phone number, page or person's name; the business's own name only, never in an address. Reads write no activity-log row.
+         */
+        get: operations["opsSystemHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One business's health (every code, zeros included) */
+        get: operations["opsBusinessHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description work_dead: background tasks that gave up (age from their last try); work_outcome_unknown: tasks whose outcome must be found out (last try); work_expired: tasks still waiting after their expiry (from the expiry); work_stuck_lease: tasks whose worker went away (from the end of the lease); webhook_endpoint_failing: partner endpoints failing, paused or disabled (since failing); webhook_delivery_dead: partner deliveries that gave up; whatsapp_broken, meta_page_broken, meta_ads_broken, google_ads_broken, unite_broken: connections that need a look (since their last good contact or health change); messages_held: sends still queued an hour after they were asked for.
+         * @enum {string}
+         */
+        HealthCode: "work_dead" | "work_outcome_unknown" | "work_expired" | "work_stuck_lease" | "webhook_endpoint_failing" | "webhook_delivery_dead" | "whatsapp_broken" | "meta_page_broken" | "meta_ads_broken" | "google_ads_broken" | "unite_broken" | "messages_held";
+        HealthEntry: {
+            code: components["schemas"]["HealthCode"];
+            count: number;
+            /** @description Age of the oldest in whole seconds; null when unknown or none. */
+            oldestSeconds: number | null;
+        };
+        BusinessHealthRow: {
+            /** Format: uuid */
+            id: string;
+            /** @description The business's own name. */
+            name: string;
+            state: components["schemas"]["BusinessState"];
+            /** @enum {string} */
+            mode: "normal" | "maintenance";
+            /** @description The codes with a count above zero. */
+            signals: components["schemas"]["HealthEntry"][];
+        };
+        SystemHealth: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** @description Every code, zeros included, over the businesses read. */
+            totals: components["schemas"]["HealthEntry"][];
+            businesses: components["schemas"]["BusinessHealthRow"][];
+            opened: number;
+            notOpened: number;
+            unreadable: number;
+            complete: boolean;
+        };
+        OneBusinessHealth: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** Format: uuid */
+            businessId: string;
+            /** @description Every code, zeros included. */
+            signals: components["schemas"]["HealthEntry"][];
+        };
         /** @description A reason code (lower case, no free text). */
         ReasonCode: string;
         /** @description A ticket reference such as OPS-1234. */
@@ -1912,6 +1990,57 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             503: components["responses"]["Problem"];
+        };
+    };
+    opsSystemHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description System health. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemHealth"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsBusinessHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The business's health. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OneBusinessHealth"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
         };
     };
 }
