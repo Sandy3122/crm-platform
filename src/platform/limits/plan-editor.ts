@@ -4,7 +4,8 @@
 // (platform.plan_guard: whole numbers, a bounds entry per limit, min <= value <= max). A change of bounds that would leave a
 // business's override outside them is refused (`overrides_outside_bounds`): change those businesses first. Rate limits are
 // read from the code before the database (http/rate-limit.ts), so their bounds always say overridable false.
-import { type Database, type PlatformTx, sql, type TenantTx } from '../db/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
+import { uuidv7 } from '../ids.ts';
 import { LIMITS, type LimitKind, type LimitName, type PlanLimits } from './index.ts';
 import { mergeLimits } from './resolver.ts';
 
@@ -151,12 +152,17 @@ export async function previewPlanEdit(
 }
 
 /**
- * Writes the plan (a new one, or new values and bounds) in the caller's platform transaction, so the activity-log row is
- * saved with it or not at all. Refused like the preview; `overrides_outside_bounds` is asked first (outside the transaction:
- * the per-business reads cannot share it).
+ * Writes the plan (a new one, or new values and bounds) as the provisioning role, the one role that writes the plan data
+ * (PADR-097: it writes platform.tenant_plan for provisioning and set-plan; column grants on platform.plan for this). The
+ * application role only reads the catalogue. The role's transaction carries a fresh id as its context: the catalogue has
+ * no tenant_id, so no business's rows are in reach. Refused like the preview.
  */
-export async function savePlan(tx: PlatformTx, preview: PlanEditPreview): Promise<{ created: boolean }> {
+export async function savePlan(db: Database, preview: PlanEditPreview): Promise<{ created: boolean }> {
   if (preview.overridesOutside > 0) throw new PlanEditRefused('overrides_outside_bounds');
+  return db.withProvisioner(uuidv7(), (tx) => writePlan(tx, preview));
+}
+
+async function writePlan(tx: TenantTx, preview: PlanEditPreview): Promise<{ created: boolean }> {
   const limits = JSON.stringify(preview.limits);
   const bounds = JSON.stringify(preview.bounds);
   const r = await sql<{ inserted: boolean }>`

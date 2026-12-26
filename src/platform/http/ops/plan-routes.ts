@@ -4,8 +4,8 @@
 //    function of tools/ops/set-plan.ts, with the same checks and refusals; the database trigger refuses an out-of-bounds
 //    override again. The change writes the business's audit row (the operator's id and the ticket), and the activity log
 //    gets 'attempted' then the result; a dry run gets a 'preview' row.
-//  * Platform -> Plans (owner): the plan editor (src/platform/limits/plan-editor.ts). Its write and its activity-log row are
-//    one platform transaction (runPlatformAction).
+//  * Platform -> Plans (owner): the plan editor (src/platform/limits/plan-editor.ts). It writes as the provisioning role
+//    (the application role only reads the catalogue), logged 'attempted' then the result (runPlatformSteps).
 //  * Reads (plan.read, every role): platform data only. Reads write no activity-log row.
 import type { Database } from '../../db/index.ts';
 import { isUuid } from '../../ids.ts';
@@ -18,7 +18,7 @@ import {
   previewPlanEdit,
   savePlan,
 } from '../../limits/plan-editor.ts';
-import { recordOpsPreview, runBusinessSteps, runPlatformAction } from '../../ops/index.ts';
+import { recordOpsPreview, runBusinessSteps, runPlatformAction, runPlatformSteps } from '../../ops/index.ts';
 import { businessIdOf, OpsRefused } from './refusal.ts';
 import { OpsProblem, type OpsRouter } from './router.ts';
 
@@ -221,8 +221,8 @@ export function opsPlanRoutes(router: OpsRouter): void {
       const preview = await previewPlanEdit(db, code, req.body.limits, req.body.bounds).catch(
         async (e: unknown) => runPlatformAction(db, clock, ctx.actor, meta, async () => planEditAnswer(e)),
       );
-      const { created } = await runPlatformAction(db, clock, ctx.actor, meta, (tx) =>
-        savePlan(tx, preview).catch(planEditAnswer),
+      const { created } = await runPlatformSteps(db, clock, ctx.actor, meta, () =>
+        savePlan(db, preview).catch(planEditAnswer),
       );
       return reply.code(created ? 201 : 200).send({ code, created });
     },
