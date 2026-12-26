@@ -111,6 +111,22 @@ export interface OperatorSignInMail {
   at: Date;
 }
 
+/**
+ * M17-09 (PADR-102, PADR-031): the daily "Needs a decision" mail to our active owners. Counts and the console's link only:
+ * never a business's name or id, a person, an amount or a reason text.
+ */
+export interface OpsDecisionDueMail {
+  to: string;
+  /** businesses on the list */
+  businesses: number;
+  /** of those, whose last bundle ended with no later one recorded */
+  bundleEnded: number;
+  /** of those, whose suspension reached its decision day */
+  suspensionDue: number;
+  /** the operator console's home page */
+  link: string;
+}
+
 export interface Mailer {
   sendLoginCode(mail: LoginCodeMail): Promise<void>;
   /** M11-15: the self-serve signup code (its own fixed text: the code and the product name, nothing else) */
@@ -124,4 +140,6 @@ export interface Mailer {
   sendOperatorCode(mail: LoginCodeMail): Promise<void>;
   /** M17-03: "your operator account signed in" after every new operator console session */
   sendOperatorSignIn(mail: OperatorSignInMail): Promise<void>;
+  /** M17-09: the daily "Needs a decision" mail to our active owners (counts and a link only) */
+  sendOpsDecisionDue(mail: OpsDecisionDueMail): Promise<void>;
 }

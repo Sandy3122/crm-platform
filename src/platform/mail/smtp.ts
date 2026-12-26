@@ -13,6 +13,7 @@ import type {
   LoginCodeMail,
   Mailer,
   OperatorSignInMail,
+  OpsDecisionDueMail,
   SecondFactorChangedMail,
 } from './types.ts';
 
@@ -136,6 +137,15 @@ export function createSmtpMailer(config: SmtpConfig, options: SmtpMailerOptions 
         to,
         `${PRODUCT}: new sign-in to the operator console`,
         `Your operator account signed in to the ${PRODUCT} operator console at ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC.\n\nIf this was not you, tell another owner of the console now, so they can disable the account.\n`,
+      ),
+    // M17-09 (PADR-102): counts and the console's link only, never a business's name or id
+    sendOpsDecisionDue: ({ to, businesses, bundleEnded, suspensionDue, link }: OpsDecisionDueMail) =>
+      send(
+        to,
+        `${PRODUCT}: ${businesses} business${businesses === 1 ? '' : 'es'} need a decision`,
+        `${businesses} business${businesses === 1 ? '' : 'es'} need a decision today.\n\n` +
+          `Bundle ended with no renewal: ${bundleEnded}\nSuspension reached its decision day: ${suspensionDue}\n\n` +
+          `Nothing changes by itself. See the list in the operator console:\n${link}\n`,
       ),
   };
 }
