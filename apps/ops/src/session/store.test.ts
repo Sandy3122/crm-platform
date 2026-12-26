@@ -15,7 +15,7 @@ const ME: Me = {
 
 const otherTab = () => {
   const ch = new BroadcastChannel('crm-ops-activity');
-  ch.unref();
+  (ch as BroadcastChannel & { unref?: () => void }).unref?.();
   const seen: unknown[] = [];
   ch.onmessage = (e: MessageEvent) => seen.push(e.data);
   return { ch, seen };
