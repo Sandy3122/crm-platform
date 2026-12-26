@@ -1,15 +1,21 @@
 // M12-20: the checks the worker makes at its start and every hour. One that never runs is silent: nothing fails, personal data stays
 // too long or a chain that died never starts again. So each is seen to run for a clinic where every one of them fails, each says so by
 // its own code, and the next clinic still gets its work, at the start and an hour later. What a check does: in its own test file.
+import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { secretReferenceCensus } from '../src/app/secret-references.ts';
 import { composeWorkerRuntime, startHourlySweeps } from '../src/app/worker.ts';
 import { TASK_OVERDUE_SWEEP_KIND } from '../src/modules/task/overdue.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { loadConfig } from '../src/platform/config/index.ts';
 import type { Database, TenantTx } from '../src/platform/db/index.ts';
+import { createFiles } from '../src/platform/files/index.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { fingerprintKeys } from '../src/platform/retention/index.ts';
+import type { SecretStore } from '../src/platform/secrets/index.ts';
+import { secretOrphansKind } from '../src/platform/secrets/orphans.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
 import { HOUR, insertConnection } from './support/ad-connection.ts';
 import { SpyStore } from './support/ad-connection-rig.ts';
@@ -33,6 +39,7 @@ const CHECKS = [
   'usage.daily_notice_arm_failed',
   'billing.renewal_arm_failed',
   RAW_PURGE,
+  'export.files_expiry_arm_failed', // M12-20-F4 (armed only where files are stored)
   'feed.purge_arm_failed',
   'client_usage.purge_arm_failed',
   'webhook.key_sweep_arm_failed',
@@ -40,6 +47,7 @@ const CHECKS = [
   'unite.quiet_check_failed',
   'webhook.senders_arm_failed',
   'webhook.purge_arm_failed',
+  'secrets.orphan_sweep_arm_failed', // M15 C1 review (armed only with a store that lists its own secrets)
   'ad_results.rule_check_failed', // M16-11b
   'ad_results.sender_check_failed', // M16-12a
   'ad_results.none_accepted_check_failed', // M16-12a part 2b
@@ -98,6 +106,9 @@ it('each check runs at the start and an hour later, and goes on after an error: 
     clock,
     logger: baseLog,
   });
+  // as the worker does with a store that lists its own secrets (AWS): the kind is registered and the check arms it
+  const lister = { listOwn: async () => [] } as unknown as SecretStore; // never called: only the check runs
+  registry.register(secretOrphansKind({ secrets: lister, census: secretReferenceCensus, logger: baseLog }));
   const failed = (id: string) =>
     lines.filter((l) => l.level === 'warn' && l.tenant_id === id).map((l) => l.event);
   const round = async () => {
@@ -124,6 +135,8 @@ it('each check runs at the start and an hour later, and goes on after an error: 
     log: baseLog.with({ tenantId: 'platform', correlationId: 'test' }),
     baseLog,
     erasureKeys: fingerprintKeys(Buffer.alloc(32, 9)),
+    files: createFiles({ dir: tmpdir(), encryptionKey: randomBytes(32) }), // never written: only the check runs
+    secrets: lister,
   });
   try {
     await round();

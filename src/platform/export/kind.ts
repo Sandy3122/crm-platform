@@ -34,17 +34,21 @@ import {
 import {
   checkSources,
   countWaiting,
+  EXPORT_FILES_DAYS,
+  EXPORT_FILES_EXPIRED,
   EXPORT_FORMAT,
   EXPORT_FORMAT_VERSION,
   EXPORT_PERMISSIONS,
   type ExportManifest,
   type ExportSource,
+  exportFilesEndAt,
   exportFolder,
   exportPrefix,
   MANIFEST_NAME,
   type ManifestFile,
   TENANT_EXPORT_CLEANUP_KIND,
   TENANT_EXPORT_KIND,
+  tenantOffboarding,
 } from './core.ts';
 
 export const EXPORT_PAGE_SIZE = 500;
@@ -242,7 +246,7 @@ async function stopIfLost(ctx: WorkContext, files: Files, exportId: string, fold
 
 /**
  * Removes the files nobody will ask for: all of a failed export, and of a done one those of the runs that did not finish it
- * (never the folder its manifest names). Idempotent: deleting a missing file is not an error. It looks a second time
+ * (never the folder its manifest names), and all of a done one past the end date of its files (M12-20-F4). Idempotent: deleting a missing file is not an error. It looks a second time
  * EXPORT_LATE_FILES_MS after the export ended, for a file a run finished after the first look.
  */
 export function tenantExportCleanupKind(opts: { files: Files | undefined }): WorkKind {
@@ -273,6 +277,32 @@ export function tenantExportCleanupKind(opts: { files: Files | undefined }): Wor
       );
       const run = (row?.manifest as ExportManifest | null | undefined)?.run;
       const files = opts.files;
+      // M12-20-F4: a done export past the end date of its files loses all of them, and says so (files_expired); not while the
+      // tenant is being offboarded, whose deletion takes them
+      if (
+        files &&
+        row?.state === 'done' &&
+        row.finished_at &&
+        ctx.clock.now() >= exportFilesEndAt(row.finished_at)
+      ) {
+        if (await ctx.inTenant(tenantOffboarding)) {
+          await ctx.inTenant((tx) => ctx.completeIn(tx));
+          return { status: 'done' };
+        }
+        const tenantId = ctx.item.tenantId;
+        for (const key of await files.list(tenantId, exportPrefix(exportId)))
+          await files.delete(tenantId, key);
+        await ctx.inTenant(async (tx) => {
+          await tx.db
+            .updateTable('platform.tenant_export')
+            .set({ error_code: EXPORT_FILES_EXPIRED })
+            .where('id', '=', exportId)
+            .where('state', '=', 'done')
+            .execute();
+          await ctx.completeIn(tx);
+        });
+        return { status: 'done' };
+      }
       // a done export that names no run was made before each run had its folder: nothing of it is left over
       if (files && row?.finished_at && (row.state === 'failed' || (row.state === 'done' && run))) {
         const tenantId = ctx.item.tenantId;
@@ -286,6 +316,36 @@ export function tenantExportCleanupKind(opts: { files: Files | undefined }): Wor
       return { status: 'done' };
     },
   };
+}
+
+/** how many expired exports one hourly check arms at most (the rest come the next hour) */
+const EXPIRY_ARM_BATCH = 100;
+
+/**
+ * M12-20-F4: the worker's hourly call for each runnable tenant when a files helper exists. Every done export past the end date
+ * of its files that still has them gets a cleanup item (one per export: the dedupe key), which removes them and marks the
+ * export `files_expired`. Nothing while the tenant is being offboarded. Answers how many it armed.
+ */
+export async function ensureExportFilesExpiry(
+  tx: TenantTx,
+  registry: WorkRegistry,
+  clock: Clock,
+  correlationId: string,
+): Promise<number> {
+  if (await tenantOffboarding(tx)) return 0;
+  const cutoff = new Date(clock.now().getTime() - EXPORT_FILES_DAYS * 86_400_000);
+  const due = await tx.db
+    .selectFrom('platform.tenant_export')
+    .select('id')
+    .where('state', '=', 'done')
+    .where('finished_at', '<=', cutoff)
+    .where('error_code', 'is', null)
+    .orderBy('finished_at')
+    .limit(EXPIRY_ARM_BATCH)
+    .execute();
+  for (const { id } of due)
+    await queueCleanup(tx, { clock, registry: () => registry }, id, correlationId, `expire:${id}`);
+  return due.length;
 }
 
 export function tenantExportKind(opts: {

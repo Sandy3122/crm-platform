@@ -403,7 +403,7 @@ export function registerWhatsAppSettingsRoutes(
           GALLABOX_SECRET_PURPOSE,
           JSON.stringify({ apiKey: b.api_key, apiSecret: b.api_secret, displayPhone: b.display_phone }),
         );
-        stored.push({ ref, secrets });
+        stored.push({ ref, secrets, tenantId: p.tx.tenantId });
         const view = await queue(req, p, 'connect', {
           secretRef: ref,
           accountId: b.account_id,
@@ -414,15 +414,15 @@ export function registerWhatsAppSettingsRoutes(
       // Every secret this request stored is removed on ANY failure: in the write's transaction, at its commit or in the
       // idempotency bookkeeping after it (M4 review L5). If the write ran more than once (a retried transaction), only
       // the secret the committed request names is kept.
-      const stored: { ref: SecretRef; secrets: SecretStore }[] = [];
+      const stored: { ref: SecretRef; secrets: SecretStore; tenantId: string }[] = [];
       let r: Awaited<ReturnType<typeof pipeline.runWrite<ReturnType<typeof presentRequest>>>>;
       try {
         r = await pipeline.runWrite(req, write);
       } catch (e) {
-        for (const s of stored) await s.secrets.remove(s.ref).catch(() => undefined);
+        for (const s of stored) await s.secrets.remove(s.ref, s.tenantId).catch(() => undefined);
         throw e;
       }
-      for (const s of stored.slice(0, -1)) await s.secrets.remove(s.ref).catch(() => undefined);
+      for (const s of stored.slice(0, -1)) await s.secrets.remove(s.ref, s.tenantId).catch(() => undefined);
       return send(reply, r);
     },
   );

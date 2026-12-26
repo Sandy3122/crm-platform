@@ -159,14 +159,15 @@ export async function checkProof(
   claim: ProofClaim,
   body: Uint8Array | undefined,
   now: Date,
+  tenantId: string,
 ): Promise<ProofResult> {
   if (claim.kind === 'none' || keys.length === 0) return 'wrong';
   if (claim.kind === 'signature' && body === undefined) return 'wrong';
   const refs = keys.map((k) => k.ref as SecretRef);
   const result =
     claim.kind === 'secret'
-      ? await cache.secretMatches(refs, claim.value)
-      : await cache.signatureFits(refs, claim.headers, body ?? new Uint8Array(), now);
+      ? await cache.secretMatches(refs, claim.value, tenantId)
+      : await cache.signatureFits(refs, claim.headers, body ?? new Uint8Array(), now, tenantId);
   return result === 'match' ? 'proven' : result === 'store_down' ? 'store_down' : 'wrong';
 }
 

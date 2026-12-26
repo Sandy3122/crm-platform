@@ -16,7 +16,6 @@
 //  * Errors are FilesError with a fixed message: not_found, invalid_key, invalid_tenant, integrity, conflict, and
 //    storage (any other disk or bucket failure, carrying only its error code such as EACCES).
 //    Nothing here logs; callers log the error code only.
-import type { Config } from '../config/index.ts';
 import { isUuid } from '../ids.ts';
 import { type FilesAdapter, LocalDiskAdapter } from './adapter.ts';
 import { digest, open, seal } from './crypto.ts';
@@ -126,9 +125,4 @@ export function createFiles(options: FilesOptions): Files {
   };
 }
 
-/** The deployment's files helper from configuration; undefined when FILES_ROOT and FILES_ENCRYPTION_KEY are not set. */
-export function filesFromConfig(config: Pick<Config, 'files'>): Files | undefined {
-  return config.files
-    ? createFiles({ dir: config.files.root, encryptionKey: config.files.encryptionKey })
-    : undefined;
-}
+// The deployment's files helper is made from the configuration in src/app/stores.ts (local folder or S3, M15 C2).

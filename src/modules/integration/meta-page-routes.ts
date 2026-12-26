@@ -236,23 +236,23 @@ export function registerMetaPageRoutes(
       store: (s: SecretStore, value: string) => Promise<SecretRef>,
     ) => Promise<{ status: number; body: ReturnType<typeof presentRequest> }>,
   ) {
-    const stored: { ref: SecretRef; secrets: SecretStore }[] = [];
+    const stored: { ref: SecretRef; secrets: SecretStore; tenantId: string }[] = [];
     const store = async (tenantId: string, secrets: SecretStore, value: string) => {
       const ref = await secrets.put(tenantId, META_PAGE_TOKEN_PURPOSE, value);
-      stored.push({ ref, secrets });
+      stored.push({ ref, secrets, tenantId });
       return ref;
     };
     let r: Awaited<ReturnType<typeof pipeline.runWrite<ReturnType<typeof presentRequest>>>>;
     try {
       r = await pipeline.runWrite(req, (p) => fn(p, (s, value) => store(p.tx.tenantId, s, value)));
     } catch (e) {
-      for (const s of stored) await s.secrets.remove(s.ref).catch(() => undefined);
+      for (const s of stored) await s.secrets.remove(s.ref, s.tenantId).catch(() => undefined);
       throw e;
     }
     // a replay answers with a request committed by ANOTHER call (a concurrent duplicate won): none of this call's
     // secrets is named by it. Otherwise only the last run's secret is the committed request's.
     const keep = r.replayed ? undefined : stored.at(-1);
-    for (const s of stored) if (s !== keep) await s.secrets.remove(s.ref).catch(() => undefined);
+    for (const s of stored) if (s !== keep) await s.secrets.remove(s.ref, s.tenantId).catch(() => undefined);
     return r;
   }
 

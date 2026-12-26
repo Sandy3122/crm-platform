@@ -165,7 +165,12 @@ class Run {
         deps.alert?.keyUnusable({ ...who, code: 'secret_store_missing' });
         return { result: { kind: 'released', pause: true } };
       }
-      const message = { id: webhookIdOf(turn.deliveryId), endpointId: turn.endpoint.id, body: p.body };
+      const message = {
+        id: webhookIdOf(turn.deliveryId),
+        endpointId: turn.endpoint.id,
+        body: p.body,
+        tenantId: ctx.item.tenantId,
+      };
       const signed = await signDelivery({ clock: deps.clock, secrets: sender.secrets }, message, p.keys);
       for (const k of signed.unusable) deps.alert?.keyUnusable({ ...who, code: k.code });
       if (!signed.headers) {

@@ -355,8 +355,9 @@ export async function ready(
   const l = await newLead(r, w, { click: platform === 'meta' ? 'meta' : 'google' });
   if (o.event === 'won') await move(r, w, l.id, 'won');
   await settle(r);
-  const row = (await r.root.query('select id from adresult.ad_result where inquiry_id = $1', [l.id]))
-    .rows[0] as { id: string } | undefined;
+  const row = (
+    await r.root.query('select id from adresult.ad_result where inquiry_id = $1 order by id limit 1', [l.id])
+  ).rows[0] as { id: string } | undefined;
   if (!row) throw new Error('the fixture has no waiting row');
   if (kind === 'meta') {
     // a lead ads id is only digits (the port refuses anything else); a made-up one of 16 digits
