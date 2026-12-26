@@ -2,23 +2,24 @@
 // link). None of them ever blocks: the owner's rule is "show the warning and let the business go on". They are worked out from the
 // stored state, so a list and the answer of a save say the same.
 import { type AdConnection, purposeOf } from './connections.ts';
-import type { AdRule } from './rules.ts';
+import { AD_WHATSAPP_EVENTS, type AdRule } from './rules.ts';
 import type { AdResultSetting } from './settings.ts';
-import type { AdChannel, AdPlatform, AdRuleEvent } from './types.ts';
+import type { AdChannel, AdPlatform } from './types.ts';
 
 const DAY_MS = 86_400_000;
 /** how long after a restore or a move in the WhatsApp warning stays (a lead won again in that time is the risk) */
 export const WHATSAPP_AFTER_RESTORE_MS = 30 * DAY_MS;
-/** the events PADR-101 point 7 names for WhatsApp ad leads: "received", and "qualified" (a stage of the business's own) */
-const WHATSAPP_EVENTS: readonly AdRuleEvent[] = ['lead_received', 'stage_entered'];
 
 export const AD_RESULT_WARNINGS = [
   // a platform
   'health_categories',
   'google_hash_medical',
+  // Meta's website leads are switched on: the website's own Pixel may already report the lead, which would count twice (M16-13c)
   'meta_website_leads',
   'meta_test_without_test_connection',
   'whatsapp_double_count',
+  // M16-13b: test mode with a WhatsApp rule in force: Meta has no test way for WhatsApp ad leads, so they wait until live
+  'whatsapp_no_test',
   'silent_limits',
   // a switched-on rule's way has no connection to send over (main: results, or Meta's test connection in test mode)
   'no_connection_main',
@@ -88,6 +89,10 @@ export function platformWarnings(
     let notWorking = false;
     for (const channel of ['main', 'whatsapp'] as const satisfies readonly AdChannel[]) {
       if (!on.some((r) => r.channel === channel)) continue;
+      if (channel === 'whatsapp' && s.mode === 'test') {
+        out.push('whatsapp_no_test');
+        continue;
+      }
       const purpose = purposeOf(platform, channel, s.mode);
       // the working one first; else one whose token must be entered again (it is there, it just cannot send)
       const c =
@@ -165,7 +170,7 @@ export function ruleWarnings(rule: AdRule, all: readonly AdRule[]): string[] {
   }
   if (rule.channel === 'whatsapp') out.push('whatsapp_double_count');
   // Meta counts WhatsApp ad leads only as "received" and "qualified" (PADR-101 point 7); another event is kept, with a warning
-  if (rule.platform === 'meta' && rule.channel === 'whatsapp' && !WHATSAPP_EVENTS.includes(rule.event))
+  if (rule.platform === 'meta' && rule.channel === 'whatsapp' && !AD_WHATSAPP_EVENTS.includes(rule.event))
     out.push('whatsapp_event_not_named');
   return out;
 }

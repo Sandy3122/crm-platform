@@ -35,7 +35,8 @@
 //   send over in the mode (main: results, or Meta's test one in test mode); `no_rule` when the platform is on and no rule is
 //   switched on; `whatsapp_after_restore` (Meta) for 30 days after a restore or move in, when WhatsApp is connected or has a
 //   switched-on rule. Rule warnings: `target_looks_contact` never for Google or a target of digits alone;
-//   `whatsapp_event_not_named` for a Meta WhatsApp rule whose event is not lead_received or stage_entered (PADR-101 point 7).
+//   `whatsapp_event_not_named` for an older stored Meta WhatsApp rule outside lead_received and stage_entered (a new or changed one is
+//   refused: `event`/`whatsapp_not_possible`, M16-13b); `whatsapp_no_test` in test mode with a WhatsApp rule on.
 //
 // Every write needs an Idempotency-Key and is refused while the business is suspended or in maintenance (as webhooks). Errors:
 // 400 bad_request { errors: [{ field, code }] }, 403, 404 (another business's record too), 412, 428, 503 database_unavailable (no
