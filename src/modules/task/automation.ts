@@ -189,6 +189,8 @@ export function engineNoticeTasks(deps: TaskAutomationDeps): EngineNotify {
       executionKey: notice.key,
       // which run raised it, so an administrator can reach the workflow from the Task
       workflowRunId: notice.runId,
+      // M16-08d B6: and the automation itself (GET /v1/tasks/{id}/automation)
+      workflowId: notice.workflowId,
     });
   };
 }
@@ -203,6 +205,8 @@ export interface AdminAlert {
   correlationId?: string;
   /** codes and numbers the caller keeps for its own record; the Task stores none of it */
   data?: Record<string, number | string>;
+  /** M16-08d B6: the automation the alert is about, when there is one (the Task links it; an id, never a name) */
+  workflowId?: string;
 }
 export type AdminAlertSink = (tx: TenantTx, alert: AdminAlert) => Promise<void>;
 
@@ -225,6 +229,7 @@ export function adminAlertTasks(deps: TaskAutomationDeps): AdminAlertSink {
       title: alert.code,
       locationId: null,
       executionKey: alert.key,
+      ...(alert.workflowId !== undefined ? { workflowId: alert.workflowId } : {}),
     });
   };
 }

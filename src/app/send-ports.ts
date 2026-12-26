@@ -89,7 +89,10 @@ class SendPortError extends Error {
 
 const OUTBOX_DEFAULT_MS = 7 * 24 * 3_600_000;
 
-/** The key of the recipient hash, derived from the fingerprint root key (purpose-separated by its label). */
+/**
+ * The platform key of the recipient hash, derived from the fingerprint root key (purpose-separated by its label). The send path
+ * derives one key per business from it (M12-06b-F2), so equal numbers in two businesses give different codes.
+ */
 export function sendRecipientKey(fingerprintRootKey: Buffer | undefined): string | undefined {
   if (!fingerprintRootKey) return undefined;
   return createHmac('sha256', fingerprintRootKey).update('messaging.recipient_hash.v1').digest('hex');
@@ -257,6 +260,25 @@ export function staffTaskPort(clock: Clock, registry: WorkRegistry) {
       locationId: a.locationId,
       executionKey: `${unknown ? 'message_unknown' : 'message_failed'}:${a.attemptId}`,
     };
+    if (a.bookingId === null) {
+      // M16-08f: a message of an automation about a lead names no booking. The lead is found through the run that asked
+      // for it: the run id leads the attempt's key, and the run row says which record it is about (never an id cut out
+      // of the key for the record itself). One Task on the lead, in its Location, so staff know whom to answer.
+      const lead = await leadOfAttempt(tx, a.attemptId);
+      if (lead) {
+        await createTask(c, {
+          ...input,
+          typeCode: DEADLINE_TASK_TYPE,
+          title: unknown
+            ? 'whatsapp message to the customer may not have arrived: check with them'
+            : 'whatsapp message to the customer failed: answer them another way',
+          inquiryId: lead.id,
+          locationId: lead.locationId,
+          dueAt: clock.now(),
+        });
+        return;
+      }
+    }
     if (a.bookingId !== null) {
       // the Booking is checked before anything is written, so a removed Booking leaves the transaction usable
       const exists = await tx.db
@@ -271,6 +293,28 @@ export function staffTaskPort(clock: Clock, registry: WorkRegistry) {
     }
     await createTask(c, input);
   };
+}
+
+/** The lead an automated send was asked for, through the run named by the attempt's key; undefined: none (or gone). */
+async function leadOfAttempt(
+  tx: TenantTx,
+  attemptId: string,
+): Promise<{ id: string; locationId: string } | undefined> {
+  const key = (
+    await sql<{ idempotency_key: string | null }>`
+      select idempotency_key from inbound.message_attempt
+       where id = ${attemptId} and workflow_id is not null and booking_id is null`.execute(tx.db)
+  ).rows[0]?.idempotency_key;
+  // a workflow step's key starts with its run id; anything else is not one (checked before it is used as a uuid)
+  const runId = key?.split('|')[0];
+  if (runId === undefined || !isUuid(runId)) return undefined;
+  const r = await sql<{ id: string; location_id: string }>`
+    select i.id, i.location_id
+      from platform.workflow_run r
+      join inquiry.inquiry i on i.id = r.entity_id
+     where r.id = ${runId}::uuid and r.entity_type = 'inquiry'`.execute(tx.db);
+  const row = r.rows[0];
+  return row ? { id: row.id, locationId: row.location_id } : undefined;
 }
 
 /** The channel of a stored connection, from the secret store (the Gallabox client is the only reader of the secret). */

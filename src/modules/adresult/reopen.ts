@@ -1,5 +1,5 @@
-// M16-12a part 2b: results that ended `no_click_id` open again when the business switches the hashed phone or e-mail ON
-// (`setAdResultSwitches`, one call). Only rows that were never tried: `not_sent` / `no_click_id`, no first attempt and no attempt, the
+// M16-12a part 2b: results that ended `no_click_id` open again when the business switches the hashed phone or e-mail ON, or (M16-13c)
+// Meta's website leads ON (`setAdResultSwitches`, one call; Meta's window of a website lead is the same 7 days). Only rows that were never tried: `not_sent` / `no_click_id`, no first attempt and no attempt, the
 // main way, inside the window of a hash-only result (Meta 7 days, Google 63), at or after going live (test mode: switching test on)
 // and after the business's last restore or move in; only while the mode is test or live. The 000092 guard binds rows with a first
 // attempt only, so these may open; a row that was counted, refused or tried is never in the set.

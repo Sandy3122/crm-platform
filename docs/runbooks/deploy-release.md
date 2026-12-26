@@ -232,6 +232,8 @@ an earlier build (`af908ec1`) started on 78 with 79 and 80 missing, ready, no wa
 
 **B8. The worker, then the API.** [Mac: one copy of each, not a rolling deployment] Start the new worker first, then the new API copies one after the other. Stop an old copy only when a new one is ready.
 
+**A release with M16-08f part F2 (messages of an automation about a lead): workers first, and no old worker left.** Start the new workers, then stop EVERY old worker, and only then start the first new API copy. An old worker cannot run a lead message: it fails and is tried again until a new worker takes it, or it ends in the dead letters (nothing is sent twice, nothing silently). An old API cannot publish one. (`05f` §47, release order.)
+
 ```
 NODE_ENV=production npm run start:worker
 NODE_ENV=production npm run start:api
@@ -326,6 +328,8 @@ Where it comes from: the 410 was seen [Mac]; the 400 was read in the code of M11
 where kind = 'ad_sharing'`. If the answer is not 0, choices ticked while the old code runs are lost: tell the businesses, or do not go back. The same holds for people merged or erased in that time: run those erasures again on the new code.
 
 **Going back below schema 96 (M16-08f):** the old code makes leads without the mark of how the request came in, and nothing fills it later: such a lead gets no automatic answer. It also does not know the webhook mapping "submitted at" and dates those leads at their arrival. The same holds for old copies that still run during a release: start the new workers first, then the new API (step B8 says it). No message goes out by mistake in either case.
+
+**Going back below schema 97 (M16-08d B6):** the old code does not read the click mark of a lead, so a condition "is there a click id" again answers by the lead's age (a click older than the lead can read "empty" after its id was deleted), and it makes admin Tasks without the link to their automation. The triggers keep setting the mark while old code runs, so nothing is lost: going forward again, the marks are right. Start the new workers first, then the new API (step B8). No message goes out by mistake.
 
 **Loading the backup of B1 is the last way.** Everything the clinics did since then is lost, and messages that already went out are not known any more. Only with the owner's yes. Afterwards, before the API is
 opened: `docs/runbooks/restore-tenant.md`, section 6 (a new id for every change feed; webhook keys). [never]

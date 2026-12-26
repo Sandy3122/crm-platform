@@ -56,15 +56,29 @@ export async function clickIdsKept(tx: TenantTx, inquiryId: string): Promise<Kep
 }
 
 /**
- * Whether a Lead without a click id may have lost one to the 90-day deletion by `now`: the earliest time of its visit (the
- * first touch, and the time its first touch was stored, the earlier of the two) is 90 days or more ago, or unknown. Then
- * "there is none" is not known, and a condition is blocked instead of reading "empty".
- * Known gap (closed by a mark `had_click` in the next migration, planned in the B6 outline): a click older than the lead
- * itself counts from its own time, so a young lead can already have lost its id and read "empty" here. Two sources:
- * a click time told by the website script that is older than its first touch, and a WhatsApp click copied from the
- * thread (chat-fill.ts copies a click up to 89 days old, so a lead made today can lose its id after one day).
+ * Whether a Lead that has no `name` now may have lost one to the 90-day deletion by `now` (then "there is none" is not known,
+ * and a condition is blocked instead of reading "empty").
+ *  * Migration 000097: the Lead's row lists the click names it ever held (`had_click_ids`, set by triggers for every writer,
+ *    never removed, erased with the row). Listed: it held one and it is gone, so it was deleted. Not listed: it never held one,
+ *    whatever its age. This closes the gap of a click older than the Lead (a click time told by the website script, a
+ *    WhatsApp click of up to 89 days copied from the chat).
+ *  * No list (a row from before 000097, an export older than format 17, or no row): the age rule of 08b part 2. The earliest
+ *    time of its visit (the first touch, and the time its first touch was stored, the earlier of the two) is 90 days or more
+ *    ago, or unknown, or no clock time was given: it may have been deleted.
  */
-export async function clickIdMayBeDeleted(tx: TenantTx, inquiryId: string, now: Date): Promise<boolean> {
+export async function clickIdMayBeDeleted(
+  tx: TenantTx,
+  inquiryId: string,
+  name: string,
+  now: Date | undefined,
+): Promise<boolean> {
+  const mark = await tx.db
+    .selectFrom('inquiry.first_touch_identifier')
+    .select('had_click_ids')
+    .where('inquiry_id', '=', inquiryId)
+    .executeTakeFirst();
+  if (mark?.had_click_ids) return mark.had_click_ids.includes(name);
+  if (!now) return true;
   const r = (
     await sql<{ earliest: Date | null }>`
       select least(
