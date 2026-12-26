@@ -2,6 +2,10 @@
 
 import { Layout } from '@ops/components/layout';
 import { ActivityPage } from '@ops/pages/activity';
+import { BusinessPage } from '@ops/pages/business';
+import { BusinessesPage } from '@ops/pages/businesses';
+import { NewBusinessPage } from '@ops/pages/new-business';
+import { NewTestBusinessPage } from '@ops/pages/new-test-business';
 import { NotFoundPage } from '@ops/pages/not-found';
 import { PeoplePage } from '@ops/pages/people';
 import { SectionPage } from '@ops/pages/section';
@@ -16,7 +20,11 @@ export const router = createBrowserRouter([
     element: <Layout />,
     children: [
       { index: true, element: <SectionPage section="home" key="home" /> },
-      { path: 'businesses', element: <SectionPage section="businesses" key="businesses" /> },
+      // the business's id in the address, never its name
+      { path: 'businesses', element: <BusinessesPage /> },
+      { path: 'businesses/new', element: <NewBusinessPage /> },
+      { path: 'businesses/new-test', element: <NewTestBusinessPage /> },
+      { path: 'businesses/:businessId', element: <BusinessPage /> },
       { path: 'people', element: <PeoplePage /> },
       { path: 'money', element: <SectionPage section="money" key="money" /> },
       { path: 'team', element: <TeamPage /> },

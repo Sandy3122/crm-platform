@@ -57,6 +57,8 @@ export interface RecordBundleInput {
   /** false = dry run: the same checks, nothing written, no audit row */
   confirm: boolean;
   clock?: Clock;
+  /** the online adapters only (PROVIDER_RECORDER): allows a `razorpay:` or `stripe:` recorder */
+  recorder?: typeof PROVIDER_RECORDER | undefined;
 }
 
 export interface RecordBundleResult {
@@ -70,6 +72,18 @@ export interface RecordBundleResult {
 }
 
 const CODE = /^[A-Za-z0-9_.:-]{1,64}$/;
+/** `razorpay:` and `stripe:` recorders are the online adapters' (one per provider payment): never an operator's handle */
+const PROVIDER_HANDLE = /^(razorpay|stripe):/i;
+/** Passed only by src/platform/billing/online-work.ts (not exported from the module's index) to record as a provider. */
+export const PROVIDER_RECORDER: unique symbol = Symbol('billing provider recorder');
+function checkActor(actor: { operator: string; ticket: string }, recorder: unknown): void {
+  if (!CODE.test(actor.operator) || !CODE.test(actor.ticket))
+    throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+  if (PROVIDER_HANDLE.test(actor.operator) && recorder !== PROVIDER_RECORDER)
+    throw new Error(
+      'operator handles starting with razorpay: or stripe: are reserved for the payment providers',
+    );
+}
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** startsOn + months, the way PostgreSQL adds a month interval to a date (the 31st becomes the month's last day). */
@@ -93,8 +107,7 @@ function validDate(s: string): boolean {
 export async function recordBundle(db: Database, input: RecordBundleInput): Promise<RecordBundleResult> {
   const { tenantId, termMonths, startsOn, amountMinor, currency, actor, confirm } = input;
   if (!isUuid(tenantId)) throw new Error('tenant id must be a uuid');
-  if (!CODE.test(actor.operator) || !CODE.test(actor.ticket))
-    throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+  checkActor(actor, input.recorder);
   if (!(BUNDLE_TERMS as readonly number[]).includes(termMonths)) throw new RecordBundleRefused('bad_term');
   if (!validDate(startsOn)) throw new RecordBundleRefused('bad_start');
   if (!Number.isSafeInteger(amountMinor) || amountMinor < 0) throw new RecordBundleRefused('bad_amount');
@@ -188,6 +201,8 @@ export interface RecordPaymentInput {
   /** false = dry run: the same checks, nothing written, no audit row */
   confirm: boolean;
   clock?: Clock;
+  /** the online adapters only (PROVIDER_RECORDER): allows a `razorpay:` or `stripe:` recorder */
+  recorder?: typeof PROVIDER_RECORDER | undefined;
 }
 
 /**
@@ -203,8 +218,7 @@ export async function recordBundlePayment(
 ): Promise<{ applied: boolean; bundleId: string }> {
   const { tenantId, bundleId, actor, confirm } = input;
   if (!isUuid(tenantId)) throw new Error('tenant id must be a uuid');
-  if (!CODE.test(actor.operator) || !CODE.test(actor.ticket))
-    throw new Error('operator and ticket must be short codes (letters, digits, . _ : -)');
+  checkActor(actor, input.recorder);
   if (!isUuid(bundleId)) throw new RecordBundleRefused('unknown_bundle');
   await requireBillableTenant(db, tenantId);
   const found = await db.withTenant(tenantId, async (tx) => {

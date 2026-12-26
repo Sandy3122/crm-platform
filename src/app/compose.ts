@@ -96,7 +96,7 @@ import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
-import { createInviteService } from '../platform/identity/invite.ts';
+import { createInviteService, type InviteService } from '../platform/identity/invite.ts';
 import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
@@ -123,6 +123,7 @@ import {
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
 import { registerNotificationRoutes } from '../platform/notifications/routes.ts';
+import type { OpsBusinessPorts } from '../platform/ops/business-ports.ts';
 import {
   breakGlassAlert,
   type PermissionCatalogue,
@@ -396,7 +397,7 @@ export function composeRuntime(
   // M11-04: the usage notices; the API only queues them (the engine's crossing, the daily sweep), the worker sends
   registerUsageNotices(runtime, { clock });
   // M11-06: the renewal reminders; the API only registers them (the worker arms and sends)
-  registerBillingNotices(runtime, { clock });
+  registerBillingNotices(runtime, { clock, online: { db, secrets: send?.secrets } });
   // M11-08: the lifecycle notices; the operator tool queues them, the worker sends
   registerLifecycleNotices(registry, { clock });
   // the workflow send_message action (M6-10): through the one send path; the worker registers the same declaration
@@ -459,6 +460,11 @@ export function composeApi(deps: {
    * which itself uses this file, so it cannot be built here); absent = the routes are not served.
    */
   signup?: SignupService;
+  /**
+   * M17-07: the operator console's "New business" and "New test business" (src/app/ops-businesses.ts), built by main.ts for
+   * the same reason as signup (they provision through provision.ts); given the staff invite service built here.
+   */
+  opsBusinesses?: (invites: InviteService) => OpsBusinessPorts;
 }): ComposedApi {
   const { db, config, log, clock } = deps;
   // M10-13a (review HIGH-1): production refuses to start without staff invites rather than answer 404 to every invite
@@ -532,6 +538,8 @@ export function composeApi(deps: {
     },
     // M12-16: calls per service client, counted in memory and written once a minute
     clientUsage: clientUsageWriter(db, clock),
+    // M17-12 (PADR-097 amendment 1 point 7): the Razorpay and Stripe callbacks, on this public address; signing secrets in the store
+    ...(deps.secrets ? { paymentHooks: { secrets: deps.secrets } } : {}),
     ...(tokens
       ? {
           serviceTokens: tokens,
@@ -583,7 +591,15 @@ export function composeApi(deps: {
     },
     // M17-03/04 (PADR-102): the operator console's API on its own address (CRM_OPS_HOST), with the identity keys and the mailer
     ...(config.identity && deps.mailer && config.http.opsHost
-      ? { ops: { host: config.http.opsHost, identityKeys: config.identity, mailer: deps.mailer } }
+      ? {
+          ops: {
+            host: config.http.opsHost,
+            identityKeys: config.identity,
+            mailer: deps.mailer,
+            // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
+            ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
+          },
+        }
       : {}),
     // M10-04c (PADR-091): the one platform-wide passkey site; absent outside production = the development one
     ...(config.webauthn ? { webauthn: config.webauthn } : {}),

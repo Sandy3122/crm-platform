@@ -9,6 +9,7 @@ export {
   recordOpsRefusal,
   runAcrossBusinesses,
   runBusinessAction,
+  runBusinessSteps,
   runPlatformAction,
 } from './activity.ts';
 export {

@@ -879,6 +879,119 @@ export interface OperatorActionTable {
 }
 type OperatorActionResultValue = 'attempted' | 'done' | 'refused' | 'failed' | 'preview';
 
+// M17-12/13 (PADR-097 amendment 1): Razorpay and Stripe. Platform-scoped tables, crm_app only (src/platform/billing/online.ts).
+type PaymentProviderValue = 'razorpay' | 'stripe';
+/** one row per provider, off by default; secret-store references only, never a key */
+export interface PaymentProviderSettingTable {
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  mode: ColumnType<'test' | 'live', 'test' | 'live' | undefined, 'test' | 'live'>;
+  api_key_ref: ColumnType<string | null, string | null | undefined, string | null>;
+  hook_key_ref: ColumnType<string | null, string | null | undefined, string | null>;
+  changed_at: ColumnType<Date, Date, Date>;
+  changed_by: ColumnType<string | null, string | null | undefined, string | null>;
+}
+/** an owner's choice of provider for one business */
+export interface BusinessPaymentProviderTable {
+  business_id: ColumnType<string, string, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, PaymentProviderValue>;
+  changed_at: ColumnType<Date, Date, Date>;
+  changed_by: ColumnType<string | null, string | null | undefined, string | null>;
+}
+export type PaymentLinkState = 'requested' | 'open' | 'paid' | 'mismatch' | 'failed' | 'cancelled';
+/** our row for each hosted payment link (a callback finds the business here) */
+export interface PaymentLinkTable {
+  id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  bundle_id: ColumnType<string, string, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  provider_link_id: ColumnType<string | null, string | null | undefined, string | null>;
+  amount_minor: ColumnType<string, number, never>;
+  currency: ColumnType<string, string, never>;
+  state: ColumnType<PaymentLinkState, PaymentLinkState | undefined, PaymentLinkState>;
+  url: ColumnType<string | null, string | null | undefined, string | null>;
+  failure_code: ColumnType<string | null, string | null | undefined, string | null>;
+  payment_id: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<Date, Date, never>;
+  created_by: ColumnType<string | null, string | null | undefined, never>;
+  updated_at: ColumnType<Date, Date, Date>;
+  paid_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+export type PaymentSubscriptionState =
+  | 'requested'
+  | 'awaiting_customer'
+  | 'active'
+  | 'past_due'
+  | 'cancel_requested'
+  | 'cancelled'
+  | 'failed';
+/** our row for each automatic renewal; one live row per business */
+export interface PaymentSubscriptionTable {
+  id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  term_months: ColumnType<number, number, never>;
+  amount_minor: ColumnType<string, number, never>;
+  currency: ColumnType<string, string, never>;
+  provider_link_id: ColumnType<string | null, string | null | undefined, string | null>;
+  provider_subscription_id: ColumnType<string | null, string | null | undefined, string | null>;
+  state: ColumnType<PaymentSubscriptionState, PaymentSubscriptionState | undefined, PaymentSubscriptionState>;
+  url: ColumnType<string | null, string | null | undefined, string | null>;
+  failure_code: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<Date, Date, never>;
+  created_by: ColumnType<string | null, string | null | undefined, never>;
+  updated_at: ColumnType<Date, Date, Date>;
+  last_charged_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  cancelled_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+export type PaymentEventKind =
+  | 'link_paid'
+  | 'charge_paid'
+  | 'charge_failed'
+  | 'subscription_bound'
+  | 'subscription_active'
+  | 'subscription_ended';
+/** each signed provider callback once per provider event id; only the outcome is written later, once */
+export interface PaymentProviderEventTable {
+  id: ColumnType<string, string, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  event_id: ColumnType<string, string, never>;
+  event_type: ColumnType<string, string, never>;
+  kind: ColumnType<PaymentEventKind, PaymentEventKind, never>;
+  received_at: ColumnType<Date, Date, never>;
+  business_id: ColumnType<string | null, string | null | undefined, never>;
+  link_id: ColumnType<string | null, string | null | undefined, never>;
+  subscription_id: ColumnType<string | null, string | null | undefined, never>;
+  payment_id: ColumnType<string | null, string | null | undefined, never>;
+  provider_subscription_id: ColumnType<string | null, string | null | undefined, never>;
+  amount_minor: ColumnType<string | null, number | null | undefined, never>;
+  currency: ColumnType<string | null, string | null | undefined, never>;
+  outcome: ColumnType<string | null, string | null | undefined, string>;
+  processed_at: ColumnType<Date | null, Date | null | undefined, Date>;
+}
+export type PaymentAttentionReason =
+  | 'charge_failed'
+  | 'amount_mismatch'
+  | 'paid_twice'
+  | 'charge_after_cancel'
+  | 'bundle_changed'
+  | 'unmatched_payment'
+  | 'mode_mismatch';
+/** a payment that needs a person's decision (the decision-due list); cleared, never deleted */
+export interface PaymentAttentionTable {
+  id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  reason: ColumnType<PaymentAttentionReason, PaymentAttentionReason, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  event_id: ColumnType<string | null, string | null | undefined, never>;
+  subscription_id: ColumnType<string | null, string | null | undefined, never>;
+  link_id: ColumnType<string | null, string | null | undefined, never>;
+  created_at: ColumnType<Date, Date, never>;
+  cleared_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  cleared_by: ColumnType<string | null, string | null | undefined, string | null>;
+  clear_code: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
 /** M10-04 (PADR-091): a second-factor credential of a global identity (platform-scoped; revoked, never deleted) */
 export interface IdentityCredentialTable {
   id: Generated<string>;
@@ -2776,6 +2889,12 @@ export interface DB {
   'platform.operator': OperatorTable;
   'platform.operator_session': OperatorSessionTable;
   'platform.operator_action': OperatorActionTable;
+  'platform.payment_provider_setting': PaymentProviderSettingTable;
+  'platform.business_payment_provider': BusinessPaymentProviderTable;
+  'platform.payment_link': PaymentLinkTable;
+  'platform.payment_subscription': PaymentSubscriptionTable;
+  'platform.payment_provider_event': PaymentProviderEventTable;
+  'platform.payment_attention': PaymentAttentionTable;
   'platform.tenant_plan': TenantPlanTable;
   'platform.tenant_bundle': TenantBundleTable;
   'platform.tenant_invoice': TenantInvoiceTable;

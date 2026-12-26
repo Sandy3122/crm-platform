@@ -99,9 +99,12 @@
 // adresult.google_sign_in.secret_ref and pick_ended_at, which schema 98 does not have (42703 on 98).
 // M17-02: both move to 100. The operator bootstrap command, and from M17-03 the operator sign-in and the ops routes, read and
 // write platform.operator, operator_session and operator_action, which schema 99 does not have (42P01 on 99).
-// M17-15/18: both move to 101. The session rule and the per-request session check read iam.identity.sign_in_blocked_at, and
-// the operator sign-in and Our team read platform.operator.invited_at, which schema 100 does not have (42703 on 100).
-export const SUPPORTED_SCHEMA = { min: 101, latest: 101 } as const;
+// M17-12/13: both move to 101. The billing work kinds, the Razorpay and Stripe callbacks and the decision-due list read and
+// write the payment tables (provider settings, links, subscriptions, callback log, decision-due entries), which schema 100
+// does not have (42P01 on 100).
+// M17-15/18: both move to 102. The session rule and the per-request session check read iam.identity.sign_in_blocked_at, and
+// the operator sign-in and Our team read platform.operator.invited_at, which schema 101 does not have (42703 on 101).
+export const SUPPORTED_SCHEMA = { min: 102, latest: 102 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

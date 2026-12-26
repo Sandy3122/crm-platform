@@ -125,6 +125,21 @@ export async function runBusinessAction<T>(
   meta: OpsActionMeta & { businessId: string },
   fn: (tx: TenantTx) => Promise<T>,
 ): Promise<T> {
+  return runBusinessSteps(db, clock, actor, meta, () => db.withTenant(meta.businessId, fn));
+}
+
+/**
+ * M17-07: the same rows as runBusinessAction for an action that runs several transactions of its own (making a business:
+ * the provisioning role, then the tenant, then the plan), so it cannot be handed one `withTenant`. The business id is
+ * known first (the caller chooses it), so the 'attempted' row names it even before the business exists.
+ */
+export async function runBusinessSteps<T>(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta & { businessId: string },
+  fn: () => Promise<T>,
+): Promise<T> {
   const correlationId = actor.correlationId ?? uuidv7();
   try {
     await db.withPlatform((tx) => write(tx, clock, actor, meta, 'attempted', null, correlationId));
@@ -133,7 +148,7 @@ export async function runBusinessAction<T>(
   }
   let out: T;
   try {
-    out = await db.withTenant(meta.businessId, fn);
+    out = await fn();
   } catch (e) {
     const { result, code } = outcomeOf(e);
     await db.withPlatform((tx) => write(tx, clock, actor, meta, result, code, correlationId));

@@ -308,20 +308,57 @@ Reviewers: ui-reviewer.
 # Part B — Businesses
 
 ## M17-06 Business list and business page
-Status: todo · Depends on: M17-05 · Migration: maybe (read functions)
+Status: built 2026-12-26 (Claude Code), branch `m17-06-businesses`, waits for isolation-auditor and ui-reviewer · Depends on: M17-05 · Migration: no
 Steps: list of businesses (name of the business, country, state, mode, plan, staff seats used, locations used, bundle
 end, decision-due flag, created); filters by state, plan, country, decision-due; search by business name or id;
 business page with the same facts plus recent ops actions. Counts through approved platform read functions.
-- [ ] Shows no customer data; counts only (test).
-- [ ] Support and billing roles see the list; actions they may not do are not shown.
+Choices made (standing permission of 2026-12-26; review fixes of the same day): no migration. The list pages FIRST: one
+page of ids from the dispatcher role (state and a whole id narrowed in SQL, newest id first, `businessIdPage` in
+`src/platform/tenancy`), then only that page's businesses are read, each in its own `withTenant` transaction. A filter
+that needs a business's own data (plan, country, decision-due, a name part) walks the ids a chunk at a time and stops once
+the page is full and one more matches (`total` is then null, `more` true). A business that cannot be read is an
+unreadable row (id, state, mode) and the route logs its id and error code. Search text goes in a POST body
+(`POST /businesses/search`), never in a URL. Open for the owner: a read function across businesses (one query for the
+filters) needs `tools/checks/db-catalog.ts` to allow it (it forbids SECURITY DEFINER functions), so it is not drafted.
+Reads write no activity-log row. "Mode" is the tenant's normal or maintenance; a test business shows a "Test" badge.
+Server: `src/platform/ops/businesses.ts` (list, facts, recent actions, options), routes
+`src/platform/http/ops/business-routes.ts` (all through `router.route`), `api/ops-openapi.yaml` (tag Businesses).
+Screens: `apps/ops/src/pages/businesses.tsx` (filters and page in the address, the business id in links, never the
+name), `apps/ops/src/pages/business.tsx`; the tab title is the page name only.
+- [x] Shows no customer data; counts only (test). Evidence: `test/ops-businesses.test.ts:129` (only the allowed keys on
+  list rows and the page; a synthetic customer of the business never appears), `:158` (recent actions are codes and
+  ids), `:242` (filters, search in the body, paging first with an exact total, early stop with `total` null), `:282`
+  (an unreadable business is a row with its error code; the list still answers), `:336` (no session and a CRM session:
+  401 on every route), `:354` (unknown and malformed id: the same 404), `:361` (unknown on the CRM address).
+- [x] Support and billing roles see the list; actions they may not do are not shown. Evidence: server
+  `test/ops-businesses.test.ts:182` (support and billing read), `:194` (billing refused and logged); screens
+  `apps/ops/src/lib/business-filters.test.ts` (what each role may start; filters in the address), browser specs
+  `apps/ops/tests/businesses.spec.ts` (11, with one axe check per screen; billing sees no create buttons and no resend;
+  run once locally after the review fixes: 11 passed).
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M17-07 Create a business from the panel
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 (Claude Code), branch `m17-06-businesses` (with M17-06), waits for isolation-auditor · Depends on: M17-06 · Migration: no
 Steps: "New business" form (business name, country, time zone, currency, plan, first admin's e-mail) → the
 `create-tenant` function plus the first admin's invite; resend the invite; "New test business" (`create-sandbox`).
-- [ ] A business created in the panel equals one created by the command (same rows, same audit).
-- [ ] The first admin gets the invite and can sign in to the CRM.
+Choices made: the panel and `tools/ops/create-tenant.ts` both call `createBusiness` (`src/app/provision.ts`), which
+gained the time zone, currency and plan (the command got `--time-zone`, `--currency`, `--plan`); the test business
+calls `createSandbox`. Every create needs a reason and a ticket (`src/platform/ops/policy.ts`; the commands store the
+ticket in the audit), and the steps are logged as attempted, then the result (`runBusinessSteps`). Resending the invite is
+its own action (`business.invite_resend`), only for a business being set up or active (else 409 `business_state`); the
+operator is the actor of the invite's audit row. A plan other than
+the starting plan needs the owner (`plan.set`). A test business also invites its admin when it is made. The admin's
+address goes only into the request body and the invite: never into the activity log, a URL or a log line.
+- [x] A business created in the panel equals one created by the command (same rows, same audit). Evidence:
+  `test/ops-create-business.test.ts:175` (the command run as a process against the panel: the same row counts in every
+  business table, the same audit rows and the same tenant, location and plan rows; the invite is the only addition).
+- [x] The first admin gets the invite and can sign in to the CRM. Evidence: `test/ops-create-business.test.ts:232`
+  (the link from the dev mail file signs the admin in, `POST /v1/auth/invite` answers `signed_in`; a resend voids the
+  earlier link; after use a resend is refused 409; the resend's own log rows; the operator as the audit actor), `:269`
+  (a suspended business gets no new invite, 409 `business_state`), `:290` (plan needs the owner), `:321` (422 names
+  fields only; the address is in no answer, log line or activity-log row), `:371` (test business made once, repeat
+  changes nothing, another address 409). Screens: `apps/ops/src/pages/new-business.tsx`, `new-test-business.tsx`, unit tests
+  `apps/ops/src/lib/business-form.test.ts`, browser specs in `apps/ops/tests/businesses.spec.ts`.
 Reviewers: isolation-auditor.
 
 ## M17-08 Plans and limits
@@ -365,6 +402,8 @@ invoice issued as today. Test modes only in CI. No card data stored.
 - [ ] A forged or replayed callback records nothing.
 - [ ] The same payment event twice records one payment.
 - [ ] Providers off: no link can be made; manual billing still works.
+Note: server core built (branch m17-12-payments-core): adapters, callbacks, tables in current.sql, tests in
+`test/payments-online.test.ts`; ops routes, UI and db:commit still to come.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-13 Automatic renewal (optional per business)
@@ -374,6 +413,7 @@ successful charge records the next bundle and invoice; a failed charge e-mails t
 business on the decision-due list, never suspends; cancel from the panel or the business.
 - [ ] A failed charge never changes the business's state.
 - [ ] Cancelling stops the next charge.
+Note: server core built (branch m17-12-payments-core); the "cancel from the business" side comes with M17-14.
 Reviewers: isolation-auditor, migration-reviewer.
 
 ## M17-14 Paying from inside the CRM
