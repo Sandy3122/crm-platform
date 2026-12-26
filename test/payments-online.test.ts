@@ -11,11 +11,14 @@
 // Also: the callback log is add-only for the application role; keys are never returned.
 import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { offboardingOutsideSteps } from '../src/app/offboarding.ts';
 import { recordBundle, recordBundlePayment } from '../src/platform/billing/admin.ts';
 import {
   autoRenewalOf,
+  endAutoRenewalNow,
   forgetProviderHookSecrets,
   listDecisionDue,
+  NOT_YET_WINDOW_MS,
   OnlinePaymentRefused,
   onlinePaymentKinds,
   paymentLinksOf,
@@ -159,11 +162,17 @@ const rzpSubscription = (event: string, subId: string, payment?: { id: string; a
   },
   created_at: nowSeconds(),
 });
-const stripeEvent = (id: string, type: string, object: Record<string, unknown>) => ({
+const stripeEvent = (
+  id: string,
+  type: string,
+  object: Record<string, unknown>,
+  extra: { livemode?: boolean; created?: number } = {},
+) => ({
   id,
   object: 'event',
   type,
-  livemode: false,
+  livemode: extra.livemode ?? false,
+  ...(extra.created !== undefined ? { created: extra.created } : {}),
   data: { object },
 });
 const stripeInvoice = (subId: string, invoiceId: string, amount: number, hint?: string) => ({
@@ -459,9 +468,8 @@ describe('M17-12: Razorpay payment link, signed callback, recorded once', () => 
     ).toBe(200);
     await drain();
     expect((await eventsNamed('razorpay', 'evtRzpOne')).length).toBe(1);
-    expect(await eventsNamed('razorpay', 'evtRzpOneAgain')).toEqual([
-      { business_id: w.tenant.tenantId, outcome: 'already_recorded' },
-    ]);
+    // the same payment under another event id (Razorpay's event id header is not signed) is not even stored
+    expect(await eventsNamed('razorpay', 'evtRzpOneAgain')).toEqual([]);
     expect(await paymentsOf(bundleId)).toEqual([{ recorded_by: 'razorpay:payRzpOne' }]);
     expect(
       (await listDecisionDue(t.db, clock)).find((d) => d.tenantId === w.tenant.tenantId),
@@ -486,6 +494,10 @@ describe('M17-12: the business comes from our row, never from the payload', () =
       { business_id: null, outcome: 'unmatched' },
     ]);
     expect(await paymentsOf(bundleB)).toEqual([]);
+    // money whose notes name a row of ours is never recorded, but its business goes to a person (decision-due)
+    expect(
+      (await listDecisionDue(t.db, clock)).find((d) => d.tenantId === b.tenant.tenantId)?.paymentIssue,
+    ).toBe('unmatched_payment');
     // A's link with B named in the payload: recorded for A only, B untouched
     const bundleA = await unpaidBundle(a, 'INR', 70_000);
     const linkA = await openLink(a, bundleA);
@@ -776,6 +788,298 @@ describe('M17-13: Razorpay automatic renewal (card or UPI AutoPay on Razorpay pa
     ]);
     expect(JSON.parse(cancel[0]?.body ?? '{}')).toEqual({ cancel_at_cycle_end: 0 });
     expect((await autoRenewalOf(t.db, w.tenant.tenantId))?.state).toBe('cancelled');
+  });
+});
+
+// ---- review fixes (isolation and money audit, migration review) ---------------------------------------------------------
+const providerCalls = (from: number) =>
+  calls.slice(from).map((c) => `${c.method} ${new URL(c.url).pathname}`);
+const openAttentions = async (tenantId: string) =>
+  (
+    await root.query(
+      `select reason from platform.payment_attention where business_id = $1 and cleared_at is null order by created_at, id`,
+      [tenantId],
+    )
+  ).rows.map((r: { reason: string }) => r.reason);
+const subRow = async (id: string) =>
+  (
+    await root.query(
+      `select state, provider_subscription_id, provider_link_id from platform.payment_subscription where id = $1`,
+      [id],
+    )
+  ).rows[0] as { state: string; provider_subscription_id: string | null; provider_link_id: string | null };
+const renewal = async (w: World, currency: string, amountMinor: number) => {
+  const r = await startAutoRenewal(t.db, registry, clock, {
+    tenantId: w.tenant.tenantId,
+    termMonths: 3,
+    amountMinor,
+    currency,
+  });
+  await drain();
+  return r.subscriptionId;
+};
+
+describe('review HIGH 1: renewal switched off before Stripe tells us the subscription', () => {
+  it('the late checkout still binds the id, cancels the subscription at Stripe and goes to decision-due', async () => {
+    const w = await world('AE');
+    const ourId = await renewal(w, 'AED', 30_000);
+    const { provider_link_id: linkId } = await subRow(ourId);
+    await stopAutoRenewal(t.db, registry, clock, { tenantId: w.tenant.tenantId });
+    await drain();
+    expect((await subRow(ourId)).state).toBe('cancelled');
+    const before = calls.length;
+    expect(
+      await stripeHook(
+        stripeEvent('evt_late_bind', 'checkout.session.completed', {
+          id: 'cs_test_latebind',
+          mode: 'subscription',
+          payment_link: linkId,
+          subscription: 'sub_stLate',
+          payment_status: 'paid',
+        }),
+      ),
+    ).toBe(200);
+    await drain();
+    expect(await subRow(ourId)).toMatchObject({ state: 'cancelled', provider_subscription_id: 'sub_stLate' });
+    expect(providerCalls(before)).toEqual(['DELETE /v1/subscriptions/sub_stLate']);
+    expect(await openAttentions(w.tenant.tenantId)).toEqual(['charge_after_cancel']);
+    // its first invoice is never a renewal
+    expect(
+      await stripeHook(
+        stripeEvent('evt_late_inv', 'invoice.paid', stripeInvoice('sub_stLate', 'in_late_bind', 30_000)),
+      ),
+    ).toBe(200);
+    await drain();
+    expect(await bundlesOf(w.tenant.tenantId)).toEqual([]);
+    expect(await stateOf(w.tenant.tenantId)).toBe('active');
+  });
+});
+
+describe('review MEDIUM 2: one payment recorded once, also under two event ids at the same moment', () => {
+  it('two concurrent callbacks for one Razorpay payment with different event ids: one stored, one payment', async () => {
+    const w = await world('IN');
+    const bundleId = await unpaidBundle(w, 'INR', 40_000);
+    const { providerLinkId } = await openLink(w, bundleId);
+    const body = rzpLinkPaid(providerLinkId, 'payTwinOne', 40_000);
+    const answers = await Promise.all([
+      razorpayHook(body, { eventId: 'evtTwinA' }),
+      razorpayHook(body, { eventId: 'evtTwinB' }),
+    ]);
+    expect(answers).toEqual([200, 200]);
+    await drain();
+    const stored = [
+      ...(await eventsNamed('razorpay', 'evtTwinA')),
+      ...(await eventsNamed('razorpay', 'evtTwinB')),
+    ];
+    expect(stored).toEqual([{ business_id: w.tenant.tenantId, outcome: 'recorded' }]);
+    expect(await paymentsOf(bundleId)).toEqual([{ recorded_by: 'razorpay:payTwinOne' }]);
+  });
+
+  it('the database refuses a second renewal bundle for the same online payment (23505); manual recorders are free', async () => {
+    const w = await world('AE');
+    const insert = (startsOn: string, by: string) =>
+      root.query(
+        `insert into platform.tenant_bundle (tenant_id, term_months, starts_on, ends_on, payment_state, recorded_at, recorded_by)
+         values ($1, 3, $2::date, ($2::date + interval '3 months')::date, 'recorded_paid', now(), $3)`,
+        [w.tenant.tenantId, startsOn, by],
+      );
+    await insert('2030-01-01', 'stripe:in_twin');
+    expect(await refusal(() => insert('2031-01-01', 'stripe:in_twin'))).toBe('23505');
+    await insert('2032-01-01', 'ops.handle');
+    await insert('2033-01-01', 'ops.handle');
+  });
+});
+
+describe('review MEDIUM 3: a late charge never clears a newer failure or re-activates the renewal', () => {
+  it('a charge received before a failure but processed after it: the bundle is recorded, the failure stays open', async () => {
+    const w = await world('IN');
+    const ourId = await renewal(w, 'INR', 60_000);
+    const { provider_subscription_id: subId } = await subRow(ourId);
+    expect(
+      await razorpayHook(
+        rzpSubscription('subscription.charged', subId as string, { id: 'payLateOne', amount: 60_000 }),
+        {
+          eventId: 'evtLateCharge',
+        },
+      ),
+    ).toBe(200);
+    // hold the charge's work item back, so the newer failure is processed first
+    const far = new Date(clock.now().getTime() + 10 * 365 * 86_400_000);
+    await root.query(
+      `update platform.work_item set not_before = $1
+        where ref_id = (select id from platform.payment_provider_event where event_id = 'evtLateCharge')`,
+      [far],
+    );
+    clock.advance(60_000);
+    expect(
+      await razorpayHook(rzpSubscription('subscription.halted', subId as string), { eventId: 'evtLateFail' }),
+    ).toBe(200);
+    await drain();
+    expect((await autoRenewalOf(t.db, w.tenant.tenantId))?.state).toBe('past_due');
+    await root.query(
+      `update platform.work_item set not_before = $1
+        where ref_id = (select id from platform.payment_provider_event where event_id = 'evtLateCharge')`,
+      [clock.now()],
+    );
+    await drain();
+    expect((await bundlesOf(w.tenant.tenantId)).map((b) => b.recorded_by)).toEqual(['razorpay:payLateOne']);
+    expect((await autoRenewalOf(t.db, w.tenant.tenantId))?.state).toBe('past_due');
+    expect(await openAttentions(w.tenant.tenantId)).toEqual(['charge_failed']);
+  });
+});
+
+describe('review MEDIUM 4: test keys never take money in production; the event mode must match the keys', () => {
+  it('production refuses test-mode keys and switching a test-mode provider on', async () => {
+    expect(
+      await refusal(() =>
+        storeProviderKeys(t.db, new InMemorySecretStore(), clock, {
+          provider: 'stripe',
+          mode: 'test',
+          apiKeys: { secretKey: 'sk_test_abcdefg' },
+          hookSecret: STRIPE_HOOK,
+          production: true,
+        }),
+      ),
+    ).toBe('test_keys_in_production');
+    expect(
+      await refusal(() =>
+        setProviderEnabled(t.db, secrets, clock, { provider: 'stripe', enabled: true, production: true }),
+      ),
+    ).toBe('test_mode_in_production');
+  });
+
+  it('a live event for test keys is stored, never recorded, and goes to decision-due', async () => {
+    const w = await world('AE');
+    const bundleId = await unpaidBundle(w, 'AED', 25_000);
+    const { providerLinkId } = await openLink(w, bundleId);
+    const session = {
+      id: 'cs_live_one',
+      mode: 'payment',
+      payment_status: 'paid',
+      payment_link: providerLinkId,
+      payment_intent: 'pi_liveone',
+      amount_total: 25_000,
+      currency: 'aed',
+    };
+    expect(
+      await stripeHook(
+        stripeEvent('evt_live_one', 'checkout.session.completed', session, { livemode: true }),
+      ),
+    ).toBe(200);
+    await drain();
+    expect(await eventsNamed('stripe', 'evt_live_one')).toEqual([
+      { business_id: w.tenant.tenantId, outcome: 'mode_mismatch' },
+    ]);
+    expect(await paymentsOf(bundleId)).toEqual([]);
+    expect(await openAttentions(w.tenant.tenantId)).toEqual(['mode_mismatch']);
+  });
+});
+
+describe('review MEDIUM 5: a link request that never got its link does not block the next one', () => {
+  it('a request whose work item expired gives way to a new one; the expired item calls nobody', async () => {
+    const w = await world('IN');
+    const bundleId = await unpaidBundle(w, 'INR', 15_000);
+    const first = await requestPaymentLink(t.db, registry, clock, { tenantId: w.tenant.tenantId, bundleId });
+    expect(
+      await refusal(() =>
+        requestPaymentLink(t.db, registry, clock, { tenantId: w.tenant.tenantId, bundleId }),
+      ),
+    ).toBe('link_open');
+    clock.advance(86_400_000 + 60_000);
+    const second = await requestPaymentLink(t.db, registry, clock, { tenantId: w.tenant.tenantId, bundleId });
+    await drain();
+    const links = await paymentLinksOf(t.db, w.tenant.tenantId);
+    expect(links.find((l) => l.id === first.linkId)?.state).toBe('failed');
+    expect(links.find((l) => l.id === second.linkId)?.state).toBe('open');
+  });
+
+  it('a provider call that ends dead leaves its link failed, not "being made" for ever', async () => {
+    const w = await world('IN');
+    const bundleId = await unpaidBundle(w, 'INR', 16_000);
+    const r = await requestPaymentLink(t.db, registry, clock, { tenantId: w.tenant.tenantId, bundleId });
+    const item = (
+      await root.query(`select id, attempt from platform.work_item where ref_id = $1`, [r.linkId])
+    ).rows[0] as { id: string; attempt: number };
+    // the queue calls the kind's hook once the dead state is committed
+    registry.get('billing.provider_call').onDeadLetter?.(
+      {
+        id: item.id,
+        tenantId: w.tenant.tenantId,
+        kind: 'billing.provider_call',
+        attempt: 6,
+        orderingKey: null,
+        dropAfter: null,
+        notBefore: clock.now(),
+      },
+      'unknown',
+    );
+    let state = 'requested';
+    for (let i = 0; i < 50 && state === 'requested'; i++) {
+      await new Promise((ok) => setTimeout(ok, 20));
+      state = (await root.query(`select state from platform.payment_link where id = $1`, [r.linkId])).rows[0]
+        .state;
+    }
+    expect(state).toBe('failed');
+    await root.query(`update platform.work_item set state = 'dead', finished_at = now() where id = $1`, [
+      item.id,
+    ]);
+  });
+});
+
+describe('review MEDIUM 6: offboarding cancels a live renewal at the provider', () => {
+  it('the offboarding step cancels the subscription at Razorpay and ends our row; a second run finds nothing', async () => {
+    const w = await world('IN');
+    const ourId = await renewal(w, 'INR', 45_000);
+    const { provider_subscription_id: subId } = await subRow(ourId);
+    const step = offboardingOutsideSteps({
+      db: t.db,
+      clock,
+      registry,
+      secrets,
+      paymentsFetch: fakeFetch,
+    }).find((s) => s.system === 'payment_subscriptions');
+    const before = calls.length;
+    expect(await step?.run(w.tenant.tenantId)).toBe(1);
+    expect(providerCalls(before)).toEqual([`POST /v1/subscriptions/${subId}/cancel`]);
+    expect((await subRow(ourId)).state).toBe('cancelled');
+    expect(await step?.run(w.tenant.tenantId)).toBe(0);
+    expect(await endAutoRenewalNow({ db: t.db, clock, secrets, fetch: fakeFetch }, w.tenant.tenantId)).toBe(
+      0,
+    );
+  });
+});
+
+describe('review LOWs', () => {
+  it('a Stripe charge for a subscription never bound is "not yet" only for a while, then stored on decision-due', async () => {
+    const w = await world('AE');
+    const ourId = await renewal(w, 'AED', 20_000);
+    const old = Math.floor((clock.now().getTime() - NOT_YET_WINDOW_MS - 60_000) / 1000);
+    const inv = stripeInvoice('sub_stNeverBound', 'in_never', 20_000, ourId);
+    expect(
+      await stripeHook(stripeEvent('evt_never_new', 'invoice.paid', inv, { created: nowSeconds() })),
+    ).toBe(503);
+    expect(await stripeHook(stripeEvent('evt_never_old', 'invoice.paid', inv, { created: old }))).toBe(200);
+    expect(await eventsNamed('stripe', 'evt_never_old')).toEqual([
+      { business_id: null, outcome: 'unmatched' },
+    ]);
+    expect(await openAttentions(w.tenant.tenantId)).toEqual(['unmatched_payment']);
+    expect(await bundlesOf(w.tenant.tenantId)).toEqual([]);
+  });
+
+  it('no failed-charge e-mail and no decision-due entry once renewal is switched off', async () => {
+    const w = await world('IN');
+    const ourId = await renewal(w, 'INR', 35_000);
+    const { provider_subscription_id: subId } = await subRow(ourId);
+    await stopAutoRenewal(t.db, registry, clock, { tenantId: w.tenant.tenantId });
+    const mails = mail.adminNotices.length;
+    expect(
+      await razorpayHook(rzpSubscription('subscription.halted', subId as string), {
+        eventId: 'evtHaltedOff',
+      }),
+    ).toBe(200);
+    await drain();
+    expect(mail.adminNotices.length).toBe(mails);
+    expect(await openAttentions(w.tenant.tenantId)).toEqual([]);
   });
 });
 

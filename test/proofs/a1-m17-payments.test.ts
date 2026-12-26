@@ -182,6 +182,44 @@ describe('A1 coverage: the M17-12/13 payment tables', () => {
     ]);
   });
 
+  it('only the outcome and its time ever change: any other column is refused, even for the owner on an open entry', async () => {
+    const app = await t.raw('crm_app');
+    const root = await t.raw('postgres');
+    await root.query(
+      `insert into platform.payment_provider_event (provider, event_id, event_type, kind, received_at)
+       values ('stripe', 'evt_aone_columns', 'invoice.paid', 'charge_paid', now())`,
+    );
+    expect(
+      await codeOf(
+        app.query(
+          `update platform.payment_provider_event set event_id = 'evt_other' where event_id = 'evt_aone_columns'`,
+        ),
+      ),
+    ).toBe('42501');
+    const owner = await t.raw('crm_owner');
+    expect(
+      await codeOf(
+        owner.query(
+          `update platform.payment_provider_event set business_id = $1 where event_id = 'evt_aone_columns'`,
+          [tenantId],
+        ),
+      ),
+    ).toBe('23514');
+    // one payment is one row, whatever event id it arrives under
+    await root.query(
+      `insert into platform.payment_provider_event (provider, event_id, event_type, kind, received_at, payment_id)
+       values ('razorpay', 'evtAonePayOne', 'payment_link.paid', 'link_paid', now(), 'payAoneSame')`,
+    );
+    expect(
+      await codeOf(
+        app.query(
+          `insert into platform.payment_provider_event (provider, event_id, event_type, kind, received_at, payment_id)
+           values ('razorpay', 'evtAonePayTwo', 'payment_link.paid', 'link_paid', now(), 'payAoneSame')`,
+        ),
+      ),
+    ).toBe('23505');
+  });
+
   it('the settings row holds key references, never a key: a raw key value is refused (23514)', async () => {
     const app = await t.raw('crm_app');
     expect(
