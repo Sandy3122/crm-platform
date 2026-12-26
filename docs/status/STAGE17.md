@@ -847,6 +847,15 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 
 **M16-13a part 1 done 2026-12-26 (no migration):** the piece that speaks Meta's language: the exact request for a lead from a Meta form, a website click and a WhatsApp ad, what each answer of Meta means, and the check of an access token. Tested against a made-up Meta only; nothing in the product calls it yet (part 2).
 
+## M15 part 1 (first empty, safe environment on AWS): started 2026-12-26
+
+Task file `docs/build/TASKS-M15.md`, made from the approved plan: lanes A (repairs before the first release), B (images and pipeline), C (AWS adapters, worker pools) and D (Terraform). Nothing runs on AWS
+and no account exists yet; the owner's list is in the task file. In work side by side: A1 (`dep-a`), C1 to C3 (`dep-c`), C4 (`m15-c4`), B1 (`m15-b1`).
+**M15-B1 in progress (branch `m15-b1-container-images`):** one `Dockerfile` with three images (`app` for API and worker, compiled, distroless Node 26; `web` on nginx with the headers of `apps/web/public/_headers`;
+`ops` for bootstrap, migrations and `tools/ops`), tried with `tools/images/try.sh` on a Mac. A stopping worker now gives its items a fixed time (`CRM_WORKER_STOP_GRACE_MS`, 100 s) and then gives the rest back
+to the queue, so another worker takes them at once; an outside send in flight is not made twice (`src/platform/work/stop-grace.test.ts`). Open: the checksum of the RDS certificate bundle (the owner's step),
+the image scan (B2).
+
 ## Environment notes
 
 - The Stage 17 workspace could not reach Docker Hub, Quay, Maven Central or nodejs.org; it ran PostgreSQL 18.4 from

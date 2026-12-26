@@ -272,6 +272,11 @@ export function startWorkers(
     holdsPermission?: PermissionAtFence;
     /** M15 C4: the pools to run (config `workerPools`); absent = every pool with a registered kind */
     pools?: readonly Pool[] | undefined;
+    /**
+     * M15-B1: how long a stop waits for the items in hand before it gives the rest back to the queue (WorkerPool.stop).
+     * Left out, a stop waits as long as they take (tests). The worker process passes CRM_WORKER_STOP_GRACE_MS.
+     */
+    stopGraceMs?: number;
   },
 ): RunningWorkers {
   const metrics = new MetricsRegistry();
@@ -296,6 +301,8 @@ export function startWorkers(
         onLeftToLease: wm.onLeftToLease,
         onPollFailed: wm.onPollFailed,
         onMerged: wm.onMerged,
+        // ids and codes only, as every work log line
+        onGivenBack: (item) => opts.log?.warn('work.given_back_at_stop', { pool, work_kind: item.kind }),
         ...(opts.holdsPermission ? { holdsPermission: opts.holdsPermission } : {}),
       }),
   );
@@ -333,7 +340,8 @@ export function startWorkers(
     scheduler,
     async stop() {
       clearInterval(timer);
-      await Promise.all(pools.map((p) => p.stop()));
+      const grace = opts.stopGraceMs === undefined ? {} : { graceMs: opts.stopGraceMs };
+      await Promise.all(pools.map((p) => p.stop(grace)));
     },
   };
 }
