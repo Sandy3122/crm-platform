@@ -369,11 +369,11 @@ Steps: business → plan and per-business limits within bounds (`set-plan`, prev
 What was built: `src/platform/http/ops/plan-routes.ts` calls `setTenantPlan` (the function of `tools/ops/set-plan.ts`);
 its dry run is the preview. The plan editor is `src/platform/limits/plan-editor.ts` (`/plans`, `/plans/{code}`): every
 limit named once, whole numbers, min <= value <= max, rate limits always not overridable; a change of bounds that would
-leave a business's override outside them is refused (`overrides_outside_bounds`). Choice (owner's yes needed with the
-migration): no narrower database role exists for a platform-wide write, so the application role gets column grants on
-`platform.plan` (insert code, limits, bounds; update limits, bounds; never delete or rename), and the new trigger
-`platform.plan_guard` refuses a plan out of shape (23514). `test/plans.test.ts` and the A1 file
-`test/proofs/a1-m11-tenant-plan.test.ts` now say this, in place of "the application role may not write `platform.plan`".
+leave a business's override outside them is refused (`overrides_outside_bounds`). It writes the catalogue as the
+provisioning role, which already writes `platform.tenant_plan` for provisioning and set-plan: column grants on
+`platform.plan` to that role only (insert code, limits, bounds; update limits, bounds; never delete or rename). The
+application role still only reads it (the A1 proof is unchanged), and the new trigger `platform.plan_guard` refuses a plan
+out of shape (23514). The Platform page link to `/platform/plans` in `section.tsx` is a stopgap; M17-20 owns that page.
 Screens: `apps/ops/src/components/plan-panel.tsx`, `apps/ops/src/pages/plans.tsx` (`/platform/plans`).
 - [x] Out-of-bounds values refused by the panel and by the database trigger. Evidence:
   `test/ops-business-actions.test.ts:246` (an override outside the bounds: 422 from the panel, 23514 from the database
