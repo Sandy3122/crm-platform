@@ -2,7 +2,7 @@
 // cursor (newest first), and a CSV download. Read only: nothing in the console can change or remove an entry (the grants
 // and the add-only trigger refuse every role; no route writes anything but the one helper's inserts). Every column is a
 // code, an id or a time, so the list and the CSV hold no personal data.
-import type { PlatformTx } from '../db/index.ts';
+import type { Database, PlatformTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import type { OperatorActionResult, OperatorRole } from './operators.ts';
 
@@ -192,4 +192,28 @@ export async function operatorActionsCsv(
         .join(','),
     );
   return { csv: `${lines.join('\r\n')}\r\n`, rows: kept.length, truncated: rows.length > ACTIVITY_CSV_MAX };
+}
+
+/**
+ * The names of the businesses a page of entries names, for the list on screen (never the CSV, which keeps ids). Each name is
+ * read inside that business's own transaction (row level security shows only it), so at most one short transaction per
+ * distinct business on the page. A business that cannot be read (deleted, or its transaction failed) has no name (null).
+ */
+export async function businessNames(
+  db: Database,
+  ids: readonly string[],
+): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  for (const id of new Set(ids)) {
+    if (!isUuid(id)) continue;
+    try {
+      const row = await db.withTenant(id, (tx) =>
+        tx.db.selectFrom('platform.tenant').select('name').where('id', '=', id).executeTakeFirst(),
+      );
+      out.set(id, row?.name ?? null);
+    } catch {
+      out.set(id, null);
+    }
+  }
+  return out;
 }
