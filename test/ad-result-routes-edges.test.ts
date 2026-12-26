@@ -406,7 +406,7 @@ describe('WhatsApp after a restore, and the event of a WhatsApp rule', () => {
     expect(warningCodes(await platformEntry(r, s.admin))).not.toContain('whatsapp_after_restore');
   });
 
-  it('a Meta WhatsApp rule for `won` is saved with whatsapp_event_not_named; lead_received, a stage and a main rule for `won` are not told so', async () => {
+  it('M16-13b: a Meta WhatsApp rule for `won` is refused with `event`/`whatsapp_not_possible`; lead_received, a stage and a main rule for `won` are saved', async () => {
     const s = await r.side('Edge whatsapp event');
     const make = (channel: string, event: string, extra: object = {}) =>
       r.call(s.admin, 'POST', PATHS.rules, {
@@ -421,11 +421,9 @@ describe('WhatsApp after a restore, and the event of a WhatsApp rule', () => {
         },
       });
     const won = await make('whatsapp', 'won');
-    expect(won.status, won.text).toBe(201);
-    expect(won.json.warnings).toContain('whatsapp_event_not_named');
-    expect((await r.call(s.admin, 'GET', PATHS.rules)).json.data.map((x: { id: string }) => x.id)).toContain(
-      won.json.id,
-    );
+    expect(won.status, won.text).toBe(400);
+    expect(won.json.errors).toEqual([{ field: 'event', code: 'whatsapp_not_possible' }]);
+    expect((await r.call(s.admin, 'GET', PATHS.rules)).json.data).toHaveLength(0);
     for (const [channel, event, extra] of [
       ['whatsapp', 'lead_received', {}],
       ['whatsapp', 'stage_entered', { stage_id: s.w.stages.booked }],

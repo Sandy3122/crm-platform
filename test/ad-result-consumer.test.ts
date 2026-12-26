@@ -996,10 +996,17 @@ describe('a lead with nothing to send it by, and the way a lead is sent', () => 
     await live(w);
     await rule(r, w, { event: 'lead_received', target: 'WaLead', channel: 'whatsapp', waitMinutes: 0 });
     await rule(r, w, { event: 'lead_received', target: 'MainLead', channel: 'main', waitMinutes: 0 });
-    await rule(r, w, { event: 'won', target: 'WaOnly', channel: 'whatsapp', waitMinutes: 0 });
+    // M16-13b: a WhatsApp rule is for received or a stage (booking, visit and payment are refused for WhatsApp)
+    await rule(r, w, {
+      event: 'stage_entered',
+      stageId: w.stages.booked,
+      target: 'WaOnly',
+      channel: 'whatsapp',
+      waitMinutes: 0,
+    } as never);
     clock.advance(MINUTE);
     const l = await newLead(r, w); // a lead ads id: the main way
-    await move(r, w, l.id, 'won');
+    await move(r, w, l.id, 'booked');
     await drain(r);
     expect(
       (await results(r, l.id)).map((x) => [x.target, x.channel, x.state]),

@@ -11,7 +11,7 @@
 --    field changes; the routes mark a row whose field or option is no longer offered.
 -- Rights: crm_app reads, inserts and deletes rows, and updates the amount and its bookkeeping only (never the field, the option,
 -- the month or the currency: another of those is another row). Offboarding deletes through crm_deleter (protect_tenant_table).
--- Expand only and re-runnable. Code of schema 96 never reads the new table. CREATE TABLE with its foreign keys takes a SHARE ROW
+-- Expand only and re-runnable. Code of schema 97 never reads the new table. CREATE TABLE with its foreign keys takes a SHARE ROW
 -- EXCLUSIVE lock on platform.tenant and platform.field_definition for moments. Give up loudly rather than queue.
 set local lock_timeout = '5s';
 
@@ -25,7 +25,7 @@ begin
     tenant_id     uuid not null default platform.current_tenant_id() references platform.tenant (id),
     id            uuid not null default uuidv7(),
     field_id      uuid not null,
-    option_id     text not null check (char_length(option_id) between 1 and 100),
+    option_id     text not null check (char_length(option_id) between 1 and 100 and option_id = btrim(option_id) and option_id !~ '[[:cntrl:]]'),
     month         date not null,
     currency      text not null,
     amount_minor  bigint not null,
@@ -49,7 +49,7 @@ revoke all on inquiry.campaign_cost from crm_app;
 grant select, insert, delete on inquiry.campaign_cost to crm_app;
 grant update (amount_minor, version, updated_at, updated_by) on inquiry.campaign_cost to crm_app;
 
--- SUPPORTED_SCHEMA {min: 97, latest: 97}: the new routes, the export, the restore and the move read the table, which schema 96
--- does not have (42P01 on 96); code of schema 96 keeps working on 97 (it never names the table). 98 when joined (after 000097).
+-- SUPPORTED_SCHEMA {min: 98, latest: 98}: the new routes, the export, the restore and the move read the table, which schema 97
+-- does not have (42P01 on 97); code of schema 97 keeps working on 98 (it never names the table).
 create or replace function platform.schema_version() returns integer
-  language sql stable parallel safe as 'select 97';
+  language sql stable parallel safe as 'select 98';

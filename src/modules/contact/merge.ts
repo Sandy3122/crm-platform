@@ -558,6 +558,11 @@ export function registerContactGuards(automation: AutomationRegistry): Automatio
           .where('booking_id', '=', entity.id)
           .execute();
         ids = r.map((x) => x.contact_id);
+      } else if (entity.type === 'inquiry') {
+        // M16-08f: the lead's Contact (before, every lead answered "erased" and an automation using it always stopped)
+        const r = await sql<{ contact_id: string }>`
+          select contact_id from inquiry.inquiry where id = ${entity.id}`.execute(tx.db);
+        ids = r.rows.map((x) => x.contact_id);
       } else return false;
       if (ids.length === 0) return false;
       const live = await tx.db

@@ -5,11 +5,13 @@
 // invited again), service clients (their keys never leave) and WhatsApp connections (their secrets never leave): both
 // are connected again.
 import { audit } from '../audit/index.ts';
+import { lockVisitTypeTexts, scrubUnusedVisitTypes, visitTypeKey } from '../booking/erasure.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { platformExportSources } from '../export/sources.ts';
 import { isUuid } from '../ids.ts';
 import { findPack, getLocationLocale, insertSeededLocale } from '../locale/index.ts';
 import { PROGRAM_ROLE_NAMES } from '../policy/index.ts';
+import { erasedRootsAmong } from '../retention/index.ts';
 import { noteWasOnUnite } from '../tenancy/unite-locations.ts';
 import { bookingDetailSinks, listingLostTypes, listingWithoutSlot } from './booking-sinks.ts';
 import {
@@ -20,6 +22,7 @@ import {
   sourceOf,
   tableSink,
 } from './core.ts';
+import { erasureKeys } from './owners.ts';
 import { settingsSinks } from './settings-sinks.ts';
 
 const src = (entity: string) => sourceOf(platformExportSources, entity);
@@ -362,9 +365,58 @@ const bookingExternalLinkSink: RestoreSink = {
         ctx.correlationId,
       );
     }
-    return externalLinkWriter.load(tx, rows, ctx);
+    const loaded = await externalLinkWriter.load(tx, rows, ctx);
+    await scrubVisitTypesOfErased(tx, ctx);
+    return loaded;
   },
 };
+
+/**
+ * M12-06b-F1: the links that stay out because a person of their visit is erased (the source's ledger too, in a move) carry the
+ * visit type text Unite sent. The map rows of that text, loaded by an export from before the erasure (stage 2, always before the
+ * links), lose their text as the live erasure does: unless a link here, or an exported visit with a person who is not erased,
+ * still carries it. The same rule as the erasure for a visit of two people: while one of them is not erased the text is theirs.
+ * The links left out by earlier batches of this run count as such too, so the batch size and the order give the same end.
+ */
+const skippedOfRun = new WeakMap<object, Map<unknown, Record<string, unknown>>>();
+async function scrubVisitTypesOfErased(tx: TenantTx, ctx: LoadCtx): Promise<void> {
+  const out = (ctx.erasedRows ?? []).filter((r) => typeof r.visit_type_raw === 'string');
+  if (out.length === 0) return;
+  const skipped = skippedOfRun.get(ctx.exportRows) ?? new Map<unknown, Record<string, unknown>>();
+  skippedOfRun.set(ctx.exportRows, skipped);
+  for (const r of out) skipped.set(r.id, r);
+  const locked = await lockVisitTypeTexts(
+    tx,
+    out.map((r) => ({ connectionId: String(r.unite_connection_id), text: String(r.visit_type_raw) })),
+  );
+  if (locked.length === 0) return;
+  const keyOf = (r: Record<string, unknown>) =>
+    typeof r.visit_type_raw === 'string'
+      ? visitTypeKey(String(r.unite_connection_id), r.visit_type_raw)
+      : null;
+  const wanted = new Set(locked.map((m) => visitTypeKey(m.unite_connection_id, m.raw_value)));
+  const exported = new Map<unknown, Record<string, unknown>>();
+  for (const r of ctx.exportRows.get('booking_external_links') ?? []) exported.set(r.id, r);
+  for (const [id, r] of skipped) exported.set(id, r);
+  const same = [...exported.values()].filter((r) => wanted.has(keyOf(r)));
+  const visits = new Set(same.map((r) => String(r.booking_id)));
+  const people = new Map<string, string[]>();
+  for (const a of ctx.exportRows.get('booking_attendees') ?? [])
+    if (visits.has(String(a.booking_id)))
+      people.set(String(a.booking_id), [...(people.get(String(a.booking_id)) ?? []), String(a.contact_id)]);
+  const erased = await erasedRootsAmong(tx, [...new Set([...people.values()].flat())]);
+  const inUse = new Set(
+    same
+      .filter((r) => {
+        const own = people.get(String(r.booking_id)) ?? [];
+        const left = own.filter((id) => !erased.has(id)).length;
+        // left out with none of its people erased here: one of them was erased in the old clinic (a move), unknown which
+        return skipped.has(r.id) && left === own.length ? left > 1 : left > 0;
+      })
+      .flatMap((r) => keyOf(r) ?? []),
+  );
+  await scrubUnusedVisitTypes(tx, locked, erasureKeys(), inUse);
+}
 
 export const platformRestoreSinks: readonly RestoreSink[] = [
   locationSink(),

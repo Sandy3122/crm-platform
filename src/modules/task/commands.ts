@@ -153,6 +153,21 @@ async function publish(c: TaskCtx, type: string, id: string, version: number): P
 }
 
 /** Another tenant's id, an unknown id and a malformed id are the same: undefined (RLS hides the other tenant's row). */
+/**
+ * The automation a Task is about (M16-08d B6): its own link (written once, migration 000097), else the automation of the run
+ * that made it (Tasks made before 000097). Undefined: none. An id only; the caller checks the right to see automations.
+ */
+export async function taskWorkflowOf(tx: TenantTx, id: string): Promise<string | undefined> {
+  if (!isUuid(id)) return undefined;
+  const r = await tx.db
+    .selectFrom('task.task as t')
+    .leftJoin('platform.workflow_run as r', 'r.id', 't.workflow_run_id')
+    .select(['t.workflow_id as own', 'r.workflow_id as byRun'])
+    .where('t.id', '=', id)
+    .executeTakeFirst();
+  return r?.own ?? r?.byRun ?? undefined;
+}
+
 export async function getTask(tx: TenantTx, id: string): Promise<TaskRecord | undefined> {
   if (!isUuid(id)) return undefined;
   const r = await tx.db.selectFrom('task.task').selectAll().where('id', '=', id).executeTakeFirst();
@@ -258,6 +273,8 @@ export interface CreateTaskInput {
   /** makes the create idempotent: the same key gives the existing task (automation steps, deadlines) */
   executionKey?: string;
   workflowRunId?: string;
+  /** M16-08d B6: the automation an admin Task is about (written once; an id, never a name) */
+  workflowId?: string;
 }
 
 const byKey = async (tx: TenantTx, key: string): Promise<TaskRecord | undefined> => {
@@ -277,6 +294,7 @@ export async function createTask(c: TaskCtx, input: CreateTaskInput): Promise<Ta
   if (key !== undefined && (typeof key !== 'string' || key.length < 1 || key.length > KEY_MAX))
     bad('execution_key', 'invalid');
   if (input.workflowRunId !== undefined && !isUuid(input.workflowRunId)) bad('workflow_run_id', 'invalid');
+  if (input.workflowId !== undefined && !isUuid(input.workflowId)) bad('workflow_id', 'invalid');
   // a repeat finds the task without taking any lock
   if (key !== undefined) {
     const found = await byKey(c.tx, key);
@@ -302,6 +320,7 @@ export async function createTask(c: TaskCtx, input: CreateTaskInput): Promise<Ta
       title,
       origin: c.origin,
       workflow_run_id: input.workflowRunId ?? null,
+      workflow_id: input.workflowId ?? null,
       execution_key: key ?? null,
       booking_id: input.bookingId ?? null,
       created_at: now,

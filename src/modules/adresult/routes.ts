@@ -29,13 +29,26 @@
 //          `whatsapp`: every answer but `token_refused` is `not_checked`, that kind of token was never proved). Absent
 //          checker (development, tests without one): no check, as before. Warning `test_dataset_is_live` when Meta's test and
 //          results connections name one dataset (also a platform warning).
+//   POST   /v1/ad-results/connections/google/sign-in      manage   person only, fresh second factor; If-Match "<version>" when a
+//          Google connection is shown (a Swap: other numbers or Reconnect), none on the first; body { account_id,
+//          login_account_id? } (10 digits each, spaces and dashes allowed). No Idempotency-Key (it makes nothing lasting; the
+//          address holds the state, which no store may keep). 200 { address } + the short cookie __Host-crm_google_pkce (the
+//          verifier). No Google client on this system: 400 field `platform` code `not_available` (M16-14a part 2).
+//   GET    /oauth/google/callback?code&state | ?error          Google's return (outside /v1; the pipeline reads the session
+//          cookie on any path, SameSite=Lax lets it come along on this top-level GET). Always 303 to
+//          /ads/connections?google=connected|cancelled|failed, no-store, no-referrer, the PKCE cookie cleared; the same `failed`
+//          for a forged, used, expired, other-business or other-session answer. The code, the state and the verifier are in no
+//          log, audit row, error or address of ours. Every pass of the return takes the shared lifecycle lock first; the swap
+//          replaces only the connection the start saw at that version (sign-in row, 000097), else `failed` and the stored token
+//          goes at once. The second factor is asked at the start only (accepted: one session, 10 minutes).
 //   DELETE /v1/ad-results/connections/:id                    manage   person only, fresh second factor; If-Match
 //          200 { removed, results_ended, mode } (the mode after it; Meta's `results` removed in test mode leaves test on)
 //   Platform warnings: `no_connection_main` / `no_connection_whatsapp` when a switched-on rule of that way has no connection to
 //   send over in the mode (main: results, or Meta's test one in test mode); `no_rule` when the platform is on and no rule is
 //   switched on; `whatsapp_after_restore` (Meta) for 30 days after a restore or move in, when WhatsApp is connected or has a
-//   switched-on rule. Rule warnings: `target_looks_contact` never for Google or a target of digits alone;
-//   `whatsapp_event_not_named` for a Meta WhatsApp rule whose event is not lead_received or stage_entered (PADR-101 point 7).
+//   switched-on rule; `google_sign_in_not_available` (Google) when this system has no Google client. Rule warnings: `target_looks_contact` never for Google or a target of digits alone;
+//   `whatsapp_event_not_named` for an older stored Meta WhatsApp rule outside lead_received and stage_entered (a new or changed one is
+//   refused: `event`/`whatsapp_not_possible`, M16-13b); `whatsapp_no_test` in test mode with a WhatsApp rule on.
 //
 // Every write needs an Idempotency-Key and is refused while the business is suspended or in maintenance (as webhooks). Errors:
 // 400 bad_request { errors: [{ field, code }] }, 403, 404 (another business's record too), 412, 428, 503 database_unavailable (no
@@ -45,7 +58,7 @@
 // Never in an answer, a log line or the audit: the token, its secret reference, an event id, a request id, a click id, a platform's
 // lead id or message, a name, phone or e-mail. The body of the PUT is not logged.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { MetaTokenCheck } from '../../platform/adresults/index.ts';
+import { Concealed, type GoogleOAuthClient, type MetaTokenCheck } from '../../platform/adresults/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
@@ -55,13 +68,16 @@ import { isUuid } from '../../platform/ids.ts';
 import type { SecretRef, SecretStore } from '../../platform/secrets/index.ts';
 import { connectStandingIn } from '../../platform/tenancy/connect-guard.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
+import { lifecycleLock } from '../../platform/tenancy/lifecycle-lock.ts';
 import {
   type AdConnection,
   AdConnectionNotStored,
   type AdConnectionPurpose,
   activateAdConnection,
   adConnectionMovedOn,
+  type ConnectionRun,
   currentAdConnection,
+  endAdConnectionBeingMade,
   forgetAdConnectionSecrets,
   getAdConnection,
   listAdConnections,
@@ -71,6 +87,13 @@ import {
   storeAdConnectionToken,
   typedAdId,
 } from './connections.ts';
+import {
+  finishGoogleSignIn,
+  GOOGLE_SIGN_IN_MS,
+  signInHash,
+  startGoogleSignIn,
+  useGoogleSignIn,
+} from './google-sign-in.ts';
 import { type AdResultLogRow, adResultLogRow, listAdResultLog } from './log.ts';
 import { AD_RESULTS_MANAGE as MANAGE, AD_RESULTS_VIEW as VIEW } from './permissions.ts';
 import { sendAdResultAgain } from './resend.ts';
@@ -112,7 +135,30 @@ export interface AdResultRouteDeps {
    * Connect or Swap, after the checks and before anything is stored, with no transaction open. Absent: no check.
    */
   checkMetaToken?: ((o: { datasetId: string; token: string }) => Promise<MetaTokenCheck>) | undefined;
+  /**
+   * M16-14a part 2: the Google sign-in client (platform/adresults `createGoogleOAuthClient`), only when the OAuth client and the
+   * public address are configured. Absent: the sign-in answers 400 `platform` / `not_available` and Google's platform answer
+   * warns `google_sign_in_not_available`.
+   */
+  google?: Pick<GoogleOAuthClient, 'start' | 'exchange'> | undefined;
 }
+
+/** Where Google sends the person back (outside /v1: it is an address of the browser, not of the API). */
+export const GOOGLE_CALLBACK_PATH = '/oauth/google/callback';
+/** The verifier of a sign-in, for its 10 minutes; `__Host-`: this host only, Secure, Path=/; Lax: Google's return is a top-level GET */
+const PKCE_COOKIE = '__Host-crm_google_pkce';
+const PKCE_ATTRS = 'Path=/; HttpOnly; Secure; SameSite=Lax';
+const GOOGLE_SIGN_IN_SECONDS = GOOGLE_SIGN_IN_MS / 1000;
+const VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
+/** A code and a state as they may come back: printable ASCII without spaces (never read further than that) */
+const PRINTABLE = /^[\x21-\x7e]{1,2048}$/;
+const readCookie = (header: string | undefined, name: string): string | undefined => {
+  for (const part of (header ?? '').split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return undefined;
+};
 
 // ---- schemas ------------------------------------------------------------------------------------------------------
 
@@ -289,7 +335,7 @@ const presentLog = (r: AdResultLogRow) => ({
 async function platformAnswer(
   tx: TenantTx,
   platform: AdPlatform,
-  sendingAvailable: boolean,
+  can: { sending: boolean; googleSignIn: boolean },
   now: Date,
   s?: AdResultSetting,
 ) {
@@ -324,9 +370,10 @@ async function platformAnswer(
     waiting: n('waiting') + n('sending'),
     checking: n('checking'),
     connections: connections.map(presentConnection),
-    sending_available: sendingAvailable,
+    sending_available: can.sending,
     warnings: platformWarnings(platform, setting, connections, {
-      sendingAvailable,
+      sendingAvailable: can.sending,
+      googleSignInAvailable: can.googleSignIn,
       lastRestoreAt: (await tenantOpenIn(tx)).lastRestoreAt,
       now,
       rules: await listAdRules(tx, { platform }),
@@ -399,7 +446,10 @@ export function registerAdResultRoutes(
   deps: AdResultRouteDeps,
 ): void {
   const { clock } = deps;
-  const sends = (platform: AdPlatform) => deps.sendingAvailable?.(platform) ?? false;
+  const sends = (platform: AdPlatform) => ({
+    sending: deps.sendingAvailable?.(platform) ?? false,
+    googleSignIn: deps.google !== undefined,
+  });
 
   const ctx = (req: FastifyRequest, p: PipelineContext): AdResultCtx => ({
     tx: p.tx,
@@ -890,6 +940,141 @@ export function registerAdResultRoutes(
       return send(reply, r, r.body.version);
     },
   );
+
+  // ---- Google sign-in (M16-14a part 2) ----------------------------------------------------------------------------------
+
+  type SignInBody = { account_id: string; login_account_id?: string | null };
+  app.post<{ Body: SignInBody }>(
+    `${BASE}/connections/google/sign-in`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['account_id'],
+          additionalProperties: NOTHING,
+          // no `type`: a number is not turned into text (typedAdId refuses anything but text)
+          properties: { account_id: { maxLength: 64 }, login_account_id: { maxLength: 64 } },
+        },
+        response: { 200: obj({ address: S }) },
+      },
+    },
+    async (req, reply) => {
+      // no Idempotency-Key on purpose: nothing lasting is made, and a stored answer would keep the state for a day
+      const started = await pipeline.run(req, async (p) => {
+        await writer(req, p);
+        await stepUp(req, p);
+        if (p.principal.kind !== 'membership') throw new ProblemError('forbidden');
+        const accountId = typedAdId('account_id', 'google', req.body.account_id);
+        const login = req.body.login_account_id;
+        const loginAccountId = login == null ? null : typedAdId('login_account_id', 'google', login);
+        // a Swap names the connection the person saw; the swap itself happens on Google's return
+        const before = await currentAdConnection(p.tx, 'google', 'results');
+        if (before) {
+          if (ifMatch(req) !== before.version) throw new ProblemError('precondition_failed');
+        } else if (req.headers['if-match']) throw new ProblemError('precondition_failed');
+        if (!deps.google) throw bad('platform', 'not_available');
+        if (!deps.secrets) throw new ProblemError('database_unavailable');
+        const s = deps.google.start();
+        await startGoogleSignIn(p.tx, clock.now(), {
+          stateHash: signInHash(s.state.expose()),
+          memberId: p.principal.id,
+          sessionRef: signInHash(p.principal.sessionId),
+          accountId,
+          loginAccountId,
+          seen: before ? { id: before.id, version: before.version } : null,
+        });
+        return { address: s.address, verifier: s.verifier };
+      });
+      return reply
+        .header('cache-control', 'no-store')
+        .header(
+          'set-cookie',
+          `${PKCE_COOKIE}=${started.verifier.expose()}; ${PKCE_ATTRS}; Max-Age=${GOOGLE_SIGN_IN_SECONDS}`,
+        )
+        .send({ address: started.address });
+    },
+  );
+
+  /** Google's return, every way it can end; nothing of the query, the cookie or Google's answer leaves this function. */
+  async function googleReturn(req: FastifyRequest): Promise<'connected' | 'cancelled' | 'failed'> {
+    const q = (req.query ?? {}) as Record<string, unknown>;
+    if (q.error !== undefined) return q.error === 'access_denied' ? 'cancelled' : 'failed';
+    const { code, state } = q;
+    const verifier = readCookie(req.headers.cookie, PKCE_COOKIE);
+    const client = deps.google;
+    const secrets = deps.secrets;
+    if (typeof code !== 'string' || !PRINTABLE.test(code)) return 'failed';
+    if (typeof state !== 'string' || !PRINTABLE.test(state)) return 'failed';
+    if (!verifier || !VERIFIER.test(verifier) || !client || !secrets) return 'failed';
+    // this GET writes, and the pipeline takes the shared lifecycle lock for writes only: every pass here takes it first (a freeze,
+    // a restore or a move begins before such a pass or after it, never during it)
+    const locked = <T>(fn: (p: PipelineContext) => Promise<T>): Promise<T> =>
+      pipeline.run(req, async (p) => {
+        await lifecycleLock(p.tx, p.tx.tenantId, 'shared');
+        return fn(p);
+      });
+    const run: ConnectionRun = (fn) => locked((p) => fn(p.tx));
+    // T1: the business may still change things, the right is still held, then the ONE update that uses the sign-in (this state,
+    // unused, in time, this member, this session; another business's row is not seen), and the row being made, committed
+    const made = await locked(async (p) => {
+      await p.access.require(MANAGE);
+      await open(p);
+      if (p.principal.kind !== 'membership') return undefined;
+      const used = await useGoogleSignIn(p.tx, clock.now(), {
+        stateHash: signInHash(state),
+        memberId: p.principal.id,
+        sessionRef: signInHash(p.principal.sessionId),
+      });
+      if (!used) return undefined;
+      const row = await reserveAdConnection(ctx(req, p), {
+        platform: 'google',
+        purpose: 'results',
+        accountId: used.accountId,
+        loginAccountId: used.loginAccountId,
+        connectedBy: p.principal.id,
+      });
+      return { ...row, tenantId: p.tx.tenantId, seen: used.seen };
+    });
+    if (!made) return 'failed';
+    const reserved = { id: made.id, secretRef: made.secretRef };
+    // outside every transaction: the code once, then the refresh token to the reserved reference
+    const kept = await finishGoogleSignIn(
+      { tenantId: made.tenantId, run, secrets, clock, client },
+      reserved,
+      { code, verifier: new Concealed(verifier) },
+    );
+    if (kept !== 'stored') return 'failed';
+    // the swap, with the business's standing and the right checked again in its transaction (audited as Meta's Connect). It
+    // replaces only the connection the start saw, at that version (none: none may be there now); another admin's swap within the
+    // 10 minutes makes it fail
+    try {
+      await locked(async (p) => {
+        await p.access.require(MANAGE);
+        await open(p);
+        await activateAdConnection(ctx(req, p), reserved.id, { replaces: made.seen });
+      });
+    } catch {
+      // the token is stored: the row ends and its secret goes now, not only by the hourly clean-up
+      await run((tx) => endAdConnectionBeingMade(tx, clock, reserved.id)).catch(() => undefined);
+      await forgetAdConnectionSecrets({ run, secrets, clock }).catch(() => undefined);
+      return 'failed';
+    }
+    await forgetAdConnectionSecrets({ run, secrets, clock }).catch(() => undefined);
+    return 'connected';
+  }
+
+  app.get(GOOGLE_CALLBACK_PATH, async (req, reply) => {
+    // any failure ends in the same fixed address: no error text, so nothing of the query can travel on
+    const outcome = await googleReturn(req).catch(() => 'failed' as const);
+    return reply
+      .code(303)
+      .header('location', `/ads/connections?google=${outcome}`)
+      .header('cache-control', 'no-store')
+      .header('referrer-policy', 'no-referrer')
+      .header('set-cookie', `${PKCE_COOKIE}=; ${PKCE_ATTRS}; Max-Age=0`)
+      .send();
+  });
 
   app.delete<{ Params: { id: string } }>(
     `${BASE}/connections/:id`,

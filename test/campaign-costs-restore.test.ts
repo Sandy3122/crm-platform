@@ -1,5 +1,5 @@
 // M16-16 (outline test 6): the campaign costs a business typed in the export, a move, a cancelled move and a restore in the same
-// business (export format 17, 18 when joined; the entity `campaign_costs`, which `requires` its field and clears `updated_by` on a
+// business (export format 18; the entity `campaign_costs`, which `requires` its field and clears `updated_by` on a
 // move). Real PostgreSQL 18, the real export, move, cancel and restore; synthetic data only; time from the TestClock.
 //   * the export holds every typed amount, exact (bigint, never a float);
 //   * a move brings every row across equal, without the member who typed it; the old business keeps its own; no event;

@@ -22,7 +22,7 @@ import { campaignFields } from './campaign-report.ts';
 
 /** the most rows one PUT may set (one month of one field) */
 export const COST_ROWS_MAX = 200;
-/** the largest amount in minor units the table accepts (the check of migration 000097; 98 when joined) */
+/** the largest amount in minor units the table accepts (the check of migration 000098) */
 export const COST_AMOUNT_MAX = 100_000_000_000_000;
 
 export interface CostCtx {

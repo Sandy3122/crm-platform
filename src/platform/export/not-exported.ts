@@ -293,8 +293,24 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     columns: ['inquiry.first_touch.request_channel'],
   },
   {
+    // M16-08d B6 (B6-0): a new column of a table format 7 holds
+    since: 17,
+    code: 'lead_click_marks',
+    what: 'which kinds of ad click id each lead ever had (names only, never an id), so "no click id" is not guessed from its age',
+    tables: [],
+    columns: ['inquiry.first_touch_identifier.had_click_ids'],
+  },
+  {
+    // M16-08d B6 (B6c): a new column of a table format 1 holds
+    since: 17,
+    code: 'task_automation',
+    what: 'which automation an administrator task is about',
+    tables: [],
+    columns: ['task.task.workflow_id'],
+  },
+  {
     // M16-16: a new table
-    since: 17, // format 18 when joined
+    since: 18,
     code: 'campaign_costs',
     what: 'what each ad campaign cost per month, as the business typed it',
     tables: ['inquiry.campaign_cost'],

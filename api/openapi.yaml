@@ -547,6 +547,66 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-examples:
+    get:
+      operationId: listWorkflowExamples
+      tags: [Workflows]
+      summary: Starting examples for a new automation
+      description: >
+        Needs `workflows.view`. Whole definitions a business may copy into a new automation (with the create route and the
+        draft save); the copy is a draft, so it is off until the business publishes it. The same for every tenant: no tenant
+        data and no record id. `key` is a code (`google_lead`, `facebook_lead`, `lead_without_source`, `repeated_lead`);
+        `needs` lists the rows the business must fill before publishing (empty when it may publish the copy as it is).
+      parameters:
+        - name: entity_type
+          in: query
+          description: Only the examples about this record type (for example `inquiry`).
+          schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+      responses:
+        '200':
+          description: The examples
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowExamples' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/workflow-uses:
+    get:
+      operationId: listWorkflowUses
+      tags: [Workflows]
+      summary: Which automations use a record (before it is retired)
+      description: >
+        A warning before a stage, a custom field or one of its options, a Contact tag, a message template or a URL name is
+        retired; retiring is never blocked. It reads every automation that is not archived: its published version and its
+        draft, the conditions of every Setup, the conditions and settings of its steps, and the start filter. Needs the right
+        that retires that kind of record (`inquiry_settings.manage` for a stage, `custom_fields.manage` for a field or option,
+        `contacts.manage` for a tag, `tracking.manage` for a URL name, `workflows.view` for a template). The automations are
+        named only for a caller with `workflows.view`; otherwise `automations` is empty and `used` still says whether one
+        uses it. Another tenant's id or an unknown one finds nothing, the same as an unused one. Not cached (`no-store`).
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema: { type: string, enum: [stage, field, option, tag, template, url_name] }
+        - name: id
+          in: query
+          required: true
+          description: The record's id (a stage, a field definition, an option, a tag), or a template's or a URL name's code.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '200':
+          description: Whether, and which, automations use it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowUses' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/workflow-catalogue:
     get:
       operationId: getWorkflowCatalogue
@@ -636,7 +696,10 @@ paths:
         `cycle` when it would close a loop with the live chained automations, leaving out the one named by
         `workflow_id`); `warnings` never refuse anything (for example
         `unique_field`, or `plain_number` beside a plain run of digits typed into a condition on a URL value: allowed
-        there, and not recognised as a phone number). Each names the Setup (`setup_id`; `setup_1` for the older form)
+        there, and not recognised as a phone number, or `first_name_may_be_unknown` on a message about a lead: a lead
+        with no name given gets a neutral word). A message step about a lead is refused with `answer_not_allowed` (an
+        answer after another start than "new lead"), `answer_too_late` (the waits before it reach 24 hours) or
+        `field_not_for_lead` (a visit field, recipients or buttons). Each names the Setup (`setup_id`; `setup_1` for the older form)
         and the row (`row_id`, a condition or step id) when it is about one; the first mistake of each row is given.
         Ids and codes only: never a value, never a Setup's title.
       parameters:
@@ -1215,6 +1278,12 @@ paths:
         - name: state
           in: query
           schema: { type: string, enum: [waiting, completed, exited, dropped, blocked] }
+        - name: setup_id
+          in: query
+          description: >
+            Only the runs of this Setup (M16-08d). `setup_1` also gives the runs made before Setups existed: they belong to
+            the first Setup. A run the caller may not see stays left out (`some_hidden`), as without the filter.
+          schema: { type: string, minLength: 1, maxLength: 64 }
       responses:
         '200':
           description: A page of runs
@@ -2888,6 +2957,33 @@ paths:
         '412': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tasks/{id}/automation:
+    get:
+      operationId: getTaskAutomation
+      tags: [Tasks]
+      summary: The automation a task is about
+      description: >
+        For an administrator task an automation raised (a warning, a stop, Setups that did not start): which automation it
+        is about. Needs `tasks.view` as for reading the task, and `workflows.view` for the whole business. A task without an
+        automation, a caller without `workflows.view`, another tenant's id, an unknown or malformed id, a task outside the
+        caller's Locations and a held Contact's task (without `retention_hold.view`) answer the same 404. Ids and codes only;
+        the name is the business's own name of the automation. Not cached (`no-store`).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The automation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskAutomation' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/tasks/{id}:
@@ -13401,6 +13497,64 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/ad-results/connections/google/sign-in:
+    post:
+      operationId: startGoogleAdResultsSignIn
+      tags: [Integrations]
+      summary: Start a Google sign-in for the Google connection
+      description: >
+        Needs `ad_results.manage` for the whole business. A signed-in person only (a service client gets 403), with a
+        second-factor verification within the last 10 minutes. The first sign-in sends no `If-Match`; another one while a Google
+        connection is shown (other account numbers, or Reconnect after its access expired) sends that connection's ETag (428
+        without, 412 when it changed meanwhile). `account_id` is the Google Ads customer number, `login_account_id` the manager
+        account it is reached through, if any: 10 digits each, spaces and dashes allowed. The answer is the address of Google's
+        sign-in page for the browser to open, and a short cookie (10 minutes) that the return needs; the address holds a
+        one-time state, so this route takes no Idempotency-Key and nothing of it is stored for a replay. Google sends the person
+        back to this system's return address, which ends at the connections page with `google=connected`, `cancelled` or
+        `failed`; only then is the connection made (or swapped), audited as `ad_result_connection.connected`. A sign-in not
+        used within 10 minutes ends by itself. 400 with errors[] `platform` / `not_available` when Google sign-in is not set up
+        on this system; 503 `database_unavailable` when no secret store is set up.
+      parameters:
+        - name: If-Match
+          in: header
+          required: false
+          description: When a Google connection is shown, its ETag; none on the first sign-in.
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id]
+              additionalProperties: false
+              properties:
+                account_id: { type: string, maxLength: 64, examples: ['123-456-7890'] }
+                login_account_id: { type: [string, 'null'], maxLength: 64 }
+      responses:
+        '200':
+          description: The address of Google's sign-in page.
+          headers:
+            Set-Cookie:
+              description: The sign-in's short cookie (HttpOnly, Secure, 10 minutes).
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [address]
+                additionalProperties: false
+                properties:
+                  address: { type: string, format: uri }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/ad-results/connections/{id}:
     delete:
       operationId: disconnectAdResults
@@ -13572,7 +13726,7 @@ components:
         automation_stages: { type: boolean }
         send_phone_hash: { type: boolean }
         send_email_hash: { type: boolean }
-        send_website_leads: { type: boolean }
+        send_website_leads: { type: boolean, description: 'Meta only: website leads that came from a Meta ad are sent by their stored click (`fbc`). Off at first.' }
         version: { type: integer, description: 'Also the ETag; 0 before the first save.' }
         locations:
           type: array
@@ -13591,8 +13745,10 @@ components:
         warnings:
           type: array
           description: >
-            Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads`,
-            `meta_test_without_test_connection`, `whatsapp_double_count`, `silent_limits`, `no_connection_main` and
+            Codes only; none blocks: `health_categories`, `google_hash_medical`, `meta_website_leads` (website leads are on: the
+            website's own Pixel may already report a lead, which would count twice), `meta_test_without_test_connection`,
+            `whatsapp_double_count`, `whatsapp_no_test` (test mode with a WhatsApp rule on: Meta has no test way for WhatsApp ad
+            leads, so their results wait until live), `silent_limits`, `no_connection_main` and
             `no_connection_whatsapp` (a switched-on rule of that way has no connection to send over in the mode: main uses
             `results`, or Meta's `test` connection in test mode), `no_rule` (the platform is on but no rule is),
             `whatsapp_after_restore` (for 30 days after a restore or move in, when WhatsApp is connected or has a rule that is on:
@@ -13600,7 +13756,8 @@ components:
             cannot send to the platform yet), `test_dataset_is_live` (Meta's test and results connections name one dataset: test
             events would count live), `connection_not_working` (on, and a switched-on rule's way has its connection, but that
             connection cannot send: blocked by the platform, access expired or no token; never beside `no_connection_*` for the
-            same way, and not for a token that was only not checked).
+            same way, and not for a token that was only not checked), `google_sign_in_not_available` (Google: sign-in is not set up
+            on this system yet, so it cannot be connected).
           items: { type: string }
     AdResultPlatformChange:
       type: object
@@ -13610,7 +13767,7 @@ components:
         automation_stages: { type: boolean }
         send_phone_hash: { type: boolean }
         send_email_hash: { type: boolean }
-        send_website_leads: { type: boolean }
+        send_website_leads: { type: boolean, description: 'Meta only: website leads that came from a Meta ad are sent by their stored click (`fbc`). Off at first.' }
         locations:
           type: array
           maxItems: 500
@@ -13659,7 +13816,10 @@ components:
       properties:
         platform: { type: string, enum: [meta, google] }
         channel: { type: string, enum: [main, whatsapp] }
-        event: { type: string, enum: [lead_received, stage_entered, visit_booked, visit_attended, won] }
+        event:
+          type: string
+          enum: [lead_received, stage_entered, visit_booked, visit_attended, won]
+          description: For the `whatsapp` channel only `lead_received` and `stage_entered`; another event answers 400 `bad_request` with `errors[]` `event`/`whatsapp_not_possible` (Meta takes from a WhatsApp ad only what happens in the chat).
         stage_id: { type: [string, 'null'], format: uuid }
         location_id: { type: [string, 'null'], format: uuid }
         target: { type: string, maxLength: 400 }
@@ -13674,7 +13834,10 @@ components:
       additionalProperties: false
       properties:
         channel: { type: string, enum: [main, whatsapp] }
-        event: { type: string, enum: [lead_received, stage_entered, visit_booked, visit_attended, won] }
+        event:
+          type: string
+          enum: [lead_received, stage_entered, visit_booked, visit_attended, won]
+          description: For the `whatsapp` channel only `lead_received` and `stage_entered`; another event answers 400 `bad_request` with `errors[]` `event`/`whatsapp_not_possible` (Meta takes from a WhatsApp ad only what happens in the chat).
         stage_id: { type: [string, 'null'], format: uuid }
         location_id: { type: [string, 'null'], format: uuid }
         target: { type: string, maxLength: 400 }
@@ -15581,6 +15744,14 @@ components:
           type: array
           items: { $ref: '#/components/schemas/InquiryBulkItem' }
         next_cursor: { type: [string, 'null'] }
+    TaskAutomation:
+      type: object
+      required: [workflow_id, name, status]
+      additionalProperties: false
+      properties:
+        workflow_id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, description: 'The automation''s state, as `status` of a workflow.' }
     Task:
       type: object
       required: [id, type_code, title, state, location_id, contact_id, inquiry_id, booking_id, assignee_membership_id, due_at, origin, workflow_run_id, completion_note, done_at, done_by, cancelled_at, version, created_at, updated_at]
@@ -17737,6 +17908,56 @@ components:
         recipients: { type: integer }
         armed_at: { type: [string, 'null'], format: date-time }
         armed: { type: integer, description: 'How many runs this call armed; 0 when it had already run.' }
+    WorkflowExamples:
+      type: object
+      required: [examples]
+      additionalProperties: false
+      properties:
+        examples:
+          type: array
+          items:
+            type: object
+            required: [key, entity_type, trigger_event, definition, needs]
+            additionalProperties: false
+            properties:
+              key: { type: string }
+              entity_type: { type: string }
+              trigger_event: { type: string }
+              # sent as it is with the create route and the draft save
+              definition: { $ref: '#/components/schemas/WorkflowDefinitionInput' }
+              needs:
+                type: array
+                items:
+                  type: object
+                  required: [setup_id, row_id, field]
+                  additionalProperties: false
+                  properties:
+                    setup_id: { type: string }
+                    row_id: { type: string }
+                    field: { type: string }
+    WorkflowUses:
+      type: object
+      required: [used, automations]
+      additionalProperties: false
+      properties:
+        used: { type: boolean }
+        automations:
+          type: array
+          items:
+            type: object
+            required: [id, name, status, in, where]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              status: { type: string, enum: [draft, active, paused] }
+              in:
+                type: array
+                description: '`published` (the version that runs) and/or `draft`.'
+                items: { type: string, enum: [published, draft] }
+              where:
+                type: array
+                items: { type: string, enum: [condition, start_filter, step] }
     WorkflowDefinition:
       type: object
       required: [steps]

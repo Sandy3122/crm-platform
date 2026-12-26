@@ -45,6 +45,7 @@ export {
   connectAdPlatform,
   currentAdConnection,
   disconnectAdPlatform,
+  endAdConnectionBeingMade,
   endEveryAdConnection,
   forgetAdConnectionSecrets,
   getAdConnection,
@@ -83,6 +84,14 @@ export {
   adResultExportSources,
   adResultRestoreSinks,
 } from './export-sources.ts';
+export {
+  finishGoogleSignIn,
+  GOOGLE_SIGN_IN_MS,
+  type GoogleSignInInput,
+  signInHash,
+  startGoogleSignIn,
+  useGoogleSignIn,
+} from './google-sign-in.ts';
 // M16-12b: the log, "Send again", the rights, the routes and the warnings
 export {
   AD_RESULT_LOG_DEFAULT,
@@ -140,7 +149,7 @@ export {
   putAdResult,
   reopenEntries,
 } from './results.ts';
-export { type AdResultRouteDeps, registerAdResultRoutes } from './routes.ts';
+export { type AdResultRouteDeps, GOOGLE_CALLBACK_PATH, registerAdResultRoutes } from './routes.ts';
 export {
   AD_RULE_TARGET_MAX,
   AD_RULE_WAIT_DEFAULT_MINUTES,

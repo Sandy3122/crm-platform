@@ -31,7 +31,7 @@ import {
   readLeadPath,
   updateInquiry,
 } from '../modules/inquiry/index.ts';
-import { parseFieldRef } from '../platform/automation/conditions.ts';
+import { parseFieldRef, type RecordUse } from '../platform/automation/conditions.ts';
 import type { ActionRequest, EngineNotify } from '../platform/automation/engine.ts';
 import type { ActionPublisher, ActionResult, AutomationRegistry } from '../platform/automation/registry.ts';
 import { typedValueError } from '../platform/automation/typed-value.ts';
@@ -107,6 +107,23 @@ export function checkFieldParams(p: Readonly<Record<string, string>>): string | 
   }
   if (p.value === undefined) return 'value_required';
   return only(p, ['field', 'from', 'value', 'if_filled']);
+}
+
+/**
+ * M16-08d B6: what a "set a lead field" step names, for the "used by" warning: the field (by its definition id), an option
+ * (a uuid value, for a choice field), and the URL name of a path to a visit value (`lead.utm_params.<name>`,
+ * `lead.first_utm_params.<name>`).
+ */
+function fieldUses(p: Readonly<Record<string, string>>): RecordUse[] {
+  const out: RecordUse[] = [];
+  const ref = p.field ? parseFieldRef(p.field) : null;
+  if (ref) out.push({ kind: 'field', id: ref.definitionId });
+  if (p.from === 'path' && p.path !== undefined) {
+    const m = /^lead\.(?:first_)?utm_params\.([a-z][a-z0-9_]{0,63})$/.exec(parseLeadPath(p.path) ?? '');
+    if (m) out.push({ kind: 'url_name', id: m[1] as string });
+  } else if (p.value !== undefined && isUuid(p.value))
+    out.push({ kind: 'option', id: p.value.toLowerCase() });
+  return out;
 }
 
 export function checkStageParams(p: Readonly<Record<string, string>>): string | null {
@@ -576,6 +593,7 @@ export function registerWorkflowLead(
     ...common,
     name: 'set_lead_field',
     kind: 'change_field',
+    usesOf: fieldUses,
     // published only when a value really changed; the cycle check sees it
     emits: ['inquiry.field_changed'],
     checkParams: checkFieldParams,
@@ -587,6 +605,8 @@ export function registerWorkflowLead(
     ...common,
     name: 'set_lead_stage',
     kind: 'change_stage',
+    usesOf: (p) =>
+      p.stage_id && isUuid(p.stage_id) ? [{ kind: 'stage', id: p.stage_id.toLowerCase() }] : [],
     emits: ['inquiry.stage_changed'],
     checkParams: checkStageParams,
     checkParamsLive: checkStageLive,

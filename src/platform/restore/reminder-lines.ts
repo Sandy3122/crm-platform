@@ -72,6 +72,12 @@ export function reminderLines(r: SetUpRemindersReport, now: Date): string[] {
     );
     for (const g of r.notStarted) out.push(`  ${g.bookingId}  ${g.workflowId}  ${g.setupId}`);
   }
+  if (r.leadRunsEnded.length > 0) {
+    out.push(
+      `LEAD MESSAGES ENDED: ${r.leadRunsEnded.reduce((n, x) => n + x.count, 0)} waiting automation run(s) about a lead still had a message ahead and were ended (no message, no task). Automation, runs:`,
+    );
+    for (const x of r.leadRunsEnded) out.push(`  ${x.workflowId}  ${x.count}`);
+  }
   if (r.optOuts.copied > 0) out.push(`opt-outs (STOP) of the old clinic taken over: ${r.optOuts.copied}`);
   if (r.optOuts.unmatched.length > 0) {
     out.push(

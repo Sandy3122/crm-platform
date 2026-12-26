@@ -1,6 +1,6 @@
 // What a business keeps of a visit, in the tenant export and its restore (M16-03a, format 9; PADR-029, 030): the URL value
 // names it keeps or ignores, their mappings to a choice field, the source rules and the names seen (names only), and (M16-16,
-// format 17; 18 when joined) the campaign costs the business typed. Set-up, no personal data; nothing here starts, sends or
+// format 18) the campaign costs the business typed. Set-up, no personal data; nothing here starts, sends or
 // emits anything.
 //
 // The target of a move has its own starting rows already (`finishTenant` wrote them). The exported choices win over those that
@@ -59,7 +59,7 @@ export const trackingExportSources: readonly ExportSource[] = [
       'updated_at',
     ],
   }),
-  // M16-16 (format 17; 18 when joined): the campaign costs the business typed; numbers and ids only
+  // M16-16 (format 18): the campaign costs the business typed; numbers and ids only
   tableSource({
     entity: 'campaign_costs',
     table: 'inquiry.campaign_cost',
