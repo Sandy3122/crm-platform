@@ -48,6 +48,16 @@ resource "aws_kms_key" "vault" {
           Bool         = { "kms:GrantIsForAWSResource" = "true" }
         }
       },
+      # Without this key every copy is lost, so an administrator of the account is not enough. If the role is ever deleted: make it
+      # again with the same name, and it works again.
+      {
+        Sid       = "OnlyBreakGlassEndsOrOpensTheKey"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = ["kms:DisableKey", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+        Resource  = "*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.break_glass_role_arn } }
+      },
     ]
   })
 
