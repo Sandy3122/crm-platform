@@ -10,6 +10,7 @@ import type {
   InviteMail,
   LoginCodeMail,
   Mailer,
+  OperatorInviteMail,
   OperatorSignInMail,
   SecondFactorChangedMail,
 } from '../../src/platform/mail/index.ts';
@@ -52,6 +53,11 @@ export class OutboxMailer implements Mailer {
   }
   async sendOperatorSignIn(mail: OperatorSignInMail): Promise<void> {
     this.operatorSignIns.push(mail);
+  }
+  /** M17-18: invites to the operator console */
+  readonly operatorInvites: OperatorInviteMail[] = [];
+  async sendOperatorInvite(mail: OperatorInviteMail): Promise<void> {
+    this.operatorInvites.push(mail);
   }
   /** the newest operator console code sent to an address */
   operatorCodeFor(to: string): string {
