@@ -43,8 +43,10 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { consumeOnce, type EventBus, isEventOrigin } from '../../platform/events/index.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import type { WorkKind } from '../../platform/work/index.ts';
+import { adSharingState } from '../contact/index.ts';
 import { type InquiryResultFacts, inquiriesOfAttendees, inquiryResultFacts } from '../inquiry/index.ts';
-import { chooseClickId } from './checks.ts';
+import { type AdSendSwitches, chooseClickId } from './checks.ts';
+import { matchKeysPresent } from './match-keys.ts';
 import {
   type AdResultRecord,
   adResultsOfInquiry,
@@ -134,6 +136,17 @@ export interface AdResultDecisionInput {
    * next week's time, not the mistaken one's). Null or absent: no limit (also always for visit events).
    */
   reopenEntries?: readonly number[] | null;
+  /**
+   * M16-12a part 2b: which key the business switched on AND the person has (booleans only): with no click id, such a lead waits to
+   * be matched by its hashes instead of ending `no_click_id`. Absent: none.
+   */
+  keys?: AdSendSwitches | undefined;
+  /**
+   * M16-13b: the person said no to sharing (`adSharingState` is `no`, a retention hold included). Only read here for a lead with
+   * nothing to send it by: it then ends `opted_out`, the truthful reason, instead of `no_click_id`. Absent or false: not known to be
+   * no (the check before sending reads it again for every row that waits).
+   */
+  optedOut?: boolean | undefined;
 }
 
 /** A stage move counts when a person, an integration or the system made it; the four origins that are never events count for nothing. */
@@ -211,8 +224,8 @@ export function decideAdResult(i: AdResultDecisionInput): NewAdResult | null {
   if (!counted) return notSent((fresh[0] as { at: Date }).at, 'automation_stage');
   // nothing to send it by: ended at once, so no sender turn is woken for it; it opens when an id is usable (`chooseClickId` is the
   // one place that says so, the check before sending asks it too)
-  if (chooseClickId(rule.platform, rule.channel, facts.clickIds) === null)
-    return notSent(counted.at, 'no_click_id');
+  if (chooseClickId(rule.platform, rule.channel, facts.clickIds, i.keys) === null)
+    return notSent(counted.at, i.optedOut ? 'opted_out' : 'no_click_id');
   const due =
     setting.mode === 'test'
       ? now
@@ -235,9 +248,13 @@ const reopenEntriesOf = (
     : null;
 };
 
-/** The way this lead is sent: Google always the main way; Meta by a WhatsApp ad's click id, or the main way for every other lead. */
+/**
+ * The way this lead is sent: Google always the main way; Meta by a WhatsApp ad's click id, or (M16-13b) a lead whose first touch is a
+ * WhatsApp ad without one (its WhatsApp rule then ends `no_click_id` and says so; the click joins later through
+ * `inquiry.click_ids_filled`), or the main way for every other lead.
+ */
 const channelOf = (platform: AdPlatform, facts: InquiryResultFacts): AdChannel =>
-  platform === 'meta' && facts.clickIds?.ctwaClid ? 'whatsapp' : 'main';
+  platform === 'meta' && (facts.clickIds?.ctwaClid || facts.whatsappAd === true) ? 'whatsapp' : 'main';
 
 /** Of several decisions for one target: a waiting one wins, the earliest first; else the earliest that would not send. */
 function pick(ds: readonly NewAdResult[]): NewAdResult | undefined {
@@ -268,8 +285,32 @@ export async function fillAdResults(
   let tenant: { lastRestoreAt: Date | null } | undefined;
   let visits: DecisionVisit[] | undefined;
   let existing: AdResultRecord[] | undefined;
+  let present: { phone: boolean; email: boolean } | undefined;
+  // M16-13b: the person's answer to sharing, read once and only when a rule finds nothing to send the lead by; unreadable counts as
+  // not known (such a row sends nothing either way)
+  let optedOut: boolean | undefined;
+  const optedOutNow = async (): Promise<boolean> => {
+    if (optedOut === undefined)
+      optedOut = await adSharingState(tx, facts.contactId).then(
+        (x) => x === 'no',
+        () => false,
+      );
+    return optedOut;
+  };
   for (const setting of settings) {
     const { platform } = setting;
+    // M16-12a part 2b: a switched-on key the person has (booleans only)
+    // M16-13c: and whether Meta's website leads are switched on (an fbc is used only then)
+    const website = platform === 'meta' && setting.sendWebsiteLeads;
+    let keys: AdSendSwitches = { phone: false, email: false, website };
+    if (setting.sendPhoneHash || setting.sendEmailHash) {
+      present ??= await matchKeysPresent(tx, facts.contactId);
+      keys = {
+        phone: setting.sendPhoneHash && present.phone,
+        email: setting.sendEmailHash && present.email,
+        website,
+      };
+    }
     const location = await adResultLocationOn(tx, platform, facts.locationId);
     if (!location.enabled) continue;
     const rules = (await rulesInForce(tx, { platform })).filter(
@@ -293,7 +334,9 @@ export async function fillAdResults(
       const usable =
         own.length > 0
           ? own
-          : group.filter((r) => chooseClickId(platform, r.channel, facts.clickIds) !== null);
+          : group.filter((r) => chooseClickId(platform, r.channel, facts.clickIds, keys) !== null);
+      if (usable.some((r) => chooseClickId(platform, r.channel, facts.clickIds, keys) === null))
+        await optedOutNow();
       const decisions = usable
         .map((rule) =>
           decideAdResult({
@@ -305,6 +348,8 @@ export async function fillAdResults(
             location: { changedAt: location.changedAt },
             lastRestoreAt: tenant?.lastRestoreAt ?? null,
             reopenEntries: reopenEntriesOf(existing ?? [], facts, rule),
+            keys,
+            optedOut,
           }),
         )
         .filter((d): d is NewAdResult => d !== null);

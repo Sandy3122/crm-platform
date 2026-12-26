@@ -14,6 +14,7 @@
 // dedicated code and the M3 rule is no new Problem code. Refusals of the data are 400 `bad_request` with an errors[]
 // code (`already_exists`, `already_bound`, `live_bookings_exist`), as in the Scheduling routes.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { isErasedVisitType } from '../../platform/booking/erasure.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
@@ -183,7 +184,8 @@ const presentBinding = (r: BindingRecord) => ({
 });
 const presentVisitType = (r: VisitTypeRecord) => ({
   id: r.id,
-  raw_value: r.raw_value,
+  // M12-06b-F1: an erasure emptied this text; the row keeps its service (no hash on the screen)
+  raw_value: isErasedVisitType(r.raw_value) ? '(erased)' : r.raw_value,
   service_id: r.service_id,
   first_seen_at: iso(r.first_seen_at),
   updated_at: iso(r.updated_at),

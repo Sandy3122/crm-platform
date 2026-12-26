@@ -486,6 +486,7 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
         // wiring it waits in the dead letters (an entry of this system is never processed without an outcome)
         if (entry.system === 'lead_webhook') {
           if (!leadWiring || !registryOf) return dead('no_lead_wiring');
+          const log = wiring?.logger?.();
           const stop = await processLeadWebhookEntry(
             tx,
             {
@@ -494,6 +495,10 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
               intake: leadWiring.intake,
               correlationId: details.correlationId,
               attempt: ctx.item.attempt,
+              // M16-08f F2a: a mapped "submitted at" that could not be used (the source's id and a code)
+              ...(log
+                ? { log: log.with({ tenantId: tx.tenantId, correlationId: details.correlationId }) }
+                : {}),
             },
             entry,
           );

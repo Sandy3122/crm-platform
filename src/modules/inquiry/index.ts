@@ -61,6 +61,7 @@ export {
   inquiryErasureHook,
   inquiryFieldValues,
   inquiryMergeMover,
+  leadRequestOf,
   linkAttendee,
   listInquiries,
   listInquiriesByIds,
@@ -118,6 +119,7 @@ export {
   inactivitySweepKind,
   registerInquiryKinds,
 } from './inactivity-kinds.ts';
+export { leadForViewer } from './lead-access.ts';
 // M16-08c part 2: the values of a lead a "set a field" step may copy (`{{lead....}}`)
 export {
   LEAD_PATH_MAX,
@@ -240,6 +242,8 @@ export {
   visitShownTo,
   visitValue,
 } from './visit-read.ts';
+// M16-08d B6: the starting examples of a lead automation
+export { LEAD_EXAMPLES } from './workflow-examples.ts';
 // M16-08c: the ready-made field "Working source"
 export {
   ensureWorkingSourceField,

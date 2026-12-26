@@ -25,6 +25,7 @@ export {
   createConversation,
   fillThreadAd,
   getConversation,
+  IDENTIFIER_MAX,
   type InboundMessageInput,
   joinConversationVisit,
   type LastMessage,

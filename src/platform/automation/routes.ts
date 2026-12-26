@@ -22,6 +22,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../clock/index.ts';
 import type { Pipeline, PipelineContext } from '../http/auth.ts';
 import { ProblemError } from '../http/problems.ts';
+import type { RateLimiter } from '../http/rate-limit.ts';
 import { type IdentityKeys, staffSignInEmailsIn } from '../identity/index.ts';
 import { isUuid } from '../ids.ts';
 import type { Actor } from '../policy/index.ts';
@@ -58,11 +59,27 @@ import {
   visibleRunsOf,
   type WorkflowStatus,
   workflowChoicesFor,
+  workflowUses,
 } from './reads.ts';
 import type { AutomationRegistry } from './registry.ts';
 import { SETUP_LIMITS } from './setups.ts';
+import { tryWorkflow } from './try.ts';
 import { TYPED_VALUE_MAX, VALUES_MAX } from './typed-value.ts';
+import { USE_KINDS, type Use, type UseKind } from './uses.ts';
 
+/**
+ * M16-08d B6: the right that retires each kind of record, which a "used by" question needs (a stage: the lead settings; a
+ * custom field and its options: the field settings; a tag: Contacts; a URL name: tracking). Templates come from the provider
+ * and are retired there, so their question needs only `workflows.view`.
+ */
+const USE_RIGHTS: Readonly<Record<UseKind, string>> = {
+  stage: 'inquiry_settings.manage',
+  field: 'custom_fields.manage',
+  option: 'custom_fields.manage',
+  tag: 'contacts.manage',
+  template: 'workflows.view',
+  url_name: 'tracking.manage',
+};
 const DEFAULT_LIMIT = 50;
 const STATUSES = ['draft', 'active', 'paused', 'archived'] as const;
 const RUN_STATES = ['waiting', 'completed', 'exited', 'dropped', 'blocked'] as const;
@@ -248,6 +265,8 @@ export interface WorkflowRouteDeps {
    * `members.manage` (who reads the same on GET /v1/members). Without it every person's label is null.
    */
   identityKeys?: IdentityKeys;
+  /** M16-08e: the server's rate limiter, for the "try it" bucket (20 a minute per person) */
+  limiter?: RateLimiter;
 }
 
 const encode = (id: string) => Buffer.from(id).toString('base64url');
@@ -758,7 +777,7 @@ export function registerWorkflowRoutes(
 
   app.get<{
     Params: { id: string };
-    Querystring: { limit?: number; cursor?: string; state?: RunState };
+    Querystring: { limit?: number; cursor?: string; state?: RunState; setup_id?: string };
   }>(
     '/v1/workflows/:id/runs',
     {
@@ -770,6 +789,8 @@ export function registerWorkflowRoutes(
             limit: { type: 'integer', minimum: 1, maximum: 200, default: DEFAULT_LIMIT },
             cursor: { type: 'string', minLength: 1, maxLength: 200 },
             state: { type: 'string', enum: [...RUN_STATES] },
+            // M16-08d B6: the runs of one Setup (`setup_1` also takes the runs made before Setups)
+            setup_id: { type: 'string', minLength: 1, maxLength: 64 },
           },
         },
         response: { 200: pageOf(runSchema) },
@@ -788,6 +809,7 @@ export function registerWorkflowRoutes(
           visible,
           ...(req.query.cursor ? { after: decode(req.query.cursor) } : {}),
           ...(req.query.state ? { state: req.query.state } : {}),
+          ...(req.query.setup_id !== undefined ? { setupId: req.query.setup_id } : {}),
         });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
@@ -1027,6 +1049,105 @@ export function registerWorkflowRoutes(
     },
   );
 
+  // M16-08e: "try it" - what this automation would do for one lead, judged by the engine's own function, in a read-only
+  // transaction (try.ts). No Idempotency-Key: it changes nothing, like a preview. Ids and codes only; never cached.
+  const nullableText = { type: ['string', 'null'] } as const;
+  app.post<{
+    Params: { id: string };
+    Body: { entity_id: string; version?: 'draft' | 'published'; definition?: WorkflowDefinition };
+  }>(
+    '/v1/workflows/:id/try',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          required: ['entity_id'],
+          additionalProperties: NOTHING,
+          properties: {
+            entity_id: { type: 'string', format: 'uuid' },
+            version: { type: 'string', enum: ['draft', 'published'] },
+            definition: definitionSchema,
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: [
+              'version',
+              'trigger_event',
+              'judged_at',
+              'blocked',
+              'start_filter',
+              'setups',
+              'not_checked',
+            ],
+            properties: {
+              version: { anyOf: [{ type: 'string', enum: ['draft'] }, { type: 'integer' }] },
+              trigger_event: { type: 'string' },
+              judged_at: { type: 'string' },
+              blocked: nullableText,
+              start_filter: {
+                type: ['object', 'null'],
+                required: ['field', 'result'],
+                properties: { field: { type: 'string' }, result: { type: 'string' } },
+              },
+              setups: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['setup_id', 'position', 'result', 'reason', 'conditions', 'steps'],
+                  properties: {
+                    setup_id: { type: 'string' },
+                    position: { type: 'integer' },
+                    result: { type: 'string' },
+                    reason: nullableText,
+                    conditions: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['condition_id', 'position', 'result', 'reason'],
+                        properties: {
+                          condition_id: nullableText,
+                          position: { type: 'integer' },
+                          result: { type: 'string' },
+                          reason: nullableText,
+                        },
+                      },
+                    },
+                    steps: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['step_id', 'type', 'action'],
+                        properties: { step_id: nullableText, type: { type: 'string' }, action: nullableText },
+                      },
+                    },
+                  },
+                },
+              },
+              not_checked: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, (p) =>
+        tryWorkflow(
+          p,
+          { clock, automation, ...(deps.limiter ? { limiter: deps.limiter } : {}) },
+          {
+            workflowId: req.params.id,
+            entityId: req.body.entity_id,
+            ...(req.body.version !== undefined ? { version: req.body.version } : {}),
+            ...(req.body.definition !== undefined ? { definition: req.body.definition } : {}),
+          },
+        ),
+      );
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
   // M16-08d (G6, G8): the choices of the builder's pickers, for a person with the workflow rights who may not manage
   // members or custom fields, and the limits of Setups. Tenant data (labels the tenant wrote): never cached. A person by
   // id, and by sign-in e-mail only for a caller who holds `members.manage`.
@@ -1131,6 +1252,145 @@ export function registerWorkflowRoutes(
             conditions_per_setup: SETUP_LIMITS.conditionsPerSetup,
             title_chars: SETUP_LIMITS.titleChars,
           },
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  // M16-08d B6: "used by", the warning before a record is retired (never a block: the retire routes do not ask). The caller
+  // must hold the right that retires that kind of record; the names of the automations only with `workflows.view` (else only
+  // whether one uses it). Another tenant's or an unknown id simply finds nothing, like an unused one.
+  app.get<{ Querystring: { kind: UseKind; id: string } }>(
+    '/v1/workflow-uses',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['kind', 'id'],
+          properties: {
+            kind: { type: 'string', enum: [...USE_KINDS] },
+            id: { type: 'string', minLength: 1, maxLength: 200 },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['used', 'automations'],
+            properties: {
+              used: { type: 'boolean' },
+              automations: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['id', 'name', 'status', 'in', 'where'],
+                  properties: {
+                    id: { type: 'string' },
+                    name: { type: 'string' },
+                    status: { type: 'string' },
+                    in: { type: 'array', items: { type: 'string' } },
+                    where: { type: 'array', items: { type: 'string' } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        const grants = await p.access.grants();
+        const right = USE_RIGHTS[req.query.kind];
+        if (!grants.has(right)) throw new ProblemError('forbidden');
+        // ids compare in lower case (uuids); codes (a template, a URL name) are lower case already
+        const id = req.query.id.toLowerCase();
+        const hits = (await workflowUses(p.tx, automation))
+          .map((w) => {
+            const at = (uses: readonly Use[]) =>
+              uses.filter((u) => u.kind === req.query.kind && u.id.toLowerCase() === id);
+            const pub = at(w.published);
+            const draft = at(w.draft);
+            return {
+              id: w.id,
+              name: w.name,
+              status: w.status,
+              in: [...(pub.length > 0 ? ['published'] : []), ...(draft.length > 0 ? ['draft'] : [])],
+              where: [...new Set([...pub, ...draft].map((u) => u.where))].sort(),
+            };
+          })
+          .filter((w) => w.in.length > 0);
+        return {
+          used: hits.length > 0,
+          automations: grants.has('workflows.view') ? hits : [],
+        };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
+  );
+
+  // M16-08d B6: the starting examples a business may copy into a new automation (a draft, so off until it publishes). Platform
+  // data declared by the modules (no tenant data, no record id); the copy goes through the create route and the draft save.
+  app.get<{ Querystring: { entity_type?: string } }>(
+    '/v1/workflow-examples',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { entity_type: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' } },
+        },
+        response: {
+          200: {
+            type: 'object',
+            required: ['examples'],
+            properties: {
+              examples: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['key', 'entity_type', 'trigger_event', 'definition', 'needs'],
+                  properties: {
+                    key: { type: 'string' },
+                    entity_type: { type: 'string' },
+                    trigger_event: { type: 'string' },
+                    definition: { type: 'object', additionalProperties: true },
+                    needs: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['setup_id', 'row_id', 'field'],
+                        properties: {
+                          setup_id: { type: 'string' },
+                          row_id: { type: 'string' },
+                          field: { type: 'string' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        await readable(p);
+        const want = req.query.entity_type;
+        return {
+          examples: automation
+            .examples()
+            .filter((e) => want === undefined || e.entityType === want)
+            .map((e) => ({
+              key: e.key,
+              entity_type: e.entityType,
+              trigger_event: e.triggerEvent,
+              definition: e.definition,
+              needs: e.needs.map((n) => ({ setup_id: n.setupId, row_id: n.rowId, field: n.field })),
+            })),
         };
       });
       return reply.header('cache-control', 'no-store').send(body);

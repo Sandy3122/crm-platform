@@ -324,6 +324,9 @@ export interface AdResultGoogleSignInTable {
   expires_at: ColumnType<Date, Date | string, never>;
   used_at: Timestamp | null;
   created_at: ColumnType<Date, Date | string | undefined, never>;
+  // M16-14a (migration 000097): the Google connection and its version when the sign-in began; insert only
+  seen_connection_id: ColumnType<string | null, string | null | undefined, never>;
+  seen_version: ColumnType<number | null, number | null | undefined, never>;
 }
 
 /** M16-11b: on or off per platform and Location; no row means "on". */
@@ -2056,6 +2059,8 @@ export type SourceCategory =
   | 'organic_social'
   | 'other'
   | 'unknown';
+/** M16-08f F2a: how a lead's request came in, the lead intake's channel (`first_touch_request_channel_known`). */
+export type RequestChannel = 'website' | 'webhook' | 'meta_form';
 
 export interface InquiryStageTable {
   tenant_id: TenantId;
@@ -2143,6 +2148,8 @@ export interface InquiryFirstTouchTable {
   wa_source_type: ColumnType<string | null, string | null, never>;
   first_touch_at: ColumnType<Date | null, Date | string | null | undefined, never>;
   captured_at: ColumnType<Date, Date | string, never>;
+  /** M16-08f F2a (schema 96): how the person's request came in; written by lead intake only, once; null for every other lead */
+  request_channel: ColumnType<RequestChannel | null, RequestChannel | null | undefined, never>;
 }
 
 export interface InquiryFirstTouchIdentifierTable {
@@ -2167,6 +2174,9 @@ export interface InquiryFirstTouchIdentifierTable {
   wa_clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   wa_ad_id: ColumnType<string | null, string | null | undefined, string | null>;
   wa_ad_type: ColumnType<string | null, string | null | undefined, string | null>;
+  // M16-08d B6 (migration 000097): the names of the click ids the Lead ever held (codes, never an id), sorted. Set by triggers,
+  // names only added; null: a row from before 000097 or an older export (the age rule applies). Erased with the row.
+  had_click_ids: ColumnType<string[] | null, string[] | null | undefined, string[] | null>;
 }
 
 /** M16-02: the first or the latest touch of the visit that made a Lead; insert only */
@@ -2404,6 +2414,8 @@ export interface TaskTable {
   completion_note: string | null;
   origin: ColumnType<FeedOrigin, FeedOrigin, never>;
   workflow_run_id: ColumnType<string | null, string | null | undefined, never>;
+  // M16-08d B6 (migration 000097): the automation an admin Task is about, written once; null for other Tasks and older ones
+  workflow_id: ColumnType<string | null, string | null | undefined, never>;
   execution_key: ColumnType<string | null, string | null | undefined, never>;
   booking_id: string | null;
   done_at: Timestamp | null;

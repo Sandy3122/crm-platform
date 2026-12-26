@@ -6,6 +6,7 @@ import {
   cleanUpAdConnections,
   ensureAdResultRuleNotices,
   ensureAdResultSenders,
+  noneAcceptedCheck,
 } from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
 import {
@@ -41,7 +42,7 @@ import { ensureBillingRenewalSweep, listDecisionDue } from '../platform/billing/
 import type { Clock } from '../platform/clock/index.ts';
 import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
-import { loadConfig } from '../platform/config/index.ts';
+import { assertWorkerProductionConfig, loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
 import { createWebhookEgress } from '../platform/egress/index.ts';
 import { ensureExportFilesExpiry } from '../platform/export/index.ts';
@@ -89,7 +90,7 @@ import {
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
 import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
-import { fingerprintKeys } from '../platform/retention/index.ts';
+import { type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
@@ -105,10 +106,11 @@ import {
   webhookKeySweepAlert,
 } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
-import { adResultOps, registerAdResults } from './ad-results.ts';
+import { adResultOps, metaAdSenders, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { buildPermissionCatalogue } from './compose.ts';
+import { checkErasureKey, erasureKeyStartCheck } from './erasure-key-check.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 import { createInboundIdentity } from './inbound-identity.ts';
 import { inactivity } from './inquiry-config.ts';
@@ -212,7 +214,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // the workflow `visit` condition (M6-04b): the same port as the API process, so a run's condition can be judged
   registerWorkflowVisits(runtime.automation);
   // the workflow `fact` condition (M16-08b): the same port as the API process, so a lead's condition can be judged
-  registerWorkflowFacts(runtime.automation);
+  registerWorkflowFacts(runtime.automation, buildPermissionCatalogue());
   // M16-08b: the same erasure check before every condition as the API process
   registerWorkflowPeople(runtime.automation);
   // M16-08b: a blocked automation run is logged by the worker, not only audited (codes and ids only)
@@ -262,6 +264,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // without the key: one that may be from before an erasure waits (M12-02f)
   const erasureRoot = config.retention.fingerprintRootKey;
   runtime.inbound.erasedAt = senderErasedAt(erasureRoot ? fingerprintKeys(erasureRoot) : undefined);
+  // never in production: the worker does not start there without the key (assertWorkerProductionConfig, M12-20-F2)
   if (!erasureRoot) log.warn('inbound.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // M12-10: feed entries older than 30 days are deleted; a client still behind them gets 410 and reads in full
   registerFeedPurge(runtime.registry, {
@@ -293,7 +296,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     appOrigin: passkeySite(config.webauthn, config.production).origin,
   });
   // M16-11b: lead and visit events fill the ad-result record, and its notices are mailed from here (the API queues the same).
-  // M16-12a: the sender runs here; outside production against the simulator only, in production not at all until M16-13a.
+  // M16-12a: the sender runs here; outside production against the simulator only. M16-13a part 2: in production the Meta adapter,
+  // one per business (no secret store: no sender, results wait); never outside production.
   registerAdResults(runtime, {
     clock,
     catalogue: buildPermissionCatalogue(),
@@ -301,6 +305,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     keys: config.identity,
     appOrigin: passkeySite(config.webauthn, config.production).origin,
     simulator: config.adResultsSimulator,
+    senders: config.production && secrets ? { meta: metaAdSenders({ db, secrets, clock }) } : undefined,
+    stopped: config.adResultsStopped,
     ops: adResultOps(rootLogger, new MetricsRegistry()),
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
@@ -388,7 +394,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     secrets: secrets !== undefined,
   }))
     log.warn('messaging.config_incomplete', { reason_code: code });
-  // no erasure key: the Unite sync makes no new patient in a clinic that erased somebody (M12-02f; go-live gate)
+  // no erasure key: the Unite sync makes no new patient in a clinic that erased somebody (M12-02f); development only, as above
   if (!config.retention.fingerprintRootKey)
     log.warn('unite.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // the Unite poll (the API registers the same kind to enqueue it)
@@ -541,6 +547,8 @@ export interface HourlySweeps {
   secrets?: SecretStore | undefined;
   /** M12-20-F4: the files helper; when there is one, export files past their end date get their removal */
   files?: Files | undefined;
+  /** M12-20-F2 (review M3): the erasure keys, checked against each business's erasures (absent: development, not checked) */
+  erasureKeys?: FingerprintKeys | undefined;
 }
 
 /** The checks the worker makes at its start and every hour. Answers the timer, for the stop of the process. */
@@ -548,7 +556,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
   // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
   // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
   // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
-  const { db, registry, catalogue, clock, log, baseLog, secrets, files } = o;
+  const { db, registry, catalogue, clock, log, baseLog, secrets, files, erasureKeys } = o;
   const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
   const errorCode = (e: unknown): string => {
     const c = (e as { code?: unknown }).code;
@@ -722,6 +730,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .with({ tenantId: t.id, correlationId })
           .warn('ad_results.sender_check_failed', { error_code: errorCode(e) });
       }
+      // M16-12a part 2b: a live platform that accepted nothing for a day although results were sent is told, once per dry spell
+      try {
+        await db.withTenant(t.id, (tx) => noneAcceptedCheck(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('ad_results.none_accepted_check_failed', { error_code: errorCode(e) });
+      }
       // search rows of an older pack or engine version are rewritten in the background (M8-04)
       try {
         await db.withTenant(t.id, (tx) => ensureContactSearchCurrent(tx, registry, clock, correlationId));
@@ -745,6 +761,16 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
           .with({ tenantId: t.id, correlationId })
           .warn('inquiry.search_rebuild_arm_failed', { error_code: errorCode(e) });
       }
+      // M12-20-F2 (review M3): the erasure key still recognises this business's erasures; an unfit one is an alarm, and other
+      // work goes on (src/app/erasure-key-check.ts)
+      if (erasureKeys)
+        try {
+          await checkErasureKey(db, erasureKeys, t.id, baseLog);
+        } catch (e) {
+          baseLog
+            .with({ tenantId: t.id, correlationId })
+            .warn('retention.erasure_key_check_failed', { error_code: errorCode(e) });
+        }
     }
     // M16-12a: businesses with ad results waiting while this process has no sender (production until M16-13a): one count an hour
     if (adResultsWithoutSender > 0) log.warn('ad_results.no_sender', { count: adResultsWithoutSender });
@@ -784,6 +810,8 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
 
 // ---- the process (only when this file is the entry point, not when a test imports it) ----------------------------
 if (import.meta.main) {
+  // M12-20-F2: production does not start without the erasure key (the warnings below are for development only)
+  assertWorkerProductionConfig();
   const config = loadConfig();
   const rootLogger = createLogger({ clock: systemClock });
   const log = rootLogger.with({
@@ -821,9 +849,24 @@ if (import.meta.main) {
     await db.close().catch(() => undefined);
     throw new Error(deploymentRefusal);
   }
+  // M12-20-F2 (review M3): in production a key that fits no business, or a dropped key version, stops the start
+  // (src/app/erasure-key-check.ts); the rolling deployment keeps the old copies running
+  if (config.retention.fingerprintRootKey) {
+    const key = await erasureKeyStartCheck(
+      db,
+      fingerprintKeys(config.retention.fingerprintRootKey),
+      rootLogger,
+    );
+    if (key.refuse && config.production) {
+      await db.close().catch(() => undefined);
+      throw new Error(key.refuse);
+    }
+    if (key.refuse) log.warn('retention.erasure_key_unfit', { reason_code: 'fingerprint_key_wrong' });
+  }
   const workers = startWorkers(db, runtime, systemClock, {
     workerId: randomUUID(),
     log,
+    stopGraceMs: config.worker.stopGraceMs,
     holdsPermission: (tx, membershipId, permission, locationId) =>
       createAccess({
         tx,
@@ -831,19 +874,31 @@ if (import.meta.main) {
         actor: { kind: 'membership', id: membershipId },
         clock: systemClock,
       }).can(permission, locationId ?? undefined),
+    // M15 C4: CRM_WORKER_POOLS (absent = every pool)
+    pools: config.workerPools,
   });
-  log.info('worker.started');
+  // M15 C4: the pools this process runs, and whether it carries the scheduler (pool letters only)
+  log.info('worker.started', {
+    pool: workers.pools.join(','),
+    reason_code: workers.scheduler ? 'scheduler_here' : 'scheduler_elsewhere',
+  });
 
-  const sweepTimer = startHourlySweeps({
-    db,
-    registry: runtime.registry,
-    catalogue: fencePermissions,
-    clock: systemClock,
-    log,
-    baseLog: createLogger({ clock: systemClock }),
-    secrets,
-    files: filesFromConfig(config),
-  });
+  // M15 C4: the hourly checks are the scheduler's (see SCHEDULER_POOL); a process without it has said so above
+  const sweepTimer = workers.scheduler
+    ? startHourlySweeps({
+        db,
+        registry: runtime.registry,
+        catalogue: fencePermissions,
+        clock: systemClock,
+        log,
+        baseLog: createLogger({ clock: systemClock }),
+        secrets,
+        files: filesFromConfig(config),
+        ...(config.retention.fingerprintRootKey
+          ? { erasureKeys: fingerprintKeys(config.retention.fingerprintRootKey) }
+          : {}),
+      })
+    : undefined;
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {

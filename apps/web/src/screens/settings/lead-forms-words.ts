@@ -4,7 +4,15 @@ import { i18n } from '@lingui/core';
 import { entityLabel } from '../../nav/labels';
 import { lower, t } from '../../records/t';
 import { isolate } from './lead-forms-meta-words';
-import type { Channel, ContactField, MapKind, Reason, Touch, VisitPart } from './lead-forms-rules';
+import type {
+  Channel,
+  ContactField,
+  PickKind,
+  Reason,
+  SharingChoice,
+  Touch,
+  VisitPart,
+} from './lead-forms-rules';
 
 // the one definition is in lead-forms-meta-words.ts (it loads in plain node; this file cannot)
 export { isolate };
@@ -82,7 +90,7 @@ export function listWords(items: readonly string[]): string {
   return new Intl.ListFormat(i18n.locale || undefined, { style: 'long', type: 'conjunction' }).format(items);
 }
 
-export function kindWords(kind: MapKind): string {
+export function kindWords(kind: PickKind): string {
   switch (kind) {
     case 'contact':
       return t('leadForms.kind.contact', 'A field of the {contact}', {
@@ -96,6 +104,8 @@ export function kindWords(kind: MapKind): string {
       return t('leadForms.kind.location', 'The Location');
     case 'consent':
       return t('leadForms.kind.consent', 'Consent to be contacted');
+    case 'ad_sharing':
+      return t('leadForms.kind.adSharing', 'Sharing with ad platforms');
     case 'ignore':
       return t('leadForms.kind.ignore', 'Ignore this question');
     case 'visit':
@@ -104,6 +114,19 @@ export function kindWords(kind: MapKind): string {
       });
   }
 }
+
+/** What a ticked box means for sharing; the same words in the choice, its help and the summary of a saved mapping. */
+export function sharingChoiceWords(choice: SharingChoice): string {
+  return choice === 'yes'
+    ? t('leadForms.sharing.yes', 'A tick allows sharing')
+    : t('leadForms.sharing.no', 'A tick stops sharing');
+}
+
+/** The short words of a tick in a saved mapping's summary ("a tick allows sharing"). */
+export const sharingTickWords = (choice: SharingChoice): string =>
+  choice === 'yes'
+    ? t('leadForms.sharing.tick.yes', 'allows sharing')
+    : t('leadForms.sharing.tick.no', 'stops sharing');
 
 export function visitPartWords(part: VisitPart): string {
   switch (part) {

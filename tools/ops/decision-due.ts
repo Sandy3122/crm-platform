@@ -10,11 +10,11 @@
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/decision-due.ts
 import { listDecisionDue } from '../../src/platform/billing/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 // the database settings come only from the environment it is given (the API's), never from a local file
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 try {
   const due = await listDecisionDue(db, systemClock);
   if (due.length === 0) console.log('No tenant is decision-due.');

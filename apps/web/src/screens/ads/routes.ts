@@ -6,4 +6,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/ads/websites': () => import('./websites.tsx'),
   '/ads/url-values': () => import('./url-values.tsx'),
   '/ads/meaning': () => import('./meaning.tsx'),
+  '/ads/connections': () => import('./connections.tsx'),
+  '/ads/results': () => import('./results.tsx'),
+  '/ads/log': () => import('./results-log.tsx'),
 };

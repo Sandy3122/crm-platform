@@ -16,6 +16,7 @@ import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor, FieldCatalogue } from '../policy/index.ts';
 import {
   type ConditionStep,
+  factById,
   isPlainOperand,
   needsOperand,
   operandError,
@@ -82,6 +83,7 @@ export async function assertPublisherMayPublish(
   await assertActionParamsPublishable(tx, definition, automation, {
     access,
     entityType: automation.triggers().find((t) => t.eventType === triggerEvent)?.entityType,
+    triggerEvent,
   });
 }
 
@@ -170,12 +172,20 @@ export async function assertActionParamsPublishable(
   automation: AutomationRegistry,
   publisher: ActionPublisher,
 ): Promise<void> {
-  for (const step of allStepsOf<CheckedStep>(definition)) {
-    if (step.type !== 'action' || step.action === undefined) continue;
-    for (const def of automation.actions().filter((a) => a.kind === step.action)) {
-      // M16-08c: with the publisher, so a target the publisher cannot read (a field with a right they lack) is refused
-      const why = await def.checkParamsLive?.(tx, step.params ?? {}, publisher);
-      if (why) throw new ProblemError('bad_request', { errors: [{ field: 'steps.params', code: why }] });
+  // M16-08f: the longest the waits before a step can add up to, over the Setups in their order (a later Setup runs after
+  // the earlier ones): a wait anchored on a record field has no bound
+  let waitBeforeMs = 0;
+  for (const setup of setupsOf<CheckedStep & { durationMs?: number; timeoutMs?: number }>(definition)) {
+    for (const step of setup.steps) {
+      if (step.type === 'wait') waitBeforeMs += step.durationMs ?? 0;
+      else if (step.type === 'wait_event') waitBeforeMs += step.timeoutMs ?? 0;
+      else if (step.type === 'wait_anchor') waitBeforeMs = Number.POSITIVE_INFINITY;
+      if (step.type !== 'action' || step.action === undefined) continue;
+      for (const def of automation.actions().filter((a) => a.kind === step.action)) {
+        // M16-08c: with the publisher, so a target the publisher cannot read (a field with a right they lack) is refused
+        const why = await def.checkParamsLive?.(tx, step.params ?? {}, { ...publisher, waitBeforeMs });
+        if (why) throw new ProblemError('bad_request', { errors: [{ field: 'steps.params', code: why }] });
+      }
     }
   }
 }
@@ -357,7 +367,7 @@ export async function assertTypedTextAllowed(
     if (step.kind === 'fact') {
       const entity = step.fact.split('.')[0] as string;
       const port = automation.recordFacts(entity);
-      const fact = port ? (await port.facts(tx)).find((f) => f.field.id === step.fact) : undefined;
+      const fact = port ? await factById(tx, port, step.fact) : undefined;
       // text takes a typed value; a choice only one of its fixed codes (a choice of ids takes ids, never text)
       const ok =
         fact !== undefined &&

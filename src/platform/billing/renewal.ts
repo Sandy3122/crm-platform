@@ -314,8 +314,10 @@ function mailKind(deps: BillingDeps): WorkKind {
       if (!prepared.skip) {
         // after the read transaction: a slow mail server never holds a database transaction. A failure rejects with an
         // event code only; the item is retried (a recipient already mailed may get the reminder again: at least once)
-        for (const to of prepared.to)
+        for (const to of prepared.to) {
+          ctx.signal.throwIfAborted(); // timed out or given back at a stop (M15-B1): no further mail from this attempt
           await mailer.sendAdminNotice({ to, kind: prepared.kind, facts: prepared.facts });
+        }
       }
       return ctx.inTenant(async (tx) => {
         await audit(tx, {

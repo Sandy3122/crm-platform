@@ -14,7 +14,7 @@ import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
 import { isCurrencyCode } from '../../platform/locale/index.ts';
 import { listStages } from '../inquiry/index.ts';
-import { locationExists } from './settings.ts';
+import { locationExists } from './location.ts';
 import {
   AD_RULE_EVENTS,
   AD_VALUE_MODES,
@@ -32,6 +32,8 @@ export const AD_RULES_MAX = 200;
 export const AD_RULE_WAIT_MAX_MINUTES = 8_640;
 export const AD_RULE_WAIT_DEFAULT_MINUTES = 1_440;
 export const AD_RULE_TARGET_MAX = 200;
+/** M16-13b (PADR-101 point 7): the events a Meta WhatsApp ad lead can be sent for */
+export const AD_WHATSAPP_EVENTS: readonly AdRuleEvent[] = ['lead_received', 'stage_entered'];
 
 /** What a rule shows beside it. The first two switch it off until the business changes it; the last is only a hint. */
 export type AdRuleWarning = 'stage_retired' | 'value_field_gone' | 'purchase_without_value';
@@ -221,6 +223,15 @@ async function checked(
   // a WhatsApp ad is Meta's
   if (channel === 'whatsapp' && i.platform !== 'meta') bad('channel', 'meta_only');
   if (!AD_RULE_EVENTS.includes(i.event)) bad('event', 'invalid');
+  // M16-13b: Meta takes from a WhatsApp ad only what happens in the chat: "received" and "qualified" (a stage of the business's
+  // own). Booking, visit and payment are not possible there, so a new or changed rule for them is refused with that reason (a
+  // rule stored before keeps its warning `whatsapp_event_not_named` and is not refused for an unrelated change)
+  if (
+    channel === 'whatsapp' &&
+    !AD_WHATSAPP_EVENTS.includes(i.event) &&
+    !(cur?.channel === 'whatsapp' && cur.event === i.event)
+  )
+    bad('event', 'whatsapp_not_possible');
   const stageId = i.stageId ?? null;
   if (i.event === 'stage_entered') {
     if (!isUuid(stageId)) bad('stage_id', 'required');

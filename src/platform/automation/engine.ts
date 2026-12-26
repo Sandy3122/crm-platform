@@ -28,13 +28,8 @@ import type { BoundLogger } from '../log/index.ts';
 import type { Access, Actor } from '../policy/index.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
-import {
-  type ConditionStep,
-  conditionShapeError,
-  evaluateCondition,
-  fieldAnchorValue,
-  parseFieldRef,
-} from './conditions.ts';
+import { type ConditionStep, conditionShapeError, fieldAnchorValue, parseFieldRef } from './conditions.ts';
+import { judgeCondition, judgeSetupConditions, UNREADABLE } from './judge.ts';
 import { AUTOMATION_CAPS } from './limits.ts';
 import { assertPublisherMayPublish } from './publish-check.ts';
 import {
@@ -51,7 +46,6 @@ import {
   assertSetupsPublishable,
   type ConditionVerdict,
   definitionFormatError,
-  judgeSetup,
   needsSetups,
   type Setup,
   setupAfter,
@@ -97,8 +91,10 @@ const PASSED_CODES: readonly string[] = [REMINDER_TIME_PASSED, REMINDER_PASSED_A
 export const TRIGGER_NOT_KNOWN = 'trigger_not_known';
 /** How often the run of a Setup is tried again when the one in its way is gone by the time it is looked up. */
 const SETUP_START_TRIES = 3;
-/** Reason code of a run whose active definition cannot be read at all. */
-export const UNREADABLE = 'blocked_unreadable';
+
+/** Reason code of a run whose active definition cannot be read at all (judge.ts, shared with "try it"). */
+export { UNREADABLE } from './judge.ts';
+
 /** How soon a step held by an exhausted plan allowance looks again (a new month, or a bigger plan, frees it). */
 const ALLOWANCE_RECHECK_MS = 60 * 60_000;
 /** Open sync attention kinds that hold a booking's message steps back: also an unknown outcome of a write to Unite. */
@@ -862,6 +858,12 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       rebooked: b.rebooked_booking_id !== null,
       locationId: b.location_id,
     };
+  };
+  /** What judging a condition needs (judge.ts): the clock, the ports, and a booking's Location from `bookingOf`. */
+  const judgeDeps = {
+    clock,
+    automation,
+    bookingLocation: async (tx: TenantTx, id: string) => (await bookingOf(tx, id)).locationId,
   };
   /** A visit time a wait is anchored on (`VISIT_TIMES`), from a booking already read. */
   const anchorField = (b: { startsAt: Date; endsAt: Date }, anchor: Anchor): Date =>
@@ -1747,47 +1749,17 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     }
 
     // A condition, of a condition step or of a Setup, judged on the record as it is now (`05d` 90): true, false, or
-    // why it cannot be judged.
+    // why it cannot be judged. One function with "try it" (judge.ts).
+    const record = { entityType: run.entity_type, entityId: run.entity_id };
     const judge = (step: ConditionStep): Promise<ConditionVerdict> =>
-      evaluateCondition(
-        tx,
-        step,
-        { entityType: run.entity_type, entityId: run.entity_id },
-        {
-          clock,
-          locationId: async () => {
-            if (run.entity_type === 'booking') return (await bookingOf(tx, run.entity_id)).locationId;
-            // M16-08b: office hours for another record type whose facts port names its Location (a lead)
-            const facts = automation.recordFacts(run.entity_type);
-            if (!facts?.locationFact) return null;
-            const at = await facts.read(
-              tx,
-              { entityType: run.entity_type, entityId: run.entity_id },
-              facts.locationFact,
-            );
-            return typeof at === 'string' ? at : null;
-          },
-          contactTags: automation.contactTags(),
-          visits: automation.visits(),
-          facts: automation.recordFacts(run.entity_type),
-          people: automation.recordPeople(),
-          // a booking run's people are the seats its trigger is about: a no-show or a cancellation run asks
-          // about the person whose seat moved, not only the ones still coming
-          seatStates:
-            automation.triggers().find((t) => t.eventType === wf.trigger_event)?.seatStates ??
-            SEAT_STATES_BOOKED,
-        },
-      );
+      judgeCondition(tx, judgeDeps, record, wf.trigger_event, step);
 
     // M16-08a2: a Setup's conditions are judged ONCE, in the first look at its run, after the grace hold and before its
     // first step; never again (the Setup's own action may change the field). Every condition is judged: one that cannot
     // be read blocks the Setup, also with `any`; not true ends the run as `setup_not_matched`. Either way the pass goes on
     // to the next Setup. History lines carry the condition's id and a code, never a title.
     if (setup.conditions.length > 0 && run.setup_checked_at === null) {
-      const verdicts: ConditionVerdict[] = [];
-      for (const c of setup.conditions)
-        verdicts.push(c.type === 'condition' ? await judge(c) : { blocked: UNREADABLE });
-      const result = judgeSetup(setup.mode, verdicts);
+      const { verdicts, result } = await judgeSetupConditions(tx, judgeDeps, setup, record, wf.trigger_event);
       if (typeof result === 'object') {
         const at = verdicts.findIndex((v) => typeof v === 'object');
         await blockRun(tx, run, wf.id, setup.conditions[at]?.id ?? setup.id, result.blocked, 0, now);
@@ -1980,6 +1952,20 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         await finish(tx, run.id, 'dropped', 'expired');
         return DONE;
       }
+      // M16-08f: the action's own window from when the step became due (a message about a lead: 24 hours). Past it this
+      // step is `expired` and the run goes on, so a resumed automation never sends an old message.
+      const windowMs = automation
+        .actions()
+        .filter((a) => a.kind === step.action)
+        .map((a) =>
+          a.stepDropAfterMs?.(run.entity_type, { params: step.params ?? {}, dropAfterMs: step.dropAfterMs }),
+        )
+        .filter((ms): ms is number => ms !== undefined);
+      if (windowMs.length > 0 && now.getTime() >= dueAt.getTime() + Math.min(...windowMs)) {
+        await recordStep(tx, run.id, step.id, 'expired');
+        deps.log?.info('automation.step_skipped', { reason_code: 'expired', ref_id: wf.id });
+        continue;
+      }
       const guardStep: GuardStep = { action: step.action, params: step.params ?? {} };
       const failed = await failedGuard(
         tx,
@@ -2016,6 +2002,8 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         // A message guard (one that judges only some actions) on a step that is NOT transactional skips that step
         // and the run goes on, exactly as the action itself skips a marketing message nobody consented to: a
         // missing marketing consent must not cost the patient every later reminder of the same run.
+        // M16-08f: by the step's own purpose (an answer to a lead stops here too, so "set stage: contacted" after it
+        // never runs as if the person was answered), not by the record's allowance rule
         const transactionalStep = automation
           .actions()
           .filter((a) => a.kind === step.action)
@@ -2055,7 +2043,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
         // decides per template category; until then the budget still counts these, it just never stops them.
         const transactional = kindDefs.some((a) =>
           typeof a.transactional === 'function'
-            ? a.transactional(step.params ?? {})
+            ? a.transactional(step.params ?? {}, { entityType: run.entity_type })
             : a.transactional === true,
         );
         // PADR-098: while the tenant is suspended only transactional steps run (a reminder, a confirmation); any
@@ -2471,13 +2459,19 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
     const deliveryGuards = guardsOf(trigger, step.guards).filter(
       (g) => automation.guard(g)?.actions === undefined,
     );
-    if (
-      (await failedGuard(tx, { type: run.entity_type, id: run.entity_id }, deliveryGuards, {
-        action: step.action,
-        params: step.params ?? {},
-      })) !== null
-    )
-      return false;
+    const record = { type: run.entity_type, id: run.entity_id };
+    const guardStep = { action: step.action, params: step.params ?? {} };
+    const failedDelivery = await failedGuard(tx, record, deliveryGuards, guardStep);
+    // M16-08f (05f §47 point 7): an open merge proposal HOLDS a queued message, for every record type: only when the merge
+    // guard is the one failing guard and the proposal is still open; every other check below must still hold
+    let mergeHeld = false;
+    if (failedDelivery !== null) {
+      if (failedDelivery !== MERGE_GUARD || !(await automation.guard(MERGE_GUARD)?.waitFor?.(tx, record)))
+        return false;
+      const rest = deliveryGuards.filter((g) => g !== MERGE_GUARD);
+      if ((await failedGuard(tx, record, rest, guardStep)) !== null) return false;
+      mergeHeld = true;
+    }
     if (run.entity_type === 'booking' && attendeeId) {
       // One send per attendee, and only while the seat is still in the state THIS RUN IS ABOUT. The states a
       // message is still right for depend on what started the run: a reminder is wrong once the seat is gone, but
@@ -2537,7 +2531,7 @@ export function createWorkflowEngine(deps: EngineDeps): Engine {
       // item's own `drop_after` (the visit start) still stops it ever being sent late.
       if (await attentionHeld(tx, run.entity_id)) return 'held';
     }
-    return true;
+    return mergeHeld ? 'held' : true;
   };
 
   const followBooking = async (tx: TenantTx, bookingId: string, correlationId: string): Promise<void> => {

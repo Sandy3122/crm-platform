@@ -14,10 +14,10 @@ import { parseArgs } from 'node:util';
 import { OrphanRemovalStopped, secretOrphans } from '../../src/app/secret-orphans.ts';
 import { secretDeploymentRefusal, secretStoreFromConfig } from '../../src/app/stores.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: npm run ops:secret-orphans -- --tenant <uuid> --operator <handle> --ticket <ref> [--delete <count>]';
@@ -57,7 +57,7 @@ if (!args.operator || !args.ticket || !CODE.test(args.operator) || !CODE.test(ar
 if (args.delete !== undefined && !/^\d{1,6}$/.test(args.delete))
   fail('--delete takes the number of secrets the list showed');
 
-const config = loadConfig();
+const config = loadOpsConfig();
 const secrets = secretStoreFromConfig(config);
 if (!secrets) fail('no secret store is configured on this machine');
 const db = new Database(config.db);

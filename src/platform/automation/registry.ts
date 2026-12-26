@@ -4,8 +4,15 @@
 // business events (never restore, migration, import or parameter_change), and that there is NO export action
 // and NO HTTP action.
 import type { TenantTx } from '../db/index.ts';
+import type { Grants } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import type { ContactTagPort, RecordFactsPort, RecordPeoplePort, VisitPort } from './conditions.ts';
+import type {
+  ContactTagPort,
+  RecordFactsPort,
+  RecordPeoplePort,
+  RecordUse,
+  VisitPort,
+} from './conditions.ts';
 
 export const NON_EVENT_ORIGINS = ['restore', 'migration', 'import', 'parameter_change'] as const;
 
@@ -108,7 +115,19 @@ export interface ActionDef {
    * plan's monthly allowance is used up (PADR-022). Anything not marked is held once the budget and its grace are
    * over. A step whose kind has any transactional action registered is never held (patient safety over exact quotas).
    */
-  transactional?: boolean | ((params: Readonly<Record<string, string>>) => boolean);
+  transactional?:
+    | boolean
+    | ((params: Readonly<Record<string, string>>, record?: { entityType: string }) => boolean);
+  /**
+   * M16-08f: how long after it became due a step of this action is still worth running, by the run's record type and the
+   * step itself (a message about a lead: 24 hours). Past it the step is `expired` on the run and the run goes on to its next step,
+   * so resuming a paused automation never sends an old message. It only shortens the run's own deadline. Absent or
+   * undefined for a record type: the run's deadline and the step's own `dropAfterMs` apply, as before.
+   */
+  stepDropAfterMs?: (
+    entityType: string,
+    step: { params: Readonly<Record<string, string>>; dropAfterMs?: number | undefined },
+  ) => number | undefined;
   /**
    * The record types of the trigger this action can serve (`booking`, `contact` ...). A workflow whose trigger is about
    * another record type is refused at publish, instead of publishing fine and failing on every run. Absent: any.
@@ -161,6 +180,11 @@ export interface ActionDef {
   pool: ActionPool;
   /** pool `'a'` only: the registered work kind (of pool a) the implementation enqueues */
   workKind?: string;
+  /**
+   * M16-08d B6: the records a step of this action names in its params (a stage, a field and an option, a tag, a template, a
+   * URL name in a path), for the "used by" warning before one is retired. Optional: an action without it names nothing.
+   */
+  usesOf?: (params: Readonly<Record<string, string>>) => readonly RecordUse[];
 }
 export type ActionPool = 'a' | 'b';
 
@@ -174,6 +198,13 @@ export interface ActionPublisher {
   access: any;
   /** the record type of the trigger the definition starts from */
   entityType: string | undefined;
+  /** M16-08f: the trigger's event type, where the publish knows it */
+  triggerEvent?: string;
+  /**
+   * M16-08f: the longest time the waits before this step in its Setup can add up to (Infinity: a wait anchored on a
+   * record field). Given by the publish for a whole definition; absent when one row is checked alone.
+   */
+  waitBeforeMs?: number;
 }
 
 /** One value of a record a "set a field" step may copy (M16-08c part 2): never a value, only where to find one. */
@@ -193,6 +224,42 @@ export interface RecordPath {
 export interface RecordPathsPort {
   entityType: string;
   paths: (tx: TenantTx, viewer: ActionPublisher['access']) => Promise<readonly RecordPath[]>;
+}
+
+/** What one reader may see of one record beyond the record itself, for "try it" (M16-08e). */
+export interface RecordSight {
+  /** may see the tags of the record's Contact (the tags route's rule) */
+  contactTags: boolean;
+  /** may see the Contact's bookings in every Location (the `visit` condition reads them all) */
+  visits: boolean;
+}
+
+/**
+ * A starting example (M16-08d B6): a whole definition a business copies into a new automation, which stays a draft (off)
+ * until it publishes. It names no record of a business (no person, stage, template or tag id): what the business must pick is
+ * listed in `needs` (a row and the param it must fill), so the publish check refuses at that row until it is filled. `key` is a
+ * code; the screen gives the words.
+ */
+export interface WorkflowExample {
+  key: string;
+  entityType: string;
+  triggerEvent: string;
+  definition: Record<string, unknown>;
+  needs: readonly { setupId: string; rowId: string; field: string }[];
+}
+
+/**
+ * A module's answer to "may this reader try an automation with this record" (M16-08e, try.ts), registered by the composition
+ * root in the API, because the platform may not import a module. Null: the record is not seen (404). Left out for a record
+ * type, no automation that starts from it can be tried.
+ */
+export interface RecordTryPort {
+  entityType: string;
+  sight: (
+    tx: TenantTx,
+    viewer: { grants: Grants; principal: { kind: 'membership' | 'service_client'; id: string } },
+    id: string,
+  ) => Promise<RecordSight | null>;
 }
 
 /**
@@ -278,6 +345,8 @@ export class AutomationRegistry {
   readonly #facts = new Map<string, RecordFactsPort>();
   #people: RecordPeoplePort | undefined;
   readonly #paths = new Map<string, RecordPathsPort>();
+  readonly #tries = new Map<string, RecordTryPort>();
+  readonly #examples: WorkflowExample[] = [];
 
   /**
    * The Contact module's answer to "does this person carry tag X" (PADR-086 point 7), for the `contact_tag` condition.
@@ -347,6 +416,35 @@ export class AutomationRegistry {
 
   recordPaths(entityType: string): RecordPathsPort | undefined {
     return this.#paths.get(entityType);
+  }
+
+  /** M16-08e: who may try an automation with a record of this type ("try it"); one port per record type, API only. */
+  registerRecordTry(port: RecordTryPort): this {
+    if (this.#tries.has(port.entityType))
+      throw new Error(`the try of "${port.entityType}" is already registered`);
+    this.#tries.set(port.entityType, port);
+    return this;
+  }
+
+  recordTry(entityType: string): RecordTryPort | undefined {
+    return this.#tries.get(entityType);
+  }
+
+  /**
+   * M16-08d B6: starting examples a business may copy into a new automation (off until it publishes). Declared by the module
+   * that owns the facts they name (the platform may not import a module); a key may be registered once.
+   */
+  registerExamples(examples: readonly WorkflowExample[]): this {
+    for (const e of examples) {
+      if (this.#examples.some((x) => x.key === e.key))
+        throw new Error(`the example "${e.key}" is already registered`);
+      this.#examples.push(e);
+    }
+    return this;
+  }
+
+  examples(): readonly WorkflowExample[] {
+    return this.#examples;
   }
 
   recordFacts(entityType: string): RecordFactsPort | undefined {

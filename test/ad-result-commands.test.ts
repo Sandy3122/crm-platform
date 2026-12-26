@@ -272,7 +272,7 @@ describe('two rules with one target, a rule removed and added again', () => {
     const on = await rule(A, { target, event: 'won' });
     await rule(A, { target, event: 'won', enabled: false });
     await rule(A, { target, event: 'visit_attended' });
-    await rule(A, { target, event: 'won', channel: 'whatsapp' });
+    await rule(A, { target, event: 'lead_received', channel: 'whatsapp' }); // M16-13b: WhatsApp takes no 'won'
     await rule(A, { target: `${target} other`, event: 'won' });
     await rule(A, { platform: 'google', target, event: 'won' });
     const found = await run(A, (c) =>

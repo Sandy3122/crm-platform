@@ -235,3 +235,54 @@ export async function mergeAdSharing(
   });
   return 1;
 }
+
+/**
+ * M16-12a part 2b: the person's primary phone and primary e-mail as stored (E.164; trimmed lower case), for matching a result by
+ * their hashes. For the ad-result module's `hashedKeysOf` ONLY, which hashes them at once and keeps nothing plain; never logged.
+ * A number or address the person shares with other active people is left out when one of them answers `no` to sharing
+ * (`adSharingState`: their own "no", a hold, an opt-out); a shared one with nobody against it is given (families share a number).
+ * The person's own answer is the caller's business (it asks `adSharingState` for the person right before). Another business's
+ * person answers like an unknown one: nothing.
+ */
+export async function adMatchPoints(
+  tx: TenantTx,
+  contactId: string,
+): Promise<{ phone: string | null; email: string | null }> {
+  const out: { phone: string | null; email: string | null } = { phone: null, email: null };
+  if (!isUuid(contactId)) return out;
+  const primary = await sql<{ id: string; kind: 'phone' | 'email'; value: string }>`
+    select p.id, p.kind, p.value from contact.contact_point_link l
+      join contact.contact_point p on p.tenant_id = l.tenant_id and p.id = l.contact_point_id
+     where l.contact_id = ${contactId} and l.is_primary
+     order by l.created_at desc, p.id`.execute(tx.db);
+  for (const p of primary.rows) {
+    if (out[p.kind] !== null) continue;
+    const others = await sql<{ id: string }>`
+      select c.id from contact.contact_point_link l
+        join contact.contact c on c.tenant_id = l.tenant_id and c.id = l.contact_id
+       where l.contact_point_id = ${p.id} and l.contact_id <> ${contactId} and c.status = 'active'
+       order by c.id`.execute(tx.db);
+    let against = false;
+    for (const o of others.rows)
+      if ((await adSharingState(tx, o.id)) === 'no') {
+        against = true;
+        break;
+      }
+    if (!against) out[p.kind] = p.value;
+  }
+  return out;
+}
+
+/** M16-12a part 2b: whether the person has a primary phone and a primary e-mail; booleans only, never a value. */
+export async function adMatchPointKinds(
+  tx: TenantTx,
+  contactId: string,
+): Promise<{ phone: boolean; email: boolean }> {
+  if (!isUuid(contactId)) return { phone: false, email: false };
+  const r = await sql<{ kind: 'phone' | 'email' }>`
+    select distinct p.kind from contact.contact_point_link l
+      join contact.contact_point p on p.tenant_id = l.tenant_id and p.id = l.contact_point_id
+     where l.contact_id = ${contactId} and l.is_primary`.execute(tx.db);
+  const kinds = new Set(r.rows.map((x) => x.kind));
+  return { phone: kinds.has('phone'), email: kinds.has('email') };
+}

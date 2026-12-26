@@ -12,9 +12,15 @@
 //   AdConnectionHealth, ConnectionRun, ConnectionDeps, AdConnectionNotStored (the error of a token that could not be kept)
 //   reads:    listAdConnections(tx, { platform?, withRemoved? }), getAdConnection(tx, id),
 //             activeAdConnection(tx, platform, purpose) -> { connection, secretRef } | undefined   (for the senders, 12a/13a/14b)
+//             adConnectionAccount(tx, platform, id) -> AdConnectionAccount | undefined   (M16-13a part 2: the adapter's account of a
+//             turn's connection, one active row: purpose, account, login account, WhatsApp account, secret reference)
 //   steps:    reserveAdConnection(c, input) -> { id, secretRef }      a `pending` row with a new reference, committed first
 //             storeAdConnectionToken(d, { id, secretRef }, token)       putAt, then the row is checked again (gone: secret removed)
-//             activateAdConnection(c, id) -> { connection, replaced }   the swap, one transaction, no gap
+//             activateAdConnection(c, id) -> { connection, replaced }   the swap, one transaction, no gap (M16-14a part 2: a Google
+//                                                                        swap to other account numbers ends the `checking` results
+//                                                                        `unknown`, reason no_answer: Google's status question needs
+//                                                                        the same accounts)
+//             endAdConnectionBeingMade(tx, clock, id)                    a `pending` row ends `removed` (a Google sign-in that failed)
 //             connectAdPlatform(d, input, token) -> AdConnection         the whole order: reserve, store, check, swap, forget old
 //             removeAdConnection(c, id) -> { removed, resultsEnded }    `removed` (+ mode off for results), its rows end
 //             disconnectAdPlatform(d, id)                                remove, then delete its secret
@@ -265,6 +271,43 @@ export async function turnAdConnection(
   return r?.secret_ref ? { id: r.id, secretRef: r.secret_ref as SecretRef } : undefined;
 }
 
+/** M16-13a part 2: what an adapter needs of the connection a turn goes over (ids and a reference; never logged). */
+export interface AdConnectionAccount {
+  purpose: AdConnectionPurpose;
+  accountId: string;
+  loginAccountId: string | null;
+  waAccountId: string | null;
+  secretRef: SecretRef;
+}
+
+/**
+ * M16-13a part 2: the account of ONE connection for an adapter, all from the same row: the platform asked for, `active` only, with
+ * a secret reference. Pending, needs_token, removed, another platform, another business's id (RLS) or a malformed id: undefined.
+ * Run it in the turn's own business (the work item's tenant), never in another transaction of the caller's.
+ */
+export async function adConnectionAccount(
+  tx: TenantTx,
+  platform: AdPlatform,
+  id: string,
+): Promise<AdConnectionAccount | undefined> {
+  if (!isUuid(id)) return undefined;
+  const r = await tx.db
+    .selectFrom('adresult.connection')
+    .select(['purpose', 'account_id', 'login_account_id', 'wa_account_id', 'secret_ref'])
+    .where('id', '=', id)
+    .where('platform', '=', platform)
+    .where('status', '=', 'active')
+    .executeTakeFirst();
+  if (!r?.secret_ref) return undefined;
+  return {
+    purpose: r.purpose as AdConnectionPurpose,
+    accountId: r.account_id,
+    loginAccountId: r.login_account_id,
+    waAccountId: r.wa_account_id,
+    secretRef: r.secret_ref as SecretRef,
+  };
+}
+
 const DIGITS = (max: number) => new RegExp(`^[0-9]{1,${max}}$`);
 const TEN = /^[0-9]{10}$/;
 
@@ -467,8 +510,18 @@ export async function activateAdConnection(
     .where('platform', '=', cur.platform)
     .where('purpose', '=', cur.purpose)
     .where('status', 'in', ['active', 'needs_token'])
-    .returning(['id', 'version'])
+    .returning(['id', 'version', 'account_id', 'login_account_id'])
     .execute();
+  // M16-14a part 2 (decision 12): Google answers its status question only for the accounts that sent; other numbers end what waits
+  // for an answer, in this transaction. The same numbers keep being asked.
+  if (
+    cur.platform === 'google' &&
+    replaced.some((x) => x.account_id !== cur.account_id || x.login_account_id !== cur.login_account_id)
+  )
+    await sql`
+      update adresult.ad_result
+         set state = 'unknown', reason = 'no_answer', finished_at = ${now}, lease_until = null, next_attempt_at = null
+       where platform = 'google' and state = 'checking'`.execute(c.tx.db);
   // M16-12b: the new connection's version is above the one it replaced, so its ETag never equals one a person read before
   const above = Math.max(0, ...replaced.map((x) => x.version));
   const r = await c.tx.db
@@ -505,7 +558,15 @@ async function lockConnection(
   c: Pick<AdResultCtx, 'tx' | 'clock'>,
   id: string,
 ): Promise<
-  | { id: string; platform: AdPlatform; purpose: AdConnectionPurpose; status: string; version: number }
+  | {
+      id: string;
+      platform: AdPlatform;
+      purpose: AdConnectionPurpose;
+      status: string;
+      version: number;
+      account_id: string;
+      login_account_id: string | null;
+    }
   | undefined
 > {
   const seen = await c.tx.db
@@ -517,13 +578,30 @@ async function lockConnection(
   await lockAdResultSettingRow(c.tx, c.clock.now(), seen.platform as AdPlatform);
   const cur = await c.tx.db
     .selectFrom('adresult.connection')
-    .select(['id', 'platform', 'purpose', 'status', 'version'])
+    .select(['id', 'platform', 'purpose', 'status', 'version', 'account_id', 'login_account_id'])
     .where('id', '=', id)
     .forUpdate()
     .executeTakeFirst();
   return cur
     ? { ...cur, platform: cur.platform as AdPlatform, purpose: cur.purpose as AdConnectionPurpose }
     : undefined;
+}
+
+/**
+ * M16-14a part 2: a row still being made ends `removed` (its reference stays for the hourly clean-up, as every row never active).
+ * The platform's setting row first (the one lock order). Anything but a `pending` row is left as it is.
+ */
+export async function endAdConnectionBeingMade(tx: TenantTx, clock: Clock, id: string): Promise<void> {
+  if (!isUuid(id)) return;
+  const cur = await lockConnection({ tx, clock }, id);
+  const now = clock.now();
+  if (cur?.status !== 'pending') return;
+  await tx.db
+    .updateTable('adresult.connection')
+    .set((eb) => ({ status: 'removed', version: eb('version', '+', 1), updated_at: now }))
+    .where('id', '=', id)
+    .where('status', '=', 'pending')
+    .execute();
 }
 
 /**

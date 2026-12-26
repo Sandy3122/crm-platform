@@ -9,6 +9,9 @@
 // M16-12a adds two notices about a connection (ref `ad_result_connection`): `ad_results_access_expired` and `ad_results_blocked`,
 // queued by the sender in the transaction that records the answer, at most once a day per connection and code (the key holds the
 // UTC day). Still true when sent: the connection is active and its health still says so.
+// M16-12a part 2b adds `ad_results_none_accepted` (ref the `results` connection; daily.ts `noneAcceptedCheck`): once per dry spell,
+// the key holds the minute of the start of the dry spell (dry-spell.ts). Still true when sent: the connection active and healthy,
+// live, and the same start.
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
@@ -17,6 +20,7 @@ import type { AdResultNoticeKind, Mailer } from '../../platform/mail/index.ts';
 import { type PermissionCatalogue, tenantWideHolders } from '../../platform/policy/index.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import { getAdConnection } from './connections.ts';
+import { drySpellMinute, drySpellStart } from './dry-spell.ts';
 import { getAdRule, listAdRules } from './rules.ts';
 
 export const AD_RESULTS_NOTICE_KIND = 'ad_results.notice';
@@ -63,12 +67,14 @@ export async function queueAdResultConnectionNotice(
   registry: WorkRegistry,
   clock: Clock,
   n: {
-    code: 'ad_results_access_expired' | 'ad_results_blocked';
+    code: 'ad_results_access_expired' | 'ad_results_blocked' | 'ad_results_none_accepted';
     connectionId: string;
     correlationId: string;
+    /** the last part of the key instead of the UTC day (`ad_results_none_accepted`: `drySpellMinute`) */
+    keyPart?: number | undefined;
   },
 ): Promise<boolean> {
-  const day = Math.floor(clock.now().getTime() / DAY_MS);
+  const day = n.keyPart ?? Math.floor(clock.now().getTime() / DAY_MS);
   const key = `${n.code}:${n.connectionId}:${day}`;
   const told = await sql<{ told: boolean }>`
     select exists (select 1 from platform.work_item
@@ -122,7 +128,13 @@ export interface AdResultNoticeDeps {
 }
 
 /** Is the notice still true? A rule changed or switched back on since, or a connection healthy again or removed, is not told. */
-async function stillTrue(tx: TenantTx, code: string, refId: string, version: number): Promise<boolean> {
+async function stillTrue(
+  tx: TenantTx,
+  code: string,
+  refId: string,
+  version: number,
+  now: Date,
+): Promise<boolean> {
   if (code === 'ad_results_access_expired' || code === 'ad_results_blocked') {
     const c = await getAdConnection(tx, refId);
     return (
@@ -130,6 +142,12 @@ async function stillTrue(tx: TenantTx, code: string, refId: string, version: num
       c.status === 'active' &&
       c.health === (code === 'ad_results_blocked' ? 'blocked' : 'access_expired')
     );
+  }
+  if (code === 'ad_results_none_accepted') {
+    const c = await getAdConnection(tx, refId);
+    if (!c || c.status !== 'active' || c.health !== 'ok') return false;
+    const start = await drySpellStart(tx, c.platform, now);
+    return start !== null && drySpellMinute(start) === version;
   }
   if (code !== 'ad_results_rule_off') return false;
   const r = await getAdRule(tx, refId);
@@ -164,7 +182,7 @@ export function adResultNoticeKind(deps: AdResultNoticeDeps): WorkKind {
                           where kind = ${AD_RESULTS_NOTICE_KIND} and dedupe_key = ${key} and id < ${ctx.item.id}
                             and state in ('ready', 'claimed', 'done')) as told`.execute(tx.db);
         if (before.rows[0]?.told) return 'before' as const;
-        if (!(await stillTrue(tx, code, ruleId, Number(v)))) return 'over' as const;
+        if (!(await stillTrue(tx, code, ruleId, Number(v), deps.clock.now()))) return 'over' as const;
         if (!(await ctx.stillClaimedIn(tx))) return 'before' as const; // the pool records "fenced"
         // the same key twice is the same Task, so a second attempt adds none
         await deps.notifyAdmins(tx, { code, key: `ad_results:${key}` });
@@ -176,7 +194,10 @@ export function adResultNoticeKind(deps: AdResultNoticeDeps): WorkKind {
       if (!deps.mailer) return { status: 'dead', errorCode: 'mail_not_configured' };
       // no transaction is open here; a failure is an event code, and who was already mailed may get it again
       const facts = { link: `${new URL(deps.appOrigin).origin}/` };
-      for (const to of told.to) await deps.mailer.sendAdminNotice({ to, kind: told.kind, facts });
+      for (const to of told.to) {
+        ctx.signal.throwIfAborted(); // timed out or given back at a stop (M15-B1): no further mail from this attempt
+        await deps.mailer.sendAdminNotice({ to, kind: told.kind, facts });
+      }
       return ctx.inTenant(async (tx) => {
         await audit(tx, {
           actorType: 'system',

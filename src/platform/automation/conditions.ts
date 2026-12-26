@@ -174,6 +174,15 @@ export interface FactChoice {
   retired: boolean;
 }
 
+/** M16-08d B6: the kinds of record an automation can name, for the "used by" warning before one is retired. */
+export const USE_KINDS = ['stage', 'field', 'option', 'tag', 'template', 'url_name'] as const;
+export type UseKind = (typeof USE_KINDS)[number];
+/** A record a definition names: a uuid (stage, field definition, option, tag) or a code (template, URL name). */
+export interface RecordUse {
+  kind: UseKind;
+  id: string;
+}
+
 /**
  * How the engine asks a module about the facts of its record type, without importing it (M16-08b). The composition
  * root registers it in the API AND the worker (src/app/workflow-facts.ts); left out, every `fact` condition blocks.
@@ -184,6 +193,11 @@ export interface RecordFactsPort {
   entityType: string;
   /** the facts this tenant may name now (inside the tenant transaction: kept URL names are per tenant) */
   facts: (tx: TenantTx) => Promise<readonly RecordFact[]>;
+  /**
+   * One fact by id, or undefined (M16-08b part 2): the same answer as `facts(tx).find(...)`, without building the facts a
+   * condition does not name. Optional: a port without it is asked for the whole list.
+   */
+  factOf?: (tx: TenantTx, factId: string) => Promise<RecordFact | undefined>;
   /** the fact that names the record's Location, so office hours can be asked for this record type */
   locationFact?: string;
   /** which of these choice ids may be chosen now: in this tenant, not retired, not removed */
@@ -195,11 +209,20 @@ export interface RecordFactsPort {
    * Without it, the list is not offered.
    */
   choices?: (tx: TenantTx, factId: string) => Promise<readonly FactChoice[]>;
-  /** the fact's value now: a value, null (empty), or why it cannot be read (never "empty" when in doubt) */
+  /**
+   * M16-08d B6: the records a condition on this fact names (a stage by id, a URL name by code), for the "used by" warning
+   * before one is retired. `values` are the condition's value(s) as text. Optional: a fact without it names nothing.
+   */
+  usesOf?: (factId: string, values: readonly string[]) => readonly RecordUse[];
+  /**
+   * the fact's value now: a value, null (empty), or why it cannot be read (never "empty" when in doubt). `at.now` is the
+   * platform clock's time (M16-08b part 2: whether a click id may have been deleted yet); a reader that needs no time ignores it.
+   */
   read: (
     tx: TenantTx,
     run: { entityType: string; entityId: string },
     factId: string,
+    at?: { now: Date },
   ) => Promise<FactValue | null | { blocked: string }>;
 }
 
@@ -590,7 +613,7 @@ export async function evaluateCondition(
   const gone = await recordGone(tx, run, ctx);
   if (gone) return gone;
   if (step.kind === 'visit') return evaluateVisit(tx, step, run, ctx);
-  if (step.kind === 'fact') return evaluateFact(tx, step, run, ctx.facts);
+  if (step.kind === 'fact') return evaluateFact(tx, step, run, ctx.facts, ctx.clock);
   if (step.kind === 'business_hours') {
     const locationId = await ctx.locationId();
     if (!locationId) return { blocked: 'blocked_no_location' };
@@ -651,6 +674,15 @@ async function recordGone(
   return null;
 }
 
+/** One fact of a port by id: through `factOf` when the port has it, else from its whole list. */
+export async function factById(
+  tx: TenantTx,
+  port: RecordFactsPort,
+  factId: string,
+): Promise<RecordFact | undefined> {
+  return port.factOf ? port.factOf(tx, factId) : (await port.facts(tx)).find((f) => f.field.id === factId);
+}
+
 /**
  * A `fact` condition (M16-08b). Fails closed: no port, a fact the port does not declare (any more), one of another
  * record type, an operator it does not offer, or a value the port cannot read is `blocked`, never "empty".
@@ -660,14 +692,15 @@ async function evaluateFact(
   step: Extract<ConditionStep, { kind: 'fact' }>,
   run: { entityType: string; entityId: string },
   port: RecordFactsPort | undefined,
+  clock: Clock,
 ): Promise<ConditionResult> {
   if (!step.fact.startsWith(`${run.entityType}.`)) return { blocked: 'blocked_wrong_entity' };
   if (!port || port.entityType !== run.entityType) return { blocked: 'blocked_unknown_field' };
-  const fact = (await port.facts(tx)).find((f) => f.field.id === step.fact);
+  const fact = await factById(tx, port, step.fact);
   if (!fact || fact.field.archived) return { blocked: 'blocked_unknown_field' };
   const ops = operatorsFor(fact.field.type, fact.field.classification, fact.presenceOnly === true);
   if (!ops.includes(step.op)) return { blocked: 'blocked_unknown_operator' };
-  const value = await port.read(tx, run, step.fact);
+  const value = await port.read(tx, run, step.fact, { now: clock.now() });
   if (value !== null && typeof value === 'object' && !(value instanceof Date)) return value;
   return compareValue(fact.field.type, value, step.op, step.value, step.values) ? 'true' : 'false';
 }

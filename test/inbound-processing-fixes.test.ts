@@ -512,6 +512,27 @@ describe('(7) the referral is first touch on the staff thread of a new sender', 
     ]);
   });
 
+  it('an ad address, click id or headline longer than the thread takes is left out; the message is never lost (M16-06)', async () => {
+    const tn = await newTenant('Fix referral too long');
+    const from = '971500000275';
+    const id = await receive(tn, {
+      from,
+      referral: {
+        source_type: 'ad',
+        source_id: 'ad-synthetic-long',
+        ctwa_clid: `clid-${'x'.repeat(895)}`,
+        source_url: `https://example.com/ads/${'y'.repeat(1900)}`,
+        headline: 'Short headline',
+      },
+    });
+    expect(await workStates(tn, id)).toEqual([{ state: 'done', last_error_code: null }]);
+    const convId = extra(await waRow(tn, from)).conversation_id as string;
+    expect((await conv(tn, convId))?.firstTouch.adId).toBe('ad-synthetic-long');
+    expect(await identifiersOf(tn, convId)).toEqual([
+      { ctwa_clid: null, wa_source_url: null, wa_headline: 'Short headline' },
+    ]);
+  });
+
   it('isolation: tenant B has its own thread without that first touch, and sees nothing of A', async () => {
     const A = await newTenant('Fix referral iso A');
     const B = await newTenant('Fix referral iso B');

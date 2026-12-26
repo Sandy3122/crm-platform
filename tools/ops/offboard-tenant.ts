@@ -36,7 +36,7 @@ import { offboardingOutsideSteps, webhookRemovedByHand } from '../../src/app/off
 import { filesFromConfig, secretDeploymentRefusal, secretStoreFromConfig } from '../../src/app/stores.ts';
 import { registerTenantExport } from '../../src/app/tenant-export.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { identityRemoverRole, loadConfig } from '../../src/platform/config/index.ts';
+import { identityRemoverRole } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { readExport } from '../../src/platform/export/core.ts';
 import { waitingLine } from '../../src/platform/export/index.ts';
@@ -59,6 +59,7 @@ import {
   type UnusedIdentities,
 } from '../../src/platform/tenancy/unused-identities.ts';
 import { WorkRegistry } from '../../src/platform/work/index.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const COMMANDS = ['status', 'request', 'freeze', 'export', 'confirm', 'delete', 'identities'] as const;
 type Command = (typeof COMMANDS)[number];
@@ -161,7 +162,7 @@ const signIns = (r: UnusedIdentities, verb: string): string =>
   `kept because still known in another clinic ${r.memberElsewhere}, busy now ${r.busy}, not an e-mail sign-in ${r.notEmail}.` +
   (r.busy > 0 ? ' Run the identities command again in 15 minutes for those busy now.' : '');
 
-const config = loadConfig();
+const config = loadOpsConfig();
 // only these two commands get the role that removes sign-ins (its own password, M12-09)
 const identityRemover = command === 'delete' || command === 'identities' ? identityRemoverRole() : undefined;
 if ((command === 'delete' || command === 'identities') && !identityRemover)

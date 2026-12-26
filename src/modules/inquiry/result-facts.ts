@@ -40,6 +40,11 @@ export interface InquiryResultFacts {
   createdAt: Date;
   /** `captured`, or `imported:<system>`; null for a lead without its first-touch row */
   provenance: string | null;
+  /**
+   * M16-13b: the lead's first touch is a click-to-WhatsApp ad (`source_category` `whatsapp_ad`), with or without its click id: such a
+   * lead is sent the WhatsApp way, and without a click id it ends `no_click_id` (it says so) instead of making no row. Absent: false.
+   */
+  whatsappAd?: boolean;
   /** null: the lead has no identifier row any more (its person was erased) */
   clickIds: InquiryResultClickIds | null;
   /** oldest first; the first is the lead's first stage, at the moment it was made */
@@ -64,7 +69,7 @@ export async function inquiryResultFacts(
   if (!lead) return undefined;
   const touch = await tx.db
     .selectFrom('inquiry.first_touch')
-    .select('provenance')
+    .select(['provenance', 'source_category'])
     .where('inquiry_id', '=', inquiryId)
     .executeTakeFirst();
   const ids = await tx.db
@@ -108,6 +113,7 @@ export async function inquiryResultFacts(
     outcome: lead.outcome,
     createdAt: new Date(lead.created_at),
     provenance: touch?.provenance ?? null,
+    whatsappAd: touch?.source_category === 'whatsapp_ad',
     clickIds: ids
       ? {
           gclid: ids.gclid,

@@ -31,7 +31,6 @@ import { parseArgs } from 'node:util';
 import { connectUnite, moveConnectionDeps, type UniteKeys } from '../../src/app/restore-connections.ts';
 import { filesFromConfig, secretDeploymentRefusal, secretStoreFromConfig } from '../../src/app/stores.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
@@ -46,6 +45,7 @@ import {
 } from '../../src/platform/restore/release-connections.ts';
 import { OutsideRefused } from '../../src/platform/tenancy/outside.ts';
 import { leadLines, openBeforeLine } from './lead-lines.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const STEPS = ['connect-unite', 'prepare-keys', 'release-connections', 'connect-target', 'confirm-gap'];
 const USAGE = STEPS.map(
@@ -274,7 +274,7 @@ const incomplete = (message: string) => {
 };
 // ---- the steps ------------------------------------------------------------------------------------------------------------------
 
-const config = loadConfig();
+const config = loadOpsConfig();
 const db = new Database(config.db);
 
 // M15: the secrets in use must carry this deployment's id (src/app/secret-store-check.ts)

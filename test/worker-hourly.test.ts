@@ -13,6 +13,7 @@ import type { Database, TenantTx } from '../src/platform/db/index.ts';
 import { createFiles } from '../src/platform/files/index.ts';
 import { createLogger } from '../src/platform/log/index.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
+import { fingerprintKeys } from '../src/platform/retention/index.ts';
 import type { SecretStore } from '../src/platform/secrets/index.ts';
 import { secretOrphansKind } from '../src/platform/secrets/orphans.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
@@ -49,11 +50,13 @@ const CHECKS = [
   'secrets.orphan_sweep_arm_failed', // M15 C1 review (armed only with a store that lists its own secrets)
   'ad_results.rule_check_failed', // M16-11b
   'ad_results.sender_check_failed', // M16-12a
+  'ad_results.none_accepted_check_failed', // M16-12a part 2b
   'contact.search_rebuild_arm_failed',
   'company.search_rebuild_arm_failed',
   'inquiry.search_rebuild_arm_failed',
   'messaging.checks_arm_failed',
   CONNECTION_CLEANUP,
+  'retention.erasure_key_check_failed', // M12-20-F2 (review M3)
 ];
 const LAST = 'messaging.checks_arm_failed';
 
@@ -131,6 +134,7 @@ it('each check runs at the start and an hour later, and goes on after an error: 
     clock,
     log: baseLog.with({ tenantId: 'platform', correlationId: 'test' }),
     baseLog,
+    erasureKeys: fingerprintKeys(Buffer.alloc(32, 9)),
     files: createFiles({ dir: tmpdir(), encryptionKey: randomBytes(32) }), // never written: only the check runs
     secrets: lister,
   });

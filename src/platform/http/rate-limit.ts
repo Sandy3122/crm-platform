@@ -22,6 +22,8 @@ export interface RateLimitConfig {
   webhookPerMinute?: number;
   /** searches per minute per user (Membership or service client), across every search route (default: the plan's 60) */
   searchPerUserPerMinute?: number;
+  /** "try it" checks of the automation builder per minute per person (M16-08e; default 20) */
+  workflowTriesPerUserPerMinute?: number;
   /** staff invites one admin may send per hour (M10-20; default 30) */
   invitesPerInviterPerHour?: number;
   /** staff invites one tenant may send per hour, all admins together (M10-20; default 100) */
@@ -34,6 +36,12 @@ interface Bucket {
   /** the refill period of an hourly bucket; absent = one minute */
   periodMs?: number;
 }
+
+/**
+ * "Try it" in the automation builder (M16-08e): a yes or no per condition about one lead, so many tries in a row could be
+ * used to guess a value. Twenty a minute per person is far above what a person clicks.
+ */
+export const WORKFLOW_TRIES_PER_USER_PER_MINUTE = 20;
 
 /** Default invite limits (M10-20): enough to bring a clinic's whole team on in an afternoon, not to spam. */
 export const DEFAULT_INVITES_PER_INVITER_PER_HOUR = 30;
@@ -211,6 +219,16 @@ export class RateLimiter {
       [
         `search:${tenantId}:${principalId}`,
         this.#cfg.searchPerUserPerMinute ?? DEFAULT_SEARCH_PER_USER_PER_MINUTE,
+      ],
+    ]);
+  }
+
+  /** One "try it" by one person (M16-08e): keyed by the tenant and the person's own id. */
+  workflowTry(tenantId: string, principalId: string): void {
+    this.#take([
+      [
+        `try:${tenantId}:${principalId}`,
+        this.#cfg.workflowTriesPerUserPerMinute ?? WORKFLOW_TRIES_PER_USER_PER_MINUTE,
       ],
     ]);
   }

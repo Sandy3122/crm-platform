@@ -4,8 +4,13 @@
 // would let a Setup be published and then block on every run.
 import { inquiryConditionFacts } from '../modules/inquiry/index.ts';
 import type { AutomationRegistry } from '../platform/automation/registry.ts';
+import type { PermissionCatalogue } from '../platform/policy/index.ts';
 
-export function registerWorkflowFacts(automation: AutomationRegistry): AutomationRegistry {
-  automation.registerRecordFacts(inquiryConditionFacts);
+/** `permissions`: the one permission catalogue; the lead's URL values follow the rule of their mapped fields (M16-08b part 2). */
+export function registerWorkflowFacts(
+  automation: AutomationRegistry,
+  permissions: PermissionCatalogue,
+): AutomationRegistry {
+  automation.registerRecordFacts(inquiryConditionFacts(permissions));
   return automation;
 }

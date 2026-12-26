@@ -26,6 +26,7 @@ import {
   inquiryResultSeed,
   listStages,
 } from '../inquiry/index.ts';
+import { AD_MATCH_KEY_MAX_AGE_MS, matchKeysPresent } from './match-keys.ts';
 import { type AdResultRecord, getAdResult } from './results.ts';
 import { type AdRule, rulesInForce } from './rules.ts';
 import { adResultLocationOn, getAdResultSetting } from './settings.ts';
@@ -57,25 +58,65 @@ export interface AdClickId {
 }
 
 /**
+ * M16-12a part 2b: no click id, but a key the business switched on and the person has (booleans only; the hashes are made right
+ * before the request, after the last look).
+ */
+export interface AdMatchKeys {
+  kind: 'match_keys';
+  phone: boolean;
+  email: boolean;
+  clickedAt: null;
+}
+/** What a result is sent by: one click id, or the person's hashed keys. */
+export type AdSendKey = AdClickId | AdMatchKeys;
+
+/**
+ * The business's switches that decide which ids and keys may be used (booleans only): `phone` / `email`, a switched-on hash key the
+ * person has (M16-12a part 2b); `website`, Meta's website leads switched on (M16-13c, `setting.sendWebsiteLeads`, off at first):
+ * only then is an `fbc` (a stored Meta click of a website lead) used. Absent or false: not used.
+ */
+export interface AdSendSwitches {
+  phone: boolean;
+  email: boolean;
+  website?: boolean | undefined;
+}
+
+/**
  * The id a platform counts a lead by, for the way it is sent, or null. Meta: the lead ads id first, then `fbc` (made from `fbclid`
  * and the click time when only that is known, in Meta's form `fb.1.<ms>.<fbclid>`); a WhatsApp ad: its click id; Google: `gclid`,
  * then `gbraid`, then `wbraid`. *
  * THE ONE PLACE that says whether a lead has a way to be sent: the consumer asks it to decide between `waiting` and `no_click_id`
  * (and which rule's way a lead can use), and `checkBeforeSending` asks it again before sending. Hashed phone or e-mail match keys,
- * which the business may switch on (`setting.sendPhoneHash`, `sendEmailHash`), come with M16-12a and are added HERE (with the
- * contact's points), so both callers learn it together. Until then a lead with no click id ends `no_click_id` whatever those
- * switches say; it is looked at again at the lead's next event or `inquiry.click_ids_filled` (there is no sweep).
+ * which the business may switch on (`setting.sendPhoneHash`, `sendEmailHash`), are added HERE (M16-12a part 2b): `keys` says which
+ * switched-on key the person has. A click id wins; with none, on the main way only (never WhatsApp), a key gives `match_keys`. A
+ * lead with neither ends `no_click_id`; it is looked at again at its next event, `inquiry.click_ids_filled`, or when the business
+ * switches a key on (`reopenNoClickIdRows`). A phone or e-mail added later opens nothing by itself.
  */
 export function chooseClickId(
   platform: AdPlatform,
   channel: AdChannel,
   ids: InquiryResultClickIds | null,
+  keys?: AdSendSwitches,
+): AdSendKey | null {
+  const id = clickIdOf(platform, channel, ids, keys?.website === true);
+  if (id) return id;
+  if (channel !== 'main' || !keys || (!keys.phone && !keys.email)) return null;
+  return { kind: 'match_keys', phone: keys.phone, email: keys.email, clickedAt: null };
+}
+
+function clickIdOf(
+  platform: AdPlatform,
+  channel: AdChannel,
+  ids: InquiryResultClickIds | null,
+  website: boolean,
 ): AdClickId | null {
   if (!ids) return null;
   if (platform === 'meta' && channel === 'whatsapp')
     return ids.ctwaClid ? { kind: 'ctwa_clid', value: ids.ctwaClid, clickedAt: ids.waClickedAt } : null;
   if (platform === 'meta') {
     if (ids.metaLeadId) return { kind: 'meta_lead_id', value: ids.metaLeadId, clickedAt: null };
+    // a website lead from a Meta ad (M16-13c): only with the business's own switch, off at first
+    if (!website) return null;
     if (ids.fbc) return { kind: 'fbc', value: ids.fbc, clickedAt: ids.clickedAt };
     if (ids.fbclid && ids.clickedAt)
       return {
@@ -104,7 +145,8 @@ export interface SendFacts {
   contactId: string;
   /** `yes` only may become "granted" for Google; `none` may be sent without it */
   sharing: Exclude<AdSharingState, 'no'>;
-  clickId: AdClickId;
+  /** a click id, or `match_keys` (M16-12a part 2b) */
+  clickId: AdSendKey;
   sendPhoneHash: boolean;
   sendEmailHash: boolean;
 }
@@ -167,6 +209,8 @@ async function switchedOn(
       rule: AdRule;
       phone: boolean;
       email: boolean;
+      website: boolean;
+      slowUntil: Date | null;
     }
 > {
   const setting = await getAdResultSetting(tx, r.platform);
@@ -184,6 +228,8 @@ async function switchedOn(
     rule,
     phone: setting.sendPhoneHash,
     email: setting.sendEmailHash,
+    website: r.platform === 'meta' && setting.sendWebsiteLeads,
+    slowUntil: setting.slowUntil,
   };
 }
 
@@ -266,8 +312,22 @@ export async function checkBeforeSending(
   const limits = { ...AD_RESULT_LIMITS[r.platform], ...deps.limits?.[r.platform] };
   if (now.getTime() - r.occurredAt.getTime() > limits.eventMaxAgeMs)
     return { kind: 'end', reason: 'too_old' };
-  const clickId = chooseClickId(r.platform, r.channel, facts.clickIds);
+  // M16-12a part 2b: which switched-on key the person has (booleans only, never a value)
+  const keys: AdSendSwitches =
+    on.phone || on.email
+      ? await matchKeysPresent(tx, facts.contactId).then((k) => ({
+          phone: on.phone && k.phone,
+          email: on.email && k.email,
+          website: on.website,
+        }))
+      : { phone: false, email: false, website: on.website };
+  const clickId = chooseClickId(r.platform, r.channel, facts.clickIds, keys);
   if (clickId?.clickedAt && now.getTime() - clickId.clickedAt.getTime() > limits.clickMaxAgeMs)
+    return { kind: 'end', reason: 'too_old' };
+  if (
+    clickId?.kind === 'match_keys' &&
+    now.getTime() - r.occurredAt.getTime() > AD_MATCH_KEY_MAX_AGE_MS[r.platform]
+  )
     return { kind: 'end', reason: 'too_old' };
   if (!clickId) return { kind: 'end', reason: 'no_click_id' };
   return {
@@ -286,8 +346,27 @@ export async function checkBeforeSending(
   };
 }
 
-/** Right before the request: the business still runs, the lead still has its seed, it is still switched on and not opted out. */
-export async function stillGoes(tx: TenantTx, facts: SendFacts, deps: CheckDeps = {}): Promise<boolean> {
+/**
+ * What the last look read (M16-12a part 2b): the hash switches as they are NOW (not as T1 read them), the person whose answer to
+ * sharing was checked (the hashes are made for this person only, no second read of the lead), and the pace column (a stop marker
+ * of operations written after T1 holds).
+ */
+export interface StillGoes {
+  phone: boolean;
+  email: boolean;
+  contactId: string;
+  slowUntil: Date | null;
+}
+
+/**
+ * Right before the request: the business still runs, the lead still has its seed, it is still switched on in the same mode and not
+ * opted out. Answers what it read, or false.
+ */
+export async function stillGoesNow(
+  tx: TenantTx,
+  facts: SendFacts,
+  deps: CheckDeps = {},
+): Promise<StillGoes | false> {
   const r = facts.result;
   const tenant = await tenantOpenIn(tx);
   if (!tenant.open) return false;
@@ -295,10 +374,20 @@ export async function stillGoes(tx: TenantTx, facts: SendFacts, deps: CheckDeps 
   if (!lead || !(await inquiryResultSeed(tx, r.inquiryId))) return false;
   const row = await getAdResult(tx, r.id);
   if (!row || row.eventId === null || (row.state !== 'waiting' && row.state !== 'sending')) return false;
+  const sharing = await sharingOf(tx, deps, lead.contactId);
+  if (sharing !== 'yes' && sharing !== 'none') return false;
+  // the setting is read LAST (each statement sees what committed before it): the switches and the stop marker it answers are the
+  // newest this look can see, nothing read before a slower statement
   const on = await switchedOn(tx, row, lead.locationId, tenant.lastRestoreAt);
   if (!on.on || on.mode !== facts.mode) return false;
-  const sharing = await sharingOf(tx, deps, lead.contactId);
-  return sharing === 'yes' || sharing === 'none';
+  // M16-13c: website leads switched off since the turn was taken: an fbc does not leave
+  if (facts.clickId.kind === 'fbc' && !on.website) return false;
+  return { phone: on.phone, email: on.email, contactId: lead.contactId, slowUntil: on.slowUntil };
+}
+
+/** `stillGoesNow` as yes or no. */
+export async function stillGoes(tx: TenantTx, facts: SendFacts, deps: CheckDeps = {}): Promise<boolean> {
+  return (await stillGoesNow(tx, facts, deps)) !== false;
 }
 
 /**

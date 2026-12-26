@@ -42,11 +42,11 @@ import {
 import { bothLocations, createdWindow } from './breakdown.ts';
 import { getBulkJob, listBulkItems, parseBulkStage, previewBulkStage, startBulkStage } from './bulk.ts';
 import { registerCampaignReportRoutes } from './campaign-routes.ts';
+import { CLICK_IDS_KEPT_HEADER, clickIdsKept, clickIdsKeptHeader } from './click-kept.ts';
 import {
   createInquiry,
   createReferrer,
   ensureInquirySetup,
-  getInquiry,
   type InquiryCtx,
   type InquiryRecord,
   linkAttendee,
@@ -67,6 +67,7 @@ import {
   inactivityConfig,
   previewInactivity,
 } from './inactivity.ts';
+import { leadForViewer } from './lead-access.ts';
 import { liveAnswer, liveReadTimeout, NOT_MODIFIED, startLiveRead, stoppedAs503 } from './live-read.ts';
 import {
   createLostReason,
@@ -416,9 +417,11 @@ export function registerInquiryRoutes(
   async function visible(p: PipelineContext, req: FastifyRequest, id: string): Promise<InquiryRecord> {
     const grants = await p.access.grants();
     if (!grants.hasAny('inquiries.view')) throw new ProblemError('forbidden');
-    const rec = await getInquiry(p.tx, id);
-    if (!rec || !grants.has('inquiries.view', rec.locationId)) throw new ProblemError('not_found');
-    if (await activeHold(p.tx, 'contact', rec.contactId)) {
+    // the one rule for who sees a Lead (lead-access.ts, shared with "try it")
+    const seen = await leadForViewer(p.tx, grants, id);
+    if (!seen) throw new ProblemError('not_found');
+    const { rec } = seen;
+    if (seen.held) {
       const contact = await getContact(p.tx, rec.contactId);
       if (!grants.has('retention_hold.view', contact?.locationId ?? undefined))
         throw new ProblemError('not_found');
@@ -984,7 +987,7 @@ export function registerInquiryRoutes(
     '/v1/inquiries/:id/visit',
     { schema: { response: { 200: visitSchema } } },
     async (req, reply) => {
-      const body = await pipeline.run(req, async (p) => {
+      const { body, kept } = await pipeline.run(req, async (p) => {
         const rec = await visible(p, req, req.params.id);
         // the values behind a field the reader may not read are left out (visitShownTo, the one rule)
         const v = await visitShownTo(p.tx, await readVisit(p.tx, rec.id), {
@@ -992,8 +995,13 @@ export function registerInquiryRoutes(
           permissions,
           locationId: rec.locationId,
         });
-        return { first: presentTouch(v.first), latest: presentTouch(v.latest) };
+        return {
+          body: { first: presentTouch(v.first), latest: presentTouch(v.latest) },
+          kept: await clickIdsKept(p.tx, rec.id),
+        };
       });
+      // M16-08b part 2: which click ids are kept and until which day, never an id (a header: the answer's schema is closed)
+      if (kept.length > 0) reply.header(CLICK_IDS_KEPT_HEADER, clickIdsKeptHeader(kept));
       return reply.header('cache-control', 'no-store').send(body);
     },
   );

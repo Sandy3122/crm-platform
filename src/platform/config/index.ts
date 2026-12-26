@@ -72,6 +72,12 @@ export interface Config {
    */
   adResultsSimulator?: { nodeEnv: 'development' | 'test' } | undefined;
   /**
+   * M16-12a part 2b: CRM_AD_RESULTS_STOPPED, a comma-separated list of ad platforms (`meta`, `google`) that this process sends
+   * nothing to, for every business (also one made, moved in or restored later). The emergency stop of operations, together with
+   * tools/ops/ad-results-stop.ts for the processes not yet restarted (runbook). A name that is no platform stops the start.
+   */
+  adResultsStopped?: readonly ('meta' | 'google')[] | undefined;
+  /**
    * M12-12a (PADR-050): CRM_WEBHOOK_LOCAL_RECEIVERS, comma-separated plain-http origins on this machine
    * (`http://localhost:4010`) that webhooks may also be sent to. Everything else still needs https and a public address.
    * Accepted only when NODE_ENV is `development` or `test`; every other value stops the start of the API and the worker.
@@ -91,6 +97,13 @@ export interface Config {
   meta?:
     | { appSecret: string; verifyToken: string; appId: string | undefined; graphVersion: string }
     | undefined;
+  /**
+   * M16-14a (PADR-101, 041): the platform's own Google OAuth web client, for signing in to the Data Manager API:
+   * CRM_GOOGLE_OAUTH_CLIENT_ID and CRM_GOOGLE_OAUTH_CLIENT_SECRET, together or not at all. Absent = Google sign-in is "not
+   * available on this system yet". The secret is a function, so a printed or serialised Config never holds its value; an
+   * error names the setting, never a value. Putting both into the secret store is the owner's go-live action.
+   */
+  googleOAuth?: { clientId: string; clientSecret: () => string } | undefined;
   /**
    * M11-10 (PADR-030, 058): the one files helper (src/platform/files). FILES_ROOT is the absolute folder of the local-disk
    * adapter (development and tests); FILES_ENCRYPTION_KEY the 32-byte AES-256-GCM key (base64) that encrypts every stored
@@ -129,9 +142,24 @@ export interface Config {
     hostingCountry: string;
     mailsPerHour: number;
   };
+  /**
+   * M15 C4 (PADR-055 A, PADR-049): the work-queue pools this worker process runs (CRM_WORKER_POOLS, comma-separated, for
+   * example `a,c`), so each pool can have its own deployment. Absent = every pool, as one process did before. An empty
+   * value, an unknown name or a name given twice stops the start. The scheduler (the hourly checks and the queue samplers)
+   * runs in the process that has pool b (src/platform/runtime `SCHEDULER_POOL`).
+   */
+  workerPools?: readonly WorkerPoolName[] | undefined;
   retention: {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
+  };
+  worker: {
+    /**
+     * M15-B1: CRM_WORKER_STOP_GRACE_MS, how long a stopping worker lets the items in hand finish before it gives the rest
+     * back to the queue (default 100 s; 5 to 115 s, see stopGraceMs). The platform's own stop time (ECS: the task's
+     * stopTimeout, at most 120 s) must be at least this plus 10 s, so the give-back runs before the process is killed.
+     */
+    stopGraceMs: number;
   };
   http: {
     host: string;
@@ -172,6 +200,8 @@ export interface Config {
       /** staff invites per admin and per tenant per hour (M10-20); defaults in src/platform/http/rate-limit.ts */
       invitesPerInviterPerHour?: number;
       invitesPerTenantPerHour?: number;
+      /** "try it" checks per person per minute (M16-08e); default in src/platform/http/rate-limit.ts, set lower by tests */
+      workflowTriesPerUserPerMinute?: number;
     };
   };
   db: {
@@ -540,6 +570,28 @@ function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
 
 export const DEFAULT_GRAPH_VERSION = 'v27.0';
 
+/** The work-queue pools (PADR-049): the same names as `Pool` in src/platform/work (src/platform/runtime checks they agree). */
+export const WORKER_POOL_NAMES = ['a', 'b', 'c', 'd', 'e'] as const;
+export type WorkerPoolName = (typeof WORKER_POOL_NAMES)[number];
+
+/** CRM_WORKER_POOLS (M15 C4): absent = every pool; otherwise each named pool once, nothing unknown, nothing empty. */
+function workerPools(env: NodeJS.ProcessEnv): readonly WorkerPoolName[] | undefined {
+  const raw = env.CRM_WORKER_POOLS;
+  if (raw === undefined) return undefined;
+  const names = raw.split(',').map((n) => n.trim());
+  const known = new Set<string>(WORKER_POOL_NAMES);
+  const seen = new Set<string>();
+  for (const n of names) {
+    if (!known.has(n))
+      throw new Error(
+        `CRM_WORKER_POOLS must be a comma-separated list of pools (${WORKER_POOL_NAMES.join(', ')}), each once; leave it unset for every pool`,
+      );
+    if (seen.has(n)) throw new Error(`CRM_WORKER_POOLS names pool ${n} twice`);
+    seen.add(n);
+  }
+  return names as WorkerPoolName[];
+}
+
 function webhookLocalReceivers(env: NodeJS.ProcessEnv): string[] | undefined {
   const raw = (env.CRM_WEBHOOK_LOCAL_RECEIVERS ?? '').trim();
   if (raw === '') return undefined;
@@ -558,6 +610,19 @@ function webhookLocalReceivers(env: NodeJS.ProcessEnv): string[] | undefined {
   });
 }
 
+function adResultsStopped(env: NodeJS.ProcessEnv): ('meta' | 'google')[] | undefined {
+  const raw = (env.CRM_AD_RESULTS_STOPPED ?? '').trim();
+  if (raw === '') return undefined;
+  const out: ('meta' | 'google')[] = [];
+  for (const entry of raw.split(',')) {
+    const p = entry.trim();
+    if (p !== 'meta' && p !== 'google')
+      throw new Error('CRM_AD_RESULTS_STOPPED must be a comma-separated list of ad platforms: meta, google');
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
 function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
   const appSecret = env.CRM_META_APP_SECRET || undefined;
   const verifyToken = env.CRM_META_VERIFY_TOKEN || undefined;
@@ -572,6 +637,26 @@ function metaApp(env: NodeJS.ProcessEnv): Config['meta'] {
   if (!/^v\d{1,3}\.\d{1,2}$/.test(graphVersion))
     throw new Error('CRM_META_GRAPH_VERSION must look like v27.0');
   return { appSecret, verifyToken, appId, graphVersion };
+}
+
+/** Google's web client ids end in this domain (Cloud Console, "Clients" page). */
+export const GOOGLE_CLIENT_ID = /^[0-9A-Za-z][0-9A-Za-z._-]{0,199}\.apps\.googleusercontent\.com$/;
+
+function googleOAuthClient(env: NodeJS.ProcessEnv): Config['googleOAuth'] {
+  const clientId = env.CRM_GOOGLE_OAUTH_CLIENT_ID || undefined;
+  const secret = env.CRM_GOOGLE_OAUTH_CLIENT_SECRET || undefined;
+  if (clientId === undefined && secret === undefined) return undefined;
+  if (clientId === undefined || secret === undefined)
+    throw new Error(
+      'CRM_GOOGLE_OAUTH_CLIENT_ID and CRM_GOOGLE_OAUTH_CLIENT_SECRET are given together or not at all',
+    );
+  if (!GOOGLE_CLIENT_ID.test(clientId))
+    throw new Error(
+      'CRM_GOOGLE_OAUTH_CLIENT_ID must be a Google web client id (*.apps.googleusercontent.com)',
+    );
+  if (secret.length < 16 || secret.length > 512 || /\s/.test(secret))
+    throw new Error('CRM_GOOGLE_OAUTH_CLIENT_SECRET must be 16 to 512 characters without spaces');
+  return { clientId, clientSecret: () => secret };
 }
 
 function webhookParkKey(value: string | undefined): string | undefined {
@@ -648,6 +733,8 @@ export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] 
  * CRM_OPERATOR_ISSUERS (M10-14): a valid, non-empty list, or no lost second factor can ever be reset.
  * CRM_SMTP_HOST, CRM_SMTP_USER, CRM_SMTP_PASSWORD, CRM_SMTP_FROM (PADR-094): or no sign-in code or invite is delivered.
  * CRM_IDENTITY_HMAC_KEY, CRM_IDENTITY_ENCRYPTION_KEY (M10-13a): or nobody signs in and the invite route is missing.
+ * CRM_DB_HOST, CRM_DB_NAME, CRM_DB_PASSWORD and CRM_ERASURE_FINGERPRINT_KEY (M12-29-F2, M12-20-F2): the same as the worker
+ * (`assertWorkerProductionConfig`).
  */
 export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env): void {
   if (!isProductionEnv(env)) return;
@@ -675,6 +762,47 @@ export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env):
   for (const name of IDENTITY_REQUIRED)
     if ((env[name] ?? '').trim() === '')
       throw new Error(`${name} must be set in production: staff sign-in and invites are keyed with it`);
+  assertDatabaseSettings(env);
+  assertErasureKey(env);
+}
+
+/**
+ * Settings the worker process must be given on purpose in production; throws naming the setting, never its value. Called once
+ * at worker start, before `loadConfig`.
+ */
+export function assertWorkerProductionConfig(env: NodeJS.ProcessEnv = process.env): void {
+  if (!isProductionEnv(env)) return;
+  assertDatabaseSettings(env);
+  assertErasureKey(env);
+}
+
+/**
+ * M12-29-F2 (A2): without these `loadConfig` means `localhost`, `crm_dev` and no password; on a machine with a tunnel or a local
+ * database of that name the process would work on the wrong one without a word. Production names them on purpose.
+ * The operator commands use the same check through `tools/ops/ops-config.ts` (`assertProductionDatabase`).
+ */
+export function assertProductionDatabase(env: NodeJS.ProcessEnv = process.env): void {
+  if (isProductionEnv(env)) assertDatabaseSettings(env);
+}
+
+function assertDatabaseSettings(env: NodeJS.ProcessEnv): void {
+  for (const name of ['CRM_DB_HOST', 'CRM_DB_NAME', 'CRM_DB_PASSWORD'] as const)
+    if ((env[name] ?? '').trim() === '')
+      throw new Error(
+        `${name} must be set in production: without it the database would be localhost or crm_dev`,
+      );
+}
+
+/**
+ * M12-20-F2: CRM_ERASURE_FINGERPRINT_KEY. Without it an erasure of a person with an own number or e-mail is refused, an
+ * erased person can come back through Unite or WhatsApp unseen, and work that may be from before an erasure waits. Only
+ * missing or blank is refused here; a value that is too short is refused by `loadConfig`.
+ */
+function assertErasureKey(env: NodeJS.ProcessEnv): void {
+  if ((env.CRM_ERASURE_FINGERPRINT_KEY ?? '').trim() === '')
+    throw new Error(
+      'CRM_ERASURE_FINGERPRINT_KEY must be set in production: erasures and the check that an erased person does not come back are keyed with it',
+    );
 }
 
 /**
@@ -710,6 +838,18 @@ export function identityRemoverRole(env: NodeJS.ProcessEnv = process.env): DbRol
   return { user: 'crm_identity_remover', password: own ?? env.CRM_DB_PASSWORD, poolSize: 1 };
 }
 
+/**
+ * M15-B1: CRM_WORKER_STOP_GRACE_MS in milliseconds, 5 to 115 seconds (default 100 s); anything else stops the start. Under 5 s
+ * hardly any item could end in time; above 115 s nothing is left of ECS's 120 s for the give-back before the hard stop.
+ */
+function stopGraceMs(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return 100_000;
+  const n = Number(raw.trim());
+  if (!/^[0-9]+$/.test(raw.trim()) || n < 5_000 || n > 115_000)
+    throw new Error('CRM_WORKER_STOP_GRACE_MS must be a number of milliseconds from 5000 to 115000');
+  return n;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
@@ -727,14 +867,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         ? { nodeEnv: env.NODE_ENV }
         : undefined,
     webhookLocalReceivers: webhookLocalReceivers(env),
+    ...(adResultsStopped(env) ? { adResultsStopped: adResultsStopped(env) } : {}),
+    workerPools: workerPools(env),
     unite: {
       sandboxUrl: env.UNITE_SANDBOX_URL || undefined,
       productionUrl: env.UNITE_PRODUCTION_URL || undefined,
     },
     meta: metaApp(env),
+    googleOAuth: googleOAuthClient(env),
     files: filesStore(env),
     signup: signupSettings(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
+    worker: { stopGraceMs: stopGraceMs(env.CRM_WORKER_STOP_GRACE_MS) },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',
       port: int(env.CRM_HTTP_PORT, 3000),

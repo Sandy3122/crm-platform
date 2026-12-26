@@ -41,9 +41,27 @@ export function StateBadge({ state }: { state: WebsiteState }) {
  * A read that was refused or failed. A 403 says which right is missing in words (the API is the one place that decides);
  * anything else is the shared error with a retry.
  */
-export function AdsProblem({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+export function AdsProblem({
+  error,
+  onRetry,
+  resource,
+}: {
+  error: unknown;
+  onRetry: () => void;
+  /** what the person may not see, in the sentence "You do not have access to {resource}" (default: ad tracking) */
+  resource?: string;
+}) {
   if (error instanceof ApiError && isForbidden(error)) {
-    return <NotPermittedState resource={t('ads.thisPage', 'ad tracking')} />;
+    if (resource !== undefined) return <NotPermittedState resource={resource} />;
+    return (
+      <NotPermittedState
+        resource={t('ads.thisPage', 'ad tracking')}
+        description={t(
+          'ads.notPermitted.who',
+          'Only a role with the right to change the websites, the URL values, their mappings and the source rules can set this up. Ask your administrator to add it to your role.',
+        )}
+      />
+    );
   }
   return <RecordProblem error={error} onRetry={onRetry} />;
 }
@@ -61,9 +79,11 @@ export function QueryBody({
   empty,
   loading = 'card',
   rows = 3,
+  resource,
   children,
 }: {
   query: QueryLike;
+  resource?: string;
   isEmpty: boolean;
   empty: ReactNode;
   loading?: 'card' | 'table';
@@ -72,7 +92,13 @@ export function QueryBody({
 }) {
   if (query.status === 'pending') return <LoadingState variant={loading} rows={rows} />;
   if (query.status === 'error') {
-    return <AdsProblem error={query.error} onRetry={() => void query.refetch()} />;
+    return (
+      <AdsProblem
+        error={query.error}
+        onRetry={() => void query.refetch()}
+        {...(resource ? { resource } : {})}
+      />
+    );
   }
   return isEmpty ? empty : children;
 }

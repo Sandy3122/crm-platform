@@ -166,7 +166,7 @@ Every task names its own reviewers in the task file. Not looked at again after t
 **Independent review of the milestone (2026-12-24), in two rounds:**
 1. First verdict: **NOT READY**, because of finding M1 (medium): what happens when the key for the list of erased people is missing.
 2. M1 was checked again and withdrawn as medium. Without the key an erasure of a person with an own number or e-mail is refused and nothing is changed (`src/platform/retention/index.ts:675`; test `test/retention.test.ts:164`), so nobody is erased without the mark that recognises them later.
-   Two small gaps are left, weight low: M12-20-F2.
+   Two small gaps were left, weight low: M12-20-F2 (built 2026-12-26).
 3. Last verdict, for `1ed400fd`: **READY TO CLOSE once #298, the repeated proofs and the last full run are green.** No high or medium finding is open. #298 and the proofs are green; the last full run is the one named in section 2. The other corrections of the review are in this note, the runbook and the lists.
 
 Gaps that stay: the points of section 0. Three of them are the coordinator's choice and wait for the owner (items 25 to 27).
@@ -197,10 +197,10 @@ Every one of them has its entry in `docs/build/TASKS-M12.md`.
 
 | Id | What | Due |
 |---|---|---|
-| **M12-29-F2** | The database roles on RDS: its master user is no superuser. With a stand-in user on a container the bootstrap stops half-way, and a second run stops earlier. Never tried on AWS | First production bootstrap |
-| **M12-20-F2** | Production starts neither the API nor the worker without `CRM_ERASURE_FINGERPRINT_KEY` (beside the identity keys in `assertApiProductionConfig`, and the same for the worker). Weight low. Two small gaps close with it: (1) `src/app/message-erasure.ts:99` leaves out WhatsApp senders known only by a user id when the key is missing, so such a person can come back unseen: refuse there too, with one test; (2) a refused erasure answers a plain 500: it should name `fingerprint_key_missing` | First deployment |
-| **M12-06b-F1** | A visit type text from Unite stays after an erasure (privacy). The first deployment serves the first real clinic | First deployment |
-| **M12-06b-F2** | `recipient_hash` uses one key for all clinics, so two exports side by side show shared patients (privacy) | First deployment |
+| **M12-29-F2** | The database roles on RDS: its master user is no superuser. **Built 2026-12-26** (branch `m12-29-f2-roles-on-rds`): the bootstrap now goes through with such a user, twice, and the rights end as with a superuser (`test/bootstrap-rds-master.test.ts`, and by hand in a `postgres:18` container from nothing). Still open: the dry run on an empty test database on RDS (runbook A0) | First production bootstrap |
+| **M12-20-F2** | **Built 2026-12-26** (branch `m12-29-f2-roles-on-rds`): production starts neither the API nor the worker without `CRM_ERASURE_FINGERPRINT_KEY`. Both gaps closed: the erasure of a WhatsApp sender known only by a user id is refused without the key, and a refused erasure answers 500 with `detail: fingerprint_key_missing` and logs that reason code (`test/erasure-key-production.test.ts`) | First deployment |
+| **M12-06b-F1** | A visit type text from Unite stays after an erasure (privacy). The first deployment serves the first real clinic. Built 2026-12-26; its grant is in migration 000097 | First deployment |
+| **M12-06b-F2** | `recipient_hash` uses one key for all clinics, so two exports side by side show shared patients (privacy). Built 2026-12-26: a key per business | First deployment |
 | **M12-20-F4** | **Files of an export have no end date** (privacy). An export that is done keeps its files until the clinic is deleted, and an erasure does not touch them. So a file made before an erasure still holds the erased person and can still be downloaded (`src/platform/http/routes/exports.ts:74-95` looks only at `done`). To build: the files go after a fixed number of days, at most the 35 days of the erasure lag (PADR-058 C); the export of a clinic that is being deleted stays until the deletion. Today exports answer 503 in production, so nothing is stored yet | Before the S3 files store |
 | **M12-20-F3** | The upgrade gate looks for the right tag name (owner's yes, item 24) | The second release that is deployed |
 
@@ -254,7 +254,7 @@ The steps with commands, for an operator: `docs/runbooks/deploy-release.md` (nev
    `CRM_ERASURE_FINGERPRINT_KEY` on the API, the workers **and** the operations host, before the first start; never change it later. Without the erasure key no customer with an own number or e-mail can be erased: the request fails and nothing is changed.
    In a business that already erased somebody, new visits, leads and older messages of unknown people wait until the key is set.
    The encrypted connection to RDS: `PGSSLMODE=verify-full` and `NODE_EXTRA_CA_CERTS` (runbook, step 3; part of the dry run in A0).
-2. Role bootstrap, **not before the roles on RDS are solved** (M12-29-F2) and M12-20-F2 is built. It refuses a missing or known password and a missing database name (M12-29). Never two at the same time. It sets the password of **every** role again to the value it is given, so give it the present ones.
+2. Role bootstrap, **not before the dry run on RDS has passed** (M12-29-F2 is built; runbook A0). It refuses a missing or known password and a missing database name (M12-29). Never two at the same time. It sets the password of **every** role again to the value it is given, so give it the present ones.
 3. `migrate`. In the wrong order it stops at 000079 ("role crm_identity_remover is missing") and leaves schema **78**. The final build needs the newest schema (`min` is 82 with M12-06d), so on 78 it refuses to start.
    An earlier build (`af908ec1`) still started on 78 and said nothing. A deployment must stop on a failed `migrate` all the same.
 4. Start the new copies. Wait until every old copy is gone.

@@ -56,6 +56,7 @@ export function MeaningForm({
   kind,
   row,
   gone = false,
+  initial,
   fieldsReady,
   names,
   fields,
@@ -67,6 +68,8 @@ export function MeaningForm({
   row?: MapRow | RuleRow;
   /** somebody else deleted the row since the sheet opened */
   gone?: boolean;
+  /** an add that starts with a URL value and a text (from "Waiting for a meaning"); the person can change both */
+  initial?: { urlName: string; pattern: string };
   /** the choice fields have been read: until then a field is neither "archived" nor missing */
   fieldsReady: boolean;
   names: readonly UrlName[];
@@ -78,7 +81,11 @@ export function MeaningForm({
   const queryClient = useQueryClient();
   // the version the person started from, and its values: they change only on "Reload", never because the list behind the
   // sheet was read again (that would let a save undo a colleague's change)
-  const [base, setBase] = useState<Values>(row ? valuesOf(row) : emptyValues(kind));
+  const [base, setBase] = useState<Values>(
+    row
+      ? valuesOf(row)
+      : { ...emptyValues(kind), ...(initial ? { ...initial, match: 'exact' as const } : {}) },
+  );
   const [version, setVersion] = useState(row?.version);
   const [values, setValues] = useState<Values>(base);
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});

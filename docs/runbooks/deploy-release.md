@@ -44,15 +44,36 @@ keys, operator issuers, mail sender, identity keys (`assertApiProductionConfig` 
 not checked by anybody, so check them yourself:**
 
 - `NODE_ENV=production` for the API, the worker and every command. Without it the production checks do not run. **Passwords and keys come from the secret store into the environment. Never type one in a command:** it stays in the shell's history and shows in the process list.
-- `CRM_DB_HOST` and `CRM_DB_NAME`. **Without them the API, the worker and every operator command (`npm run ops:…`, `tools/ops`) quietly mean `localhost` and `crm_dev`.** No message says so. If a database of that name runs on the
-  machine, or a tunnel ends there, the command works on the wrong one. Only the bootstrap refuses a missing name. Look before every command: `echo "$CRM_DB_HOST $CRM_DB_NAME"`.
-- `CRM_DB_PASSWORD`. The bootstrap refuses the development password; the API and the worker do not look.
+- `CRM_DB_HOST` and `CRM_DB_NAME`. The API, the worker and every operator command (`npm run ops:…`, `tools/ops`) do not start in production without them (M12-29-F2). An operator command says first which database and host it works on: read that line before you answer anything it asks.
+  A wrong value is not caught: with a tunnel the host can look right and still be the wrong database. Look before every command: `echo "$CRM_DB_HOST $CRM_DB_NAME"`.
+- `CRM_DB_PASSWORD`. The bootstrap refuses the development password. The API and the worker refuse to start without one, but do not look whether it is the development one.
 - `CRM_HTTP_HOST`. Without it the API listens on `127.0.0.1` only and the load balancer cannot reach it. `CRM_HTTP_PORT`: the port, 3000 when it is not set. It must be the port the load balancer asks.
 - `CRM_API_COPIES`: the number of API copies. The call limits are counted with it.
+- `CRM_WORKER_POOLS` (M15 C4, PADR-055 A): which work pools one worker runs, for example `a`, `b` or `c,d`. Not set: every pool, as one worker did before.
+  An empty value, an unknown name or a name given twice stops the start with a message that names the setting. One deployment per pool:
+  - **(a)** sends and writes to outside systems, **(b)** polls, inbox, sequencer, timers, most purges **and the scheduler**, **(c)** webhooks and the
+    ad-result sender, **(d)** exports, imports, recomputes, search rebuilds and notices, **(e)** AI, 0 copies until AI is on.
+  - **The scheduler goes with pool b.** It is every loop that belongs to no pool: the hourly checks of `startHourlySweeps` (admin role top-up, then per
+    business the arms of the inactivity and overdue sweeps, usage and renewal notices, purges of raw messages, feed, click ids, WhatsApp codes,
+    usage counts and webhooks, tracking and "Working source" setup, webhook keys and senders, Unite watches and the quiet check, ad connections,
+    rules and senders, search rebuilds; the clearing of offboarded clinics; the daily decision-due count; the messaging checks), and the 15-second
+    loop of `startWorkers` (reporting arms, oldest waiting item per pool, outcome-unknown and reporting alerts). All of them are safe when two copies
+    run them at once (dedupe keys and writes that can repeat; at most a warning line twice).
+  - **Every pool letter that has work must be in exactly one deployment, and `b` must be in one.** A pool in no deployment: its work waits and
+    nothing runs it. Pool b in no deployment: the scheduler runs nowhere either. Each worker without `b` writes `worker.scheduler_elsewhere`
+    at its start; a named pool with no work kinds (`e` today) writes `worker.pool_without_kinds`.
+  - **Run one copy per pool, above all of `c`.** The places per pool, per business, per webhook endpoint and per ad platform are counted in the memory
+    of one process: a second copy of the same pool doubles them.
+  - **Database connections:** every process, API or worker, opens up to 18 with the default sizes (`CRM_DB_APP_POOL` 10, dispatcher 2, router 2,
+    provisioner, eraser, connector and deleter 1 each), whatever pools it runs. Add up all processes, twice during a rolling deployment, and
+    keep the sum below `max_connections` of the database; make `CRM_DB_APP_POOL` smaller for small deployments.
+  - **Metrics:** the oldest waiting item per pool comes from the process with `b`, the counters from each pool's own process: collect from every
+    deployment, and set an alarm on the oldest waiting item of every pool (the one sign that a pool runs nowhere).
 - `CRM_ERASURE_FINGERPRINT_KEY`: the same on the API, the worker and the operations host. **Set it before the first start and never change it later.**
   Without the erasure key no customer with an own number or e-mail can be erased: the request fails and nothing is changed. In a business that already erased somebody, new visits, leads and older messages of unknown people wait until the key is set.
-  Today the program starts without it; it will refuse once M12-20-F2 is built, and that is due before the first deployment.
-  With a wrong key nothing complains in daily work. Compare the three places by hand now and after each change of secrets, and set an alarm on `reason_code = fingerprint_key_missing` in the log.
+  **The API and the worker do not start in production without it** (M12-20-F2): they stop at once with `CRM_ERASURE_FINGERPRINT_KEY must be set in production`. The operations host is not checked: set it there too.
+  **At the start the API and the worker refuse a key when at least 3 erasures were checked and not one fits** (`CRM_ERASURE_FINGERPRINT_KEY does not fit any of the erasures checked …`): the new copies stop and the old ones keep running. Put the right key back into the secret store and deploy again. One erasure that fits is enough to start; erasures that do not fit beside it, fewer than 3 that do not fit, or erasures of a key version that is not configured start with an alarm (`retention.erasure_key_unfit` with a count): look at those businesses (for example after a move) with the developers.
+  Every hour the worker checks again, and each logs `retention.erasure_key_unfit` with `reason_code = fingerprint_key_wrong` (or `fingerprint_key_missing`: a key version was dropped) for that business. Nothing stops. Set an alarm on both reason codes. Until a business has erased somebody nothing can be checked: compare the three places by hand now and after each change of secrets. The operations host is not checked.
 - `CRM_SIGNUP_DAILY_CAP=0`: signup stays closed until B10 is done. Without the setting it is 50 a day.
 - `CRM_DB_IDENTITY_REMOVER_PASSWORD`: only for the bootstrap and the operations host, **never** for the API or the worker.
 - The stores (M15 C1/C2), **the same on the API, the worker and the operations host**, or an offboarding there looks in another store and removes
@@ -76,12 +97,21 @@ not checked by anybody, so check them yourself:**
 **A0. Three repairs must be in the release first, and one dry run on RDS.** [never] Do not run A2 on a production database before all are done. Look in `docs/build/TASKS-M12.md`:
 
 - **M12-29-F1**: status `done` (pull request #296). Without it a bootstrap that stopped half-way says `kept` and `roles ready` at the next run, although the database is not finished.
-- **The master user of RDS** (M12-29-F2, see A2): the bootstrap was seen to go through with a user of that kind, on an empty test database on RDS.
-- **M12-20-F2**: the API and the worker refuse to start without the erasure key.
+- **The master user of RDS** (M12-29-F2, see A2): built 2026-12-26 and tried on PostgreSQL 18 with a stand-in user. Still needed: the bootstrap was seen to go through with the real master user, on an empty test database on RDS (the dry run below).
+- **M12-20-F2**: the API and the worker refuse to start without the erasure key. Built 2026-12-26: start the worker once without the key in the dry run and see that line.
 
 **The dry run:** an empty test database on RDS with the version and settings of the real one. Go through A2 to A5 there. It must show the roles (above) and **the encrypted connection**:
 with the settings of step 3 the bootstrap, the migration, the worker and the API connect. Then look as the master user: `select usename, ssl from pg_stat_ssl join pg_stat_activity using (pid) where usename like 'crm_%'` must say `t` in each row.
 Then take `NODE_EXTRA_CA_CERTS` away and start the API once: `/readyz` must say 503. If it still says ready, nobody checks the certificate: stop and ask the developers.
+
+**The catalog check on the RDS database, right after A3 (the migration).** [code, never on AWS] It shows whether the roles of Amazon itself (`rds_superuser`, `rdsadmin` and others) gave one of our roles a membership or a right it must not have.
+Run it as `crm_owner`, the same user and password as A3: it can connect and the check only reads the catalog. The master user has no right of its own on that database after the bootstrap, and should not get one for this. Same terminal, with the settings of step 3 (`PGSSLMODE`, `NODE_EXTRA_CA_CERTS`) and `PGPASSWORD` still set from A3:
+
+```
+NODE_ENV=production CATALOG_DATABASE_URL="postgres://crm_owner@$CRM_DB_HOST:${CRM_DB_PORT:-5432}/$CRM_DB_NAME" node tools/checks/db-catalog.ts
+```
+
+You must see `db-catalog: OK`. Any `FAIL` line (for example `role crm_app: member of …`): stop, no deployment, and send the lines to the developers. They name roles and tables, never data or a password.
 
 If one is open or the dry run failed: stop, no deployment today.
 
@@ -112,17 +142,25 @@ when you have looked and it is empty, a database administrator removes it; then 
 
 **Never two bootstraps at the same time.** [Mac] Of two that were started together one stopped with `tuple concurrently updated`; the other finished, and one more run was fine. One person runs it, on one machine.
 
-**[never] The master user of RDS. Expect it to stop here; this is not solved.** AWS: the master user is `NOSUPERUSER … CREATEDB CREATEROLE NOREPLICATION`, and nobody gets the superuser
+**[never on AWS] The master user of RDS (M12-29-F2, built 2026-12-26).** AWS: the master user is `NOSUPERUSER … CREATEDB CREATEROLE NOREPLICATION`, and nobody gets the superuser
 ([Understanding the rds_superuser role](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Appendix.PostgreSQL.CommonDBATasks.Roles.rds_superuser.html), read 2026-12-24).
-Tried on 2026-12-24 on a Mac, PostgreSQL 18, in a container, with a stand-in user that has just these rights (RDS can differ, it has roles of its own):
+With such a user the bootstrap did not work before; now it does:
 
-| Step | What happened | Why (PostgreSQL 18 manual, read 2026-12-24) |
+| Step | Before (2026-12-24) | Now |
 |---|---|---|
-| make the nine roles | worked the first time | |
-| make the database with `crm_owner` as its owner | `must be able to SET ROLE "crm_owner"` | ["you must be able to SET ROLE to that role"](https://www.postgresql.org/docs/18/sql-createdatabase.html) |
-| run it again, also at every upgrade (B4) | `permission denied to alter role` | the command says "no superuser" for each role again, and [a user without superuser may not touch that setting, not even to switch it off](https://www.postgresql.org/docs/18/sql-alterrole.html) |
+| make the nine roles | worked | the same |
+| make the database with `crm_owner` as its owner | `must be able to SET ROLE "crm_owner"` ([manual](https://www.postgresql.org/docs/18/sql-createdatabase.html)) | for this step only, the master user is made a member of `crm_owner` and taken out again at the end, also when the step fails |
+| run it again, also at every upgrade (B4) | `permission denied to alter role` (only a superuser may say "no superuser" or "no BYPASSRLS", [manual](https://www.postgresql.org/docs/18/sql-alterrole.html)) | it does not say them for a role that is already there; after every run it checks that none of the nine roles has more than LOGIN, and stops naming the role if one has |
 
-Not reached, so unknown: the extensions, and the rights on the schema `public`. Try all of it on an empty test database on RDS before the day of the deployment.
+Tried on 2026-12-26 on PostgreSQL 18 with a stand-in user that has just these rights: `created`, `kept`, `kept`, all migrations, `db-catalog: OK`. The rights end as with a superuser. The extensions belong to the master user.
+After the bootstrap the master user has no right of its own on the new database, and no membership in `crm_owner` (the bootstrap checks it at its end and stops if one is left; the next run also takes away one that a killed run left).
+**But the master user is as powerful as the owner, and stays so.** It keeps ADMIN on all nine roles, because it made them, and RDS cannot take that away: at any time it can make itself a member of `crm_owner`, or give any role a new password. So:
+- keep its password only in AWS Secrets Manager; nobody keeps a copy;
+- rotate it right after the bootstrap (and after every later bootstrap or upgrade that used it);
+- set an alarm on every login of the master user (RDS log export of connections to CloudWatch, a filter on its user name);
+- never give it to the API, the worker or any command other than the bootstrap and step L1 below.
+**L1. Extension updates run as the master user too.** The five extensions belong to it, so `ALTER EXTENSION … UPDATE` (after an RDS engine upgrade, when AWS or the developers say so) is run by the master user, on the application database. To connect there it gives itself the membership for that step only, as the bootstrap does, in `psql` on the database `postgres`: `grant crm_owner to current_user with inherit true, set true;`, then connect to the application database and run the update, then back on `postgres`: `revoke crm_owner from current_user;`. Check after: `select 1 from pg_auth_members where roleid = 'crm_owner'::regrole and member = current_user::regrole and (set_option or inherit_option)` gives no row (the next bootstrap stops otherwise). Never as `crm_owner` or an application role.
+**Not tried on RDS itself:** what its own roles (`rds_superuser`, `rdsadmin`) and its parameter group add. Go through it in the dry run of A0 before the day of the deployment. If it stops there: stop, no deployment, and ask the developers.
 
 **A3. Migrate.** [Mac: from empty to schema 82, a few seconds] [code: the password in `PGPASSWORD`]
 
@@ -239,6 +277,8 @@ an earlier build (`af908ec1`) started on 78 with 79 and 80 missing, ready, no wa
 
 **B8. The worker, then the API.** [Mac: one copy of each, not a rolling deployment] Start the new worker first, then the new API copies one after the other. Stop an old copy only when a new one is ready.
 
+**A release with M16-08f part F2 (messages of an automation about a lead): workers first, and no old worker left.** Start the new workers, then stop EVERY old worker, and only then start the first new API copy. An old worker cannot run a lead message: it fails and is tried again until a new worker takes it, or it ends in the dead letters (nothing is sent twice, nothing silently). An old API cannot publish one. (`05f` §47, release order.)
+
 ```
 NODE_ENV=production npm run start:worker
 NODE_ENV=production npm run start:api
@@ -246,7 +286,7 @@ NODE_ENV=production npm run start:api
 
 Both with all settings of step 3 in their environment. The API needs `CRM_HTTP_HOST` and `CRM_HTTP_PORT`; the load balancer and the `curl` below ask that port.
 
-- Worker: you must see `worker.started` in the log. `worker.schema_not_usable` with exit code 1: the schema is below `min`. Back to B7. No work is lost, it waits.
+- Worker: you must see `worker.started` in the log; its `pool` field names the pools of that copy and `reason_code` says `scheduler_here` in exactly one deployment (the one with b). `worker.schema_not_usable` with exit code 1: the schema is below `min`. Back to B7. No work is lost, it waits.
 - API: `curl -s http://<copy>:<CRM_HTTP_PORT>/readyz` must say `{"status":"ready"}`. 503 `schema_out_of_range`: back to B7. 503 `database_unavailable`: address, password or
   encryption of the database. No answer at all: the process ended; the last log line names the missing setting.
 
@@ -397,6 +437,10 @@ Where it comes from: the 410 was seen [Mac]; the 400 was read in the code of M11
 
 **Going back below schema 91 (M16-11a):** the old code does not record a customer's yes or no to sharing results with ad platforms from a form or webhook, and nothing catches it up later. First ask: `select count(*) from inbound.form_field_map
 where kind = 'ad_sharing'`. If the answer is not 0, choices ticked while the old code runs are lost: tell the businesses, or do not go back. The same holds for people merged or erased in that time: run those erasures again on the new code.
+
+**Going back below schema 96 (M16-08f):** the old code makes leads without the mark of how the request came in, and nothing fills it later: such a lead gets no automatic answer. It also does not know the webhook mapping "submitted at" and dates those leads at their arrival. The same holds for old copies that still run during a release: start the new workers first, then the new API (step B8 says it). No message goes out by mistake in either case.
+
+**Going back below schema 97 (M16-08d B6):** the old code does not read the click mark of a lead, so a condition "is there a click id" again answers by the lead's age (a click older than the lead can read "empty" after its id was deleted), and it makes admin Tasks without the link to their automation. The triggers keep setting the mark while old code runs, so nothing is lost: going forward again, the marks are right. Start the new workers first, then the new API (step B8). No message goes out by mistake.
 
 **Loading the backup of B1 is the last way.** Everything the clinics did since then is lost, and messages that already went out are not known any more. Only with the owner's yes. Afterwards, before the API is
 opened: `docs/runbooks/restore-tenant.md`, section 6 (a new id for every change feed; webhook keys). [never]

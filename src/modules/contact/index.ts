@@ -7,6 +7,8 @@ export {
   type AdSharingRecord,
   type AdSharingState,
   type AdSharingStatus,
+  adMatchPointKinds,
+  adMatchPoints,
   adSharingHistory,
   adSharingState,
   adSharingStatus,
@@ -138,6 +140,7 @@ export {
   type SearchHit,
   type SearchRouteDeps,
 } from './search-routes.ts';
+export { contactTagsSeenBy } from './seen.ts';
 export { MAX_SUGGESTIONS, registerContactSuggestRoutes } from './suggest-routes.ts';
 export { registerContactTagRoutes, type TagRouteDeps } from './tag-routes.ts';
 export {

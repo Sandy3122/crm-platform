@@ -83,8 +83,11 @@ export const EXPORT_FORMAT = 'crm-tenant-export';
  * 14 (M16-11b): the ad-result settings, Location switches, rules and send records (an older export holds none).
  * 15 (M16 C0): the connections to Meta and Google without their tokens, and the setting `send_website_leads` (an older export
  *    holds neither).
+ * 16 (M16-08f F2a): new column only, how a lead's request came in (an older export's leads load without it: no automatic answer).
+ * 17 (M16-08d B6): new columns only: the click names a Lead ever held (an older export's leads load without the mark: the age
+ *    rule decides "no click id"), and the automation of an admin Task (an older export's Tasks load without it).
  */
-export const EXPORT_FORMAT_VERSION = 15;
+export const EXPORT_FORMAT_VERSION = 17;
 /** what a restore reads (every format so far); it reports the entity types an older export does not hold */
 export const EXPORT_FORMAT_VERSIONS_READ: readonly number[] = Array.from(
   { length: EXPORT_FORMAT_VERSION },

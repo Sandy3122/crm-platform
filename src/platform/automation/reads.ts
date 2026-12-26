@@ -17,7 +17,8 @@ import {
   parseFieldRef,
 } from './conditions.ts';
 import type { ActionDef, AutomationRegistry, RecordPath, TriggerDef } from './registry.ts';
-import { allStepsOf, setupsOf } from './setups.ts';
+import { allStepsOf, OLD_FORM_SETUP_ID, setupsOf } from './setups.ts';
+import { type Use, usesOf } from './uses.ts';
 
 export type WorkflowStatus = 'draft' | 'active' | 'paused' | 'archived';
 export type RunState = 'waiting' | 'completed' | 'exited' | 'dropped' | 'blocked';
@@ -275,6 +276,11 @@ export async function listRuns(
     entityType?: string;
     entityId?: string;
     state?: RunState;
+    /**
+     * M16-08d B6: only the runs of this Setup, in the query (a page stays full). A run without a Setup id (made before Setups)
+     * belongs to the first Setup, which an older automation was converted to (`setup_1`), so that id also takes those.
+     */
+    setupId?: string;
     /** only the runs this viewer may see (`visibleRunsOf`), filtered in the query so a page stays full */
     visible?: VisibleRuns;
   },
@@ -287,6 +293,8 @@ export async function listRuns(
     if (q.entityType) query = query.where('entity_type', '=', q.entityType);
     if (q.entityId) query = query.where('entity_id', '=', q.entityId);
     if (q.state) query = query.where('state', '=', q.state);
+    if (q.setupId !== undefined)
+      query = query.where(sql<boolean>`coalesce(setup_id, ${OLD_FORM_SETUP_ID}) = ${q.setupId}`);
     return query;
   });
 }
@@ -641,9 +649,16 @@ export async function hiddenConditionIds(
   definition: unknown,
   /** catalogues already built, by record type, so several definitions cost one catalogue each */
   catalogues: Map<string, FieldCatalogue> = new Map(),
+  /**
+   * M16-08e ("try it"): an archived field or fact the viewer holds the right of is not hidden. A condition on it answers
+   * `blocked` before any value is read, as a run does. One that was never there stays hidden, so a try never confirms a name.
+   */
+  opts: { archivedReadable?: boolean } = {},
 ): Promise<Set<string>> {
   const hidden = new Set<string>();
   const grants = await access.grants();
+  const readable = (catalogue: FieldCatalogue, ref: string): boolean =>
+    opts.archivedReadable ? catalogue.permits(grants, ref) : catalogue.canRead(grants, ref);
   for (const raw of allStepsOf(definition)) {
     const c = raw as Partial<ConditionStep> & { fact?: unknown; field?: unknown };
     const act = raw as { type?: unknown; id?: unknown; action?: unknown; params?: { field?: unknown } };
@@ -667,7 +682,7 @@ export async function hiddenConditionIds(
         );
         catalogues.set(entity, catalogue);
       }
-      if (!catalogue.canRead(grants, field)) hidden.add(act.id);
+      if (!readable(catalogue, field)) hidden.add(act.id);
       continue;
     }
     if (c.type !== 'condition' || typeof c.id !== 'string') continue;
@@ -696,7 +711,7 @@ export async function hiddenConditionIds(
       );
       catalogues.set(entity, catalogue);
     }
-    if (!catalogue.canRead(grants, ref)) hidden.add(c.id);
+    if (!readable(catalogue, ref)) hidden.add(c.id);
   }
   return hidden;
 }
@@ -814,4 +829,33 @@ export async function hasHiddenRuns(tx: TenantTx, workflowId: string, v: Visible
     .limit(1)
     .executeTakeFirst();
   return r !== undefined;
+}
+
+/**
+ * M16-08d B6: every automation that is not archived, with what it names (`usesOf`, the definition read through setups.ts): its
+ * published version (active or paused; a never-published automation's definition counts as its draft) and its draft. Ordered
+ * by name, then id. Read inside the caller's tenant transaction: another tenant's automations are not there.
+ */
+export async function workflowUses(
+  tx: TenantTx,
+  automation: AutomationRegistry,
+): Promise<{ id: string; name: string; status: WorkflowStatus; published: Use[]; draft: Use[] }[]> {
+  const rows = await tx.db
+    .selectFrom('platform.workflow')
+    .select(['id', 'name', 'status', 'definition', 'draft_definition'])
+    .where('status', '<>', 'archived')
+    .orderBy('name')
+    .orderBy('id')
+    .execute();
+  return rows.map((r) => {
+    const live = r.status === 'active' || r.status === 'paused';
+    const draftDefinition = r.draft_definition ?? (live ? null : r.definition);
+    return {
+      id: r.id,
+      name: r.name,
+      status: r.status,
+      published: live ? usesOf(r.definition, automation) : [],
+      draft: draftDefinition === null ? [] : usesOf(draftDefinition, automation),
+    };
+  });
 }

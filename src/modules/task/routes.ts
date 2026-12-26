@@ -8,6 +8,7 @@
 // id and a task outside the caller's scope answer the same 404. Title and completion note are never filters.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
+import { getWorkflow } from '../../platform/automation/reads.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
@@ -33,6 +34,7 @@ import {
   StaleTaskVersion,
   type TaskCtx,
   type TaskRecord,
+  taskWorkflowOf,
   updateTask,
 } from './commands.ts';
 
@@ -405,6 +407,39 @@ export function registerTaskRoutes(app: FastifyInstance, pipeline: Pipeline, dep
         reply.header('etag', `"${rec.version}"`);
         return present(rec);
       }),
+  );
+
+  // M16-08d B6: the automation a Task is about (an admin Task of the engine, the restore notice about new visits). The Task
+  // schema is closed, so this is its own route. The Task must be visible by the Task rule AND the caller may see automations
+  // (`workflows.view`, for the whole business); a Task without one, another tenant's, or a caller without the right: one 404.
+  app.get<{ Params: { id: string } }>(
+    '/v1/tasks/:id/automation',
+    {
+      schema: {
+        response: {
+          200: {
+            type: 'object',
+            required: ['workflow_id', 'name', 'status'],
+            properties: {
+              workflow_id: { type: 'string' },
+              name: { type: 'string' },
+              status: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const body = await pipeline.run(req, async (p) => {
+        const rec = await visible(p, req, req.params.id);
+        if (!(await p.access.grants()).has('workflows.view')) throw new ProblemError('not_found');
+        const workflowId = await taskWorkflowOf(p.tx, rec.id);
+        const w = workflowId ? await getWorkflow(p.tx, workflowId) : undefined;
+        if (!w) throw new ProblemError('not_found');
+        return { workflow_id: w.id, name: w.name, status: w.status };
+      });
+      return reply.header('cache-control', 'no-store').send(body);
+    },
   );
 
   app.patch<{

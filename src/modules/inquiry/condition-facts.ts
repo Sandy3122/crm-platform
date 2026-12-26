@@ -13,7 +13,17 @@
 //  * fail closed: a lead that is gone is `blocked_record_gone` (an erased lead or Contact is stopped before every
 //    condition, src/app/workflow-people.ts); a Contact that cannot be read (merged away, not there) is
 //    `blocked_no_contact` for "repeated". Never "empty" when in doubt.
-// URL values and click ids (part 2) are more facts in this same port.
+// Part 2 (URL values and click ids), more facts in this same port, per business (its kept URL names):
+//  * `inquiry.latest_url.<name>` / `inquiry.first_url.<name>`: a kept URL value, read by THE rule of visit-read.ts
+//    (`visitValue`: latest = the latest touch or the only one; first = the first, no fallback). Text, all text operators,
+//    plain digits allowed as a typed value (campaign ids; amendment 3 to PADR-101). A name like `email` or `phone`
+//    (`isPersonalUrlName`) offers only "is filled in" and "is empty". A name whose mapping points to a field with a right
+//    (`shutUrlNames`, read with no grants, as the paths of M16-08c) is no condition field: such a value never reaches a run;
+//  * `inquiry.click.<name>`: only "is there one" (the id is never compared, read or shown: click-kept.ts). "None" is
+//    answered only when none can have been deleted: the Lead never held that name (its mark, migration 000097), or, for a
+//    Lead without the mark, while it is young enough; else `blocked_value_expired`;
+//  * a URL name that is later ignored, removed or mapped to a field with a right is no longer declared: publish answers
+//    `unknown_field`, a run `blocked_unknown_field` (never "empty").
 import type {
   FactChoice,
   FactValue,
@@ -22,9 +32,12 @@ import type {
 } from '../../platform/automation/conditions.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { isUuid } from '../../platform/ids.ts';
-import type { FieldDef } from '../../platform/policy/index.ts';
+import { type FieldDef, Grants, type PermissionCatalogue } from '../../platform/policy/index.ts';
 import { contactReadableForTags } from '../contact/index.ts';
+import { clickIdMayBeDeleted, clickIdsKept } from './click-kept.ts';
 import { SOURCE_CATEGORIES } from './commands.ts';
+import { isPersonalUrlName, keptTrackingNames, loadTracking } from './tracking.ts';
+import { shutUrlNames, visitValue } from './visit-read.ts';
 
 const ENTITY = 'inquiry';
 const VIEW = 'inquiries.view';
@@ -247,11 +260,111 @@ async function readFact(
   }
 }
 
-export const inquiryConditionFacts: RecordFactsPort = {
-  entityType: ENTITY,
-  facts: async () => FACTS,
-  locationFact: 'inquiry.location',
-  liveOptions: liveIds,
-  choices: choicesOf,
-  read: readFact,
-};
+const LATEST = `${ENTITY}.latest_url.`;
+const FIRST = `${ENTITY}.first_url.`;
+const CLICK = `${ENTITY}.click.`;
+/** click ids that come without a URL name of the business (cookies with `fbclid`, the WhatsApp click with the lead) */
+const ALWAYS_CLICKS: readonly string[] = ['fbc', 'fbp', 'ctwa_clid'];
+const NO_GRANTS = new Grants([]);
+const isUrlFactId = (factId: string): boolean =>
+  factId.startsWith(LATEST) || factId.startsWith(FIRST) || factId.startsWith(CLICK);
+
+/**
+ * Part 2: the URL values and click ids this business keeps now, as facts; built once per transaction (a try or a publish
+ * with many conditions reads tracking once). Keyed by the transaction object itself, so nothing is kept across transactions
+ * or businesses, and the entry goes with the transaction.
+ */
+const urlFactsOfTx = new WeakMap<object, Promise<RecordFact[]>>();
+function urlFacts(tx: TenantTx, permissions: PermissionCatalogue): Promise<RecordFact[]> {
+  let built = urlFactsOfTx.get(tx.db);
+  if (!built) {
+    built = buildUrlFacts(tx, permissions);
+    // a failed read is not kept: the next caller in the same transaction asks again
+    built.catch(() => urlFactsOfTx.delete(tx.db));
+    urlFactsOfTx.set(tx.db, built);
+  }
+  return built;
+}
+
+async function buildUrlFacts(tx: TenantTx, permissions: PermissionCatalogue): Promise<RecordFact[]> {
+  const kept = keptTrackingNames(await loadTracking(tx));
+  const shut = await shutUrlNames(tx, { grants: NO_GRANTS, permissions });
+  const labels = new Map(
+    (await tx.db.selectFrom('inquiry.url_value').select(['name', 'label']).execute()).map((r) => [
+      r.name,
+      r.label,
+    ]),
+  );
+  const out: RecordFact[] = [];
+  for (const name of kept.values.filter((n) => !shut.has(n)).sort()) {
+    const label = labels.get(name) ?? name;
+    const personal = isPersonalUrlName(name);
+    for (const prefix of [LATEST, FIRST])
+      out.push({
+        field: def(`${prefix.slice(ENTITY.length + 1)}${name}`, 'text', label),
+        plainNumbers: true,
+        ...(personal ? { presenceOnly: true } : {}),
+      });
+  }
+  for (const name of [...new Set([...kept.clicks, ...ALWAYS_CLICKS])].sort())
+    out.push({ field: def(`click.${name}`, 'text', name), presenceOnly: true });
+  return out;
+}
+
+/** Part 2: a URL value or a click id of the lead now (the fact is declared: evaluateFact checked it just before). */
+async function readUrlFact(
+  tx: TenantTx,
+  inquiryId: string,
+  lead: LeadRow,
+  factId: string,
+  permissions: PermissionCatalogue,
+  now: Date | undefined,
+): Promise<FactValue | null | { blocked: string }> {
+  if (factId.startsWith(CLICK)) {
+    const name = factId.slice(CLICK.length);
+    if ((await clickIdsKept(tx, inquiryId)).some((c) => c.name === name)) return 'present';
+    // "none" only when none can have been deleted: the Lead's mark of the names it held (000097), else the age rule
+    if (await clickIdMayBeDeleted(tx, inquiryId, name, now)) return { blocked: 'blocked_value_expired' };
+    return null;
+  }
+  const which = factId.startsWith(LATEST) ? 'latest' : 'first';
+  const name = factId.slice((which === 'latest' ? LATEST : FIRST).length);
+  return visitValue(tx, inquiryId, name, which, {
+    grants: NO_GRANTS,
+    permissions,
+    locationId: lead.location_id,
+  });
+}
+
+/** The facts port of leads; `permissions` is the one permission catalogue (for the rule of `shutUrlNames`). */
+export function inquiryConditionFacts(permissions: PermissionCatalogue): RecordFactsPort {
+  return {
+    entityType: ENTITY,
+    facts: async (tx) => [...FACTS, ...(await urlFacts(tx, permissions))],
+    // a fact that is no URL value or click id is found without reading the business's tracking settings
+    factOf: async (tx, factId) =>
+      isUrlFactId(factId)
+        ? (await urlFacts(tx, permissions)).find((f) => f.field.id === factId)
+        : FACTS.find((f) => f.field.id === factId),
+    locationFact: 'inquiry.location',
+    liveOptions: liveIds,
+    choices: choicesOf,
+    // M16-08d B6: what a condition on a fact names, for the "used by" warning: a stage by id, a URL name by code
+    usesOf: (factId, values) => {
+      if (factId === `${ENTITY}.stage`)
+        return values.filter(isUuid).map((v) => ({ kind: 'stage' as const, id: v.toLowerCase() }));
+      if (factId.startsWith(LATEST)) return [{ kind: 'url_name', id: factId.slice(LATEST.length) }];
+      if (factId.startsWith(FIRST)) return [{ kind: 'url_name', id: factId.slice(FIRST.length) }];
+      if (factId.startsWith(CLICK)) return [{ kind: 'url_name', id: factId.slice(CLICK.length) }];
+      return [];
+    },
+    read: async (tx, run, factId, at) => {
+      if (run.entityType === ENTITY && isUrlFactId(factId)) {
+        const lead = await leadOf(tx, run.entityId);
+        if (!lead) return { blocked: 'blocked_record_gone' };
+        return readUrlFact(tx, run.entityId, lead, factId, permissions, at?.now);
+      }
+      return readFact(tx, run, factId);
+    },
+  };
+}

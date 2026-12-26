@@ -239,6 +239,15 @@ export function buildServer(deps: {
   app.setNotFoundHandler(async (_req, reply) => sendProblem(reply, 'not_found'));
   app.setErrorHandler(async (err: FastifyError | ProblemError, req, reply) => {
     if (err instanceof ProblemError) {
+      // a 500 the code chose (M12-20-F2: a missing server setting, such as the erasure key) is logged like any other, with
+      // its reason when that is a code (never free text); the alarm on `reason_code` finds it
+      if (err.code === 'internal_error')
+        log.error('http.unhandled_error', {
+          error_code: 'internal_error',
+          ...(/^[a-z_]{1,64}$/.test(err.extra?.detail ?? '') ? { reason_code: err.extra?.detail } : {}),
+          route: req.routeOptions?.url ?? 'unknown',
+          method: req.method,
+        });
       if (err.retryAfterSeconds !== undefined) reply.header('retry-after', String(err.retryAfterSeconds));
       return sendProblem(reply, err.code, err.extra);
     }

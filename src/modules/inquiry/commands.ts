@@ -19,7 +19,7 @@
 import { audit } from '../../platform/audit/index.ts';
 import { exitRunsOfRecord } from '../../platform/automation/records.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
-import type { SourceCategory } from '../../platform/db/schema.ts';
+import type { RequestChannel, SourceCategory } from '../../platform/db/schema.ts';
 import { type EventBus, type EventInput, isEventOrigin } from '../../platform/events/index.ts';
 import { recordChange } from '../../platform/feed/index.ts';
 import {
@@ -89,6 +89,7 @@ export const SOURCE_CATEGORIES: readonly SourceCategory[] = [
 ];
 const LINK_METHODS: readonly AttendeeLinkMethod[] = ['exact', 'auto_matched', 'staff_confirmed'];
 const PROVENANCE = /^(captured|imported:[a-z][a-z0-9_]{0,31})$/;
+const REQUEST_CHANNELS: readonly RequestChannel[] = ['website', 'webhook', 'meta_form'];
 const AD_CODE = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 export interface FirstTouch {
@@ -386,6 +387,36 @@ export async function lockInquiryForChange(
 }
 
 /**
+ * M16-08f F2: how a lead's request came in, as an automation's answer needs it (05f §47 addition B): the channel lead intake
+ * recorded (`website`, `webhook`, `meta_form`; null: typed by staff, sent through the public API, loaded, or a webhook whose
+ * "submitted at" could not be used), the first touch's provenance and time, and when the lead was stored. Ids and codes
+ * only. Undefined: no such lead here (another tenant's reads as missing).
+ */
+export async function leadRequestOf(
+  tx: TenantTx,
+  inquiryId: string,
+): Promise<
+  | { channel: RequestChannel | null; provenance: string; firstTouchAt: Date | null; createdAt: Date }
+  | undefined
+> {
+  if (!isUuid(inquiryId)) return undefined;
+  const r = await tx.db
+    .selectFrom('inquiry.inquiry as i')
+    .leftJoin('inquiry.first_touch as f', 'f.inquiry_id', 'i.id')
+    .select(['i.created_at', 'f.request_channel', 'f.provenance', 'f.first_touch_at'])
+    .where('i.id', '=', inquiryId)
+    .executeTakeFirst();
+  if (!r) return undefined;
+  return {
+    channel: r.request_channel ?? null,
+    // no first touch row at all: nothing proves a request
+    provenance: r.provenance ?? 'unknown',
+    firstTouchAt: r.first_touch_at ?? null,
+    createdAt: new Date(r.created_at),
+  };
+}
+
+/**
  * M16-08c (PADR-101 amendment): a field, stage or Location changed by an automation is not activity of the business, so it
  * leaves the inactivity clock alone; otherwise an automation that touches leads would keep dead leads open for ever. An
  * assignment counts as activity whatever made it (by role or a named person), as it always did, and so does a REOPEN (a
@@ -492,6 +523,12 @@ export interface CreateInquiryInput {
   assigneeMembershipId?: string;
   custom?: InquiryCustomWrite;
   firstTouchAt?: Date;
+  /**
+   * M16-08f F2a: how the person's request came in (a website form, an incoming webhook, a Meta lead form). Set by lead intake
+   * ONLY (src/app/lead-intake.ts), once: the public API and staff never set it (their body does not know the field), and the
+   * first touch is never updated. It needs the provenance `captured`.
+   */
+  requestChannel?: RequestChannel;
   /** M16-02: the website visit that made the Lead; what breaks a limit is dropped and counted, never refused */
   visit?: VisitInput;
 }
@@ -530,6 +567,11 @@ function validateAttribution(input: CreateInquiryInput): void {
   )
     bad('source_category', 'invalid');
   if (input.provenance !== undefined && !PROVENANCE.test(input.provenance)) bad('provenance', 'invalid');
+  if (input.requestChannel !== undefined) {
+    if (!REQUEST_CHANNELS.includes(input.requestChannel)) bad('request_channel', 'invalid');
+    // a request the person made is captured, never imported
+    if ((input.provenance ?? 'captured') !== 'captured') bad('request_channel', 'invalid');
+  }
   for (const [field, v] of [
     ['campaign_id', input.campaignId],
     ['adset_id', input.adsetId],
@@ -625,6 +667,7 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
       wa_source_type: input.waSourceType ?? null,
       first_touch_at: input.firstTouchAt ?? now,
       captured_at: now,
+      request_channel: input.requestChannel ?? null,
     })
     .execute();
   const visit = parseVisit(input.visit, now);
