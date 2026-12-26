@@ -159,6 +159,36 @@ export async function runnableTenantIds(db: Database): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
+/** One business's id with what the dispatcher role may see of it (id, state, mode; nothing else of the tenant). */
+export interface BusinessIdState {
+  id: string;
+  state: string;
+  mode: string;
+}
+
+/**
+ * The operator console's list (M17-06): one page of business ids, newest id first, narrowed in SQL by what the dispatcher
+ * may see (state, one whole id), with the total. Read as the dispatcher role; ids, states and modes only.
+ */
+export async function businessIdPage(
+  db: Database,
+  filter: { state?: string | undefined; id?: string | undefined; offset: number; limit: number },
+): Promise<{ rows: BusinessIdState[]; total: number }> {
+  return db.withDispatcher(async ({ db: d }) => {
+    let q = d.selectFrom('platform.tenant');
+    if (filter.state) q = q.where('state', '=', filter.state as never);
+    if (filter.id) q = q.where('id', '=', filter.id);
+    const rows = await q
+      .select(['id', 'state', 'mode'])
+      .orderBy('id', 'desc')
+      .offset(filter.offset)
+      .limit(filter.limit)
+      .execute();
+    const total = await q.select((eb) => eb.fn.countAll<string>().as('n')).executeTakeFirstOrThrow();
+    return { rows: rows as BusinessIdState[], total: Number(total.n) };
+  });
+}
+
 /**
  * The ids of the tenants being offboarded, for the one job that goes on in some of them: the clearing of raw messages in a
  * clinic that was moved out (M12-07). The job itself asks each tenant whether it applies. Ids only, as the dispatcher role.

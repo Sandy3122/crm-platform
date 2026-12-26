@@ -6,8 +6,13 @@
 // from the dispatcher role (the one role that may see every tenant's id and state, as listDecisionDue does); each business's
 // facts are then read inside its OWN tenant transaction (`withTenant`), where row level security shows only that business:
 // its tenant row, its plan row, two counts (staff seats as the cap check counts them, Locations), its last bundle and the
-// decision-due rule of src/platform/billing. Filters, search and paging run on the server over those facts. One short
-// transaction per business: fine for the businesses we run; a definer read function is the change if it is measured slow.
+// decision-due rule of src/platform/billing. The list pages FIRST: without a filter that needs a business's own data, one
+// page of ids comes from the dispatcher (state and a whole id narrowed in SQL) and only that page's businesses are opened.
+// A filter on plan, country, decision-due or a name part has to look inside each business: it walks the ids newest first,
+// a chunk at a time, and stops as soon as the page is full and one more match shows there is a next page (the total is
+// then unknown: null). A business that cannot be read never fails the list: it comes back as an "unreadable" row (id,
+// state, mode) and the route logs its id and error code. A read function across businesses would need a change to the
+// release gate (tools/checks/db-catalog.ts forbids SECURITY DEFINER functions): the owner's decision, not taken here.
 import { decisionDueOf } from '../billing/index.ts';
 import { effectiveBundles } from '../billing/read.ts';
 import type { Database } from '../db/index.ts';
@@ -16,12 +21,14 @@ import { countStaffSeats } from '../identity/seats.ts';
 import { isUuid } from '../ids.ts';
 import { limitsIn } from '../limits/resolver.ts';
 import { findPack, packCountries } from '../locale/index.ts';
+import { businessIdPage, tenantStateOf } from '../tenancy/index.ts';
 
 export const BUSINESS_STATES = ['provisioning', 'active', 'suspended', 'offboarding', 'deleted'] as const;
 export type BusinessState = (typeof BUSINESS_STATES)[number];
 
 /** One row of the list: the business's own facts and counts. */
 export interface BusinessRow {
+  readable: true;
   id: string;
   name: string;
   countryCode: string;
@@ -79,11 +86,24 @@ export interface BusinessFilter {
   pageSize?: number | undefined;
 }
 
+/** A business whose facts could not be read just now: what the dispatcher knows of it, never a failed list. */
+export interface UnreadableRow {
+  readable: false;
+  id: string;
+  state: BusinessState;
+  mode: 'normal' | 'maintenance';
+}
+
 export interface BusinessPage {
-  items: BusinessRow[];
-  total: number;
+  items: (BusinessRow | UnreadableRow)[];
+  /** null when a filter that looks inside each business stopped early (the page is full and there is more) */
+  total: number | null;
+  /** there is a next page */
+  more: boolean;
   page: number;
   pageSize: number;
+  /** for the route's log only, never sent: the ids that could not be read and their error codes */
+  unreadable: { id: string; code: string }[];
 }
 
 export const DEFAULT_PAGE_SIZE = 25;
@@ -94,13 +114,6 @@ const PARALLEL = 4;
 const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
 const day = (d: Date | string | null): string | null =>
   d === null ? null : typeof d === 'string' ? d.slice(0, 10) : d.toISOString().slice(0, 10);
-
-/** Every business's id and state, as the dispatcher role (ids and states only). */
-async function allBusinessIds(db: Database): Promise<{ id: string; state: string }[]> {
-  return db.withDispatcher(({ db: d }) =>
-    d.selectFrom('platform.tenant').select(['id', 'state']).orderBy('id', 'desc').execute(),
-  );
-}
 
 /** One business's facts, inside its own tenant transaction (row level security: this business only). */
 async function readFacts(db: Database, businessId: string, now: Date): Promise<BusinessFacts | null> {
@@ -136,6 +149,7 @@ async function readFacts(db: Database, businessId: string, now: Date): Promise<B
     if (due.bundle) reasons.push('bundle_ended');
     if (due.suspension) reasons.push('suspension_due');
     return {
+      readable: true,
       id: businessId,
       name: t.name,
       countryCode: t.country_code,
@@ -168,6 +182,7 @@ async function readFacts(db: Database, businessId: string, now: Date): Promise<B
 }
 
 const toRow = (f: BusinessFacts): BusinessRow => ({
+  readable: true,
   id: f.id,
   name: f.name,
   countryCode: f.countryCode,
@@ -196,27 +211,77 @@ async function mapLimited<T, R>(items: readonly T[], n: number, fn: (item: T) =>
   return out;
 }
 
-/** The list of businesses, filtered, searched and paged on the server; the newest first. */
+type Read = { facts: BusinessFacts | null } | { error: string };
+
+/** One business read, its failure caught (an error code only: never a message that could carry data). */
+async function tryRead(db: Database, id: string, now: Date): Promise<Read> {
+  try {
+    return { facts: await readFacts(db, id, now) };
+  } catch (e) {
+    const code = (e as { code?: unknown }).code;
+    return { error: typeof code === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(code) ? code : 'read_failed' };
+  }
+}
+
+/** Businesses read per chunk while a filter looks inside each one. */
+const SCAN_CHUNK = 20;
+
+/** The list of businesses, filtered, searched and paged on the server; the newest id first. */
 export async function listBusinesses(db: Database, now: Date, filter: BusinessFilter): Promise<BusinessPage> {
   const page = Math.max(1, Math.trunc(filter.page ?? 1));
   const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, Math.trunc(filter.pageSize ?? DEFAULT_PAGE_SIZE)));
   const q = filter.q?.trim() ?? '';
-  let ids = await allBusinessIds(db);
-  // what the dispatcher already knows narrows the work before any business is opened
-  if (filter.state) ids = ids.filter((r) => r.state === filter.state);
-  if (q && isUuid(q.toLowerCase())) ids = ids.filter((r) => r.id === q.toLowerCase());
-  const facts = (await mapLimited(ids, PARALLEL, (r) => readFacts(db, r.id, now))).filter(
-    (f): f is BusinessFacts => f !== null,
-  );
-  const needle = q && !isUuid(q.toLowerCase()) ? q.toLocaleLowerCase() : '';
-  const rows = facts
-    .filter((f) => !filter.plan || f.planCode === filter.plan)
-    .filter((f) => !filter.country || f.countryCode === filter.country)
-    .filter((f) => filter.decisionDue === undefined || f.decisionDue === filter.decisionDue)
-    .filter((f) => !needle || f.name.toLocaleLowerCase().includes(needle))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-    .map(toRow);
-  return { items: rows.slice((page - 1) * pageSize, page * pageSize), total: rows.length, page, pageSize };
+  const id = q && isUuid(q.toLowerCase()) ? q.toLowerCase() : undefined;
+  const needle = q && !id ? q.toLocaleLowerCase() : '';
+  const unreadable: BusinessPage['unreadable'] = [];
+  const insideOnly = filter.plan || filter.country || filter.decisionDue !== undefined || needle;
+
+  if (!insideOnly) {
+    // page first: only this page's businesses are opened
+    const { rows, total } = await businessIdPage(db, {
+      state: filter.state,
+      id,
+      offset: (page - 1) * pageSize,
+      limit: pageSize,
+    });
+    const reads = await mapLimited(rows, PARALLEL, (r) => tryRead(db, r.id, now));
+    const items: BusinessPage['items'] = [];
+    reads.forEach((read, i) => {
+      const r = rows[i] as (typeof rows)[number];
+      if ('error' in read) {
+        unreadable.push({ id: r.id, code: read.error });
+        items.push({ readable: false, id: r.id, state: r.state as BusinessState, mode: r.mode as 'normal' });
+      } else if (read.facts) items.push(toRow(read.facts));
+    });
+    return { items, total, more: page * pageSize < total, page, pageSize, unreadable };
+  }
+
+  // a filter that needs each business's own data: walk newest first, stop once the page is full and one more matches
+  const matches = (f: BusinessFacts) =>
+    (!filter.plan || f.planCode === filter.plan) &&
+    (!filter.country || f.countryCode === filter.country) &&
+    (filter.decisionDue === undefined || f.decisionDue === filter.decisionDue) &&
+    (!needle || f.name.toLocaleLowerCase().includes(needle));
+  const want = page * pageSize + 1;
+  const found: BusinessRow[] = [];
+  for (let offset = 0; found.length < want; offset += SCAN_CHUNK) {
+    const { rows } = await businessIdPage(db, { state: filter.state, id, offset, limit: SCAN_CHUNK });
+    const reads = await mapLimited(rows, PARALLEL, (r) => tryRead(db, r.id, now));
+    reads.forEach((read, i) => {
+      if ('error' in read) unreadable.push({ id: (rows[i] as (typeof rows)[number]).id, code: read.error });
+      else if (read.facts && matches(read.facts) && found.length < want) found.push(toRow(read.facts));
+    });
+    if (rows.length < SCAN_CHUNK) break;
+  }
+  const more = found.length === want;
+  return {
+    items: found.slice((page - 1) * pageSize, page * pageSize),
+    total: more ? null : found.length,
+    more,
+    page,
+    pageSize,
+    unreadable,
+  };
 }
 
 /** One business's page facts, or null for an id that is not a business (or not a uuid: the same answer). */
@@ -226,10 +291,7 @@ export async function businessFacts(
   now: Date,
 ): Promise<BusinessFacts | null> {
   if (!isUuid(businessId)) return null;
-  const known = await db.withDispatcher(({ db: d }) =>
-    d.selectFrom('platform.tenant').select('id').where('id', '=', businessId).executeTakeFirst(),
-  );
-  if (!known) return null;
+  if ((await tenantStateOf(db, businessId)) === null) return null;
   return readFacts(db, businessId, now);
 }
 
