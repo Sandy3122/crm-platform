@@ -33,7 +33,7 @@ export function useFocusFirstError(
     const wrappers = form.current?.querySelectorAll<HTMLElement>('[data-field]') ?? [];
     for (const w of wrappers) {
       if (!(w.dataset.field && w.dataset.field in errors)) continue;
-      w.querySelector<HTMLElement>('input, button')?.focus();
+      w.querySelector<HTMLElement>('input, textarea, button')?.focus();
       return;
     }
   }, [attempt]);
