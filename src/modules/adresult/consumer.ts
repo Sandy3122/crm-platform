@@ -45,6 +45,7 @@ import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import type { WorkKind } from '../../platform/work/index.ts';
 import { type InquiryResultFacts, inquiriesOfAttendees, inquiryResultFacts } from '../inquiry/index.ts';
 import { chooseClickId } from './checks.ts';
+import { matchKeysPresent } from './match-keys.ts';
 import {
   type AdResultRecord,
   adResultsOfInquiry,
@@ -134,6 +135,11 @@ export interface AdResultDecisionInput {
    * next week's time, not the mistaken one's). Null or absent: no limit (also always for visit events).
    */
   reopenEntries?: readonly number[] | null;
+  /**
+   * M16-12a part 2b: which key the business switched on AND the person has (booleans only): with no click id, such a lead waits to
+   * be matched by its hashes instead of ending `no_click_id`. Absent: none.
+   */
+  keys?: { phone: boolean; email: boolean } | undefined;
 }
 
 /** A stage move counts when a person, an integration or the system made it; the four origins that are never events count for nothing. */
@@ -211,7 +217,7 @@ export function decideAdResult(i: AdResultDecisionInput): NewAdResult | null {
   if (!counted) return notSent((fresh[0] as { at: Date }).at, 'automation_stage');
   // nothing to send it by: ended at once, so no sender turn is woken for it; it opens when an id is usable (`chooseClickId` is the
   // one place that says so, the check before sending asks it too)
-  if (chooseClickId(rule.platform, rule.channel, facts.clickIds) === null)
+  if (chooseClickId(rule.platform, rule.channel, facts.clickIds, i.keys) === null)
     return notSent(counted.at, 'no_click_id');
   const due =
     setting.mode === 'test'
@@ -268,8 +274,15 @@ export async function fillAdResults(
   let tenant: { lastRestoreAt: Date | null } | undefined;
   let visits: DecisionVisit[] | undefined;
   let existing: AdResultRecord[] | undefined;
+  let present: { phone: boolean; email: boolean } | undefined;
   for (const setting of settings) {
     const { platform } = setting;
+    // M16-12a part 2b: a switched-on key the person has (booleans only)
+    let keys: { phone: boolean; email: boolean } | undefined;
+    if (setting.sendPhoneHash || setting.sendEmailHash) {
+      present ??= await matchKeysPresent(tx, facts.contactId);
+      keys = { phone: setting.sendPhoneHash && present.phone, email: setting.sendEmailHash && present.email };
+    }
     const location = await adResultLocationOn(tx, platform, facts.locationId);
     if (!location.enabled) continue;
     const rules = (await rulesInForce(tx, { platform })).filter(
@@ -293,7 +306,7 @@ export async function fillAdResults(
       const usable =
         own.length > 0
           ? own
-          : group.filter((r) => chooseClickId(platform, r.channel, facts.clickIds) !== null);
+          : group.filter((r) => chooseClickId(platform, r.channel, facts.clickIds, keys) !== null);
       const decisions = usable
         .map((rule) =>
           decideAdResult({
@@ -305,6 +318,7 @@ export async function fillAdResults(
             location: { changedAt: location.changedAt },
             lastRestoreAt: tenant?.lastRestoreAt ?? null,
             reopenEntries: reopenEntriesOf(existing ?? [], facts, rule),
+            keys,
           }),
         )
         .filter((d): d is NewAdResult => d !== null);

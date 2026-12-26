@@ -98,6 +98,10 @@ const AD_RESULT: Record<AdResultNoticeKind, (product: string) => { subject: stri
   ad_results_blocked: (p) => ({
     subject: `${p}: an ad platform blocked your results`,
     body: 'An ad platform answered that it blocks results from one of your accounts, so the results waiting for it were not sent.\n\nWhat you can do: check the account at the ad platform, then connect it again in the ad results settings.',
+  }), // M16-12a part 2b
+  ad_results_none_accepted: (p) => ({
+    subject: `${p}: an ad platform accepted none of your results for a day`,
+    body: 'For more than a day, an ad platform has not accepted any of the results sent to it, although results were sent. Its connection still works, so the cause is usually the rule or the account at the platform.\n\nWhat you can do: open the ad results log to see what the platform answered, then check the rules and the account at the ad platform.',
   }),
 };
 

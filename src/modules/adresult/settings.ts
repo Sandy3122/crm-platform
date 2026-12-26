@@ -6,6 +6,8 @@ import { audit } from '../../platform/audit/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
+import { locationExists } from './location.ts';
+import { reopenNoClickIdRows } from './reopen.ts';
 import { AD_MODES, type AdMode, type AdPlatform, type AdResultCtx, isAdPlatform } from './types.ts';
 
 export interface AdResultSetting {
@@ -250,6 +252,11 @@ export async function setAdResultSwitches(
     entityType: 'ad_result_setting',
     data: { platform, version: r.version, ...next },
   });
+  // M16-12a part 2b: a key switched ON opens the never-tried no_click_id rows again (reopen.ts)
+  if ((next.send_phone_hash && !cur.sendPhoneHash) || (next.send_email_hash && !cur.sendEmailHash)) {
+    const { dueAt } = await reopenNoClickIdRows(c.tx, c.clock.now(), platform);
+    if (dueAt) await c.wake?.(c.tx, platform, dueAt);
+  }
   return toSetting(r as SettingRow);
 }
 
@@ -404,15 +411,6 @@ export async function goLiveAdResults(
     data: { platform, confirmed: true, version: r.version },
   });
   return r;
-}
-
-/** Whether the business has this Location (row level security: another business's answers false). */
-export async function locationExists(tx: TenantTx, locationId: string): Promise<boolean> {
-  return !!(await tx.db
-    .selectFrom('platform.location')
-    .select('id')
-    .where('id', '=', locationId)
-    .executeTakeFirst());
 }
 
 /**

@@ -4,6 +4,10 @@
 //  2. rows `sending` whose lease ended (a worker died during the request) go through the no-answer rules; their first attempt is
 //     the last one when they have none yet;
 //  3. the pace: nothing before `slow_until`, `next_send_at`, or a free place in this process's minute (`ProcessRate`);
+//     M16-12a part 2b: a platform stopped by operations (config CRM_AD_RESULTS_STOPPED) takes no new row (`stop`); step 2 has run
+//     before, so rows whose lease ended are still closed by the no-answer rules (nothing else is closed);
+//     while this process's daily pause of the platform holds (`DailyPause`, after `daily_limit`), only questions about taken
+//     results are asked, nothing is sent;
 //  4. a channel counts only with a sender that carries it and an active connection that is healthy (main: `results`, or Meta's
 //     `test` connection in test mode; WhatsApp: `whatsapp`); rows of other channels wait and use no attempt;
 //  5. the oldest due row: `waiting`, or `checking` with its question due;
@@ -13,8 +17,10 @@
 import type {
   AdResultMessage,
   AdResultSender,
+  DailyPause,
   ProcessRate,
   RepeatRule,
+  SenderLimits,
 } from '../../platform/adresults/index.ts';
 import {
   afterNoAnswer,
@@ -27,7 +33,13 @@ import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { inquiryResultNumber } from '../inquiry/index.ts';
 import { type CheckDeps, checkBeforeSending, endOpenResult, type SendFacts } from './checks.ts';
 import { activeAdConnection, purposeOf } from './connections.ts';
-import { adResultValue, buildAdResultMessage, misfitReason, PLATFORM_ID_KIND_OF } from './message.ts';
+import {
+  adResultValue,
+  buildAdResultMessage,
+  misfitReason,
+  PLATFORM_ID_KIND_OF,
+  STAND_IN_HASHES,
+} from './message.ts';
 import { lockAdResultSettingRow } from './settings.ts';
 import { AD_CHANNELS, type AdChannel, type AdMode, type AdPlatform } from './types.ts';
 
@@ -79,16 +91,42 @@ export type TakeResult =
 export interface TakeDeps {
   sender: AdResultSender;
   rate?: ProcessRate | undefined;
+  /** M16-12a part 2b: this process's daily pause per platform (after `daily_limit`): nothing is sent while it holds */
+  pause?: DailyPause | undefined;
+  /** M16-12a part 2b: the platforms operations stopped for this process (config CRM_AD_RESULTS_STOPPED) */
+  stopped?: readonly AdPlatform[] | undefined;
   check?: CheckDeps | undefined;
   random?: (() => number) | undefined;
 }
 
 /** The repeat rule of a channel: the strictest of the sender's id kinds of that channel (none: the channel is not carried). */
 export function repeatOf(sender: AdResultSender, channel: AdChannel): RepeatRule | null {
-  const rules = Object.entries(sender.limits)
-    .filter(([kind]) => (kind === 'ctwaClid' ? 'whatsapp' : 'main') === channel)
-    .map(([, l]) => l?.repeat)
-    .filter((r): r is RepeatRule => r !== undefined);
+  return strictest(
+    Object.entries(sender.limits)
+      .filter(([kind]) => (kind === 'ctwaClid' ? 'whatsapp' : 'main') === channel)
+      .map(([, l]) => l?.repeat)
+      .filter((r): r is RepeatRule => r !== undefined),
+  );
+}
+
+/**
+ * M16-12a part 2b: the repeat rule of a hash-only result, from the sender's `matchKeys` for the keys the person has; null when the
+ * sender matches by none of them (the row ends `no_click_id`, nothing leaves).
+ */
+export function matchKeysRepeat(
+  sender: AdResultSender,
+  keys: { phone: boolean; email: boolean },
+): RepeatRule | null {
+  const m = sender.matchKeys ?? {};
+  return strictest(
+    [keys.phone ? m.phoneSha256 : undefined, keys.email ? m.emailSha256 : undefined]
+      .filter((l): l is SenderLimits => l !== undefined)
+      .map((l) => l.repeat),
+  );
+}
+
+/** The strictest of some repeat rules: never, then the shortest window, then always; null for none. */
+function strictest(rules: readonly RepeatRule[]): RepeatRule | null {
   if (rules.length === 0) return null;
   if (rules.some((r) => r.kind === 'never')) return { kind: 'never' };
   const within = rules.filter((r): r is Extract<RepeatRule, { kind: 'within' }> => r.kind === 'within');
@@ -195,6 +233,9 @@ export async function takeAdResultTurn(
   const setting = await lockAdResultSettingRow(tx, now, platform);
   if (!(await tenantOpenIn(tx)).open) return { kind: 'stop' };
   await endLeaseExpired(tx, now, platform, deps.sender, deps.random);
+  // M16-12a part 2b: stopped by operations for this process: no new row taken, no attempt used (expired leases are closed above)
+  if (deps.stopped?.includes(platform)) return { kind: 'stop' };
+  const paused = deps.pause?.until(platform, now) ?? null;
   const paceAt = Math.max(setting.slowUntil?.getTime() ?? 0, setting.nextSendAt?.getTime() ?? 0);
   if (paceAt > now.getTime()) return { kind: 'wait', at: new Date(paceAt) };
   const free = deps.rate?.freeAt(platform, now);
@@ -221,6 +262,7 @@ export async function takeAdResultTurn(
        where platform = ${platform} and channel = any(${open}::text[])
          and state in ('waiting', 'checking') and next_attempt_at <= ${now}
          and (state = 'waiting' or ${setting.mode !== 'off'})
+         and (state = 'checking' or ${paused === null})
        order by next_attempt_at, id
        limit 1
        for update skip locked`.execute(tx.db)
@@ -290,9 +332,14 @@ export async function takeAdResultTurn(
   }
   const facts = check.facts;
   if (!via || setting.mode === 'off') return { kind: 'none' };
-  const kind = PLATFORM_ID_KIND_OF[facts.clickId.kind];
-  if (!deps.sender.limits[kind]) {
-    // the sender cannot carry this kind of id: this row alone ends, the sender goes on
+  const key = facts.clickId;
+  // M16-12a part 2b: a hash-only result needs a sender that matches by a key the person has; its repeat rule comes from there
+  const repeat =
+    key.kind === 'match_keys'
+      ? matchKeysRepeat(deps.sender, key)
+      : (deps.sender.limits[PLATFORM_ID_KIND_OF[key.kind]]?.repeat ?? null);
+  if (!repeat) {
+    // the sender cannot carry this kind of id (or match by these keys): this row alone ends, the sender goes on
     await endOpenResult(tx, now, row.id, 'no_click_id');
     return { kind: 'not_supported' };
   }
@@ -302,7 +349,8 @@ export async function takeAdResultTurn(
       : null;
   let message: AdResultMessage;
   try {
-    message = buildAdResultMessage(facts, number);
+    // a hash-only message is checked with a stand-in hash here; T2 builds it again with the real hashes after the last look
+    message = buildAdResultMessage(facts, number, key.kind === 'match_keys' ? STAND_IN_HASHES : {});
   } catch (e) {
     if (!isAdResultsError(e)) throw e;
     const reason = misfitReason(facts, number);
@@ -337,7 +385,7 @@ export async function takeAdResultTurn(
       channel: row.channel,
       mode: facts.mode,
       connectionId: via.connectionId,
-      repeat: deps.sender.limits[kind]?.repeat ?? via.repeat,
+      repeat,
       attemptsBefore: row.attempts,
       firstAttemptAt: row.first_attempt_at,
       facts,
@@ -370,6 +418,7 @@ export async function nextAdResultTurnAt(
   platform: AdPlatform,
   now: Date,
   sender: AdResultSender | undefined,
+  pausedUntil: Date | null = null,
 ): Promise<Date | null> {
   const setting = await tx.db
     .selectFrom('adresult.setting')
@@ -379,11 +428,14 @@ export async function nextAdResultTurnAt(
   const mode = (setting?.mode ?? 'off') as AdMode;
   const channels = [...(await usableChannels(tx, platform, mode, sender)).keys()];
   const open = mode === 'off' ? [...AD_CHANNELS] : channels;
+  // M16-12a part 2b: while this process's daily pause holds, a waiting row is due at its end at the earliest (questions are not paused)
   const r = await sql<{ at: Date | null }>`
     select least(
+      (select case when min(next_attempt_at) is null then null
+                   else greatest(min(next_attempt_at), ${pausedUntil}::timestamptz) end from adresult.ad_result
+        where platform = ${platform} and channel = any(${open}::text[]) and state = 'waiting'),
       (select min(next_attempt_at) from adresult.ad_result
-        where platform = ${platform} and channel = any(${open}::text[])
-          and (state = 'waiting' or (state = 'checking' and ${mode !== 'off'}))),
+        where platform = ${platform} and channel = any(${open}::text[]) and state = 'checking' and ${mode !== 'off'}),
       (select min(lease_until) from adresult.ad_result where platform = ${platform} and state = 'sending')) as at`.execute(
     tx.db,
   );

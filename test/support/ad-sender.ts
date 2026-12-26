@@ -91,6 +91,9 @@ export interface SenderRig extends Rig {
   secrets: SpyStore;
   /** the check dependencies the sender is given; a test sets `sharing` here (the same object is read at every turn) */
   check: CheckDeps;
+  /** the platforms operations stopped for this process (config CRM_AD_RESULTS_STOPPED); the same array is read at every turn, so a
+   * test can add one between T1 and T2 */
+  stopped: AdPlatform[];
   /** the openSender calls (who the sender was opened for) */
   opened: { tenantId: string; platform: AdPlatform }[];
   /** also told every operations record (the test sets the product's own hook here, to look at what it writes) */
@@ -129,6 +132,7 @@ export function senderRig(t: TestDb, root: Client, clock: TestClock, o: SenderRi
     opened,
     senders: true,
     poolOptions: {},
+    stopped: [],
   };
   const onOps: AdResultOps = (x) => {
     ops.push({ tenantId: x.tenantId, platform: x.platform, code: x.code });
@@ -156,6 +160,7 @@ export function senderRig(t: TestDb, root: Client, clock: TestClock, o: SenderRi
       ...(o.rate ? { rate: o.rate } : {}),
       ops: onOps,
       check,
+      stopped: r.stopped,
       random: () => 0.5,
       ...(o.requestMs ? { requestMs: o.requestMs } : {}),
     }),

@@ -1,7 +1,8 @@
 // M16-12a part 2 (plan 5.1, 5.7): the message of one result, built from the facts `checkBeforeSending` read, in memory only. It
 // goes through the port's closed type (`checkAdResultMessage`): the event id, the target, the time, the one platform id, the value
 // when the rule has one, and "granted" only when the person said yes to sharing. Never a name, a phone, an e-mail, a note, a stage
-// name or one of our own ids. The hashed phone and e-mail come with M16-12a part 2b.
+// name or one of our own ids. M16-12a part 2b: the hashed phone and e-mail (made by `hashedKeysOf` right before the request) are
+// added when given: with a click id, or alone (hash-only, `match_keys`).
 import {
   type AdResultMessage,
   adResultMessageProblem,
@@ -9,6 +10,13 @@ import {
   type PlatformIdKind,
 } from '../../platform/adresults/index.ts';
 import type { AdClickIdKind, SendFacts } from './checks.ts';
+import type { HashedKeys } from './match-keys.ts';
+
+/**
+ * T1 checks the closed type before the hashes exist: a hash-only message is checked with this stand-in hash (not personal data),
+ * and built again with the real hashes in T2.
+ */
+export const STAND_IN_HASHES: HashedKeys = { phoneSha256: '0'.repeat(64) };
 
 /** The port's name of each kind of id the record knows. */
 export const PLATFORM_ID_KIND_OF: Readonly<Record<AdClickIdKind, PlatformIdKind>> = {
@@ -36,17 +44,28 @@ export function adResultValue(
 }
 
 /** The message of one result; throws AdResultsError('invalid_message') when something does not fit the closed type. */
-export function buildAdResultMessage(facts: SendFacts, fieldNumber: number | null = null): AdResultMessage {
-  return checkAdResultMessage(messageInput(facts, fieldNumber));
+export function buildAdResultMessage(
+  facts: SendFacts,
+  fieldNumber: number | null = null,
+  hashes: HashedKeys = {},
+): AdResultMessage {
+  return checkAdResultMessage(messageInput(facts, fieldNumber, hashes));
 }
 
-function messageInput(facts: SendFacts, fieldNumber: number | null): Record<string, unknown> {
+function messageInput(
+  facts: SendFacts,
+  fieldNumber: number | null,
+  hashes: HashedKeys = {},
+): Record<string, unknown> {
   const value = adResultValue(facts, fieldNumber);
+  const key = facts.clickId;
   return {
     eventId: facts.eventId,
     target: facts.result.target,
     eventTime: facts.result.occurredAt,
-    [PLATFORM_ID_KIND_OF[facts.clickId.kind]]: facts.clickId.value,
+    ...(key.kind === 'match_keys' ? {} : { [PLATFORM_ID_KIND_OF[key.kind]]: key.value }),
+    ...(hashes.phoneSha256 ? { phoneSha256: hashes.phoneSha256 } : {}),
+    ...(hashes.emailSha256 ? { emailSha256: hashes.emailSha256 } : {}),
     ...(value ? { value: value.value, currency: value.currency } : {}),
     ...(facts.sharing === 'yes' ? { consent: 'granted' as const } : {}),
   };
@@ -61,6 +80,8 @@ export function misfitReason(
   facts: SendFacts,
   fieldNumber: number | null,
 ): 'no_click_id' | 'no_result_key' | null {
-  const p = adResultMessageProblem(messageInput(facts, fieldNumber));
+  const p = adResultMessageProblem(
+    messageInput(facts, fieldNumber, facts.clickId.kind === 'match_keys' ? STAND_IN_HASHES : {}),
+  );
   return p === 'platform_id' ? 'no_click_id' : p === 'event_id' ? 'no_result_key' : null;
 }

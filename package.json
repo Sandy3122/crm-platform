@@ -36,6 +36,7 @@
     "ops:create-tenant": "node tools/ops/create-tenant.ts",
     "ops:create-sandbox": "node tools/ops/create-sandbox.ts",
     "ops:reset-second-factor": "node tools/ops/reset-second-factor.ts",
+    "ops:ad-results-stop": "node tools/ops/ad-results-stop.ts",
     "seed:dev": "NODE_ENV=development node --env-file-if-exists=.env.local tools/dev-seed.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
