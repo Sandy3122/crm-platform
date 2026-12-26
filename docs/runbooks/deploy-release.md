@@ -55,6 +55,13 @@ not checked by anybody, so check them yourself:**
   With a wrong key nothing complains in daily work. Compare the three places by hand now and after each change of secrets, and set an alarm on `reason_code = fingerprint_key_missing` in the log.
 - `CRM_SIGNUP_DAILY_CAP=0`: signup stays closed until B10 is done. Without the setting it is 50 a day.
 - `CRM_DB_IDENTITY_REMOVER_PASSWORD`: only for the bootstrap and the operations host, **never** for the API or the worker.
+- The stores (M15 C1/C2), **the same on the API, the worker and the operations host**, or an offboarding there looks in another store and removes
+  nothing: `CRM_AWS_REGION`, `CRM_SECRET_STORE=aws` (with `CRM_SECRETS_KMS_KEY_ID` for our own key) and `CRM_FILES_S3_BUCKET` with
+  `FILES_ENCRYPTION_KEY`. A half-set or mixed pair stops the start and names the setting. Without them there is no secret store (no
+  Unite, WhatsApp or webhook connection) and no files (exports answer 503), as before. `FILES_ROOT` and `CRM_DEV_SECRETS_DIR` stay refused.
+- `CRM_DEPLOYMENT_ID` with either AWS store (letters, digits and dashes, at most 63; for example `crm-live-mumbai`). Every secret is tagged
+  `crm:deployment=<id>` and every file name starts with `<id>/`. Choose it once and never change it: secrets and files with another id are
+  not found any more. A recovery of production in Hyderabad keeps production's id; a restored copy or a recovery test gets its own.
 - **The encrypted connection to the database.** [code] [never on AWS] RDS for PostgreSQL 15 and later refuses a connection without encryption: `rds.force_ssl` is 1 unless somebody changes it
   ([AWS, Using SSL with a PostgreSQL DB instance](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html), read 2026-12-24). Leave it at 1. Our code sets nothing for it, so without these settings nothing connects:
   - `PGSSLMODE=verify-full` for the API, the worker and every command. The database package (`pg` 8.23.1) reads it, switches encryption on and checks the certificate and the name of the server.
@@ -290,6 +297,72 @@ B11. After a restore or a move that brought back older roles, run it again for t
 **B12. Watch for one hour.** [never] Sign in once, read one clinic's calendar, look for `work.item_never_saved`, `work.poll_failed` and `work.outcome_not_saved`
 (`docs/runbooks/work-queue.md`). After a start many small jobs are due at once, and an export can wait behind them: [Mac] with 2,000 made-up clinics it was still waiting after
 two minutes. That is slow, not broken (follow-up M12-24-F1).
+
+---
+
+# Secret orphans and other deployments (M15)
+
+**One AWS account per environment** (production, recovery tests, development). The deployment tag and the file prefix are the second
+fence, not the first: they keep a restored copy that by mistake runs in production's account from touching production's secrets and files.
+
+What the code does:
+- A restored copy (its own `CRM_DEPLOYMENT_ID`) does not read, change, list or remove a secret tagged with production's id: such a
+  secret answers like an unknown one. Reading is refused too, on purpose: no restore step needs a copy to use production's live
+  credentials (it would send real messages to customers), and a recovery of production keeps production's id. The offboarding's
+  `removeAllOf` takes only secrets with both the tenant's and its own deployment's tag.
+- Files: every name starts with `<deployment>/`, so a copy pointed at production's bucket lists, reads and removes only under its own
+  prefix. It can neither remove nor read production's files.
+- A secret that exists with another deployment's or another business's tag answers `secret_of_other_deployment` /
+  `secret_of_other_business`, never "not found": a step that would clear its row on "not found" (a webhook key, an offboarding, a
+  removed connection) stops, keeps the row and shows the code (work item `last_error_code`, the command's message).
+- **The start check.** The API, the worker and the operations commands (offboard-tenant, restore-tenant, move-connections,
+  secret-orphans) read the deployment tag of secrets in use, businesses and references in a fixed order, at most 50 and 10 seconds.
+  They go on past removed and odd ones until one of ours is found or 3 of another deployment are. One of ours anywhere: start. They
+  refuse to start, naming `CRM_DEPLOYMENT_ID`, only when the check finished, at least 3 were found and none is ours. The files carry the
+  same id in their names, so this refusal covers them too. Fewer than 3 others, or cut off by the time limit: start and alarm
+  (`secrets.deployment_unconfirmed`, with the count); ours beside others: start and alarm (`secrets.deployment_mixed`). Starting is
+  safe there: a secret of another deployment answers its own code, so no row is cleared for it.
+- With the IAM condition on `crm:deployment` (below), AWS answers a secret of another deployment with AccessDenied before our tag check
+  can see it. That counts as "the store did not answer" (`unavailable`): the start check skips it and the program starts; reads and
+  removals of it fail and keep their rows, as for any store failure.
+- **A damaged tag that stops an offboarding** (or a webhook-key sweep, a removed connection): the step stops with
+  `secret_of_other_deployment` (or `secret_of_other_business`), the row stays. Look at the secret in the AWS console of this account:
+  `aws secretsmanager describe-secret --secret-id <reference>` (the reference is in the row; never print the value).
+  - Its tags are wrong but it is this deployment's and this business's (made here, the row names it, the tenant tag is the business):
+    set them again, `aws secretsmanager tag-resource --secret-id <reference> --tags Key=crm:deployment,Value=<CRM_DEPLOYMENT_ID>`
+    (and `Key=crm:tenant,Value=<tenant uuid>` when that one is wrong). Write it in the ticket. Run the step again.
+  - It really is another deployment's (production's, seen from a copy): do not touch it. In the copy, the business is ended without
+    it; ask the developers to clear that row's reference by hand, with the ticket. Never re-tag a secret to make a step pass.
+- The orphan command decides per secret: a secret is offered only when this database has an audit entry of the business from the
+  secret's making until a day after. Otherwise it is kept and counted apart ("kept: this database knows nothing of that day"), never
+  deleted; the others go on. A copy restored from an older backup has such a hole for the days between the backup and the restore.
+
+The IAM policy of the task roles (API, worker, operations host), [CHECK] in the AWS documentation before use:
+- every `secretsmanager:*` action on `arn:aws:secretsmanager:<region>:<account>:secret:sec_*` only;
+- `secretsmanager:CreateSecret` and `TagResource` with the condition `aws:RequestTag/crm:deployment` = the deployment id;
+- `GetSecretValue`, `PutSecretValue`, `DescribeSecret` and **`DeleteSecret`** with the condition
+  `secretsmanager:ResourceTag/crm:deployment` = the deployment id, so the store cannot delete another deployment's secret even with a
+  defect in the code;
+- `secretsmanager:RestoreSecret` for the operations host only;
+- S3: `s3:*Object*`, `ListBucket`, `ListBucketVersions` and the multipart actions on `<bucket>/<deployment>/*` (and the `s3:prefix`
+  condition `<deployment>/` on the listings).
+
+**The alarm** `reason_code = secret_orphans_found` (event `secrets.orphans_found`, warn, with `tenant_id` and `count`): the worker
+counted secrets of that business, older than 6 hours, that no row names. It never deletes anything. Usually a connect whose answer came
+late (AWS made the secret after our deadline), or a process that stopped in between. Nothing is urgent: such a secret is used by nobody.
+1. Wait until the count has been there for 7 days (a connect that is still going on finishes long before).
+2. On the operations host: `npm run ops:secret-orphans -- --tenant <uuid> --operator <handle> --ticket <ref>` lists them (reference,
+   purpose, day). Look: a purpose you do not know is never removed by the command; ask the developers.
+3. `... --delete <count>` with the number the list showed. They are deleted with a recovery window of 7 days
+   (`aws secretsmanager restore-secret --secret-id <reference>` brings one back). Two audit entries: what is planned, and after it
+   what was really deleted (also when it stopped half way; the command then says how many of how many).
+
+**The alarm** `reason_code = secret_reference_unknown` (event `secrets.orphans_unknown_column`): the database has a column of secret
+references that the running version does not know, so it counted nothing. During a rolling deployment or after a rollback this is
+expected and ends with the newest version. If it stays: a developer adds the column to `src/app/secret-references.ts`. The command
+refuses in the same case and deletes nothing.
+
+`secrets.orphan_sweep_arm_failed` (warn): the hourly check could not queue the day's count for that business; the next hour tries again.
 
 ---
 
