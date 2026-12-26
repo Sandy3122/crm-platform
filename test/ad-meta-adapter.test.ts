@@ -247,6 +247,100 @@ describe('1. the exact body of each request', () => {
   });
 });
 
+describe('1b. a result with only hashes (M16-13a part 2)', () => {
+  it('goes as a non-web event: exactly its keys, system_generated, the two hashes, never the CRM payload', async () => {
+    const r = rig();
+    const m = r.message('metaLeadId', {
+      value: 99,
+      currency: 'AED',
+      phoneSha256: HASH_P,
+      emailSha256: HASH_E,
+    });
+    const { metaLeadId: _id, ...hashOnly } = m as unknown as Record<string, unknown>;
+    expect(await r.send(hashOnly as never)).toEqual({ kind: 'accepted' });
+    const e = lastEventOf(r);
+    expect(keys(e)).toEqual([
+      'action_source',
+      'custom_data',
+      'event_id',
+      'event_name',
+      'event_time',
+      'user_data',
+    ]);
+    expect(e.action_source).toBe('system_generated');
+    expect(e.user_data).toEqual({ em: HASH_E, ph: HASH_P });
+    expect(keys(e.custom_data), 'only the value and its currency').toEqual(['currency', 'value']);
+    expect(JSON.stringify(e)).not.toMatch(/event_source|lead_event_source|lead_id/);
+    expect(keys(Object.fromEntries(r.fake.lastForm() ?? []))).toEqual(['access_token', 'data']);
+  });
+
+  it('with one hash only the user_data holds that one; with none it is refused as invalid and nothing leaves', async () => {
+    const r = rig();
+    const base = {
+      eventId: 'ev_hash_one_000001',
+      target: 'QualifiedLead',
+      eventTime: new Date(r.clock.now().getTime() - 3_600_000),
+    };
+    expect(await r.send({ ...base, phoneSha256: HASH_P } as never)).toEqual({ kind: 'accepted' });
+    expect(lastEventOf(r).user_data).toEqual({ ph: HASH_P });
+    const before = r.fake.requests();
+    await expect(r.send({ ...base, eventId: 'ev_hash_none_000002' } as never)).rejects.toMatchObject({
+      code: 'invalid_message',
+    });
+    expect(r.fake.requests()).toBe(before);
+  });
+
+  it('never goes over a WhatsApp connection: no request', async () => {
+    const r = rig();
+    const before = r.fake.requests();
+    const m = {
+      eventId: 'ev_hash_wa_000003',
+      target: 'QualifiedLead',
+      eventTime: new Date(r.clock.now().getTime() - 3_600_000),
+      phoneSha256: HASH_P,
+    };
+    // `unusable` (the connection does not fit the message) or `not_supported`: either way nothing leaves
+    await expect(
+      r.send(m as never, { connection: { id: CONN.whatsapp, secretRef: REF } }),
+    ).rejects.toBeInstanceOf(AdResultsError);
+    expect(r.fake.requests()).toBe(before);
+  });
+});
+
+describe('1c. the real address is production’s alone (M16-13a part 2)', () => {
+  const seamless = () => ({
+    clock: new TestClock(START),
+    leadEventSource: 'CRM',
+    account: async () => ({ datasetId: DATASETS.results, purpose: 'results' as const, secretRef: REF }),
+    secrets: { reveal: async () => TOKEN },
+  });
+  it.each(['development', 'test', undefined])(
+    'NODE_ENV %s: no sender and no token check without a test seam; no request is made',
+    async (env) => {
+      const fake = metaFake(new TestClock(START));
+      const was = process.env.NODE_ENV;
+      try {
+        if (env === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = env;
+        expect(() => createMetaSender(seamless())).toThrowError(
+          expect.objectContaining({ code: 'refused_outside_production' }),
+        );
+        await expect(
+          checkMetaToken({ datasetId: DATASETS.results, token: TOKEN, clock: new TestClock(START) }),
+        ).rejects.toMatchObject({
+          code: 'refused_outside_production',
+        });
+      } finally {
+        if (was === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = was;
+      }
+      expect(fake.calls).toHaveLength(0);
+      fake.assertClean();
+      fake.uninstall();
+    },
+  );
+});
+
 describe('2. the lead id, digit for digit', () => {
   it('15, 17 and 22 digits arrive as the same digits, unquoted', async () => {
     await scenarios.leadIdDigitForDigit(rig());
@@ -800,6 +894,7 @@ describe('9. the port contract over the fake', () => {
     const sender: AdResultSender = {
       platform: 'meta',
       limits: r.sender.limits,
+      ...(r.sender.matchKeys ? { matchKeys: r.sender.matchKeys } : {}),
       send: (m, o) => r.send(m, { mode: o.mode, signal: o.signal }),
     };
     return {
