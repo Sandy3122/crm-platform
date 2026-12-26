@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (git-ignored). Every value here is made up. No secret value belongs in this file.
+account_id              = "111111111111"
+domain_name             = "staging.example.com"
+mail_domain             = "example.com"
+sender_address          = "no-reply@example.com"
+operator_issuers        = "https://operators.example.com"
+alarm_email_addresses   = ["owner@example.com"]
+database_instance_class = "db.t4g.medium" # ask AWS first: README, "Before the first apply"
+service_token_key_id    = "key-1"
+
+# The steps of the first run, one after the other: README
+certificate_validated = false
+services_enabled      = false
+# image_digests = { app = "sha256:...", web = "sha256:...", ops = "sha256:..." }
+# bootstrap_image_digest = "sha256:..." # the ops digest of the first run; stays when image_digests change
