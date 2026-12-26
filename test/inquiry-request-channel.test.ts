@@ -695,11 +695,11 @@ describe('what the database enforces, and what only the code does', () => {
     expect(inserters, `the roles that can insert the column: ${inserters.join(', ')}`).toContain('crm_app');
   });
 
-  it('the schema is 96: the code needs it to write the column, so the lowest accepted version moves with it', () => {
-    expect(SUPPORTED_SCHEMA.min).toBe(96);
-    expect(SUPPORTED_SCHEMA.latest).toBe(96);
+  it('the schema is 96 or later: the code needs it to write the column, so the lowest accepted version moved with it', () => {
+    expect(SUPPORTED_SCHEMA.min).toBeGreaterThanOrEqual(96);
+    expect(SUPPORTED_SCHEMA.latest).toBeGreaterThanOrEqual(96);
     expect(schemaInRange(95), '95 has no column').toBe(false);
-    expect(schemaInRange(96)).toBe(true);
+    expect(schemaInRange(SUPPORTED_SCHEMA.min)).toBe(true);
     expect(schemaInRange(null)).toBe(false);
   });
 
