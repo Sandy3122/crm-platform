@@ -431,20 +431,32 @@ ticket each time.
 Reviewers: isolation-auditor.
 
 ## M17-16 Support access with the business's approval
-Status: todo · Depends on: M17-06 · Migration: no
+Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`, waiting for its reviewers · Depends on: M17-06 · Migration: shares M17-17's draft
 Steps: business → Support access: request read-only access for N minutes (`request-operator-access`), see pending,
 approved, ended; open the business read-only once approved, in a new window with a clear "support view" banner.
-- [ ] Without approval nothing opens; access ends by itself.
+- [x] Without approval nothing opens; access ends by itself. Evidence: `test/ops-support-access.test.ts` (3: billing refused,
+  ticket required; `not_approved` before the admin approves, only the asking operator opens, read only, ends at the grant
+  end and the list shows `ended`; a revoke ends the session at the next request). Open = a one-time code (60 s, single use,
+  stored hashed, bound to the grant) exchanged at `POST /v1/auth/handoff` for a read-only session (`src/platform/ops/handoff.ts`).
 Reviewers: isolation-auditor.
 
 ## M17-17 Founder look (owners only, hidden from the business)
-Status: todo · Depends on: M17-01, M17-16 · Migration: yes
+Status: built 2026-12-26 (Claude Code), branch `m17-16-access-look`, waiting for its reviewers; migration drafted in `current.sql` (not committed) · Depends on: M17-01, M17-16 · Migration: yes
 Steps: business → Look inside: TOTP again, reason and ticket, 2 h default (8 h max); opens the business read-only with
 a banner; no edits, exports, downloads or sends; entries go to our activity log and not to
 the business's log.
-- [ ] Every write route refuses a look session (proof covering all write routes).
-- [ ] Support and billing roles cannot start a look.
-- [ ] The look is in our activity log; the business's log has no entry.
+- [x] Every write route refuses a look session (proof covering all write routes). Evidence:
+  `test/proofs/m17-operator-view-read-only.test.ts` (3: every non-read `/v1` route of the composed API, over 150, gives 403
+  `operator_read_only` to a look and a support session, exports and downloads too; an operator Membership signed in the
+  ordinary way is refused every write; a sweep of every read writes nothing in the business, logs each read first and
+  adds no audit row). Two guards: an `onRequest` hook before the body is read, and the pipeline after sign-in.
+- [x] Support and billing roles cannot start a look. Evidence: `test/ops-founder-look.test.ts` (7), also the app code at
+  that moment (`codeNow` in `src/platform/ops/policy.ts`), reason, ticket, 1 to 8 h (2 h default).
+- [x] The look is in our activity log; the business's log has no entry. Evidence: `test/ops-founder-look.test.ts` (start
+  and end rows with `duration_minutes`, no audit row, each read in `platform.operator_look_read` first, a read whose log
+  row fails is refused 503); A1 rows of the 3 new tables in `test/proofs/a1-m17-founder-look.test.ts` (6). Where the look
+  is hidden from the business is listed in `.local/m17-plans/M17-16-notes.md` (member list, seats, assignees, export,
+  sessions, audit; two fixes: the conversation assign check and the memberships export).
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M17-18 Our team and the activity log
