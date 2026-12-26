@@ -4,6 +4,7 @@
 
 import { type DecisionDueItem, lifecycle } from '@ops/api/business-actions';
 import { PageStates } from '@ops/components/page-states';
+import { PaymentIssues } from '@ops/components/payment-issues';
 import { Badge } from '@ops/components/tone-badge';
 import { stateTone } from '@ops/lib/business-filters';
 import { dateWord, stateWord } from '@ops/lib/business-words';
@@ -126,6 +127,13 @@ export function HomePage() {
             </Table>
           </section>
         ) : null}
+        {/* M17-13: open payment matters are part of what needs a decision; every role reads them */}
+        <section aria-labelledby="payment-issues-title" className="flex flex-col gap-2">
+          <h3 id="payment-issues-title" className="text-[length:var(--text-base)] font-medium">
+            {t('ops.home.payments.title', 'Payments that need a look')}
+          </h3>
+          <PaymentIssues />
+        </section>
       </section>
     </div>
   );
