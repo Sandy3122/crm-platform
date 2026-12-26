@@ -11,11 +11,7 @@
 //  * Every action is in our activity log: one inside a business gets an 'attempted' row first (runBusinessSteps), a platform
 //    one too (runPlatformSteps); a refusal keeps the function's own code (already_paid, provider_off, ...).
 // Reads write no activity-log row. Codes, ids, dates and amounts only; the business name is shown in the invoice list only.
-import {
-  allInvoices,
-  businessBundles,
-  type PanelBundle,
-} from '../../billing/panel.ts';
+
 import {
   autoRenewalOf,
   clearPaymentAttention,
@@ -37,7 +33,7 @@ import {
   stopAutoRenewal,
   storeProviderKeys,
 } from '../../billing/index.ts';
-import { sql } from '../../db/index.ts';
+import { allInvoices, businessBundles, type PanelBundle, paymentIssues } from '../../billing/panel.ts';
 import { isUuid } from '../../ids.ts';
 import {
   type OpsActionMeta,
@@ -64,7 +60,10 @@ export interface OpsBillingDeps {
 class OpsCodeRefused extends OpsProblem {
   readonly why: string;
   constructor(problem: OpsProblemCode, why: string, field?: string) {
-    super(problem, problem === 'not_found' ? undefined : { errors: [{ field: field ?? 'request', code: why }] });
+    super(
+      problem,
+      problem === 'not_found' ? undefined : { errors: [{ field: field ?? 'request', code: why }] },
+    );
     this.why = why;
   }
   override get refusalCode(): string {
@@ -85,7 +84,11 @@ const FIELD_OF: Record<string, string> = {
 
 /** The shared functions' refusals as the ops answer: 404 for a business that is gone, 422 for a value, else 409. */
 function refusal(e: unknown): never {
-  if (e instanceof RecordBundleRefused || e instanceof OnlinePaymentRefused || e instanceof ProviderKeysRefused) {
+  if (
+    e instanceof RecordBundleRefused ||
+    e instanceof OnlinePaymentRefused ||
+    e instanceof ProviderKeysRefused
+  ) {
     const code: string = e.code;
     if (code === 'unknown_tenant' || code === 'unknown_business') throw new OpsCodeRefused('not_found', code);
     const field = FIELD_OF[code];
@@ -131,7 +134,11 @@ const byOf = (ctx: OpsContext) => ({
   ticket: ctx.ticket ?? `ops:${ctx.actor.correlationId ?? ctx.principal.operatorId}`,
 });
 
-const metaOf = (ctx: OpsContext, action: string, businessId: string): OpsActionMeta & { businessId: string } => ({
+const metaOf = (
+  ctx: OpsContext,
+  action: string,
+  businessId: string,
+): OpsActionMeta & { businessId: string } => ({
   action,
   businessId,
   reasonCode: ctx.reason,
@@ -399,7 +406,13 @@ export function opsBillingRoutes(deps: OpsBillingDeps): OpsRoutes {
       },
     );
 
-    router.route<{ termMonths: number; amountMinor: number; currency: string; reason: string; ticket?: string }>(
+    router.route<{
+      termMonths: number;
+      amountMinor: number;
+      currency: string;
+      reason: string;
+      ticket?: string;
+    }>(
       'POST',
       '/businesses/:businessId/billing/renewal',
       'renewal.start',
@@ -455,7 +468,10 @@ export function opsBillingRoutes(deps: OpsBillingDeps): OpsRoutes {
         const registry = deps.registry ?? unavailable();
         if ((await tenantStateOf(db, businessId)) === null) throw new OpsProblem('not_found');
         const r = await inBusiness(ctx, 'renewal.stop', businessId, () =>
-          stopAutoRenewal(db, registry, clock, { tenantId: businessId, operatorId: ctx.principal.operatorId }),
+          stopAutoRenewal(db, registry, clock, {
+            tenantId: businessId,
+            operatorId: ctx.principal.operatorId,
+          }),
         );
         return reply.code(202).send(r);
       },
@@ -491,21 +507,9 @@ export function opsBillingRoutes(deps: OpsBillingDeps): OpsRoutes {
 
     // the payment half of "Needs a decision": every role reads the decision-due list (PADR-102 point 6)
     router.route<never>('GET', '/billing/attention', 'decision_due.read', {}, async (_req, reply) => {
-      const open = await openPaymentAttention(db);
-      const names = new Map<string, string>();
-      for (const id of new Set(open.map((a) => a.businessId))) {
-        const name = await db
-          .withTenant(id, async (tx) =>
-            (
-              await sql<{ name: string }>`select name from platform.tenant where id = ${id}`.execute(tx.db)
-            ).rows[0]?.name,
-          )
-          .catch(() => undefined);
-        if (name !== undefined) names.set(id, name);
-      }
-      return reply.send({
-        items: open.map((a) => ({ ...a, businessName: names.get(a.businessId) ?? null })),
-      });
+      const r = await paymentIssues(db);
+      if (r.unreadable > 0) router.deps.log.warn('ops.payment_issues_unreadable', { count: r.unreadable });
+      return reply.send({ items: r.items });
     });
 
     router.route<{ reason: string; ticket?: string }>(

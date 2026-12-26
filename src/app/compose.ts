@@ -87,7 +87,7 @@ import { assertActionPools } from '../platform/automation/registry.ts';
 import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
 import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
-import type { Config } from '../platform/config/index.ts';
+import { type Config, isProductionEnv } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { createWebhookEgress } from '../platform/egress/index.ts';
 import { registerFeedPurge } from '../platform/feed/index.ts';
@@ -601,7 +601,7 @@ export function composeApi(deps: {
             // M17-11 to M17-13: provider keys go into the secret store; production refuses test-mode keys
             billing: {
               ...(deps.secrets ? { secrets: deps.secrets } : {}),
-              production: config.production === true,
+              production: config.production ?? isProductionEnv(),
             },
           },
         }

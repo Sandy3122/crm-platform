@@ -7,6 +7,7 @@ import type { Database, TenantTx } from '../db/index.ts';
 import { sql } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import { businessIdPage } from '../tenancy/index.ts';
+import { openPaymentAttention, type PaymentAttentionView } from './online.ts';
 
 export interface PanelBundle {
   id: string;
@@ -173,4 +174,32 @@ export async function allInvoices(
 export async function businessBundles(db: Database, businessId: string): Promise<PanelBundle[] | null> {
   if (!isUuid(businessId)) return null;
   return db.withTenant(businessId, (tx) => bundlesIn(tx));
+}
+
+/**
+ * The payment half of "Needs a decision" (M17-13): every open payment matter with the business's own name, read in that
+ * business's tenant transaction. A business whose name cannot be read (leaving, gone) keeps its entry with no name and is
+ * counted in `unreadable`, so the caller can log it; the list never fails for one business.
+ */
+export async function paymentIssues(
+  db: Database,
+): Promise<{ items: (PaymentAttentionView & { businessName: string | null })[]; unreadable: number }> {
+  const open = await openPaymentAttention(db);
+  const names = new Map<string, string>();
+  let unreadable = 0;
+  for (const id of new Set(open.map((a) => a.businessId))) {
+    try {
+      const name = await db.withTenant(
+        id,
+        async (tx) =>
+          (await sql<{ name: string }>`select name from platform.tenant where id = ${id}`.execute(tx.db))
+            .rows[0]?.name,
+      );
+      if (name === undefined) unreadable++;
+      else names.set(id, name);
+    } catch {
+      unreadable++;
+    }
+  }
+  return { items: open.map((a) => ({ ...a, businessName: names.get(a.businessId) ?? null })), unreadable };
 }
