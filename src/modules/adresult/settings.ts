@@ -142,22 +142,29 @@ export async function lockAdResultSettingRow(
 /** The row of the platform, made when missing, locked until commit (one writer of a setting at a time). */
 async function lockSetting(c: AdResultCtx, platform: AdPlatform): Promise<AdResultSetting> {
   const now = c.clock.now();
-  await c.tx.db
+  const made = await c.tx.db
     .insertInto('adresult.setting')
     .values({ platform, created_at: now, updated_at: now })
     .onConflict((oc) => oc.columns(['tenant_id', 'platform']).doNothing())
-    .execute();
+    .returning('platform')
+    .executeTakeFirst();
   const r = await c.tx.db
     .selectFrom('adresult.setting')
     .select(COLUMNS)
     .where('platform', '=', platform)
     .forUpdate()
     .executeTakeFirstOrThrow();
-  return toSetting(r as SettingRow);
+  const cur = toSetting(r as SettingRow);
+  if (made) madeNow.add(cur);
+  return cur;
 }
 
+/** Settings whose row this transaction just made: the person read them as version 0 (everything off, no row). */
+const madeNow = new WeakSet<AdResultSetting>();
+
 const checkVersion = (cur: AdResultSetting, expected: number | undefined) => {
-  if (expected !== undefined && expected !== cur.version) throw new ProblemError('precondition_failed');
+  const read = madeNow.has(cur) ? 0 : cur.version;
+  if (expected !== undefined && expected !== read) throw new ProblemError('precondition_failed');
 };
 
 /**
@@ -194,6 +201,8 @@ export async function setAdResultMode(
     entityType: 'ad_result_setting',
     data: { platform, mode, version: r.version },
   });
+  // M16-12b: rows may be waiting already (switched off and on again, a test after live): the sender looks now, not in the hourly check
+  if (mode !== 'off') await c.wake?.(c.tx, platform, now);
   return toSetting(r as SettingRow);
 }
 
@@ -336,6 +345,72 @@ export async function listAdResultLocations(
     enabled: r.enabled,
     changedAt: new Date(r.changed_at),
   }));
+}
+
+/** M16-12b: one change of the screen "What is sent": the mode (off or test), the switches and Locations, in one transaction. */
+export interface AdResultSettingChange {
+  mode?: 'off' | 'test';
+  switches?: AdResultSwitches;
+  locations?: { locationId: string; enabled: boolean }[];
+}
+
+/**
+ * M16-12b: applies a change of the screen at the version the person read (412 when somebody saved in between). The setting row is
+ * locked first, so a second save waits and then sees the new version. A change of a Location's switch also moves the version, so
+ * two people who change Locations at once are told as well. Going live is `goLiveAdResults`, never this.
+ */
+export async function changeAdResultSetting(
+  c: AdResultCtx,
+  platform: AdPlatform,
+  change: AdResultSettingChange,
+  o: { expectedVersion?: number } = {},
+): Promise<AdResultSetting> {
+  if (!isAdPlatform(platform)) bad('platform', 'invalid');
+  if (change.mode !== undefined && change.mode !== 'off' && change.mode !== 'test') bad('mode', 'invalid');
+  const cur = await lockSetting(c, platform);
+  checkVersion(cur, o.expectedVersion);
+  let now = cur;
+  if (change.switches) now = await setAdResultSwitches(c, platform, change.switches);
+  if (change.mode !== undefined) now = await setAdResultMode(c, platform, change.mode);
+  let moved = false;
+  for (const l of change.locations ?? []) {
+    const before = isUuid(l.locationId) ? await adResultLocationOn(c.tx, platform, l.locationId) : undefined;
+    await setAdResultLocation(c, platform, l.locationId, l.enabled);
+    if (before && before.enabled !== l.enabled) moved = true;
+  }
+  if (moved && now.version === cur.version) {
+    const r = await c.tx.db
+      .updateTable('adresult.setting')
+      .set((eb) => ({ version: eb('version', '+', 1), updated_at: c.clock.now() }))
+      .where('platform', '=', platform)
+      .returning(COLUMNS)
+      .executeTakeFirstOrThrow();
+    now = toSetting(r as SettingRow);
+  }
+  return now;
+}
+
+/**
+ * M16-12b: going live, at the version the person read. Only new events from now on are sent. Allowed without a connection (the
+ * owner's rule: warn, never block): the results then wait and end too_old; the route says so with a warning.
+ */
+export async function goLiveAdResults(
+  c: AdResultCtx,
+  platform: AdPlatform,
+  o: { expectedVersion?: number } = {},
+): Promise<AdResultSetting> {
+  if (!isAdPlatform(platform)) bad('platform', 'invalid');
+  const cur = await lockSetting(c, platform);
+  checkVersion(cur, o.expectedVersion);
+  if (cur.mode === 'live') return cur;
+  const r = await setAdResultMode(c, platform, 'live');
+  await audit(c.tx, {
+    ...c.actor,
+    action: 'ad_result_setting.go_live',
+    entityType: 'ad_result_setting',
+    data: { platform, confirmed: true, version: r.version },
+  });
+  return r;
 }
 
 /**

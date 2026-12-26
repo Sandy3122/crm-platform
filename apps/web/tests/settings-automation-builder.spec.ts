@@ -350,20 +350,24 @@ test.describe('the builder', () => {
     await expect(notes).toContainText('Warning:');
   });
 
-  test('several Setups say plainly that publishing them is not open yet, and the draft can still be saved', async ({
+  test('a draft with two Setups publishes: nothing stands in the way and the publish carries the version', async ({
     page,
   }) => {
-    const checks: Answer = (route) =>
-      route.fulfill({
-        json: { errors: [], publish_errors: [{ setup_id: null, row_id: null, field: 'setups', code: 'not_yet' }], warnings: [] },
-      });
-    const a = setup({}, {}, checks);
+    const a = setup();
     await mockApi(page, a.mocks);
     await page.goto(ONE);
     await addSetupWithAStep(page);
-    await expect(page.getByText('is not open yet. You can save it as a draft.')).toBeVisible();
-    await page.getByRole('button', { name: 'Save draft' }).click();
-    await expect.poll(() => a.draft.sent.length).toBe(1);
+    await page.getByRole('button', { name: 'Publish and turn on' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toBeVisible();
+    // two Setups are no reason to refuse: the dialog lists nothing that stops it
+    await expect(dialog).not.toContainText('cannot be turned on');
+    expect(saved(a).setups).toHaveLength(2);
+    await dialog.getByRole('button', { name: 'Publish and turn on' }).click();
+    await expect.poll(() => a.publish.sent.length).toBe(1);
+    expect(a.publish.sent[0]?.headers['if-match']).toBe('"4"');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('[data-save-bar]')).toContainText('Everything is saved');
   });
 
   test('a publish sends the version on the screen, and a 412 is the same notice as for a save', async ({ page }) => {

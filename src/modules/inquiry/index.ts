@@ -41,6 +41,8 @@ export {
 } from './click-id-purge.ts';
 export {
   type AttendeeLinkMethod,
+  // M16-12b: the ad-result log shows a lead's id only to who may see the lead (the same rule as visibleInquiryIds)
+  bulkCandidates,
   type CreateInquiryInput,
   createInquiry,
   createReferrer,
@@ -165,6 +167,9 @@ export {
   listUrlValueMaps,
   listUrlValues,
   loadTracking,
+  mappedFields,
+  mapWritable,
+  matches,
   noteUnknownUrlNames,
   orderSourceRules,
   orderUrlValueMaps,
@@ -194,6 +199,17 @@ export {
   updateUrlValueMap,
   warningsOf,
 } from './tracking.ts';
+// M16-03b part 2: values without a mapping and filling older leads
+export {
+  fillPage,
+  previewFill,
+  startFill,
+  TRACKING_FILL_KIND,
+  trackingFillKind,
+  trackingFillState,
+  trackingSettingsTag,
+  unmappedValues,
+} from './tracking-fill.ts';
 // M16-03b: the tracking settings routes
 export { registerTrackingRoutes, type TrackingRouteDeps } from './tracking-routes.ts';
 export {

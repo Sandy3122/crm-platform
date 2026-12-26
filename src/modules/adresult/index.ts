@@ -36,21 +36,25 @@ export {
   type AdConnectionStatus,
   activateAdConnection,
   activeAdConnection,
+  adConnectionMovedOn,
   type ConnectionDeps,
   type ConnectionRun,
   cleanUpAdConnections,
   connectAdPlatform,
+  currentAdConnection,
   disconnectAdPlatform,
   endEveryAdConnection,
   forgetAdConnectionSecrets,
   getAdConnection,
   listAdConnections,
   purgeGoogleSignIns,
+  purposeOf,
   removeAdConnection,
   reserveAdConnection,
   setAdConnectionHealth,
   storeAdConnectionToken,
   turnAdConnection,
+  typedAdId,
 } from './connections.ts';
 export {
   AD_RESULTS_CONSUMER,
@@ -77,6 +81,16 @@ export {
   adResultExportSources,
   adResultRestoreSinks,
 } from './export-sources.ts';
+// M16-12b: the log, "Send again", the rights, the routes and the warnings
+export {
+  AD_RESULT_LOG_DEFAULT,
+  AD_RESULT_LOG_MAX,
+  type AdResultLogQuery,
+  type AdResultLogRow,
+  adResultLogRow,
+  listAdResultLog,
+  resendable,
+} from './log.ts';
 export {
   AD_MATCH_KEY_MAX_AGE_MS,
   type HashedKeys,
@@ -110,7 +124,9 @@ export {
   stopMarker,
 } from './ops-stop.ts';
 export { type OutcomeCtx, questionsAsked, type Recorded, recordAdResultAnswer } from './outcome.ts';
+export { AD_RESULTS_MANAGE, AD_RESULTS_VIEW } from './permissions.ts';
 export { reopenNoClickIdRows } from './reopen.ts';
+export { sendAdResultAgain } from './resend.ts';
 export {
   type AdResultRecord,
   adResultsOfInquiry,
@@ -122,6 +138,7 @@ export {
   putAdResult,
   reopenEntries,
 } from './results.ts';
+export { type AdResultRouteDeps, registerAdResultRoutes } from './routes.ts';
 export {
   AD_RULE_TARGET_MAX,
   AD_RULE_WAIT_DEFAULT_MINUTES,
@@ -158,9 +175,12 @@ export {
 export {
   type AdResultLocationSwitch,
   type AdResultSetting,
+  type AdResultSettingChange,
   type AdResultSwitches,
   adResultLocationOn,
+  changeAdResultSetting,
   getAdResultSetting,
+  goLiveAdResults,
   listAdResultLocations,
   listAdResultSettings,
   lockAdResultSettingRow,
@@ -176,7 +196,6 @@ export {
   matchKeysRepeat,
   nextAdResultTurnAt,
   noAnswerStreak,
-  purposeOf,
   repeatOf,
   type TakeDeps,
   type TakeResult,
@@ -204,3 +223,11 @@ export {
   type AdRuleEvent,
   type AdValueMode,
 } from './types.ts';
+export {
+  AD_RESULT_WARNINGS,
+  type AdResultWarning,
+  connectWarnings,
+  type PlatformFacts,
+  platformWarnings,
+  ruleWarnings,
+} from './warnings.ts';

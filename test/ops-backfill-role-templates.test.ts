@@ -18,6 +18,8 @@ import { DB_PASSWORD } from './support/env.ts';
 
 let t: TestDb;
 const key = () => randomBytes(32).toString('base64');
+/** M16-12b: the third wave of the Clinic admin and Marketing top-ups */
+const AD = ['ad_results.view', 'ad_results.manage'];
 
 beforeAll(async () => {
   t = await createTestDb();
@@ -145,7 +147,7 @@ describe('tools/ops/backfill-role-templates.ts', () => {
   });
 
   // M16-07 (P0): the operator sees the new right per role in the dry run, and a Clinic admin topped up in M10-20 gets it too
-  it('names tracking.manage per role in the dry run, adds it with --yes, and says nothing about a second factor when roles.assign is not added', async () => {
+  it('names tracking.manage and the ad-result rights per role in the dry run, adds them with --yes, and says nothing about a second factor when roles.assign is not added', async () => {
     const tn = await makeTenant(t.db, 'Backfill cli tracking');
     await ensureRoleTemplates(t.db, { tenantId: tn.tenantId, catalogue: buildPermissionCatalogue() });
     // a business whose Clinic admin already got the M10-20 rights, from before M16-07
@@ -157,7 +159,7 @@ describe('tools/ops/backfill-role-templates.ts', () => {
           'in',
           tx.db.selectFrom('iam.role').select('id').where('name', 'in', ['Clinic admin', 'Marketing']),
         )
-        .where('permission', '=', 'tracking.manage')
+        .where('permission', 'in', ['tracking.manage', ...AD])
         .execute(),
     );
     const holding = () =>
@@ -167,7 +169,9 @@ describe('tools/ops/backfill-role-templates.ts', () => {
             .selectFrom('iam.role_permission')
             .innerJoin('iam.role', 'iam.role.id', 'iam.role_permission.role_id')
             .select('iam.role.name')
-            .where('permission', '=', 'tracking.manage')
+            .where('permission', 'in', ['tracking.manage', ...AD])
+            .groupBy('iam.role.name')
+            .having((eb) => eb.fn.countAll(), '=', 3)
             .execute()
         )
           .map((r) => r.name)
@@ -179,7 +183,7 @@ describe('tools/ops/backfill-role-templates.ts', () => {
     expect(dry.code, dry.out).toBe(0);
     for (const name of ['Clinic admin', 'Marketing'])
       expect(dry.out).toContain(
-        `tenant ${tn.tenantId}: role "${name}": 0 people, 0 API keys would gain tracking.manage`,
+        `tenant ${tn.tenantId}: role "${name}": 0 people, 0 API keys would gain ${['tracking.manage', ...AD].join(', ')}`,
       );
     expect(dry.out).not.toContain('second factor');
     expect(await holding()).toEqual([]);
@@ -187,7 +191,7 @@ describe('tools/ops/backfill-role-templates.ts', () => {
     const real = runTool([...base, '--yes']);
     expect(real.code, real.out).toBe(0);
     expect(real.out).toContain(
-      `tenant ${tn.tenantId}: role "Clinic admin": 0 people, 0 API keys gained tracking.manage`,
+      `tenant ${tn.tenantId}: role "Clinic admin": 0 people, 0 API keys gained tracking.manage, ${AD.join(', ')}`,
     );
     expect(await holding()).toEqual(['Clinic admin', 'Marketing']);
   });

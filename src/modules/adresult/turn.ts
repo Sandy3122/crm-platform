@@ -32,7 +32,7 @@ import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { tenantOpenIn } from '../../platform/tenancy/index.ts';
 import { inquiryResultNumber } from '../inquiry/index.ts';
 import { type CheckDeps, checkBeforeSending, endOpenResult, type SendFacts } from './checks.ts';
-import { type AdConnectionPurpose, activeAdConnection } from './connections.ts';
+import { activeAdConnection, purposeOf } from './connections.ts';
 import {
   adResultValue,
   buildAdResultMessage,
@@ -97,16 +97,6 @@ export interface TakeDeps {
   stopped?: readonly AdPlatform[] | undefined;
   check?: CheckDeps | undefined;
   random?: (() => number) | undefined;
-}
-
-/** The connection a channel sends over in a mode. */
-export function purposeOf(
-  platform: AdPlatform,
-  channel: AdChannel,
-  mode: Exclude<AdMode, 'off'>,
-): AdConnectionPurpose {
-  if (channel === 'whatsapp') return 'whatsapp';
-  return platform === 'meta' && mode === 'test' ? 'test' : 'results';
 }
 
 /** The repeat rule of a channel: the strictest of the sender's id kinds of that channel (none: the channel is not carried). */

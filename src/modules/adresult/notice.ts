@@ -1,6 +1,6 @@
 // M16-11b part 2 (plan 5.6; a copy of the form of platform/webhooks/notice.ts): telling a business about its ad results. An admin
-// Task first (it is there also when the mail server is not), then an e-mail to everybody who holds `integrations.manage` for the
-// whole business (until M16-12b adds `ad_results.manage`). Codes and ids only: never a rule's target, a stage, a field, a lead, a
+// Task first (it is there also when the mail server is not), then an e-mail to everybody who holds `ad_results.manage` for the
+// whole business (M16-12b; `integrations.manage` before). Codes and ids only: never a rule's target, a stage, a field, a lead, a
 // person or what a platform answered.
 //
 // Part 2 has one notice, `ad_results_rule_off`: a rule that is on names a stage that was retired or a value field that was removed,
@@ -29,7 +29,7 @@ export const AD_RESULT_RULE_REF = 'ad_result_rule';
 export const AD_RESULT_CONNECTION_REF = 'ad_result_connection';
 const DAY_MS = 86_400_000;
 /** who is told, until M16-12b adds its own permission */
-export const AD_RESULTS_NOTICE_PERMISSION = 'integrations.manage';
+export const AD_RESULTS_NOTICE_PERMISSION = 'ad_results.manage';
 /** `<notice>:<rule id>:<rule version>`, or `<notice>:<connection id>:<UTC day number>` */
 const KEY = /^(ad_results_[a-z_]+):([0-9a-f-]{36}):(\d{1,9})$/;
 

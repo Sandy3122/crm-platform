@@ -39,6 +39,7 @@ import {
 import {
   createInquiry,
   hasLeadOfMetaLead,
+  mapWritable,
   noteUnknownUrlNames,
   type ResolvedVisit,
   resolveVisit,
@@ -125,20 +126,10 @@ async function customValuesOf(
   const byId = new Map(all.map((d) => [d.id, d]));
   for (const m of fromVisit) {
     const def = byId.get(m.fieldId);
-    if (
-      def?.status !== 'active' ||
-      def.type !== 'choice' ||
-      def.permission !== null ||
-      def.unique ||
-      def.externalOwner !== null ||
-      Object.hasOwn(changes, def.id)
-    )
-      continue;
-    const opt = def.options.find((o) => !o.retired && o.id === m.optionId);
-    if (!opt) continue;
+    if (!def || !mapWritable(def, m.optionId) || Object.hasOwn(changes, def.id)) continue;
     try {
-      typed(def, opt.id);
-      changes[def.id] = opt.id;
+      typed(def, m.optionId);
+      changes[def.id] = m.optionId;
     } catch {
       // dropped: a mapping never stops the lead
     }

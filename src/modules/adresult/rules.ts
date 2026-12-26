@@ -412,8 +412,23 @@ export async function updateAdRule(
 }
 
 /** Removes a rule. Its send records stay (they protect against a second send); a rule added again later finds them by target. */
-export async function removeAdRule(c: AdResultCtx, id: string): Promise<void> {
+export async function removeAdRule(
+  c: AdResultCtx,
+  id: string,
+  o: { expectedVersion?: number } = {},
+): Promise<void> {
   if (!isUuid(id)) throw new ProblemError('not_found');
+  if (o.expectedVersion !== undefined) {
+    // M16-12b: a rule somebody changed since it was read is not removed (412)
+    const cur = await c.tx.db
+      .selectFrom('adresult.rule')
+      .select('version')
+      .where('id', '=', id)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!cur) throw new ProblemError('not_found');
+    if (cur.version !== o.expectedVersion) throw new ProblemError('precondition_failed');
+  }
   const gone = await c.tx.db
     .deleteFrom('adresult.rule')
     .where('id', '=', id)

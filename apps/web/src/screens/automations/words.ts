@@ -786,11 +786,6 @@ export function refusalWords(field: string, code: string): string {
     case 'triggerFilter.changedField:wrong_entity':
     case 'triggerFilter:not_available':
       return t('builder.refusal.startSetting', 'A setting of what starts this automation is not allowed.');
-    case 'setups:not_yet':
-      return t(
-        'builder.refusal.notYet',
-        'Publishing an automation with several Setups, or with conditions, is not open yet. You can save it as a draft.',
-      );
     case 'publish:forbidden':
       return t('builder.refusal.publishForbidden', 'You may save drafts here, but not publish them.');
     case 'allow_chained:forbidden':
@@ -805,6 +800,8 @@ export function refusalWords(field: string, code: string): string {
       );
     default:
   }
+  // an earlier version had this Setup and a later one dropped it: a Setup that comes back is a new one with a new id
+  if (field === 'setups.id') return setupIdReusedWords();
   if (field === 'steps.params') {
     const known = paramCodeWords(code);
     if (known) return known;
@@ -815,6 +812,17 @@ export function refusalWords(field: string, code: string): string {
   }
   return definitionErrorWords(field, code);
 }
+
+/**
+ * The refusal of a Setup id that an earlier published version had and a later one dropped (publish). Plain words: what it means
+ * for the person and what to do, with no id in them. The builder gives every added or copied Setup an id of its own, so this is met
+ * only by a draft written some other way (an older tab, the API).
+ */
+export const setupIdReusedWords = (): string =>
+  t(
+    'builder.refusal.setupIdReused',
+    'This Setup was removed in an earlier version and cannot come back with different steps. Copy it, remove the original, then publish.',
+  );
 
 /** The refusal of a new name for an automation. */
 export function renameRefusalWords(code: string): string {

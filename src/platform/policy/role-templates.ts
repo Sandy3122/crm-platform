@@ -145,6 +145,9 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'sensitive_data.view',
       // M16-07: websites, URL values, their meanings and the source rules
       'tracking.manage',
+      // M16-12b: the ad platforms, what is sent to them and the log
+      'ad_results.view',
+      'ad_results.manage',
     ],
   },
   {
@@ -165,6 +168,9 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'workflows.publish',
       // M16-07: websites, URL values, their meanings and the source rules
       'tracking.manage',
+      // M16-12b: the ad platforms, what is sent to them and the log
+      'ad_results.view',
+      'ad_results.manage',
     ],
   },
   {
@@ -216,9 +222,14 @@ const topUp = (name: string, ...waves: string[][]): TemplateTopUp => ({
  * took away. A new addition is a new last wave of its entry, never a change to an earlier wave.
  */
 export const TEMPLATE_TOP_UPS: readonly TemplateTopUp[] = [
-  topUp('Clinic admin', ['roles.assign', 'forms.submit'], ['tracking.manage']),
+  topUp(
+    'Clinic admin',
+    ['roles.assign', 'forms.submit'],
+    ['tracking.manage'],
+    ['ad_results.view', 'ad_results.manage'],
+  ),
   topUp('Doctor', ['break_glass.use']),
-  topUp('Marketing', ['tracking.manage']),
+  topUp('Marketing', ['tracking.manage'], ['ad_results.view', 'ad_results.manage']),
 ];
 
 /**
