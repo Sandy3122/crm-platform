@@ -6,5 +6,7 @@ module "organization" {
   management_account_id = var.management_account_id
   account_ids           = var.account_ids
   region_rule_on        = var.region_rule_on
+  smtp_user_names       = { nonproduction = "crm-np-smtp", production = "crm-live-smtp" } # modules/mail: <prefix>-smtp
+  break_glass_role_arn  = var.break_glass_role_arn
   tags                  = { project = "crm", part = "organization", managed-by = "terraform" }
 }

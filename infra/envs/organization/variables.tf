@@ -18,3 +18,8 @@ variable "region_rule_on" {
   type        = set(string)
   default     = ["nonproduction"]
 }
+
+variable "break_glass_role_arn" {
+  description = "The one role of the backup account that may remove copies, the lock of the vault or its key. The same value in envs/organization and envs/backup."
+  type        = string
+}

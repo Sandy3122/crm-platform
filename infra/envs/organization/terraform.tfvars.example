@@ -6,3 +6,4 @@ account_ids = {
   backup        = "333333333333"
 }
 region_rule_on = ["nonproduction"]
+break_glass_role_arn = "arn:aws:iam::333333333333:role/crm-break-glass"
