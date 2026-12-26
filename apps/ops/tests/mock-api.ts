@@ -63,6 +63,8 @@ const operator = (id: string, role: string, state: string, email: string, authen
   authenticatorSet,
   createdAt: '2026-12-01T09:00:00.000Z',
   disabledAt: null,
+  // an invite works for 7 days; the billing invite in this mock has run out, a new one is open
+  inviteExpiresAt: state === 'invited' ? (email.startsWith('billing') ? '2026-12-08T09:00:00.000Z' : '2030-01-08T09:00:00.000Z') : null,
 });
 export function operators() {
   return [
@@ -79,6 +81,7 @@ export function activityEntry(n: number) {
     operatorRole: n % 2 ? 'owner' : 'support',
     action: n % 3 ? 'staff.read' : 'staff.sign_in_block',
     businessId: n % 3 ? null : '01900000-0000-7000-8000-00000000d001',
+    businessName: n % 3 ? null : 'Harbour Dental',
     reasonCode: 'locked_out',
     ticket: 'OPS-4101',
     result: n % 4 ? 'done' : 'refused',
@@ -166,6 +169,12 @@ export async function mockOpsApi(target: Page | BrowserContext, opts: MockOption
       if (!steppedUp) return route.fulfill(problem(403, 'step_up_required'));
       const body = (req.postDataJSON() ?? {}) as { email?: string; role?: string };
       if (path === '/operators') {
+        // an address still invited gets the invite again (200); a new one is added (201)
+        const again = team.find((o) => o.email === body.email && o.state === 'invited');
+        if (again) {
+          again.inviteExpiresAt = '2030-01-08T09:00:00.000Z';
+          return route.fulfill({ status: 200, json: again });
+        }
         const added = operator('01900000-0000-7000-8000-00000000b009', body.role ?? 'support', 'invited', body.email ?? '', false);
         team.push(added);
         return route.fulfill({ status: 201, json: added });
