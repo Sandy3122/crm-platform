@@ -104,6 +104,8 @@ export interface StartOptions {
   webhookEndpoints?: NonNullable<Parameters<typeof buildServer>[0]['webhookEndpoints']>;
   /** M12-16: deprecated parts instead of the real table */
   deprecations?: readonly DeprecatedPart[];
+  /** M17-03/04: the operator console's API (/ops/v1) on its own host */
+  ops?: NonNullable<Parameters<typeof buildServer>[0]['ops']>;
 }
 
 export async function startApi(
@@ -168,6 +170,7 @@ export async function startApi(
     ...(opts.clientUsage ? { clientUsage: opts.clientUsage } : {}),
     ...(opts.webhookEndpoints ? { webhookEndpoints: opts.webhookEndpoints } : {}),
     ...(opts.deprecations ? { deprecations: opts.deprecations } : {}),
+    ...(opts.ops ? { ops: opts.ops } : {}),
   });
   opts.configure?.(server);
   const port = await server.listen();

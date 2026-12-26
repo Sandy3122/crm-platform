@@ -1,7 +1,18 @@
-// The operator console's platform side (M17, PADR-102). M17-02: operator accounts and the activity log; the policy, the
-// sessions and the routes come with M17-03 and M17-04.
+// The operator console's platform side (M17, PADR-102). M17-02: operator accounts and the activity log. M17-03: the
+// sign-in (e-mail code + authenticator code, issuer crm-ops) and the sessions. M17-04: the one permission point and the one
+// activity-log helper of ops actions.
 export {
+  type OpsActionMeta,
+  type OpsActor,
+  OpsLogUnavailable,
+  recordOpsRefusal,
+  runBusinessAction,
+  runPlatformAction,
+} from './activity.ts';
+export {
+  changeOperatorRole,
   createFirstOwner,
+  disableOperator,
   FirstOwnerRefused,
   type FirstOwnerState,
   firstOwnerState,
@@ -19,3 +30,48 @@ export {
   recordOperatorAction,
   sealOperatorEmail,
 } from './operators.ts';
+export {
+  decideOps,
+  isOpsAction,
+  OPS_ACTIONS,
+  type OpsAction,
+  type OpsActionRule,
+  type OpsDecision,
+  type OpsRefusal,
+} from './policy.ts';
+export {
+  authenticateOperatorSession,
+  createOperatorSession,
+  csrfFor,
+  csrfMatches,
+  endOperatorSession,
+  endOperatorSessions,
+  type NewOperatorSession,
+  OPS_CSRF_HEADER,
+  OPS_PRE_COOKIE,
+  OPS_PRE_TTL_MS,
+  OPS_SESSION_COOKIE,
+  OPS_SESSION_IDLE_MS,
+  OPS_SESSION_OVERALL_MS,
+  OPS_STEP_UP_MS,
+  type OperatorMe,
+  type OperatorPrincipal,
+  openPreCookie,
+  operatorMe,
+  type PreAuth,
+  preCookie,
+  type SessionEndReason,
+  startToken,
+  startTokenValid,
+  stepUpValidUntil,
+} from './sessions.ts';
+export {
+  beginOperatorEnrolment,
+  confirmOperatorEnrolment,
+  type OpsKeys,
+  type OpsSignInDeps,
+  requestOperatorCode,
+  stepUpOperator,
+  verifyOperatorCode,
+  verifyOperatorTotp,
+} from './sign-in.ts';
