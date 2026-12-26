@@ -4,7 +4,7 @@
 // (list, search, typing by hand); values are kept as typed and read when they can be (lists with commas, decimals, a length
 // of time with its unit); assign to a person; a task without a kind; a row removed can be put back; a person who may only
 // view sees the same page as text; the server's check places its mistakes at the Setup and the row; the keyboard and a phone.
-// Synthetic data only. Up to 18 tests: the builder is the biggest screen of the product and this round repaired what a person
+// Synthetic data only. Up to 19 tests: the builder is the biggest screen of the product and this round repaired what a person
 // could lose or could not enter, and every test added in the second round stands for one way work was lost (the task file
 // M16-08d says so in one line).
 import { byMethod, expect, recordWrites, test } from './fixtures';
@@ -135,6 +135,30 @@ test.describe('the builder', () => {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Add a condition' }).click();
     await expect(page.getByRole('menuitem', { name: 'The Location is open or closed' })).toBeVisible();
+
+    // a contact and a task use the same page with the parts that fit them: a contact has tags and visits but no opening hours; a task
+    // has neither, and takes "assign" where a contact does not
+    const person = setup({ trigger_event: 'contact.created' }, { trigger_event: 'contact.created' });
+    await mockApi(page, person.mocks);
+    await page.goto(ONE);
+    await page.getByRole('button', { name: 'Add a condition' }).click();
+    await expect(page.getByRole('menuitem', { name: 'The person has a tag' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'The Location is open or closed' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Add a step' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Send a message' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /^Assign to a person or a role \(only for/ })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    const chore = setup({ trigger_event: 'task.created' }, { trigger_event: 'task.created' });
+    await mockApi(page, chore.mocks);
+    await page.goto(ONE);
+    await page.getByRole('button', { name: 'Add a condition' }).click();
+    await expect(page.getByRole('menuitem', { name: 'The person has a tag' })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: 'The Location is open or closed' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Add a step' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Assign to a person or a role' })).toBeEnabled();
+    await page.keyboard.press('Escape');
 
     // a lead: the message is an answer, with no one to choose and no buttons; it is saved and read back as it was set
     const b = setup({ trigger_event: 'inquiry.created' }, INQUIRY);
@@ -395,6 +419,55 @@ test.describe('the builder', () => {
     expect(a.publish.sent[0]?.headers['if-match']).toBe('"4"');
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('[data-save-bar]')).toContainText('Everything is saved');
+  });
+
+  test('the example "Setup 1 Google implants, Setup 2 Facebook" is built with no code, saved, opened again and published', async ({
+    page,
+  }) => {
+    const a = setup({ trigger_event: 'inquiry.created' }, INQUIRY);
+    await mockApi(page, a.mocks);
+    await page.goto(ONE);
+    const main = page.locator('main');
+    // Setup 1: its name, and "the source is google" (the step that sets a field is already there)
+    await main.getByLabel('Name of this Setup (optional)').fill('Google implants');
+    await page.getByRole('button', { name: 'Add a condition' }).click();
+    await page.getByRole('menuitem', { name: /^A field of the/ }).click();
+    await chooseOption(page, main, 'Field', 'Source');
+    const only = main.getByRole('region', { name: 'Only if' });
+    await only.getByRole('textbox', { name: 'Value' }).fill('google');
+    // Setup 2: its name, "the source is facebook", and a step
+    await addSetupWithAStep(page);
+    await main.getByLabel('Name of this Setup (optional)').fill('Facebook');
+    await page.getByRole('button', { name: 'Add a condition' }).click();
+    await page.getByRole('menuitem', { name: /^A field of the/ }).click();
+    await chooseOption(page, main, 'Field', 'Source');
+    await only.getByRole('textbox', { name: 'Value' }).fill('facebook');
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await expect.poll(() => a.draft.sent.length).toBe(1);
+    const built = saved(a).setups ?? [];
+    expect(built.map((s) => s.conditions.map((c) => [c.fact ?? c.field, c.op, c.value]))).toEqual([
+      [['inquiry.utm_source', 'eq', 'google']],
+      [['inquiry.utm_source', 'eq', 'facebook']],
+    ]);
+    expect(built.map((s) => (s as { title?: string }).title)).toEqual(['Google implants', 'Facebook']);
+    expect(built[0]?.steps[0]).toMatchObject({ action: 'change_field' });
+    // opened again from what was saved: both Setups are there with their names and their conditions
+    const again = setup(
+      { trigger_event: 'inquiry.created', has_draft: true },
+      { ...INQUIRY, from: 'draft', definition: saved(a) },
+    );
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await mockApi(page, again.mocks);
+    await page.goto(ONE);
+    await expect(page.getByRole('tab', { name: /Google implants/ })).toBeVisible();
+    await page.getByRole('tab', { name: /Facebook/ }).click();
+    await expect(only.getByRole('textbox', { name: 'Value' })).toHaveValue('facebook');
+    // and published as it stands
+    await page.getByRole('button', { name: 'Publish and turn on' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).not.toContainText('cannot be turned on');
+    await dialog.getByRole('button', { name: 'Publish and turn on' }).click();
+    await expect.poll(() => again.publish.sent.length).toBe(1);
   });
 
   test('a publish sends the version on the screen, and a 412 is the same notice as for a save', async ({ page }) => {
