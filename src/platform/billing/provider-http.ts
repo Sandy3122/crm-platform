@@ -175,4 +175,13 @@ export interface ProviderEvent {
    * "not yet" (503) when a charge arrives before the event that tells us the subscription's id.
    */
   ourSubscriptionHint?: string | undefined;
+  /**
+   * The id of OUR link row that we put in the provider's notes or metadata. Never used to find a business or record money:
+   * only to put an unmatched payment on the decision-due list of the business that row belongs to.
+   */
+  ourLinkHint?: string | undefined;
+  /** Stripe's `livemode`: compared with the mode the keys were entered in (absent for Razorpay: one secret per mode) */
+  live?: boolean | undefined;
+  /** when the provider created the event (Unix seconds), when it says so: bounds how long "not yet" may be answered */
+  createdAt?: number | undefined;
 }

@@ -196,12 +196,23 @@ export function parseStripeEvent(body: unknown): ProviderEvent | null {
   const type = body.type;
   if (!eventId || typeof type !== 'string' || !/^[a-z][a-z_.]{1,63}$/.test(type)) return null;
   const o = body.data.object;
-  const base = { provider: 'stripe' as const, eventId, type };
+  const base = {
+    provider: 'stripe' as const,
+    eventId,
+    type,
+    ...(typeof body.livemode === 'boolean' ? { live: body.livemode } : {}),
+    ...(typeof body.created === 'number' && Number.isSafeInteger(body.created)
+      ? { createdAt: body.created }
+      : {}),
+  };
   switch (type) {
     case 'checkout.session.completed':
     case 'checkout.session.async_payment_succeeded': {
       const linkId = providerId(o.payment_link);
       if (!linkId) return null;
+      // the payment link's metadata is copied onto the sessions it makes
+      const linkHint = isObj(o.metadata) ? o.metadata.crm_link : undefined;
+      const ourLinkHint = typeof linkHint === 'string' ? linkHint : undefined;
       if (o.mode === 'subscription') {
         const subscriptionId = providerId(o.subscription);
         return subscriptionId ? { ...base, kind: 'subscription_bound', linkId, subscriptionId } : null;
@@ -212,7 +223,7 @@ export function parseStripeEvent(body: unknown): ProviderEvent | null {
       const amountMinor = minorAmount(o.amount_total);
       const currency = currencyCode(o.currency);
       if (!paymentId || amountMinor === undefined || !currency) return null;
-      return { ...base, kind: 'link_paid', linkId, paymentId, amountMinor, currency };
+      return { ...base, kind: 'link_paid', linkId, paymentId, amountMinor, currency, ourLinkHint };
     }
     case 'invoice.paid':
     case 'invoice.payment_failed': {

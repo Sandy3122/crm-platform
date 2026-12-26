@@ -175,7 +175,9 @@ export function parseRazorpayEvent(body: unknown, eventIdHeader: unknown): Provi
     const amountMinor = minorAmount(payment?.amount);
     const currency = currencyCode(payment?.currency);
     if (!linkId || !paymentId || amountMinor === undefined || !currency) return null;
-    return { ...base, kind: 'link_paid', linkId, paymentId, amountMinor, currency };
+    const notes = isObj(link?.notes) ? link.notes : undefined;
+    const ourLinkHint = typeof notes?.crm_link === 'string' ? notes.crm_link : undefined;
+    return { ...base, kind: 'link_paid', linkId, paymentId, amountMinor, currency, ourLinkHint };
   }
   const subscriptionId = providerId(entityOf(payload, 'subscription')?.id);
   if (!subscriptionId) return null;
