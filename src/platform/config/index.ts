@@ -559,6 +559,8 @@ export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] 
  * CRM_OPERATOR_ISSUERS (M10-14): a valid, non-empty list, or no lost second factor can ever be reset.
  * CRM_SMTP_HOST, CRM_SMTP_USER, CRM_SMTP_PASSWORD, CRM_SMTP_FROM (PADR-094): or no sign-in code or invite is delivered.
  * CRM_IDENTITY_HMAC_KEY, CRM_IDENTITY_ENCRYPTION_KEY (M10-13a): or nobody signs in and the invite route is missing.
+ * CRM_DB_HOST, CRM_DB_NAME, CRM_DB_PASSWORD and CRM_ERASURE_FINGERPRINT_KEY (M12-29-F2, M12-20-F2): the same as the worker
+ * (`assertWorkerProductionConfig`).
  */
 export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env): void {
   if (!isProductionEnv(env)) return;
@@ -586,6 +588,47 @@ export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env):
   for (const name of IDENTITY_REQUIRED)
     if ((env[name] ?? '').trim() === '')
       throw new Error(`${name} must be set in production: staff sign-in and invites are keyed with it`);
+  assertDatabaseSettings(env);
+  assertErasureKey(env);
+}
+
+/**
+ * Settings the worker process must be given on purpose in production; throws naming the setting, never its value. Called once
+ * at worker start, before `loadConfig`.
+ */
+export function assertWorkerProductionConfig(env: NodeJS.ProcessEnv = process.env): void {
+  if (!isProductionEnv(env)) return;
+  assertDatabaseSettings(env);
+  assertErasureKey(env);
+}
+
+/**
+ * M12-29-F2 (A2): without these `loadConfig` means `localhost`, `crm_dev` and no password; on a machine with a tunnel or a local
+ * database of that name the process would work on the wrong one without a word. Production names them on purpose.
+ * The operator commands use the same check through `tools/ops/ops-config.ts` (`assertProductionDatabase`).
+ */
+export function assertProductionDatabase(env: NodeJS.ProcessEnv = process.env): void {
+  if (isProductionEnv(env)) assertDatabaseSettings(env);
+}
+
+function assertDatabaseSettings(env: NodeJS.ProcessEnv): void {
+  for (const name of ['CRM_DB_HOST', 'CRM_DB_NAME', 'CRM_DB_PASSWORD'] as const)
+    if ((env[name] ?? '').trim() === '')
+      throw new Error(
+        `${name} must be set in production: without it the database would be localhost or crm_dev`,
+      );
+}
+
+/**
+ * M12-20-F2: CRM_ERASURE_FINGERPRINT_KEY. Without it an erasure of a person with an own number or e-mail is refused, an
+ * erased person can come back through Unite or WhatsApp unseen, and work that may be from before an erasure waits. Only
+ * missing or blank is refused here; a value that is too short is refused by `loadConfig`.
+ */
+function assertErasureKey(env: NodeJS.ProcessEnv): void {
+  if ((env.CRM_ERASURE_FINGERPRINT_KEY ?? '').trim() === '')
+    throw new Error(
+      'CRM_ERASURE_FINGERPRINT_KEY must be set in production: erasures and the check that an erased person does not come back are keyed with it',
+    );
 }
 
 /**
