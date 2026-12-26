@@ -126,6 +126,14 @@ export interface Config {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
   };
+  worker: {
+    /**
+     * M15-B1: CRM_WORKER_STOP_GRACE_MS, how long a stopping worker lets the items in hand finish before it gives the rest
+     * back to the queue (default 100 s). Keep it below the platform's own stop limit (ECS: the task's stopTimeout, at most
+     * 120 s), so the give-back runs before the process is killed.
+     */
+    stopGraceMs: number;
+  };
   http: {
     host: string;
     port: number;
@@ -695,6 +703,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     files: filesStore(env),
     signup: signupSettings(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
+    worker: { stopGraceMs: int(env.CRM_WORKER_STOP_GRACE_MS, 100_000) },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',
       port: int(env.CRM_HTTP_PORT, 3000),

@@ -802,6 +802,7 @@ if (import.meta.main) {
   const workers = startWorkers(db, runtime, systemClock, {
     workerId: randomUUID(),
     log,
+    stopGraceMs: config.worker.stopGraceMs,
     holdsPermission: (tx, membershipId, permission, locationId) =>
       createAccess({
         tx,
