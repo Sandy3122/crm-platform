@@ -5,8 +5,8 @@
 # file of that role, taken from that ref.
 #
 # Pull requests: `pull_request` runs on refs/pull/<number>/merge, so (3) refuses it. `pull_request_target` and `workflow_run` run
-# on the DEFAULT BRANCH, so for the plan role (3) does not refuse them; (2) and (4) do. The workflow files of these roles must
-# therefore never be started by those two events, nor check out the code of a pull request.
+# on the DEFAULT BRANCH and may call the workflow file of the plan role there, so neither (3) nor (4) refuses them. ONLY (2), the
+# approval in the protected environment, does. No workflow with one of those two events may therefore call these files.
 #
 # GitHub promises the claim job_workflow_ref only for jobs of a reusable workflow, so each of the three files is one
 # (`on: workflow_call`), called from this repository.
@@ -32,34 +32,27 @@ locals {
   ecs      = "arn:aws:ecs:${local.region}:${var.account_id}"
   iam_role = "arn:aws:iam::${var.account_id}:role/${var.name_prefix}"
   cluster  = "${local.ecs}:cluster/${var.name_prefix}"
-  # ops and bootstrap are missing on purpose: a person starts them. bootstrap holds the master user of the database, ops can
-  # remove the identity of a person.
-  tasks    = ["migrate", "api", "web", "worker"]
+  # migrate, ops and bootstrap are missing on purpose: a person starts them. Whoever may start or register migrate can run any code as
+  # the owner of the tables, who can switch off row security: a fixed command does not help, the environment can be replaced.
   services = ["api", "web", "worker"]
   images   = ["app", "web", "ops"]
 
   state_object = "arn:aws:s3:::${var.state_bucket_name}/${var.environment}/terraform.tfstate"
 
   # To compare, Terraform reads every resource. The AWS policy ReadOnlyAccess is attached below; what it would let a role read of
-  # data is taken away here. Only the log of the migration stays readable, so that a failed deployment can say why.
+  # data is taken away here. No log of a task is readable either: the person who runs the migration reads its log.
   reads_no_data = [
     {
       Sid    = "NoData"
       Effect = "Deny"
       Action = [
-        "logs:FilterLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartLiveTail", "logs:StartQuery",
+        "logs:FilterLogEvents", "logs:GetLogEvents", "logs:GetLogRecord", "logs:GetQueryResults", "logs:StartLiveTail", "logs:StartQuery",
         "rds:DownloadDBLogFilePortion", "rds:DownloadCompleteDBLogFile", "secretsmanager:BatchGetSecretValue",
         "secretsmanager:GetSecretValue", "ssm:GetParameter*",
         # addresses of people. sns:GetSubscriptionAttributes is not here: Terraform reads every subscription with it, by its ARN
         "ses:GetSuppressedDestination", "ses:ListSuppressedDestinations", "sns:ListSubscriptions", "sns:ListSubscriptionsByTopic",
       ]
       Resource = "*"
-    },
-    {
-      Sid         = "NoLogButTheOneOfTheMigration"
-      Effect      = "Deny"
-      Action      = ["logs:GetLogEvents"]
-      NotResource = "arn:aws:logs:${local.region}:${var.account_id}:log-group:/${var.name_prefix}/migrate:log-stream:*"
     },
     {
       Sid         = "NoFilesButTheState"
@@ -114,7 +107,7 @@ locals {
 
     # A deployment is a `terraform apply` with new image digests: Terraform is the only owner of the running version, so nothing is
     # changed beside it. This role can therefore read what the plan role reads, write the state of its own environment and
-    # change the four tasks and three services. Any other change in the plan ends in AccessDenied: a person applies that.
+    # change the three services and their tasks. Any other change in the plan ends in AccessDenied: a person applies that.
     deploy = concat(local.reads_no_data, local.change_services, [
       {
         Sid      = "WriteTheStateOfThisEnvironment"
@@ -129,7 +122,7 @@ locals {
         Sid      = "NewVersionsOfOurTasks"
         Effect   = "Allow"
         Action   = ["ecs:RegisterTaskDefinition", "ecs:TagResource"]
-        Resource = [for t in local.tasks : "${local.ecs}:task-definition/${var.name_prefix}-${t}:*"]
+        Resource = [for t in local.services : "${local.ecs}:task-definition/${var.name_prefix}-${t}:*"]
       },
       {
         Sid      = "TagOurServices"
@@ -141,29 +134,15 @@ locals {
         # a shell in a running program would show its secrets
         Sid       = "NoShellInAProgram"
         Effect    = "Deny"
-        Action    = ["ecs:UpdateService", "ecs:RunTask"]
+        Action    = ["ecs:UpdateService"]
         Resource  = "*"
         Condition = { Bool = { "ecs:enable-execute-command" = "true" } }
-      },
-      {
-        Sid       = "RunTheMigration"
-        Effect    = "Allow"
-        Action    = ["ecs:RunTask"]
-        Resource  = "${local.ecs}:task-definition/${var.name_prefix}-migrate:*"
-        Condition = { ArnEquals = { "ecs:cluster" = local.cluster } }
-      },
-      {
-        # the number of a task does not say which task it is, so this covers all tasks of our cluster
-        Sid      = "StopOurTasks"
-        Effect   = "Allow"
-        Action   = ["ecs:StopTask"]
-        Resource = "${local.ecs}:task/${var.name_prefix}/*"
       },
       {
         Sid       = "GiveTheTasksTheirOwnRoles"
         Effect    = "Allow"
         Action    = ["iam:PassRole"]
-        Resource  = flatten([for t in local.tasks : ["${local.iam_role}-${t}-start", "${local.iam_role}-${t}-task"]])
+        Resource  = flatten([for t in local.services : ["${local.iam_role}-${t}-start", "${local.iam_role}-${t}-task"]])
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       },
     ])

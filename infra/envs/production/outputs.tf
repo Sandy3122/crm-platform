@@ -25,7 +25,7 @@ output "repository_urls" {
 }
 
 output "run_task" {
-  description = "For the one-off tasks: migrate (the deployment starts it), ops and bootstrap (a person starts them)."
+  description = "For the one-off tasks a person starts: migrate, ops, bootstrap."
   value = {
     cluster              = module.services.cluster_name
     migrate_task         = module.services.migrate_task_definition_arn

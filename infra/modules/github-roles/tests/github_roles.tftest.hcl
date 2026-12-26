@@ -38,7 +38,6 @@ run "only_the_protected_environment_of_this_repository" {
     ])
     error_message = "Something other than a release tag can push or deploy."
   }
-  # pull_request_target and workflow_run run on main, so the ref alone does not keep them out
   assert {
     condition = {
       for name, r in aws_iam_role.github : name =>
@@ -63,17 +62,17 @@ run "rights_are_narrow" {
     ]))
     error_message = "A role may do everything in a service."
   }
-  # ops and bootstrap are started by a person, never by GitHub
+  # migrate, ops and bootstrap are started by a person, never by GitHub
   assert {
-    condition     = length(regexall("crm-np[-/](ops|bootstrap)", aws_iam_role_policy.github["deploy"].policy)) == 0
-    error_message = "The deploy role reaches the ops or bootstrap task, their roles or their log."
+    condition     = length(regexall("crm-np[-/](migrate|ops|bootstrap)", aws_iam_role_policy.github["deploy"].policy)) == 0
+    error_message = "The deploy role reaches the migrate, ops or bootstrap task or their roles."
   }
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.github["deploy"].policy).Statement :
-      flatten([s.Resource]) == ["arn:aws:ecs:ap-south-1:111111111111:task-definition/crm-np-migrate:*"] if s.Effect == "Allow" && contains(s.Action, "ecs:RunTask")
+      length(setintersection(s.Action, ["ecs:RunTask", "ecs:StartTask", "ecs:StopTask", "ecs:ExecuteCommand"])) == 0 if s.Effect == "Allow"
     ])
-    error_message = "The deploy role can start another task than the migration."
+    error_message = "The deploy role can start or stop a task by hand."
   }
   assert {
     condition = alltrue([
@@ -120,12 +119,13 @@ run "rights_are_narrow" {
   }
   assert {
     condition = alltrue([
-      for name in ["deploy", "plan"] : one([
-        for s in jsondecode(aws_iam_role_policy.github[name].policy).Statement : s.NotResource
-        if s.Effect == "Deny" && contains(s.Action, "logs:GetLogEvents")
-      ]) == "arn:aws:logs:ap-south-1:111111111111:log-group:/crm-np/migrate:log-stream:*"
+      for name in ["deploy", "plan"] : anytrue([
+        for s in jsondecode(aws_iam_role_policy.github[name].policy).Statement :
+        s.Effect == "Deny" && try(s.Resource, "") == "*" && !contains(keys(s), "Condition")
+        && length(setsubtract(["logs:GetLogEvents", "logs:FilterLogEvents", "logs:StartQuery", "logs:StartLiveTail"], s.Action)) == 0
+      ])
     ])
-    error_message = "A role from GitHub can read another log than the one of the migration."
+    error_message = "A role from GitHub can read the log of a task."
   }
 }
 
