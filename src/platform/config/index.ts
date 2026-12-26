@@ -3,6 +3,14 @@ import { isAbsolute } from 'node:path';
 import { isPlainAddress } from '../mail/address.ts';
 import type { SmtpConfig } from '../mail/smtp.ts';
 
+/** M15 C2: the S3 bucket of the files helper */
+export interface AwsBucket {
+  bucket: string;
+  region: string;
+  /** CRM_DEPLOYMENT_ID: the first part of every object name, so another deployment's files are never seen or removed */
+  deployment: string;
+}
+
 export interface DbRoleConfig {
   user: string;
   password: string | undefined;
@@ -87,10 +95,22 @@ export interface Config {
    * M11-10 (PADR-030, 058): the one files helper (src/platform/files). FILES_ROOT is the absolute folder of the local-disk
    * adapter (development and tests); FILES_ENCRYPTION_KEY the 32-byte AES-256-GCM key (base64) that encrypts every stored
    * file. Both together or neither. No default anywhere: absent = no files helper (an export cannot be written).
-   * FILES_ROOT is refused unless NODE_ENV is development or test: production has no files helper until the S3 adapter
-   * and the key in the secret store exist (infrastructure, owner).
+   * FILES_ROOT is refused unless NODE_ENV is development or test.
+   * M15 C2: CRM_FILES_S3_BUCKET (with CRM_AWS_REGION) puts the files in that S3 bucket instead, in any environment; it and
+   * FILES_ROOT are never set together. The encryption key is FILES_ENCRYPTION_KEY in both cases.
    */
-  files?: { root: string; encryptionKey: Buffer } | undefined;
+  files?:
+    | { root: string; s3?: undefined; encryptionKey: Buffer }
+    | { s3: AwsBucket; root?: undefined; encryptionKey: Buffer }
+    | undefined;
+  /**
+   * M15 C1: CRM_SECRET_STORE=aws keeps integration credentials in AWS Secrets Manager (region CRM_AWS_REGION; new secrets
+   * encrypted with CRM_SECRETS_KMS_KEY_ID when set, else the account's default key). Never together with CRM_DEV_SECRETS_DIR.
+   * Both AWS stores need CRM_DEPLOYMENT_ID (letters, digits, dashes): secrets are tagged with it and object names start with it,
+   * so a restored copy or a recovery test in the same account never reads, changes or removes production's.
+   * Absent: the development store or none, as before.
+   */
+  secretStore?: { kind: 'aws'; region: string; kmsKeyId: string | undefined; deployment: string } | undefined;
   /**
    * M11-15 (PADR-021, 060): self-serve signup. Configuration, not a settings table (owner decision of 2026-12-22, taken as
    * recommended): a change is a deploy.
@@ -335,10 +355,86 @@ function identityKeys(env: NodeJS.ProcessEnv): Config['identity'] {
   return { hmacKey, encryptionKey };
 }
 
-/** M11-10: FILES_ROOT and FILES_ENCRYPTION_KEY together or not at all. Throws naming the setting, never its value. */
+const AWS_REGION = /^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$/;
+// S3 bucket names: 3-63 lowercase letters, digits, dots and hyphens, starting and ending with a letter or digit
+const S3_BUCKET = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const KMS_KEY = /^[A-Za-z0-9:/_+=.@-]{1,2048}$/;
+
+/** M15: the region of the AWS stores, asked only when one of them is set. Throws naming the setting, never its value. */
+function awsRegion(env: NodeJS.ProcessEnv, forWhat: string): string {
+  const region = (env.CRM_AWS_REGION ?? '').trim();
+  if (region === '') throw new Error(`CRM_AWS_REGION must be set with ${forWhat}`);
+  if (!AWS_REGION.test(region))
+    throw new Error('CRM_AWS_REGION must be an AWS region code such as ap-south-1');
+  return region;
+}
+
+/** M15 re-audit: the deployment of the AWS stores, required with either of them. Throws naming the setting, never its value. */
+function deploymentId(env: NodeJS.ProcessEnv, forWhat: string): string {
+  const id = (env.CRM_DEPLOYMENT_ID ?? '').trim();
+  if (id === '') throw new Error(`CRM_DEPLOYMENT_ID must be set with ${forWhat}`);
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,62}$/.test(id))
+    throw new Error('CRM_DEPLOYMENT_ID must be letters, digits and dashes (at most 63)');
+  return id;
+}
+
+/** M15 C1: CRM_SECRET_STORE=aws, never with CRM_DEV_SECRETS_DIR. Throws naming the setting, never its value. */
+function secretStore(env: NodeJS.ProcessEnv): Config['secretStore'] {
+  const kind = (env.CRM_SECRET_STORE ?? '').trim();
+  const kmsKeyId = (env.CRM_SECRETS_KMS_KEY_ID ?? '').trim();
+  if (kind === '') {
+    if (kmsKeyId !== '') throw new Error('CRM_SECRETS_KMS_KEY_ID needs CRM_SECRET_STORE=aws');
+    return undefined;
+  }
+  if (kind !== 'aws') throw new Error("CRM_SECRET_STORE must be 'aws' or not set");
+  if ((env.CRM_DEV_SECRETS_DIR ?? '') !== '')
+    throw new Error('CRM_SECRET_STORE and CRM_DEV_SECRETS_DIR must not be set together');
+  if (kmsKeyId !== '' && !KMS_KEY.test(kmsKeyId))
+    throw new Error('CRM_SECRETS_KMS_KEY_ID must be a KMS key id, key ARN or alias');
+  return {
+    kind: 'aws',
+    region: awsRegion(env, 'CRM_SECRET_STORE'),
+    kmsKeyId: kmsKeyId || undefined,
+    deployment: deploymentId(env, 'CRM_SECRET_STORE'),
+  };
+}
+
+/** The 32-byte files key, strictly checked. Throws naming the setting, never its value. */
+function filesKey(rawKey: string): Buffer {
+  const trimmed = rawKey.trim();
+  const encryptionKey = Buffer.from(trimmed, 'base64');
+  // strict base64: a typo that Node would silently skip must not shorten or change the key
+  if (encryptionKey.toString('base64') !== trimmed)
+    throw new Error('FILES_ENCRYPTION_KEY must be exactly 32 bytes, base64');
+  // AES-256-GCM takes exactly 32 bytes
+  if (encryptionKey.length !== 32) throw new Error('FILES_ENCRYPTION_KEY must be exactly 32 bytes, base64');
+  return encryptionKey;
+}
+
+/**
+ * M11-10: FILES_ROOT and FILES_ENCRYPTION_KEY together or not at all. M15 C2: or CRM_FILES_S3_BUCKET and FILES_ENCRYPTION_KEY
+ * (with CRM_AWS_REGION), never both places. Throws naming the setting, never its value.
+ */
 function filesStore(env: NodeJS.ProcessEnv): Config['files'] {
   const root = (env.FILES_ROOT ?? '').trim();
+  const bucket = (env.CRM_FILES_S3_BUCKET ?? '').trim();
   const rawKey = env.FILES_ENCRYPTION_KEY ?? '';
+  if (root !== '' && bucket !== '')
+    throw new Error('FILES_ROOT and CRM_FILES_S3_BUCKET must not be set together');
+  if (bucket !== '') {
+    if (rawKey === '') throw new Error('CRM_FILES_S3_BUCKET and FILES_ENCRYPTION_KEY must be set together');
+    if (!S3_BUCKET.test(bucket) || bucket.includes('..'))
+      throw new Error('CRM_FILES_S3_BUCKET must be an S3 bucket name');
+    const encryptionKey = filesKey(rawKey);
+    return {
+      s3: {
+        bucket,
+        region: awsRegion(env, 'CRM_FILES_S3_BUCKET'),
+        deployment: deploymentId(env, 'CRM_FILES_S3_BUCKET'),
+      },
+      encryptionKey,
+    };
+  }
   if (root === '' && rawKey === '') return undefined;
   if (root === '' || rawKey === '')
     throw new Error('FILES_ROOT and FILES_ENCRYPTION_KEY must be set together');
@@ -348,14 +444,7 @@ function filesStore(env: NodeJS.ProcessEnv): Config['files'] {
       'FILES_ROOT is a development setting and is refused unless NODE_ENV is development or test',
     );
   if (!isAbsolute(root)) throw new Error('FILES_ROOT must be an absolute path');
-  const trimmed = rawKey.trim();
-  const encryptionKey = Buffer.from(trimmed, 'base64');
-  // strict base64: a typo that Node would silently skip must not shorten or change the key
-  if (encryptionKey.toString('base64') !== trimmed)
-    throw new Error('FILES_ENCRYPTION_KEY must be exactly 32 bytes, base64');
-  // AES-256-GCM takes exactly 32 bytes
-  if (encryptionKey.length !== 32) throw new Error('FILES_ENCRYPTION_KEY must be exactly 32 bytes, base64');
-  return { root, encryptionKey };
+  return { root, encryptionKey: filesKey(rawKey) };
 }
 
 function secondFactorKey(env: NodeJS.ProcessEnv): Buffer | undefined {
@@ -632,6 +721,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     devMailFile: devMailFile(env),
     smtp: smtpSender(env),
     devSecrets: devSecrets(env),
+    secretStore: secretStore(env),
     adResultsSimulator:
       !isProductionEnv(env) && (env.NODE_ENV === 'development' || env.NODE_ENV === 'test')
         ? { nodeEnv: env.NODE_ENV }
