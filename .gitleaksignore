@@ -50,3 +50,9 @@ d0804d5ae8146e94a5108d004258582b44de7df1:test/proofs/a1-m4-coverage.test.ts:gene
 e65b2780dc4bc194effd69087be377196b623147:api/published-surface.json:generic-api-key:343
 # made-up marker in a browser test helper, checks that a webhook secret is not kept by the page
 9061d05860d1f9004bdc9ac97b08e86f338c4dc0:apps/web/tests/support/webhooks.ts:generic-api-key:21
+# synthetic Google sign-in value in an OAuth client test (M16)
+176cc40cc285ad04519a200d659306c8a3e3c48e:test/google-oauth-client.test.ts:generic-api-key:165
+# synthetic Google sign-in value in an OAuth client test (M16)
+176cc40cc285ad04519a200d659306c8a3e3c48e:test/google-oauth-client.test.ts:generic-api-key:206
+# synthetic Google sign-in value in an OAuth client test (M16)
+176cc40cc285ad04519a200d659306c8a3e3c48e:test/google-oauth-client.test.ts:generic-api-key:259
