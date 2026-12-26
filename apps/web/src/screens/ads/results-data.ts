@@ -33,7 +33,12 @@ export const usePlatforms = () =>
     queryFn: async () => {
       const answer = await api().GET('/v1/ad-results/platforms');
       const rows = (await unwrap(answer)).data;
-      return { rows, canChange: canChangeOf(answer.response.headers.get('allow')) };
+      return {
+        rows,
+        canChange: canChangeOf(answer.response.headers.get('allow')),
+        // "Choose from a list" is offered only where the server says Google approved it (a header, absent otherwise)
+        lists: answer.response.headers.get('ad-result-lists') === 'google',
+      };
     },
   });
 
@@ -111,6 +116,17 @@ export const connectMeta =
       body,
     });
 
+/**
+ * Start a Google sign-in: the answer is Google's address, which the browser opens. No Idempotency-Key is needed (the server
+ * takes none: nothing lasting is made); the shared write helper sends one and it is ignored. A Swap sends the version.
+ */
+export interface GoogleStart {
+  account_id: string;
+  login_account_id?: string | null;
+}
+export const startGoogleSignIn = (body: GoogleStart, h: WriteHeaders): Result<{ address: string }> =>
+  api().POST('/v1/ad-results/connections/google/sign-in', { params: { header: optional(h) }, body });
+
 export interface Disconnected {
   removed: boolean;
   results_ended: number;
@@ -162,7 +178,7 @@ export function useAdWrite<B extends object, W>(opts: {
     send: opts.send,
     messageFor: (error) => {
       opts.onStepUp?.(isStepUp(error));
-      if (opts.inSheet && error.status === 412) return changedFirstWords();
+      if (opts.inSheet && (error.status === 412 || error.status === 428)) return changedFirstWords();
       return refusalWords(error, { typed: opts.typed ?? 'ask', conflict: opts.row ? 'row' : 'sheet' });
     },
   });

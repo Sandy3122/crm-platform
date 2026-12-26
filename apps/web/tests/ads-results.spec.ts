@@ -35,7 +35,7 @@ test('Connections: each state is a word and an icon, Google is not set up here, 
           conn(3, { purpose: 'whatsapp', wa_account_id: '555000111', health: 'blocked' }),
         ],
       }),
-      platform('google'),
+      platform('google', { warnings: ['google_sign_in_not_available'] }),
     ],
   });
   const page = await visitAds(browser, PAGE.connections, w);

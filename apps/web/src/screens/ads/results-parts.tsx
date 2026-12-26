@@ -21,8 +21,10 @@ import { t } from '@/records/t';
 import { SecondFactorLink } from '../settings/webhooks-parts';
 import type { ConnectionState, PlatformKey, ResultState } from './results-rules';
 import {
+  type CheckPoint,
   checklistTitle,
   connectionStateName,
+  googleChecklist,
   metaChecklist,
   newTab,
   nothingSendsYet,
@@ -151,9 +153,26 @@ export function Problem({ message, action }: { message: string | null; action?: 
  * one. It is advice and never a stop. On the Meta card it folds away; in the Go live dialog it is open.
  */
 export function MetaChecklist({ folded = false }: { folded?: boolean }) {
+  return <Checklist platform="meta" points={metaChecklist()} folded={folded} />;
+}
+
+/** The same for Google (M16-14a): facts with a source, advice only. */
+export function GoogleChecklist({ folded = false }: { folded?: boolean }) {
+  return <Checklist platform="google" points={googleChecklist()} folded={folded} />;
+}
+
+function Checklist({
+  platform,
+  points,
+  folded,
+}: {
+  platform: PlatformKey;
+  points: CheckPoint[];
+  folded: boolean;
+}) {
   const list = (
-    <ul data-checklist="meta" className="mt-2 flex flex-col gap-2">
-      {metaChecklist().map((p) => (
+    <ul data-checklist={platform} className="mt-2 flex flex-col gap-2">
+      {points.map((p) => (
         <li
           key={p.id}
           data-check={p.id}
@@ -177,9 +196,9 @@ export function MetaChecklist({ folded = false }: { folded?: boolean }) {
   );
   if (!folded)
     return (
-      <section aria-label={checklistTitle()}>
+      <section aria-label={checklistTitle(platform)}>
         <h3 className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
-          {checklistTitle()}
+          {checklistTitle(platform)}
         </h3>
         {list}
       </section>
@@ -187,7 +206,7 @@ export function MetaChecklist({ folded = false }: { folded?: boolean }) {
   return (
     <details className="rounded-[var(--radius-control)] border border-[var(--color-line)] p-3">
       <summary className="cursor-pointer text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
-        {checklistTitle()}
+        {checklistTitle(platform)}
       </summary>
       {list}
     </details>

@@ -89,6 +89,8 @@ function retryingFetch(base: (req: Request) => Promise<Response>, sleep: (ms: nu
       // an unkeyed action (sign-in) is answered at once: the person sees "try again in N seconds" (S2)
       if (!retryNetwork || attempt >= MAX_ATTEMPTS || !(await isRetryable(res))) return res;
       const after = Number(res.headers.get('retry-after'));
+      // told to wait longer than we would (a day's limit, say): answer now, so the person sees how long, instead of four waits first
+      if (Number.isFinite(after) && after > MAX_WAIT_S) return res;
       await sleep(
         Number.isFinite(after) && after > 0 ? Math.min(after, MAX_WAIT_S) * 1000 : backoffMs(attempt),
       );

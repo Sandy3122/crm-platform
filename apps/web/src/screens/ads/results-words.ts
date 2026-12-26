@@ -26,7 +26,8 @@ export const purposeHelp = (platform: PlatformKey, purpose: Purpose): string => 
   if (platform === 'google')
     return t(
       'ads.results.purpose.google.help',
-      'Google is not connected from here yet. A connection made by our team shows in this list.',
+      'Your Google Ads account that receives the results of {leads}. You sign in with Google here; no token is typed.',
+      { leads: lower(entityLabel('inquiry', 'many')) },
     );
   if (purpose === 'test')
     return t('ads.results.purpose.test.help', 'Used in test mode, so nothing reaches your real dataset.');
@@ -74,11 +75,21 @@ export function connectionSentence(
     case 'working':
       return t('ads.results.conn.working.say', 'Connected {since}.', { since: o.since });
     case 'needs_token':
+      if (o.platform === 'google')
+        return t(
+          'ads.results.conn.needsSignIn.say',
+          'This connection has no Google sign-in, for example after a move or a restore. Sign in again. Results wait until then.',
+        );
       return t(
         'ads.results.conn.needsToken.say',
         'This connection has no token, for example after a move or a restore. Enter a new one. Results wait until then.',
       );
     case 'blocked':
+      if (o.platform === 'google')
+        return t(
+          'ads.results.conn.blockedGoogle.say',
+          'Blocked by Google. Sending has stopped. Open your account at Google to see why.',
+        );
       return t(
         'ads.results.conn.blocked.say',
         'Blocked by {platform}. Sending has stopped. Open your account at {platform} to see why. We do not offer another dataset or name to get round it.',
@@ -93,6 +104,18 @@ export function connectionSentence(
               { count: o.waiting },
             )}`
           : '';
+      if (o.platform === 'google')
+        return (
+          (accessCode(o.code) === 'no_permission'
+            ? t(
+                'ads.results.conn.expired.googleNoPermission',
+                'Google did not give access to this account. Sign in again with a Google account that may use it.',
+              )
+            : t(
+                'ads.results.conn.expired.google',
+                'Google no longer lets us in: the sign-in ended or was taken back. Sign in again.',
+              )) + waiting
+        );
       switch (accessCode(o.code)) {
         case 'no_permission':
           return (
@@ -323,6 +346,11 @@ const WARNINGS: Record<string, () => string> = {
     t(
       'ads.results.warn.tokenNotChecked',
       'Meta did not let us check it. The first result will show whether it works.',
+    ),
+  google_sign_in_not_available: () =>
+    t(
+      'ads.results.warn.googleNotSetUp',
+      'Google sign-in is not set up on this system yet, so Google cannot be connected here.',
     ),
   // 13a part 2: the server sends this later; the page shows its own warning for it and never both
   connection_not_working: () =>
@@ -678,6 +706,95 @@ export const metaChecklist = (): CheckPoint[] => [
   },
 ];
 
-export const checklistTitle = (): string => t('ads.results.check.title', 'Before you go live with Meta');
+export const checklistTitle = (platform: PlatformKey = 'meta'): string =>
+  t('ads.results.check.title', 'Before you go live with {platform}', { platform: platformName(platform) });
 export const newTab = (label: string): string =>
   t('ads.results.link.newTab', '{label} (opens in a new tab)', { label });
+
+/* ---- Google: the sign-in sheet, the way back, the checklist ---- */
+
+export const GOOGLE_RETURNS = ['connected', 'cancelled', 'failed', 'lists_refused'] as const;
+export type GoogleReturn = (typeof GOOGLE_RETURNS)[number];
+export const isGoogleReturn = (v: string | null): v is GoogleReturn => GOOGLE_RETURNS.some((r) => r === v);
+
+/** One calm sentence for each way back from Google. Nothing here is an error screen. */
+export const googleReturnWords = (r: GoogleReturn, sending: boolean): string => {
+  switch (r) {
+    case 'connected':
+      return sending
+        ? t(
+            'ads.google.return.connected',
+            'Google is connected. The first result will show whether it works.',
+          )
+        : t('ads.google.return.connectedNoSend', 'Google is connected. {saved}', {
+            saved: savedNothingSent(),
+          });
+    case 'cancelled':
+      return t('ads.google.return.cancelled', 'The sign-in was cancelled. Nothing was changed.');
+    case 'lists_refused':
+      return t(
+        'ads.google.return.listsRefused',
+        'Google did not give the wider permission. Nothing was changed, and your connection works as before. You can still type the numbers.',
+      );
+    default:
+      return t(
+        'ads.google.return.failed',
+        'The sign-in did not work. Nothing was changed. Try again; if it fails again, check the account number.',
+      );
+  }
+};
+
+export const listTitle = (): string => t('ads.google.list.title', 'Choose from a list');
+
+export const googleSheetTitle = (swap: boolean): string =>
+  swap
+    ? t('ads.google.sheet.again', 'Sign in again with Google')
+    : t('ads.google.sheet.first', 'Sign in with Google');
+
+/** Words for a field error of the Google sign-in; the shared words for anything else. */
+export function googleFieldWords(field: string, code: string): string | null {
+  if (field === 'platform' && code === 'not_available')
+    return t('ads.google.field.notAvailable', 'Google sign-in is not set up on this system yet.');
+  if (field === 'account_id')
+    return t(
+      'ads.google.field.account',
+      'Enter the Google Ads account number: 10 digits. Dashes and spaces are fine.',
+    );
+  if (field === 'login_account_id')
+    return t(
+      'ads.google.field.login',
+      'Enter the manager account number: 10 digits. Leave it empty if you reach the account directly.',
+    );
+  return fieldWords(field, code);
+}
+
+const ADJUSTMENTS =
+  'https://developers.google.com/data-manager/api/devguides/events/google-ads/conversion-adjustments';
+const UPLOAD = 'https://developers.google.com/google-ads/api/docs/conversions/upload-offline';
+
+/** Facts with a source in the Google facts file; advice, never a stop. */
+export const googleChecklist = (): CheckPoint[] => [
+  {
+    id: 'value',
+    text: t(
+      'ads.google.check.value',
+      'A value that was sent cannot be taken back. Sending 0 later may leave the count as it is, and a conversion set to 0 cannot be changed again.',
+    ),
+    link: { href: ADJUSTMENTS, label: t('ads.google.check.value.link', 'About changing a value') },
+  },
+  {
+    id: 'hash',
+    text: t(
+      'ads.google.check.hash',
+      'The hashed phone number and e-mail address stay off unless you want them. They are personal data, as a one-way code.',
+    ),
+  },
+  {
+    id: 'braid',
+    text: t(
+      'ads.google.check.braid',
+      'A click that only carries a gbraid or wbraid sends no phone number or e-mail address: Google ignores them there.',
+    ),
+    link: { href: UPLOAD, label: t('ads.google.check.braid.link', 'About click identifiers') },
+  },
+];
