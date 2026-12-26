@@ -152,6 +152,7 @@ import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
 import { createMessageErasure } from './message-erasure.ts';
+import { opsActionPorts } from './ops-business-actions.ts';
 import { publisherRemovedNotices } from './publisher-removed.ts';
 import { remindNew } from './restore-reminders.ts';
 import { registerSendPath, sendRecipientKey } from './send-ports.ts';
@@ -596,6 +597,15 @@ export function composeApi(deps: {
             mailer: deps.mailer,
             // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
             ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
+            // M17-09/10: State and Close account call the commands' functions with the commands' pieces
+            actions: opsActionPorts({
+              db,
+              clock,
+              config,
+              runtime,
+              secrets: deps.secrets,
+              permissions: buildPermissionCatalogue(),
+            }),
           },
         }
       : {}),
