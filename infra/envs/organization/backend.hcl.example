@@ -1,0 +1,4 @@
+# Copy to backend.hcl (git-ignored). Every value here is made up; the real ones are outputs of envs/bootstrap for this account.
+bucket              = "crm-np-terraform-state-111111111111"
+kms_key_id          = "arn:aws:kms:ap-south-1:111111111111:key/00000000-0000-4000-8000-000000000000"
+allowed_account_ids = ["111111111111"]
