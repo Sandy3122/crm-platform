@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { activityQuery, badFilter, isExactAddress, isTicket, NO_FILTERS, normalTicket } from './people-rules';
+import {
+  activityQuery,
+  badFilter,
+  isExactAddress,
+  isTicket,
+  maskAddress,
+  NO_FILTERS,
+  normalTicket,
+} from './people-rules';
 
 describe('the exact address check', () => {
   it('takes a whole address in any case, with spaces around it', () => {
@@ -46,5 +54,12 @@ describe('the activity filters', () => {
     expect(badFilter({ ...NO_FILTERS, businessId: 'Acme' })).toBe('businessId');
     expect(badFilter({ ...NO_FILTERS, action: 'DROP TABLE' })).toBe('action');
     expect(badFilter({ ...NO_FILTERS, from: '2026-12-26', to: '2026-12-01' })).toBe('to');
+  });
+});
+
+describe('the masked echo of a typed address', () => {
+  it('keeps the first letter and the domain only, and nothing for a partial address', () => {
+    expect(maskAddress('  Front.Desk@People.Example ')).toBe('f\u2022\u2022\u2022@people.example');
+    expect(maskAddress('front.desk')).toBe('');
   });
 });

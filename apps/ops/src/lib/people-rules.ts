@@ -12,6 +12,17 @@ export function isExactAddress(raw: string): boolean {
   return domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.');
 }
 
+/**
+ * The address the operator typed, masked for the result heading (f•••@domain.example): enough to see which search this
+ * is, kept in the page's memory only and never sent or stored. Empty when it is not a whole address.
+ */
+export function maskAddress(raw: string): string {
+  const v = raw.trim().toLowerCase();
+  if (!isExactAddress(v)) return '';
+  const at = v.indexOf('@');
+  return `${v.slice(0, 1)}\u2022\u2022\u2022${v.slice(at)}`;
+}
+
 /** A ticket reference like OPS-1234 (letters, a dash, digits); typed in any case, sent in capitals. */
 export const normalTicket = (raw: string): string => raw.trim().toUpperCase();
 export const isTicket = (raw: string): boolean => /^[A-Z]{2,10}-[0-9]{1,10}$/.test(normalTicket(raw));
