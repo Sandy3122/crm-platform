@@ -248,12 +248,14 @@ export async function createFirstOwner(
 export async function disableOperator(tx: PlatformTx, operatorId: string, now: Date): Promise<boolean> {
   if (!isUuid(operatorId)) return false;
   await refuseLastActiveOwner(tx, operatorId);
-  const r = await tx.db
-    .updateTable('platform.operator')
-    .set({ state: 'disabled', disabled_at: now })
-    .where('id', '=', operatorId)
-    .where('state', '!=', 'disabled')
-    .executeTakeFirst();
+  const r = await lastOwnerGuarded(() =>
+    tx.db
+      .updateTable('platform.operator')
+      .set({ state: 'disabled', disabled_at: now })
+      .where('id', '=', operatorId)
+      .where('state', '!=', 'disabled')
+      .executeTakeFirst(),
+  );
   if (r.numUpdatedRows !== 1n) return false;
   await tx.db
     .updateTable('platform.operator_session')
@@ -278,13 +280,15 @@ export async function changeOperatorRole(
 ): Promise<boolean> {
   if (!isUuid(operatorId) || !(OPERATOR_ROLES as readonly string[]).includes(role)) return false;
   if (role !== 'owner') await refuseLastActiveOwner(tx, operatorId);
-  const r = await tx.db
-    .updateTable('platform.operator')
-    .set({ role })
-    .where('id', '=', operatorId)
-    .where('state', '!=', 'disabled')
-    .where('role', '!=', role)
-    .executeTakeFirst();
+  const r = await lastOwnerGuarded(() =>
+    tx.db
+      .updateTable('platform.operator')
+      .set({ role })
+      .where('id', '=', operatorId)
+      .where('state', '!=', 'disabled')
+      .where('role', '!=', role)
+      .executeTakeFirst(),
+  );
   if (r.numUpdatedRows !== 1n) return false;
   await tx.db
     .updateTable('platform.operator_session')
@@ -327,6 +331,38 @@ export async function refuseLastActiveOwner(tx: PlatformTx, operatorId: string):
   if (!owners.some((o) => o.id !== operatorId && o.state === 'active')) throw new LastOwnerRefused();
 }
 
+/** The database trigger's refusal of the same rule (a race the code's check did not see), as LastOwnerRefused. */
+export function isLastOwnerTrigger(e: unknown): boolean {
+  const err = e as { code?: string; constraint?: string };
+  return err?.code === '23514' && err.constraint === 'operator_last_owner_guard';
+}
+async function lastOwnerGuarded<T>(update: () => Promise<T>): Promise<T> {
+  try {
+    return await update();
+  } catch (e) {
+    if (isLastOwnerTrigger(e)) throw new LastOwnerRefused();
+    throw e;
+  }
+}
+
+/** An invite works for this long after it was (last) sent; an owner can send it again while the operator is invited. */
+export const INVITE_DAYS = 7;
+const INVITE_MS = INVITE_DAYS * 24 * 60 * 60 * 1000;
+/** When an invited operator's invite stops working: (invited_at, else created_at) + 7 days. */
+export const inviteExpiresAt = (row: { created_at: Date | string; invited_at: Date | string | null }): Date =>
+  new Date(new Date(row.invited_at ?? row.created_at).getTime() + INVITE_MS);
+/**
+ * Whether an operator in this state may take the sign-in steps now: an active operator, or an invited one whose invite has
+ * not run out (M17-18). The sign-in (src/platform/ops/sign-in.ts) asks this at every step.
+ */
+export function maySignIn(
+  row: { state: string; created_at: Date | string; invited_at: Date | string | null },
+  now: Date,
+): boolean {
+  if (row.state === 'active') return true;
+  return row.state === 'invited' && inviteExpiresAt(row).getTime() > now.getTime();
+}
+
 /** An invite was refused (nothing stored): the address already belongs to an operator. */
 export class OperatorInviteRefused extends Error {
   readonly refusalCode = 'conflict';
@@ -346,17 +382,28 @@ export async function inviteOperator(
   keys: IdentityKeys,
   input: { email: string; role: OperatorRole },
   now: Date,
-): Promise<{ operatorId: string; identityId: string }> {
+): Promise<{ operatorId: string; identityId: string; resent: boolean }> {
   const email = normalizeEmail(input.email);
   if (!(OPERATOR_ROLES as readonly string[]).includes(input.role))
     throw new OperatorActionInputError('role must be owner, support or billing');
   const hash = operatorEmailHash(keys, email);
   const taken = await tx.db
     .selectFrom('platform.operator')
-    .select('id')
+    .select(['id', 'identity_id', 'state'])
     .where('email_hash', '=', hash)
+    .forUpdate()
     .executeTakeFirst();
-  if (taken) throw new OperatorInviteRefused();
+  if (taken) {
+    // still invited (the e-mail was lost, or the 7 days ran out): send it again, with the role asked now
+    if (taken.state !== 'invited') throw new OperatorInviteRefused();
+    await tx.db
+      .updateTable('platform.operator')
+      .set({ invited_at: now, role: input.role })
+      .where('id', '=', taken.id)
+      .where('state', '=', 'invited')
+      .execute();
+    return { operatorId: taken.id, identityId: taken.identity_id, resent: true };
+  }
   const operatorId = uuidv7();
   const identityId = uuidv7();
   await tx.db
@@ -375,6 +422,7 @@ export async function inviteOperator(
         role: input.role,
         state: 'invited',
         created_at: now,
+        invited_at: now,
       })
       .execute();
   } catch (e) {
@@ -382,7 +430,7 @@ export async function inviteOperator(
     if ((e as { code?: string }).code === '23505') throw new OperatorInviteRefused();
     throw e;
   }
-  return { operatorId, identityId };
+  return { operatorId, identityId, resent: false };
 }
 
 /** One operator as an owner sees them on Our team: the address opened for this answer only (no-store), never logged. */
@@ -396,6 +444,8 @@ export interface OperatorView {
   disabledAt: Date | null;
   /** whether an authenticator is set up (an active credential of the crm-ops identity) */
   authenticatorSet: boolean;
+  /** for an invited operator: when the invite stops working (it can be sent again); null otherwise */
+  inviteExpiresAt: Date | null;
 }
 
 /** Every operator, oldest first (a handful of rows). Owners only (the route's action operator.read). */
@@ -413,6 +463,7 @@ export async function listOperators(
       'o.state',
       'o.created_at',
       'o.disabled_at',
+      'o.invited_at',
       eb
         .exists(
           eb
@@ -442,6 +493,7 @@ export async function listOperators(
       createdAt: new Date(r.created_at),
       disabledAt: r.disabled_at ? new Date(r.disabled_at) : null,
       authenticatorSet: Boolean(r.authenticator_set),
+      inviteExpiresAt: r.state === 'invited' ? inviteExpiresAt(r) : null,
     };
   });
 }
