@@ -19,6 +19,8 @@ export {
   startBulkStage,
 } from './bulk.ts';
 export { type BulkKindDeps, bulkStageKind } from './bulk-kinds.ts';
+// M16-16: the campaign costs a business types (registered by the app next to the tracking settings)
+export { registerCampaignCostRoutes } from './campaign-cost-routes.ts';
 // M16-06: a Lead filled from a linked WhatsApp thread (its empty places only)
 export {
   type ChatAd,
