@@ -145,7 +145,14 @@ const headersOf = (method: string, o: Send) => ({
  * router (support/ad-google-product.ts) BEFORE this call. `production`: the API is composed as production composes it (config.production, with a secret store): the routes then get Meta's
  * token check (M16-13a part 2). The test must make the check reach the fake (support/ad-meta-product.ts), never the network.
  */
-export async function startRig(o: { production?: boolean; google?: boolean } = {}): Promise<Rig> {
+export async function startRig(
+  o: {
+    production?: boolean;
+    google?: boolean;
+    /** false: no simulator, as in production */
+    simulator?: boolean;
+  } = {},
+): Promise<Rig> {
   const t = await createTestDb({ appPoolSize: 12 });
   const dir = mkdtempSync(join(tmpdir(), 'crm-ad-routes-'));
   const clock = new TestClock('2032-03-01T08:00:00Z');
@@ -177,6 +184,7 @@ export async function startRig(o: { production?: boolean; google?: boolean } = {
             googleOAuth: { clientId: FAKE_CLIENT_ID, clientSecret: () => FAKE_CLIENT_SECRET },
           }
         : {}),
+      ...(o.simulator === false ? { adResultsSimulator: undefined } : {}),
       identity: keys,
       http: {
         ...loaded.http,
