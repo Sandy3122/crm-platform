@@ -1,6 +1,6 @@
-# M16 Ads: close note (M16 is NOT closed yet)
+# M16 Ads: close note (released 2026-12-26)
 
-Written 2026-12-26. **M16 is built and in `main`. It is not closed and not released: the final independent review is still to come.**
+Written 2026-12-26. **M16 is closed and released: `prod` and tag `release/M16` at `0833b2d6`. Nothing is deployed.**
 Task file with every box: `docs/build/TASKS-M16.md`.
 
 ## 1. What is in `main`
@@ -88,9 +88,9 @@ The six screen boxes that were open (M16-08d three, M16-12b, M16-13a, M16-13b) w
 - Low, narrowed (final review): a "Send again" of a Meta result more than 47 hours after its first try is sent once; if that request gets no answer it ends unknown and is not repeated (the first try's time cannot be changed without a migration).
 - A closed branch (`m16-14a1-google-sign-in-client`, pull request #314) held made-up key-like values; a secret scan of every branch at the release may stop there. The owner chooses: remove the branch or name the lines.
 
-## 8. Before M16 can close
+## 8. Closing M16
 
 1. Done 2026-12-26: the final review found two medium faults and four low ones; the two medium and two low ones are repaired with tests (#359), an audit of the repairs found nothing high or medium.
 2. Done 2026-12-26: the three Meta paths end to end are in `main` and green on GitHub.
-3. Open: a green full run on the final `main`. The three made-up values that stopped its secret scan are listed as reviewed (#358, the owner's yes on 2026-12-26).
-4. Then the release rule of `AGENTS.md`. Nothing is deployed; that stays the owner's action.
+3. Done 2026-12-26: the full run 51949957256 on `0833b2d6` passed every job, browser tests and secret scan included.
+4. Done 2026-12-26: released (`prod` and tag `release/M16` at `0833b2d6`). Nothing is deployed; that stays the owner's action.

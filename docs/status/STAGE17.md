@@ -853,7 +853,7 @@ For the owner before the release: send the note in `docs/runbooks/note-new-lead-
 
 **M16-13a part 1 done 2026-12-26 (no migration):** the piece that speaks Meta's language: the exact request for a lead from a Meta form, a website click and a WhatsApp ad, what each answer of Meta means, and the check of an access token. Tested against a made-up Meta only; nothing in the product calls it yet (part 2).
 
-**M16 tasks done, 2026-12-26:** all code is in `main` (#348, #350, #351, #356, #359). Two independent reviews ran; the two medium findings of the second are repaired (#359). GitHub checks on the head of #359 were green. The full run 51936610311 on `ad308cfd` passed every job but its secret scan (three made-up values, listed as reviewed by #358, the owner's yes). The release (`prod`, tag `release/M16`) follows a green full run on the final `main`. Nothing was sent to a real Google or Meta; nothing is deployed. Close note: `docs/status/M16-CLOSE.md`.
+**M16 tasks done, 2026-12-26:** all code is in `main` (#348, #350, #351, #356, #359). Two independent reviews ran; the two medium findings of the second are repaired (#359). GitHub checks on the head of #359 were green. The full run 51936610311 on `ad308cfd` passed every job but its secret scan (three made-up values, listed as reviewed by #358, the owner's yes). **Released 2026-12-26:** `prod` and `release/M16` at `0833b2d6`, after the full run 51949957256 passed every job. Nothing was sent to a real Google or Meta; nothing is deployed. Close note: `docs/status/M16-CLOSE.md`.
 
 ## M15 part 1 (first empty, safe environment on AWS): started 2026-12-26
 
