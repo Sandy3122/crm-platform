@@ -728,7 +728,10 @@ export async function joinOperator(
     m.removed_at === null &&
     m.expires_at !== null &&
     new Date(m.expires_at).getTime() > now.getTime();
-  if (live) throw new OperatorJoinRefused('live');
+  // M17-17 (05f section 49 point 6): a live Membership that is an open founder look is not "live" here. Refusing would tell the
+  // business that someone is looking (the approval would fail with a conflict); the look itself stops at its next request,
+  // because a look's view session needs the Membership to end exactly when the look ends (src/platform/http/auth.ts).
+  if (live && !(await isOpenLookMembership(tx, m.id, now))) throw new OperatorJoinRefused('live');
   await tx.db.deleteFrom('iam.role_assignment').where('membership_id', '=', m.id).execute();
   await tx.db
     .updateTable('iam.session')
@@ -742,6 +745,19 @@ export async function joinOperator(
     .where('id', '=', m.id)
     .execute();
   return m.id;
+}
+
+/** Whether this Membership of the transaction's tenant carries an open founder look (platform.founder_look is global). */
+async function isOpenLookMembership(tx: TenantTx, membershipId: string, now: Date): Promise<boolean> {
+  const look = await tx.db
+    .selectFrom('platform.founder_look')
+    .select('id')
+    .where('membership_id', '=', membershipId)
+    .where('business_id', '=', tx.tenantId)
+    .where('ended_at', 'is', null)
+    .where('expires_at', '>', now)
+    .executeTakeFirst();
+  return look !== undefined;
 }
 
 // ---------- operator identities (M10-14, PADR-023/091) ----------
