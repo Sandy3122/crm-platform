@@ -9,6 +9,8 @@ export interface LoginCodeMail {
 export interface InviteMail {
   to: string;
   link: string;
+  /** M17-21: the business the invite is for, for the delivery counts only (never in the mail) */
+  businessId?: string;
 }
 
 /**
@@ -95,18 +97,28 @@ export type AdminNoticeFacts =
   | WebhookNoticeFacts
   | AdResultNoticeFacts;
 
-export type AdminNoticeMail =
-  | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
-  | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
-  | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
-  | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
-  | { to: string; kind: AdResultNoticeKind; facts: AdResultNoticeFacts };
+/** M17-21: the business a notice is about, for the delivery counts only (never in the mail) */
+type About = { businessId?: string };
+export type AdminNoticeMail = About &
+  (
+    | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
+    | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
+    | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
+    | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
+    | { to: string; kind: AdResultNoticeKind; facts: AdResultNoticeFacts }
+  );
 
 /**
  * M17-03 (PADR-102, section 50): the notice to an operator that their account was used to sign in to the operator console (no other facts)
  * The time only (UTC, minute): never an internet address, a device, a code or who else is on the team.
  */
 export interface OperatorSignInMail {
+  to: string;
+  at: Date;
+}
+
+/** M17-21 (PADR-102): the operator console's test send: the product name and the time only */
+export interface TestMail {
   to: string;
   at: Date;
 }
@@ -124,4 +136,6 @@ export interface Mailer {
   sendOperatorCode(mail: LoginCodeMail): Promise<void>;
   /** M17-03: "your operator account signed in" after every new operator console session */
   sendOperatorSignIn(mail: OperatorSignInMail): Promise<void>;
+  /** M17-21: the operator console's test send to one address an owner typed */
+  sendTestMessage(mail: TestMail): Promise<void>;
 }
