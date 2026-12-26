@@ -4,12 +4,40 @@
 import { fieldErrorWord, reasonOptions } from '@ops/lib/business-words';
 import { t } from '@ops/lib/t';
 import { CircleAlert } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, type RefObject, useEffect, useId } from 'react';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { FieldDescription } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
+
+/** Focus goes to the error summary when a failure appears (keyboard and screen-reader users land on it). */
+export function useFocusOnFailure(failure: string | null, summary: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    if (failure) summary.current?.focus();
+  }, [failure, summary]);
+}
+
+/**
+ * Focus goes to the first field with an error when a new set of field errors appears (after a submit). Fields are found by
+ * their `data-field` wrapper inside `form`, in the order of the page.
+ */
+export function useFocusFirstError(
+  errors: Record<string, string>,
+  attempt: number,
+  form: RefObject<HTMLElement | null>,
+): void {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new submit moves focus, not each cleared field
+  useEffect(() => {
+    if (attempt === 0 || Object.keys(errors).length === 0) return;
+    const wrappers = form.current?.querySelectorAll<HTMLElement>('[data-field]') ?? [];
+    for (const w of wrappers) {
+      if (!(w.dataset.field && w.dataset.field in errors)) continue;
+      w.querySelector<HTMLElement>('input, button')?.focus();
+      return;
+    }
+  }, [attempt]);
+}
 
 export function LabelledSelect({
   label,

@@ -4,7 +4,7 @@
 
 import { type BusinessAction, type BusinessFacts, businesses } from '@ops/api/businesses';
 import { OpsError } from '@ops/api/client';
-import { WhyFields } from '@ops/components/business-form-parts';
+import { useFocusFirstError, useFocusOnFailure, WhyFields } from '@ops/components/business-form-parts';
 import { PageStates } from '@ops/components/page-states';
 import { businessActionsFor, stateTone } from '@ops/lib/business-filters';
 import { byField, TICKET } from '@ops/lib/business-form';
@@ -14,6 +14,7 @@ import {
   countryName,
   dateTimeWord,
   dateWord,
+  isPastDay,
   kindWord,
   modeWord,
   planWord,
@@ -27,7 +28,7 @@ import { canOpen } from '@ops/nav/menu';
 import { session } from '@ops/session/store';
 import { Building2 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Link, useLocation, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -48,6 +49,25 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Why a business needs a decision, as one sentence per reason (whole sentences, so a translation can order them). */
+function dueWords(reason: 'bundle_ended' | 'suspension_due', on: string | null): string {
+  if (reason === 'bundle_ended')
+    return on
+      ? t(
+          'ops.business.due.bundleEndedOn',
+          'The last bundle ended without a new one. A decision is due on {date}.',
+          {
+            date: dateWord(on),
+          },
+        )
+      : t('ops.business.due.bundleEnded', 'The last bundle ended without a new one.');
+  return on
+    ? t('ops.business.due.suspensionOn', 'Suspended long enough that it needs a decision, due on {date}.', {
+        date: dateWord(on),
+      })
+    : t('ops.business.due.suspension', 'Suspended long enough that it needs a decision.');
+}
+
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-4 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4">
@@ -60,13 +80,34 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 export function BusinessPage() {
   const { businessId = '' } = useParams();
   const location = useLocation();
-  const arrived = (location.state ?? null) as { made?: boolean; test?: boolean } | null;
+  const navigate = useNavigate();
+  // the "created" note shows once: kept here, then taken out of the history entry so a reload does not show it again
+  const [arrived] = useState(() => (location.state ?? null) as { made?: boolean; test?: boolean } | null);
+  const note = useRef<HTMLParagraphElement>(null);
   const me = useSyncExternalStore(session.subscribe, session.get);
   const allowed = canOpen(me?.role, 'businesses');
   const can = businessActionsFor(me?.role);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   useTitle(t('ops.business.title', 'Business'));
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, on arrival
+  useEffect(() => {
+    if (location.state) navigate(location.pathname, { replace: true, state: null });
+  }, []);
+
+  // after a create, the note gets the focus once the page is drawn (a screen reader hears it first)
+  const ready = load.kind === 'ready';
+  useEffect(() => {
+    if (ready && arrived?.made !== undefined) note.current?.focus();
+  }, [ready, arrived]);
+
+  /** The recent actions again, without the loading state (after an action on this page). */
+  const refreshActions = () =>
+    businesses.get(businessId).then(
+      (r) => setLoad({ kind: 'ready', business: r.business, actions: r.recentActions }),
+      () => undefined, // the page stays as it is; the next visit shows the newest
+    );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is Try again
   useEffect(() => {
@@ -152,6 +193,8 @@ export function BusinessPage() {
 
       {arrived?.made === true ? (
         <p
+          ref={note}
+          tabIndex={-1}
           role="status"
           className="rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] p-3 text-[length:var(--text-sm)]"
         >
@@ -160,10 +203,12 @@ export function BusinessPage() {
       ) : null}
       {arrived?.made === false ? (
         <p
+          ref={note}
+          tabIndex={-1}
           role="status"
           className="rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] p-3 text-[length:var(--text-sm)]"
         >
-          {t('ops.business.alreadyMade', 'This test business already existed, so nothing new was made.')}
+          {t('ops.business.alreadyMade', 'This test business already existed, so nothing new was created.')}
         </p>
       ) : null}
 
@@ -210,7 +255,15 @@ export function BusinessPage() {
           {b.bundle ? (
             <dl className="grid gap-4 sm:grid-cols-2">
               <Fact label={t('ops.business.bundle.starts', 'Starts')}>{dateWord(b.bundle.startsOn)}</Fact>
-              <Fact label={t('ops.business.bundle.ends', 'Ends')}>{dateWord(b.bundle.endsOn)}</Fact>
+              <Fact
+                label={
+                  isPastDay(b.bundle.endsOn)
+                    ? t('ops.business.bundle.ended', 'Ended')
+                    : t('ops.business.bundle.ends', 'Ends')
+                }
+              >
+                {dateWord(b.bundle.endsOn)}
+              </Fact>
               <Fact label={t('ops.business.bundle.term', 'Term')}>
                 {t('ops.business.bundle.months', '{count, plural, one {# month} other {# months}}', {
                   count: b.bundle.termMonths,
@@ -230,22 +283,15 @@ export function BusinessPage() {
           {b.decisionDue ? (
             <ul className="flex flex-col gap-1 text-[length:var(--text-sm)]">
               {b.decisionDueReasons.map((r) => (
-                <li key={r}>
-                  {r === 'bundle_ended'
-                    ? t('ops.business.due.bundleEnded', 'The last bundle ended without a new one.')
-                    : t('ops.business.due.suspension', 'Suspended long enough that it needs a decision.')}
-                  {b.decisionDueOn
-                    ? ` ${t('ops.business.due.on', 'Due {date}.', { date: dateWord(b.decisionDueOn) })}`
-                    : null}
-                </li>
+                <li key={r}>{dueWords(r, b.decisionDueOn)}</li>
               ))}
             </ul>
           ) : null}
         </Panel>
       </div>
 
-      {can.resendInvite && b.state !== 'deleted' ? (
-        <ResendInvite businessId={b.id} onSent={() => setAttempt((n) => n + 1)} />
+      {can.resendInvite && (b.state === 'provisioning' || b.state === 'active') ? (
+        <ResendInvite businessId={b.id} onSent={refreshActions} />
       ) : null}
 
       <Panel title={t('ops.business.recent', 'Recent actions by our team')}>
@@ -298,10 +344,19 @@ function ResendInvite({ businessId, onSent }: { businessId: string; onSent: () =
   const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [tries, setTries] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const summary = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const done = useRef<HTMLParagraphElement>(null);
+  useFocusOnFailure(failure, summary);
+  useFocusFirstError(errors, tries, form);
+  // the form closes on success: focus goes to the note that says it was sent, not to the top of the page
+  useEffect(() => {
+    if (sent) done.current?.focus();
+  }, [sent]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -311,7 +366,11 @@ function ResendInvite({ businessId, onSent }: { businessId: string; onSent: () =
     if (!reason) problems.reason = 'required';
     if (!ticket.trim()) problems.ticket = 'required';
     else if (!TICKET.test(ticket.trim())) problems.ticket = 'format';
-    if (Object.keys(problems).length > 0) return setErrors(problems);
+    if (Object.keys(problems).length > 0) {
+      setErrors(problems);
+      setTries((n) => n + 1);
+      return;
+    }
     setBusy(true);
     try {
       await businesses.resendInvite(businessId, { reason, ticket: ticket.trim() });
@@ -321,12 +380,10 @@ function ResendInvite({ businessId, onSent }: { businessId: string; onSent: () =
       setTicket('');
       onSent();
     } catch (err) {
-      if (err instanceof OpsError && err.status === 422 && err.errors.length > 0)
+      if (err instanceof OpsError && err.status === 422 && err.errors.length > 0) {
         setErrors(byField(err.errors));
-      else {
-        setFailure(businessProblemWords(err));
-        queueMicrotask(() => summary.current?.focus());
-      }
+        setTries((n) => n + 1);
+      } else setFailure(businessProblemWords(err));
     } finally {
       setBusy(false);
     }
@@ -341,12 +398,12 @@ function ResendInvite({ businessId, onSent }: { businessId: string; onSent: () =
         )}
       </p>
       {sent ? (
-        <p role="status" className="text-[length:var(--text-sm)]">
+        <p ref={done} tabIndex={-1} role="status" className="text-[length:var(--text-sm)] outline-none">
           {t('ops.business.invite.sent', 'A new invite is on its way to the admin.')}
         </p>
       ) : null}
       {open ? (
-        <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        <form ref={form} onSubmit={submit} noValidate className="flex flex-col gap-4">
           <FormErrorSummary ref={summary} message={failure} />
           <div className="grid gap-4 sm:grid-cols-2">
             <WhyFields
