@@ -117,7 +117,8 @@ export const jsonBytes = (v: unknown): number => {
 };
 
 /** A date as ISO text, or undefined. The range is the intake's to judge (it knows the clock). */
-function dateText(v: unknown): string | undefined {
+/** A time as text or a number, as an ISO string; undefined when it cannot be read (also the webhook's "submitted at"). */
+export function dateText(v: unknown): string | undefined {
   if (typeof v !== 'string' && typeof v !== 'number') return undefined;
   if (typeof v === 'string' && (v.length === 0 || v.length > DATE_TEXT_MAX)) return undefined;
   const d = new Date(v);

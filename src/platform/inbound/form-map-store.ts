@@ -109,6 +109,7 @@ const VISIT_PARTS: readonly VisitPart[] = [
   'referrer',
   'visitor_id',
   'clicked_at',
+  'submitted_at',
 ];
 const VALUE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 
