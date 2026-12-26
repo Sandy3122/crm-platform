@@ -37,12 +37,15 @@ import {
 } from './ad-result.ts';
 import { grantPermissions, makeSession, withSession } from './api.ts';
 import { createTestDb, makeTenant, type TestDb } from './db.ts';
+import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET } from './google-oauth-fake.ts';
 import { testKeys } from './identity.ts';
 import { makeCookieSecondFactorFresh } from './second-factor.ts';
 import { postToken, registerClient, tokenForm } from './service-client.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON
 export type Json = any;
+/** the public address a Google sign-in returns to (config `http.publicBaseUrl`) */
+export const GOOGLE_PUBLIC_BASE = 'https://crm.example.com';
 export const MINUTE = 60_000;
 export const HOUR = 3_600_000;
 export const DAY = 86_400_000;
@@ -137,10 +140,15 @@ const headersOf = (method: string, o: Send) => ({
 });
 
 /**
- * `production`: the API is composed as production composes it (config.production, with a secret store): the routes then get Meta's
+ * `google`: the API has a Google sign-in client (M16-14a part 2: config `googleOAuth` and a public base address, so the return address is
+ * `https://crm.example.com/oauth/google/callback`). The client takes the global `fetch` of the moment it is made, so a test installs its
+ * router (support/ad-google-product.ts) BEFORE this call. `production`: the API is composed as production composes it (config.production, with a secret store): the routes then get Meta's
  * token check (M16-13a part 2). The test must make the check reach the fake (support/ad-meta-product.ts), never the network.
  */
-export async function startRig(o: { production?: boolean } = {}): Promise<Rig> {
+/** `lists` (M16-14c): also config `googleAdsLists` ("Pick from a list"), with `google`; outside production the reading simulator. */
+export async function startRig(
+  o: { production?: boolean; google?: boolean; lists?: boolean } = {},
+): Promise<Rig> {
   const t = await createTestDb({ appPoolSize: 12 });
   const dir = mkdtempSync(join(tmpdir(), 'crm-ad-routes-'));
   const clock = new TestClock('2032-03-01T08:00:00Z');
@@ -167,8 +175,19 @@ export async function startRig(o: { production?: boolean } = {}): Promise<Rig> {
       ...(o.production
         ? { production: true, webauthn: { origin: 'https://app.example.invalid', rpId: 'example.invalid' } }
         : {}),
+      ...(o.google
+        ? {
+            googleOAuth: { clientId: FAKE_CLIENT_ID, clientSecret: () => FAKE_CLIENT_SECRET },
+            ...(o.lists ? { googleAdsLists: true } : {}),
+          }
+        : {}),
       identity: keys,
-      http: { ...loaded.http, rateLimit: many, webhookParkKey: 'p'.repeat(48) },
+      http: {
+        ...loaded.http,
+        rateLimit: many,
+        webhookParkKey: 'p'.repeat(48),
+        ...(o.google ? { publicBaseUrl: GOOGLE_PUBLIC_BASE } : {}),
+      },
       files: { root: join(dir, 'files'), encryptionKey: randomBytes(32) },
       serviceTokens: {
         issuer: 'https://id.test.invalid',
