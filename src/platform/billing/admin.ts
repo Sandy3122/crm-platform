@@ -104,7 +104,32 @@ function validDate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
+/**
+ * One recording per business at a time in this process (M17-11 review): the overlap check and the write are separate
+ * transactions (the provisioning role that writes cannot read a business's bundles), so two confirmed requests at the same
+ * moment, a double click or two operators, could otherwise both pass the check and write two bundles. Each waits for the
+ * one before it, then checks again against what that one wrote.
+ */
+const recording = new Map<string, Promise<unknown>>();
+
+async function oneAtATime<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
+  const before = recording.get(tenantId) ?? Promise.resolve();
+  const mine = before.catch(() => undefined).then(fn);
+  const settled = mine.catch(() => undefined);
+  recording.set(tenantId, settled);
+  try {
+    return await mine;
+  } finally {
+    if (recording.get(tenantId) === settled) recording.delete(tenantId);
+  }
+}
+
 export async function recordBundle(db: Database, input: RecordBundleInput): Promise<RecordBundleResult> {
+  if (!input.confirm) return recordBundleNow(db, input);
+  return oneAtATime(input.tenantId, () => recordBundleNow(db, input));
+}
+
+async function recordBundleNow(db: Database, input: RecordBundleInput): Promise<RecordBundleResult> {
   const { tenantId, termMonths, startsOn, amountMinor, currency, actor, confirm } = input;
   if (!isUuid(tenantId)) throw new Error('tenant id must be a uuid');
   checkActor(actor, input.recorder);
@@ -233,15 +258,21 @@ export async function recordBundlePayment(
   if (found.replaced) throw new RecordBundleRefused('already_replaced');
   if (found.paid || found.payment_state === 'recorded_paid') throw new RecordBundleRefused('already_paid');
   if (!confirm) return { applied: false, bundleId };
-  await writeBundlePayment(db, tenantId, {
-    bundleId,
-    now: (input.clock ?? systemClock).now(),
-    recordedBy: actor.operator,
-    audit: {
-      action: PAYMENT_RECORDED,
-      correlationId: uuidv7(),
-      data: { operator: actor.operator, ticket: actor.ticket, bundle_id: bundleId },
-    },
-  });
+  try {
+    await writeBundlePayment(db, tenantId, {
+      bundleId,
+      now: (input.clock ?? systemClock).now(),
+      recordedBy: actor.operator,
+      audit: {
+        action: PAYMENT_RECORDED,
+        correlationId: uuidv7(),
+        data: { operator: actor.operator, ticket: actor.ticket, bundle_id: bundleId },
+      },
+    });
+  } catch (e) {
+    // a racing second payment of the same bundle meets the unique key: the same refusal as a paid bundle, never a 500
+    if ((e as { code?: unknown }).code === '23505') throw new RecordBundleRefused('already_paid');
+    throw e;
+  }
   return { applied: true, bundleId };
 }

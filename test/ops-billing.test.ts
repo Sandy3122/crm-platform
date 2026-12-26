@@ -394,6 +394,50 @@ describe('M17-13 automatic renewal and payment matters', () => {
   });
 });
 
+describe('review fixes: confirmed entries at the same moment', () => {
+  it('two panel entries and a command entry for the same dates at once: one bundle and one invoice, the rest refused', async () => {
+    const race = await makeTenant(t.db, 'Moneyco Race Studio', 'IN');
+    const body = bundle({ startsOn: '2027-03-01' });
+    const [a, b, cmd] = await Promise.all([
+      as('owner').call('POST', `${billingOf(race.tenantId)}/bundles`, body),
+      as('billing').call('POST', `${billingOf(race.tenantId)}/bundles`, body),
+      recordBundle(t.db, {
+        tenantId: race.tenantId,
+        termMonths: 3,
+        startsOn: '2027-03-01',
+        amountMinor: 120_000,
+        currency: 'INR',
+        paid: false,
+        actor: { operator: 'ops.cli', ticket: 'OPS-1711' },
+        confirm: true,
+        clock,
+      }).then(
+        () => 'written',
+        (e: { code?: string }) => e.code ?? 'error',
+      ),
+    ]);
+    const outcomes = [
+      a.status === 201 ? 'written' : a.body.errors?.[0]?.code,
+      b.status === 201 ? 'written' : b.body.errors?.[0]?.code,
+      cmd,
+    ];
+    expect(outcomes.sort()).toEqual(['overlapping_bundle', 'overlapping_bundle', 'written']);
+    const page = await as('billing').call('GET', billingOf(race.tenantId));
+    expect(page.body.bundles).toHaveLength(1);
+
+    // two payments of that bundle at once: one recorded (201), the other 409 already_paid, never a 500
+    const pay = { bundleId: page.body.bundles[0].id, confirm: true, reason: 'bank_transfer' };
+    const both = await Promise.all([
+      as('owner').call('POST', `${billingOf(race.tenantId)}/payments`, pay),
+      as('billing').call('POST', `${billingOf(race.tenantId)}/payments`, pay),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(both.find((r) => r.status === 409)?.body.errors).toEqual([
+      { field: 'request', code: 'already_paid' },
+    ]);
+  });
+});
+
 describe('no session and a CRM session are refused on every money route', () => {
   const id = () => aed.tenantId;
   const routes: ['GET' | 'POST', () => string, unknown?][] = [
