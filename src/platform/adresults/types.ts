@@ -155,7 +155,12 @@ export type AdResultAnswer =
    */
   | { readonly kind: 'busy'; readonly retryAt: Date | null; readonly taken: 'no' | 'maybe' }
   /** A timeout or a lost connection after the request may have arrived: handled by the sender's `repeat` rule. */
-  | { readonly kind: 'no_answer' };
+  | { readonly kind: 'no_answer' }
+  /**
+   * M16-14b: an answer to `check` only. The platform cannot say any more what became of a taken request (Google: a duplicate
+   * transaction id, so an earlier send may count; or the status is gone): the row ends `unknown`, never accepted, never refused.
+   */
+  | { readonly kind: 'not_known' };
 
 export interface AdResultSender {
   readonly platform: AdPlatform;
