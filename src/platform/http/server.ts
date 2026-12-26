@@ -26,6 +26,7 @@ import {
   createPipeline,
   type OperatorViewGate,
   type Pipeline,
+  refuseOperatorViewDownloads,
   refuseOperatorViewWrites,
   rejectQueryCredentials,
 } from './auth.ts';
@@ -228,6 +229,8 @@ export function buildServer(deps: {
   let shuttingDown = false;
   // M17-16/17: a hand-off session (support view, founder look) never writes; refused before the body is even read
   app.addHook('onRequest', async (req) => refuseOperatorViewWrites(req));
+  // ... and never takes a file away: whatever a route answers it, a download becomes 403 (registered first: the others see it)
+  app.addHook('onSend', async (req, reply, payload) => refuseOperatorViewDownloads(req, reply, payload));
   const routes: { method: string; url: string }[] = [];
   app.addHook('onRoute', (r) => {
     for (const method of [r.method].flat()) routes.push({ method: String(method), url: r.url });
