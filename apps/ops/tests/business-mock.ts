@@ -6,6 +6,7 @@ export const BUSINESS_A = '01900000-0000-7000-8000-0000000000a1';
 export const BUSINESS_B = '01900000-0000-7000-8000-0000000000b2';
 
 const row = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
+  readable: true as const,
   id,
   name,
   countryCode: 'AE',
@@ -49,13 +50,16 @@ export async function mockBusinesses(
     const url = new URL(req.url());
     const path = url.pathname.replace('/ops/v1', '');
     const method = req.method();
-    if (method === 'GET' && path === '/businesses') {
+    const isList = method === 'GET' && path === '/businesses';
+    const isSearch = method === 'POST' && path === '/businesses/search';
+    if (isList || isSearch) {
       if (opts.listStatus)
         return route.fulfill({ status: opts.listStatus, json: { status: opts.listStatus, code: 'internal_error' } });
-      const q = (url.searchParams.get('q') ?? '').toLowerCase();
-      const state = url.searchParams.get('state');
+      const body = isSearch ? (req.postDataJSON() as { q?: string; state?: string }) : {};
+      const q = (body.q ?? '').toLowerCase();
+      const state = isSearch ? body.state : url.searchParams.get('state');
       const items = rows.filter((r) => (!q || r.name.toLowerCase().includes(q)) && (!state || r.state === state));
-      return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 25 } });
+      return route.fulfill({ json: { items, total: items.length, more: false, page: 1, pageSize: 25 } });
     }
     if (method === 'GET' && path === '/businesses/options')
       return route.fulfill({

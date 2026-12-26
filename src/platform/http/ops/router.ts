@@ -235,7 +235,13 @@ export function registerOps(
   // defence in depth: the CRM API (/v1) is never answered on the ops address (its own 404, like any unknown route)
   app.addHook('onRequest', async (req, reply) => {
     const path = req.url.split('?')[0] ?? '';
-    if (onOpsHost(req) && (path === '/v1' || path.startsWith('/v1/'))) return sendAppNotFound(reply);
+    // the matched route too: a percent-encoded path (/%761/...) reaches a /v1 route without starting with /v1
+    const route = req.routeOptions?.url ?? '';
+    if (
+      onOpsHost(req) &&
+      (path === '/v1' || path.startsWith('/v1/') || route === '/v1' || route.startsWith('/v1/'))
+    )
+      return sendAppNotFound(reply);
   });
 
   app.register(

@@ -1,8 +1,15 @@
 // Businesses list, business page and the two create forms (M17-06, M17-07), with the API mocked. Runs only at the milestone
 // close (owner, 2026-12-21). Budget: at most 10 tests per screen.
-import { expect, test } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page, test } from '@playwright/test';
 import { BUSINESS_A, BUSINESS_B, mockBusinesses } from './business-mock';
 import { mockOpsApi } from './mock-api';
+
+/** One accessibility check per screen (light, left to right): no WCAG 2.2 AA violation. */
+async function noAxeViolations(page: Page) {
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(r.violations.map((v) => v.id)).toEqual([]);
+}
 
 test.describe('businesses list', () => {
   test('lists businesses with ids in the links and no name in the title', async ({ page }) => {
@@ -15,18 +22,24 @@ test.describe('businesses list', () => {
     );
     await expect(page.locator(`[data-business="${BUSINESS_B}"]`)).toContainText('Suspended');
     await expect(page).toHaveTitle('Businesses · Operator console');
+    await noAxeViolations(page);
   });
 
-  test('search and the state filter go to the address and the server', async ({ page }) => {
+  test('search text goes in a POST body, never in a URL; the state filter goes in the address', async ({ page }) => {
     await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
     const { sent } = await mockBusinesses(page);
     await page.goto('/businesses');
     await page.getByRole('searchbox').fill('north');
     await page.getByRole('button', { name: 'Search' }).click();
-    await expect(page).toHaveURL(/\?q=north$/);
     await expect(page.getByRole('link', { name: 'Northgate Fitness' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Harbour Smile Studio' })).toHaveCount(0);
-    expect(sent.some((r) => r.url().includes('/businesses?q=north'))).toBe(true);
+    expect(page.url()).not.toContain('north');
+    const search = sent.find((r) => r.method() === 'POST' && r.url().endsWith('/businesses/search'));
+    expect(search?.postDataJSON()).toMatchObject({ q: 'north' });
+    expect(sent.every((r) => !r.url().includes('north'))).toBe(true);
+    await page.getByRole('button', { name: /Any state/ }).click();
+    await page.getByRole('option', { name: 'Suspended' }).click();
+    await expect(page).toHaveURL(/\?state=suspended$/);
   });
 
   test('billing sees the list without the create buttons', async ({ page }) => {
@@ -43,7 +56,7 @@ test.describe('businesses list', () => {
     await mockBusinesses(page, { rows: [] });
     await page.goto('/businesses');
     await expect(page.getByText('No businesses yet')).toBeVisible();
-    await page.goto('/businesses?q=zzz');
+    await page.goto('/businesses?state=deleted');
     await expect(page.getByText('No business matches')).toBeVisible();
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
@@ -63,6 +76,7 @@ test.describe('business page', () => {
     await expect(page.getByText('The last bundle ended without a new one.', { exact: false })).toBeVisible();
     await expect(page).toHaveTitle('Business · Operator console');
     await expect(page.getByRole('button', { name: 'Send a new invite' })).toHaveCount(0);
+    await noAxeViolations(page);
   });
 
   test('unknown id shows the not-found state', async ({ page }) => {
@@ -81,7 +95,9 @@ test.describe('business page', () => {
     await page.getByRole('option', { name: 'The invite expired' }).click();
     await page.locator('input[name="ticket"]').fill('OPS-77');
     await page.getByRole('button', { name: 'Send new invite' }).click();
-    await expect(page.getByText('A new invite is on its way to the admin.')).toBeVisible();
+    // the page stays (no loading state), the note says it was sent and has the focus
+    await expect(page.getByText('A new invite is on its way to the admin.')).toBeFocused();
+    await expect(page.getByRole('heading', { level: 1, name: 'Harbour Smile Studio' })).toBeVisible();
     const post = sent.find((r) => r.method() === 'POST' && r.url().endsWith('/invite'));
     expect(post?.postDataJSON()).toEqual({ reason: 'invite_expired', ticket: 'OPS-77' });
   });
@@ -104,7 +120,11 @@ test.describe('new business', () => {
     await page.locator('input[name="ticket"]').fill('OPS-12');
     await page.getByRole('button', { name: 'Create business' }).click();
     await expect(page).toHaveURL(`/businesses/${BUSINESS_A}`);
-    await expect(page.getByText('Business created.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Business created.', { exact: false })).toBeFocused();
+    // shown once: a reload does not show it again
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await expect(page.getByText('Business created.', { exact: false })).toHaveCount(0);
     const post = sent.find((r) => r.method() === 'POST' && r.url().endsWith('/businesses'));
     expect(post?.postDataJSON()).toMatchObject({ adminEmail: 'admin@harbour.example', countryCode: 'AE' });
     expect(post?.postDataJSON()).not.toHaveProperty('planCode');
@@ -120,6 +140,7 @@ test.describe('new business', () => {
       },
     });
     await page.goto('/businesses/new');
+    await noAxeViolations(page);
     await page.getByRole('button', { name: 'Create business' }).click();
     await expect(page.getByText('Fill this in.').first()).toBeVisible();
     await expect(page.locator('input[name="name"]')).toBeFocused();
@@ -140,6 +161,7 @@ test.describe('new test business', () => {
     await mockOpsApi(page, { role: 'support', next: 'totp', signedIn: true });
     const { sent } = await mockBusinesses(page);
     await page.goto('/businesses/new-test');
+    await noAxeViolations(page);
     await page.locator('input[name="partner"]').fill('acme-tools');
     await page.locator('input[name="adminEmail"]').fill('dev@acme.example');
     await page.getByRole('button', { name: /Reason/ }).click();

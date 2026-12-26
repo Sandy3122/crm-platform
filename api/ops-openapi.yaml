@@ -260,14 +260,14 @@ paths:
       description: >
         Every business with its own facts and counts: name, country, state, mode, kind, plan, staff seats used,
         Locations used, the last bundle's end, whether it is decision-due, and when it was made. Never a customer, a
-        message or a person's address. `q` is part of the business name (any case) or a whole business id. Newest first.
+        message or a person's address. Newest id first. Search text never goes in a URL: see `POST /businesses/search`.
+        A business that cannot be read just now comes back as an unreadable row (id, state, mode), never a failed list.
       x-ops-action: business.read
       parameters:
         - { name: state, in: query, schema: { $ref: '#/components/schemas/BusinessState' } }
         - { name: plan, in: query, schema: { type: string, pattern: '^[a-z0-9_]{1,32}$' } }
         - { name: country, in: query, schema: { type: string, pattern: '^[A-Z]{2}$' } }
         - { name: decisionDue, in: query, schema: { type: string, enum: ['true', 'false'] } }
-        - { name: q, in: query, schema: { type: string, maxLength: 200 } }
         - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
         - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
       responses:
@@ -275,17 +275,7 @@ paths:
           description: One page of businesses.
           content:
             application/json:
-              schema:
-                type: object
-                required: [items, total, page, pageSize]
-                additionalProperties: false
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/BusinessRow' }
-                  total: { type: integer, minimum: 0 }
-                  page: { type: integer, minimum: 1 }
-                  pageSize: { type: integer, minimum: 1 }
+              schema: { $ref: '#/components/schemas/BusinessListPage' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
@@ -372,6 +362,44 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /businesses/search:
+    post:
+      operationId: opsSearchBusinesses
+      tags: [Businesses]
+      summary: The same list with search text (a name part or a whole id), sent in the body
+      description: >
+        Like `GET /businesses`, with `q` (part of the business name in any case, or a whole business id) in the body so
+        that it is never in a URL, a log of addresses or the browser history. A filter that needs each business's own
+        data (plan, country, decision-due, a name part) stops once the page is full: `total` is then null and `more` true.
+      x-ops-action: business.read
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [q]
+              additionalProperties: false
+              properties:
+                q: { type: string, minLength: 1, maxLength: 200 }
+                state: { $ref: '#/components/schemas/BusinessState' }
+                plan: { type: string, pattern: '^[a-z0-9_]{1,32}$' }
+                country: { type: string, pattern: '^[A-Z]{2}$' }
+                decisionDue: { type: boolean }
+                page: { type: integer, minimum: 1, maximum: 10000, default: 1 }
+                pageSize: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: One page of businesses.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessListPage' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /businesses/test:
     post:
       operationId: opsCreateTestBusiness
@@ -443,8 +471,8 @@ paths:
       description: >
         For the oldest active "Tenant admin" of the business, to the address on file (never shown). 409 `conflict` with
         `invite_accepted` once the admin has used an invite (their own team invites people from then on), `no_admin` or
-        `no_address`.
-      x-ops-action: business.create
+        `no_address`, or `business_state` when the business is not being set up or active (suspended, closing, closed).
+      x-ops-action: business.invite_resend
       parameters:
         - $ref: '#/components/parameters/BusinessId'
         - $ref: '#/components/parameters/Csrf'
@@ -1216,11 +1244,36 @@ components:
     BusinessState:
       type: string
       enum: [provisioning, active, suspended, offboarding, deleted]
-    BusinessRow:
+    BusinessListPage:
       type: object
-      required: [id, name, countryCode, state, mode, kind, planCode, staffSeatsUsed, locationsUsed, bundleEndsOn, decisionDue, createdAt]
+      required: [items, total, more, page, pageSize]
       additionalProperties: false
       properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/BusinessRow'
+              - $ref: '#/components/schemas/UnreadableBusinessRow'
+        total: { type: [integer, 'null'], minimum: 0, description: Null when a filter inside each business stopped early. }
+        more: { type: boolean, description: There is a next page. }
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, minimum: 1 }
+    UnreadableBusinessRow:
+      type: object
+      required: [readable, id, state, mode]
+      additionalProperties: false
+      properties:
+        readable: { type: boolean, enum: [false] }
+        id: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/BusinessState' }
+        mode: { type: string, enum: [normal, maintenance] }
+    BusinessRow:
+      type: object
+      required: [readable, id, name, countryCode, state, mode, kind, planCode, staffSeatsUsed, locationsUsed, bundleEndsOn, decisionDue, createdAt]
+      additionalProperties: false
+      properties:
+        readable: { type: boolean, enum: [true] }
         id: { type: string, format: uuid }
         name: { type: string, description: The business's own name (never in an address or a page title). }
         countryCode: { type: string }
@@ -1235,9 +1288,10 @@ components:
         createdAt: { type: string, format: date-time }
     BusinessFacts:
       type: object
-      required: [id, name, countryCode, state, mode, kind, planCode, staffSeatsUsed, locationsUsed, bundleEndsOn, decisionDue, createdAt, staffSeatLimit, locationLimit, stateChangedAt, suspendedAt, decisionDueOn, maintenanceSince, bundle, decisionDueReasons]
+      required: [readable, id, name, countryCode, state, mode, kind, planCode, staffSeatsUsed, locationsUsed, bundleEndsOn, decisionDue, createdAt, staffSeatLimit, locationLimit, stateChangedAt, suspendedAt, decisionDueOn, maintenanceSince, bundle, decisionDueReasons]
       additionalProperties: false
       properties:
+        readable: { type: boolean, enum: [true] }
         id: { type: string, format: uuid }
         name: { type: string }
         countryCode: { type: string }

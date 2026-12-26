@@ -1,7 +1,6 @@
-// The business list's filters as they live in the address bar (M17-06): state, plan, country, decision-due, the search
-// text and the page. Ids and codes only, never a business name: the search text is the one exception, and it is whatever
-// the operator typed (a part of a name or an id), kept in the address so Back and a reload show the same list. Kept free of
-// words and React so it can be tested on its own.
+// The business list's filters as they live in the address bar (M17-06): state, plan, country, decision-due and the page.
+// Codes only. The search text is never in the address (it can be part of a business name): it stays in the page's memory
+// and goes to the server in a POST body. Kept free of words and React so it can be tested on its own.
 import type { OpsRole } from '@ops/nav/menu';
 
 export const BUSINESS_STATES = ['provisioning', 'active', 'suspended', 'offboarding', 'deleted'] as const;
@@ -13,7 +12,6 @@ export interface BusinessFilters {
   plan: string | null;
   country: string | null;
   decisionDue: boolean | null;
-  q: string;
   page: number;
 }
 
@@ -22,7 +20,6 @@ export const NO_FILTERS: BusinessFilters = {
   plan: null,
   country: null,
   decisionDue: null,
-  q: '',
   page: 1,
 };
 
@@ -41,7 +38,6 @@ export function parseFilters(params: URLSearchParams): BusinessFilters {
     plan: plan && PLAN.test(plan) ? plan : null,
     country: country && COUNTRY.test(country) ? country : null,
     decisionDue: due === 'true' ? true : due === 'false' ? false : null,
-    q: (params.get('q') ?? '').slice(0, 200),
     page: Number.isInteger(page) && page >= 1 && page <= 10_000 ? page : 1,
   };
 }
@@ -53,8 +49,6 @@ export function filtersToParams(f: BusinessFilters): URLSearchParams {
   if (f.plan) p.set('plan', f.plan);
   if (f.country) p.set('country', f.country);
   if (f.decisionDue !== null) p.set('decisionDue', String(f.decisionDue));
-  const q = f.q.trim();
-  if (q) p.set('q', q);
   if (f.page > 1) p.set('page', String(f.page));
   return p;
 }
@@ -67,11 +61,8 @@ export function withFilter(
   return { ...f, ...change, page: 1 };
 }
 
-export const hasFilters = (f: BusinessFilters): boolean =>
-  f.state !== null || f.plan !== null || f.country !== null || f.decisionDue !== null || f.q.trim() !== '';
-
-export const pageCount = (total: number, pageSize = PAGE_SIZE): number =>
-  Math.max(1, Math.ceil(total / pageSize));
+export const hasFilters = (f: BusinessFilters, q = ''): boolean =>
+  f.state !== null || f.plan !== null || f.country !== null || f.decisionDue !== null || q.trim() !== '';
 
 /** What a role may start from the business screens (the server's permission point stays the judge). */
 export function businessActionsFor(role: OpsRole | undefined): {

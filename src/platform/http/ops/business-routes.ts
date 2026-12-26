@@ -8,6 +8,7 @@
 //    the business id chosen first, then the result row (runBusinessSteps).
 import type { FastifyReply } from 'fastify';
 import { InvalidEmail, normalizeEmail } from '../../identity/index.ts';
+import { firstTenantAdmin } from '../../identity/invite.ts';
 import { isUuid, uuidv7 } from '../../ids.ts';
 import { findPack, isCurrencyCode, isTimeZone } from '../../locale/index.ts';
 import { BusinessIncomplete, BusinessRefused, type OpsBusinessPorts } from '../../ops/business-ports.ts';
@@ -21,7 +22,7 @@ import {
   recentBusinessActions,
 } from '../../ops/businesses.ts';
 import { decideOps, recordOpsRefusal, runBusinessSteps } from '../../ops/index.ts';
-import { TENANT_ADMIN_ROLE } from '../../policy/index.ts';
+import { tenantStateOf } from '../../tenancy/index.ts';
 import { isPartnerCode, sandboxTenantId } from '../../tenancy/sandbox-id.ts';
 import { type OpsContext, OpsProblem, type OpsRouter, type OpsRoutes } from './router.ts';
 
@@ -42,10 +43,30 @@ interface ListQuery {
   plan?: string;
   country?: string;
   decisionDue?: 'true' | 'false';
-  q?: string;
   page?: number;
   pageSize?: number;
 }
+
+interface SearchBody {
+  q: string;
+  state?: string;
+  plan?: string;
+  country?: string;
+  decisionDue?: boolean;
+  page?: number;
+  pageSize?: number;
+}
+
+const filterProps = {
+  state: { type: 'string', enum: [...BUSINESS_STATES] },
+  plan: { type: 'string', pattern: '^[a-z0-9_]{1,32}$' },
+  country: { type: 'string', pattern: '^[A-Z]{2}$' },
+  page: { type: 'integer', minimum: 1, maximum: 10000 },
+  pageSize: { type: 'integer', minimum: 1, maximum: MAX_PAGE_SIZE },
+} as const;
+
+/** The businesses a resend may reach: one being set up or running (never suspended, closing or closed). */
+const INVITE_STATES = new Set(['provisioning', 'active']);
 
 interface NewBusinessBody {
   name: string;
@@ -104,6 +125,14 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
   return (router: OpsRouter) => {
     const { db, clock, log } = router.deps;
 
+    /** The list answer, with each business that could not be read logged by id and error code (never failing the list). */
+    const listAnswer = async (filter: BusinessFilter) => {
+      const { unreadable, ...page } = await listBusinesses(db, clock.now(), filter);
+      for (const u of unreadable) log.warn('ops.business_unreadable', { ref_id: u.id, error_code: u.code });
+      return page;
+    };
+
+    // the list without search text: codes only, so they may sit in the address
     router.route<never>(
       'GET',
       '/businesses',
@@ -113,30 +142,57 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
           querystring: {
             type: 'object',
             additionalProperties: false,
-            properties: {
-              state: { type: 'string', enum: [...BUSINESS_STATES] },
-              plan: { type: 'string', pattern: '^[a-z0-9_]{1,32}$' },
-              country: { type: 'string', pattern: '^[A-Z]{2}$' },
-              decisionDue: { type: 'string', enum: ['true', 'false'] },
-              q: { type: 'string', maxLength: 200 },
-              page: { type: 'integer', minimum: 1, maximum: 10000 },
-              pageSize: { type: 'integer', minimum: 1, maximum: MAX_PAGE_SIZE },
-            },
+            properties: { ...filterProps, decisionDue: { type: 'string', enum: ['true', 'false'] } },
           },
         },
       },
       async (req, reply) => {
         const q = req.query as ListQuery;
-        const filter: BusinessFilter = {
-          state: q.state as BusinessFilter['state'],
-          plan: q.plan,
-          country: q.country,
-          decisionDue: q.decisionDue === undefined ? undefined : q.decisionDue === 'true',
-          q: q.q,
-          page: q.page,
-          pageSize: q.pageSize,
-        };
-        return reply.send(await listBusinesses(db, clock.now(), filter));
+        return reply.send(
+          await listAnswer({
+            state: q.state as BusinessFilter['state'],
+            plan: q.plan,
+            country: q.country,
+            decisionDue: q.decisionDue === undefined ? undefined : q.decisionDue === 'true',
+            page: q.page,
+            pageSize: q.pageSize,
+          }),
+        );
+      },
+    );
+
+    // the same list with search text: a name part or an id goes in the body, never in a URL (PADR-102 point 8)
+    router.route<SearchBody>(
+      'POST',
+      '/businesses/search',
+      'business.read',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['q'],
+            additionalProperties: false,
+            properties: {
+              ...filterProps,
+              decisionDue: { type: 'boolean' },
+              q: { type: 'string', minLength: 1, maxLength: 200 },
+            },
+          },
+        },
+      },
+      async (req, reply) => {
+        const b = req.body as SearchBody;
+        return reply.send(
+          await listAnswer({
+            state: b.state as BusinessFilter['state'],
+            plan: b.plan,
+            country: b.country,
+            decisionDue: b.decisionDue,
+            q: b.q,
+            page: b.page,
+            pageSize: b.pageSize,
+          }),
+        );
       },
     );
 
@@ -325,7 +381,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
     router.route<{ reason: string; ticket: string }>(
       'POST',
       '/businesses/:businessId/invite',
-      'business.create',
+      'business.invite_resend',
       {
         schema: {
           params: idParams,
@@ -340,39 +396,28 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
       async (req, reply: FastifyReply, ctx) => {
         if (!ports) return unavailable();
         const businessId = (req.params as { businessId: string }).businessId.toLowerCase();
-        if (!isUuid(businessId) || !(await businessFacts(db, businessId, clock.now())))
-          throw new OpsProblem('not_found');
+        if (!isUuid(businessId)) throw new OpsProblem('not_found');
+        const state = await tenantStateOf(db, businessId);
+        if (state === null) throw new OpsProblem('not_found');
+        // a suspended, closing or closed business gets no new sign-in link: refused, and the refusal is in our log
+        if (!INVITE_STATES.has(state)) {
+          await recordOpsRefusal(
+            db,
+            clock,
+            ctx.actor,
+            { action: 'business.invite_resend', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
+            'business_state',
+          );
+          throw new OpsProblem('conflict', { errors: [{ field: 'request', code: 'business_state' }] });
+        }
         const by = byOf(ctx);
         await runBusinessSteps(
           db,
           clock,
           ctx.actor,
-          { action: 'business.create', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
+          { action: 'business.invite_resend', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
           async () => {
-            // the first admin: the oldest active staff Membership holding the system "Tenant admin" role
-            const admin = await db.withTenant(businessId, async (tx) => {
-              const row = await tx.db
-                .selectFrom('iam.role_assignment as a')
-                .innerJoin('iam.role as r', 'r.id', 'a.role_id')
-                .innerJoin('iam.membership as m', 'm.id', 'a.membership_id')
-                .select(['m.id', 'm.created_at'])
-                .where('r.name', '=', TENANT_ADMIN_ROLE)
-                .where('r.is_system', '=', true)
-                .where('m.status', '=', 'active')
-                .where('m.kind', '=', 'staff')
-                .orderBy('m.created_at')
-                .orderBy('m.id')
-                .limit(1)
-                .executeTakeFirst();
-              if (!row) return null;
-              const used = await tx.db
-                .selectFrom('iam.membership_invite')
-                .select('id')
-                .where('membership_id', '=', row.id)
-                .where('used_at', 'is not', null)
-                .executeTakeFirst();
-              return { membershipId: row.id, accepted: used !== undefined };
-            });
+            const admin = await firstTenantAdmin(db, businessId);
             if (!admin)
               throw new OpsProblem('conflict', { errors: [{ field: 'request', code: 'no_admin' }] });
             // the admin already took over: their own team invites people from here on

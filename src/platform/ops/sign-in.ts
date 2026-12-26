@@ -49,6 +49,7 @@ import {
 } from './operators.ts';
 import {
   createOperatorSession,
+  knownDeviceFor,
   type NewOperatorSession,
   type OperatorPrincipal,
   type PreAuth,
@@ -93,9 +94,11 @@ async function opsLimitedFor(
   kind: 'request' | 'verify_failed',
   k: AttemptKeys,
   now: Date,
+  knownDevice: boolean,
 ): Promise<number | null> {
   const first = await limitedFor(tx, kind, k, now);
   if (first !== null) return first;
+  if (knownDevice) return null; // a browser this operator signed in from is not held by the address ceiling
   const c = await recent(tx, kind, 'account', k.ceiling, new Date(now.getTime() - LIMIT_WINDOW_MS));
   if (c.n < OPS_CEILING[kind] || c.oldest === null) return null;
   return Math.max(1, Math.ceil((c.oldest.getTime() + LIMIT_WINDOW_MS - now.getTime()) / 1000));
@@ -127,7 +130,7 @@ const MAY_SIGN_IN: readonly string[] = ['active', 'invited'];
  */
 export async function requestOperatorCode(
   deps: OpsSignInDeps,
-  input: { email: string; source: string },
+  input: { email: string; source: string; known?: string | undefined },
 ): Promise<{ status: 'accepted' } | RateLimited> {
   const { db, clock, keys } = deps;
   const email = normalizeEmail(input.email);
@@ -136,12 +139,13 @@ export async function requestOperatorCode(
   const code = newCode();
   const now = clock.now();
   const outcome = await db.withPlatform(async ({ db: tx }) => {
-    const retryAfterSeconds = await opsLimitedFor(tx, 'request', attempts, now);
     const op = await tx
       .selectFrom('platform.operator')
-      .select(['identity_id', 'state'])
+      .select(['id', 'identity_id', 'state'])
       .where('email_hash', '=', emailH)
       .executeTakeFirst();
+    const known = op !== undefined && knownDeviceFor(keys.identity, input.known, op.id, now);
+    const retryAfterSeconds = await opsLimitedFor(tx, 'request', attempts, now, known);
     // while blocked nothing is recorded and no challenge is written, so the newest code stays usable
     if (retryAfterSeconds !== null) return { retryAfterSeconds, send: false };
     await recordAttempt(tx, 'request', attempts, now);
@@ -175,7 +179,7 @@ export async function requestOperatorCode(
  */
 export async function verifyOperatorCode(
   deps: OpsSignInDeps,
-  input: { email: string; code: string; source: string },
+  input: { email: string; code: string; source: string; known?: string | undefined },
 ): Promise<{ status: 'verified'; operatorId: string; next: 'totp' | 'totp_enrol' } | Refused | RateLimited> {
   const { db, clock, keys } = deps;
   let email: string;
@@ -189,7 +193,13 @@ export async function verifyOperatorCode(
   const supplied = codeHash(keys.identity, emailH, input.code);
   const now = clock.now();
   return db.withPlatform(async ({ db: tx }) => {
-    const retryAfterSeconds = await opsLimitedFor(tx, 'verify_failed', attempts, now);
+    const holder = await tx
+      .selectFrom('platform.operator')
+      .select('id')
+      .where('email_hash', '=', emailH)
+      .executeTakeFirst();
+    const known = holder !== undefined && knownDeviceFor(keys.identity, input.known, holder.id, now);
+    const retryAfterSeconds = await opsLimitedFor(tx, 'verify_failed', attempts, now, known);
     if (retryAfterSeconds !== null) return { status: 'rate_limited', retryAfterSeconds } as const;
     const challenge = await checkCode(tx, { purpose: 'sign_in', emailH, supplied, attempts, now });
     if (!challenge) {
@@ -449,6 +459,21 @@ async function logRefusedTotp(
   action: 'session.sign_in' | 'session.step_up',
   code: 'totp_invalid' | 'rate_limited',
 ): Promise<void> {
+  // a blocked operator retrying does not flood the log: one rate_limited row per operator and action per limit window
+  if (code === 'rate_limited') {
+    const since = new Date(clock.now().getTime() - LIMIT_WINDOW_MS);
+    const already = await tx.db
+      .selectFrom('platform.operator_action')
+      .select('id')
+      .where('operator_id', '=', who.operatorId)
+      .where('action', '=', action)
+      .where('result', '=', 'refused')
+      .where('result_code', '=', 'rate_limited')
+      .where('at', '>', since)
+      .limit(1)
+      .executeTakeFirst();
+    if (already) return;
+  }
   await recordOperatorAction(
     tx,
     { operatorId: who.operatorId, operatorRole: who.role, action, result: 'refused', resultCode: code },

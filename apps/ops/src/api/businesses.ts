@@ -9,6 +9,7 @@ import {
 } from '@ops/lib/business-filters';
 
 export interface BusinessRow {
+  readable: true;
   id: string;
   name: string;
   countryCode: string;
@@ -50,9 +51,19 @@ export interface BusinessAction {
   ticket: string | null;
 }
 
+/** A business whose facts could not be read just now (the list still answers). */
+export interface UnreadableRow {
+  readable: false;
+  id: string;
+  state: BusinessState;
+  mode: 'normal' | 'maintenance';
+}
+
 export interface BusinessPage {
-  items: BusinessRow[];
-  total: number;
+  items: (BusinessRow | UnreadableRow)[];
+  /** null when a search inside each business stopped early (the page is full and there is more) */
+  total: number | null;
+  more: boolean;
   page: number;
   pageSize: number;
 }
@@ -86,7 +97,19 @@ export interface NewTestBusinessInput extends Why {
 }
 
 export const businesses = {
-  list: (f: BusinessFilters) => {
+  /** Codes go in the address; search text only ever in a POST body (never in a URL, PADR-102 point 8). */
+  list: (f: BusinessFilters, q: string) => {
+    const text = q.trim();
+    if (text)
+      return ops.post<BusinessPage>('/businesses/search', {
+        q: text,
+        ...(f.state ? { state: f.state } : {}),
+        ...(f.plan ? { plan: f.plan } : {}),
+        ...(f.country ? { country: f.country } : {}),
+        ...(f.decisionDue !== null ? { decisionDue: f.decisionDue } : {}),
+        page: f.page,
+        pageSize: PAGE_SIZE,
+      });
     const p = filtersToParams(f);
     p.set('pageSize', String(PAGE_SIZE));
     return ops.get<BusinessPage>(`/businesses?${p.toString()}`);

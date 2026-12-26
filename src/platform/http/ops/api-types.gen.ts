@@ -178,7 +178,7 @@ export interface paths {
         };
         /**
          * The businesses, filtered, searched and paged (platform data and counts only)
-         * @description Every business with its own facts and counts: name, country, state, mode, kind, plan, staff seats used, Locations used, the last bundle's end, whether it is decision-due, and when it was made. Never a customer, a message or a person's address. `q` is part of the business name (any case) or a whole business id. Newest first.
+         * @description Every business with its own facts and counts: name, country, state, mode, kind, plan, staff seats used, Locations used, the last bundle's end, whether it is decision-due, and when it was made. Never a customer, a message or a person's address. Newest id first. Search text never goes in a URL: see `POST /businesses/search`. A business that cannot be read just now comes back as an unreadable row (id, state, mode), never a failed list.
          */
         get: operations["opsListBusinesses"];
         put?: never;
@@ -204,6 +204,26 @@ export interface paths {
         get: operations["opsBusinessOptions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The same list with search text (a name part or a whole id), sent in the body
+         * @description Like `GET /businesses`, with `q` (part of the business name in any case, or a whole business id) in the body so that it is never in a URL, a log of addresses or the browser history. A filter that needs each business's own data (plan, country, decision-due, a name part) stops once the page is full: `total` is then null and `more` true.
+         */
+        post: operations["opsSearchBusinesses"];
         delete?: never;
         options?: never;
         head?: never;
@@ -258,7 +278,7 @@ export interface paths {
         put?: never;
         /**
          * Send the first admin's invite again (the earlier link stops working)
-         * @description For the oldest active "Tenant admin" of the business, to the address on file (never shown). 409 `conflict` with `invite_accepted` once the admin has used an invite (their own team invites people from then on), `no_admin` or `no_address`.
+         * @description For the oldest active "Tenant admin" of the business, to the address on file (never shown). 409 `conflict` with `invite_accepted` once the admin has used an invite (their own team invites people from then on), `no_admin` or `no_address`, or `business_state` when the business is not being set up or active (suspended, closing, closed).
          */
         post: operations["opsResendBusinessInvite"];
         delete?: never;
@@ -652,7 +672,27 @@ export interface components {
         Ticket: string;
         /** @enum {string} */
         BusinessState: "provisioning" | "active" | "suspended" | "offboarding" | "deleted";
+        BusinessListPage: {
+            items: (components["schemas"]["BusinessRow"] | components["schemas"]["UnreadableBusinessRow"])[];
+            /** @description Null when a filter inside each business stopped early. */
+            total: number | null;
+            /** @description There is a next page. */
+            more: boolean;
+            page: number;
+            pageSize: number;
+        };
+        UnreadableBusinessRow: {
+            /** @enum {boolean} */
+            readable: false;
+            /** Format: uuid */
+            id: string;
+            state: components["schemas"]["BusinessState"];
+            /** @enum {string} */
+            mode: "normal" | "maintenance";
+        };
         BusinessRow: {
+            /** @enum {boolean} */
+            readable: true;
             /** Format: uuid */
             id: string;
             /** @description The business's own name (never in an address or a page title). */
@@ -676,6 +716,8 @@ export interface components {
             createdAt: string;
         };
         BusinessFacts: {
+            /** @enum {boolean} */
+            readable: true;
             /** Format: uuid */
             id: string;
             name: string;
@@ -1150,7 +1192,6 @@ export interface operations {
                 plan?: string;
                 country?: string;
                 decisionDue?: "true" | "false";
-                q?: string;
                 page?: number;
                 pageSize?: number;
             };
@@ -1166,12 +1207,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        items: components["schemas"]["BusinessRow"][];
-                        total: number;
-                        page: number;
-                        pageSize: number;
-                    };
+                    "application/json": components["schemas"]["BusinessListPage"];
                 };
             };
             401: components["responses"]["Problem"];
@@ -1256,6 +1292,47 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSearchBusinesses: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    q: string;
+                    state?: components["schemas"]["BusinessState"];
+                    plan?: string;
+                    country?: string;
+                    decisionDue?: boolean;
+                    /** @default 1 */
+                    page?: number;
+                    /** @default 25 */
+                    pageSize?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description One page of businesses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessListPage"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
         };
     };

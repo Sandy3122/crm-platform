@@ -37,6 +37,7 @@ export const OPS_ACTIONS = {
   // M17-07: a ticket too, as the commands ask (the shared functions store it in the new business's audit log)
   'business.create': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'business.create_sandbox': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'business.invite_resend': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'business.connections': { roles: OWNER_SUPPORT, reason: true },
   // plans, state, close, restore, move (M17-08 to M17-10). The commands' ticket is required by these routes' body schema
   // (it goes into the business's own audit row), so the rules below keep reason only.
