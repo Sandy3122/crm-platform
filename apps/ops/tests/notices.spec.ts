@@ -25,13 +25,21 @@ const pick = async (page: Page, select: RegExp, option: string) => {
 test.describe('notices', () => {
   test('the list shows each notice with its state, audience and dates; no axe violation', async ({ page }) => {
     await open(page, 'owner');
-    const table = page.getByRole('region', { name: /2 notices/ });
+    const table = page.getByRole('region', { name: /3 notices/ });
     await expect(table).toBeVisible();
     await expect(table.getByRole('row', { name: /Planned work on Sunday/ })).toContainText('Showing');
     await expect(table.getByRole('row', { name: /Planned work on Sunday/ })).toContainText('Plan 2');
     await expect(table.getByRole('row', { name: /New: saved views/ })).toContainText('Ended');
     // an ended notice has nothing to change
-    await expect(table.getByRole('row', { name: /New: saved views/ }).getByRole('button')).toHaveCount(0);
+    await expect(
+      table.getByRole('row', { name: /New: saved views/ }).getByRole('button', { name: /^Change notice/ }),
+    ).toHaveCount(0);
+    const more = table.getByRole('button', { name: 'Show all the text of Planned work on Sunday' });
+    await more.click();
+    await expect(table.getByRole('button', { name: 'Hide the text of Planned work on Sunday' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
     expect(r.violations.map((v) => v.id)).toEqual([]);
   });
@@ -44,14 +52,14 @@ test.describe('notices', () => {
     await expect(page.getByLabel('Title')).toBeFocused();
     await expect(page.getByText('Choose who sees the notice.')).toBeVisible();
     await page.getByLabel('Title').fill('Planned work');
-    await page.getByLabel('Text').fill('Read <b>this</b>');
+    await page.getByLabel('Text', { exact: true }).fill('Read <b>this</b>');
     await choose(page, 'Every business');
     await expect(page.locator('[data-notice-count]')).toHaveText('Reaches 12 businesses right now.');
     await pick(page, /Reason/, 'Planned work');
     await page.getByRole('button', { name: 'Save notice' }).click();
-    await expect(page.getByLabel('Text')).toBeFocused();
+    await expect(page.getByLabel('Text', { exact: true })).toBeFocused();
     await expect(page.getByText('Plain text only.')).toBeVisible();
-    await page.getByLabel('Text').fill('Read-only from 02:00.');
+    await page.getByLabel('Text', { exact: true }).fill('Read-only from 02:00.');
     await page.getByRole('button', { name: 'Save notice' }).click();
     await expect(page.locator('[data-notice-result]')).toBeFocused();
     await expect(page.locator('[data-notice-result]')).toHaveText('Notice saved. It shows from its start time.');
@@ -67,7 +75,7 @@ test.describe('notices', () => {
     });
     await page.getByRole('button', { name: 'New notice' }).click();
     await page.getByLabel('Title').fill('Holiday hours');
-    await page.getByLabel('Text').fill('Support answers later on Friday.');
+    await page.getByLabel('Text', { exact: true }).fill('Support answers later on Friday.');
     await choose(page, 'Businesses in some countries');
     await choose(page, 'India');
     await expect(page.locator('[data-notice-count]')).toHaveText('Reaches 1 business right now.');
@@ -77,8 +85,17 @@ test.describe('notices', () => {
     await expect(page.getByRole('checkbox', { name: 'United Arab Emirates' })).toBeFocused();
   });
 
-  test('Cancel closes the form and returns focus to the button that opened it', async ({ page }) => {
+  test('changing chosen businesses shows their names; Remove moves focus on; Cancel returns focus', async ({ page }) => {
     await open(page, 'owner');
+    const chosen = page.getByRole('button', { name: 'Change notice: Your new sign-in page' });
+    await chosen.click();
+    const remove = page.getByRole('button', { name: 'Remove Harbour Smile Studio' });
+    await expect(remove).toBeVisible();
+    await remove.click();
+    await expect(page.getByLabel('Find a business')).toBeFocused();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(chosen).toBeFocused();
+
     const change = page.getByRole('button', { name: 'Change notice: Planned work on Sunday' });
     await change.click();
     await expect(page.getByLabel('Title')).toHaveValue('Planned work on Sunday');

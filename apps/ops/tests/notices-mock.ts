@@ -4,6 +4,8 @@ import type { Page, Request } from '@playwright/test';
 
 export const NOTICE_LIVE = '01900000-0000-7000-8000-0000000000c1';
 export const NOTICE_ENDED = '01900000-0000-7000-8000-0000000000c2';
+export const NOTICE_CHOSEN = '01900000-0000-7000-8000-0000000000c3';
+const CHOSEN_BUSINESS = '01900000-0000-7000-8000-0000000000a1';
 
 const notice = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -32,6 +34,16 @@ export const NOTICES = [
     emailAdmins: false,
     state: 'ended',
     endedAt: '2026-12-22T08:00:00.000Z',
+  }),
+  notice(NOTICE_CHOSEN, {
+    title: 'Your new sign-in page',
+    audience: 'businesses',
+    planCodes: [],
+    businessIds: [CHOSEN_BUSINESS],
+    emailAdmins: false,
+    state: 'scheduled',
+    startsAt: '2099-01-02T08:00:00.000Z',
+    endsAt: '2099-01-09T08:00:00.000Z',
   }),
 ];
 
@@ -74,6 +86,17 @@ export async function mockNotices(
       const made = notice('01900000-0000-7000-8000-0000000000c9', { ...body, state: 'live' });
       items = [made, ...items];
       return route.fulfill({ status: 201, json: { notice: made } });
+    }
+    const one = /^\/notices\/([^/]+)$/.exec(path);
+    if (method === 'GET' && one) {
+      const found = items.find((n) => (n as { id: string }).id === one[1]) as { businessIds: string[] } | undefined;
+      if (!found) return route.fulfill({ status: 404, json: { status: 404, code: 'not_found' } });
+      return route.fulfill({
+        json: {
+          notice: found,
+          businessNames: found.businessIds.map((id) => ({ id, name: 'Harbour Smile Studio' })),
+        },
+      });
     }
     const end = /^\/notices\/([^/]+)\/end$/.exec(path);
     if (method === 'POST' && end) {
