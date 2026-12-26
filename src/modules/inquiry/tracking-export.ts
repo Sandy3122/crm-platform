@@ -1,6 +1,7 @@
 // What a business keeps of a visit, in the tenant export and its restore (M16-03a, format 9; PADR-029, 030): the URL value
-// names it keeps or ignores, their mappings to a choice field, the source rules and the names seen (names only). Set-up, no
-// personal data; nothing here starts, sends or emits anything.
+// names it keeps or ignores, their mappings to a choice field, the source rules and the names seen (names only), and (M16-16,
+// format 17; 18 when joined) the campaign costs the business typed. Set-up, no personal data; nothing here starts, sends or
+// emits anything.
 //
 // The target of a move has its own starting rows already (`finishTenant` wrote them). The exported choices win over those that
 // nobody changed (standard, version 1), so a name the business ignored stays ignored and a starting rule it deleted stays
@@ -58,6 +59,23 @@ export const trackingExportSources: readonly ExportSource[] = [
       'updated_at',
     ],
   }),
+  // M16-16 (format 17; 18 when joined): the campaign costs the business typed; numbers and ids only
+  tableSource({
+    entity: 'campaign_costs',
+    table: 'inquiry.campaign_cost',
+    columns: [
+      'id',
+      'field_id',
+      'option_id',
+      'month',
+      'currency',
+      'amount_minor',
+      'version',
+      'created_at',
+      'updated_at',
+      'updated_by',
+    ],
+  }),
 ];
 
 const src = (entity: string) => sourceOf(trackingExportSources, entity);
@@ -113,4 +131,12 @@ export const trackingRestoreSinks: readonly RestoreSink[] = [
     requiresRow: { column: 'url_name', table: 'inquiry.url_value', refColumn: 'name' },
   }),
   ruleSink,
+  // M16-16: a cost needs its field. A row whose field, option, month and currency the target already holds is left out (and
+  // counted): the live amount was typed later. The member who typed it means nothing in a moved business.
+  tableSink(src('campaign_costs'), {
+    stage: 1,
+    requires: [{ column: 'field_id', table: 'platform.field_definition' }],
+    skipAnyConflict: true,
+    clearOnMove: ['updated_by'],
+  }),
 ];

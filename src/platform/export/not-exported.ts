@@ -292,6 +292,13 @@ export const EXPORTED_SINCE: readonly AddedCategory[] = [
     tables: [],
     columns: ['inquiry.first_touch.request_channel'],
   },
+  {
+    // M16-16: a new table
+    since: 17, // format 18 when joined
+    code: 'campaign_costs',
+    what: 'what each ad campaign cost per month, as the business typed it',
+    tables: ['inquiry.campaign_cost'],
+  },
 ];
 
 /** What an export of this format does not hold: today's list, and everything that joined with a later format. */
