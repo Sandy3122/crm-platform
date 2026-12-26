@@ -22,9 +22,9 @@
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/record-bundle.ts ...
 import { parseArgs } from 'node:util';
 import { RecordBundleRefused, recordBundle, recordBundlePayment } from '../../src/platform/billing/admin.ts';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: node tools/ops/record-bundle.ts [pay --tenant <uuid> --bundle <uuid> --operator <handle> --ticket <ref> [--confirm]] | --tenant <uuid> --term 3|6|12 --starts yyyy-mm-dd --amount-minor <integer> --currency <ISO 4217> [--paid] [--replaces <bundle uuid>] --operator <handle> --ticket <ticket ref> [--confirm]';
@@ -91,7 +91,7 @@ if (pay) {
 }
 
 // the database settings come only from the environment it is given (the API's), never from a local file
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 const actor = { operator: args.operator as string, ticket: args.ticket as string };
 try {
   if (pay) {
