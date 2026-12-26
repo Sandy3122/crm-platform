@@ -809,18 +809,27 @@ if (import.meta.main) {
         actor: { kind: 'membership', id: membershipId },
         clock: systemClock,
       }).can(permission, locationId ?? undefined),
+    // M15 C4: CRM_WORKER_POOLS (absent = every pool)
+    pools: config.workerPools,
   });
-  log.info('worker.started');
+  // M15 C4: the pools this process runs, and whether it carries the scheduler (pool letters only)
+  log.info('worker.started', {
+    pool: workers.pools.join(','),
+    reason_code: workers.scheduler ? 'scheduler_here' : 'scheduler_elsewhere',
+  });
 
-  const sweepTimer = startHourlySweeps({
-    db,
-    registry: runtime.registry,
-    catalogue: fencePermissions,
-    clock: systemClock,
-    log,
-    baseLog: createLogger({ clock: systemClock }),
-    secrets,
-  });
+  // M15 C4: the hourly checks are the scheduler's (see SCHEDULER_POOL); a process without it has said so above
+  const sweepTimer = workers.scheduler
+    ? startHourlySweeps({
+        db,
+        registry: runtime.registry,
+        catalogue: fencePermissions,
+        clock: systemClock,
+        log,
+        baseLog: createLogger({ clock: systemClock }),
+        secrets,
+      })
+    : undefined;
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {

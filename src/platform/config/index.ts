@@ -122,6 +122,13 @@ export interface Config {
     hostingCountry: string;
     mailsPerHour: number;
   };
+  /**
+   * M15 C4 (PADR-055 A, PADR-049): the work-queue pools this worker process runs (CRM_WORKER_POOLS, comma-separated, for
+   * example `a,c`), so each pool can have its own deployment. Absent = every pool, as one process did before. An empty
+   * value, an unknown name or a name given twice stops the start. The scheduler (the hourly checks and the queue samplers)
+   * runs in the process that has pool b (src/platform/runtime `SCHEDULER_POOL`).
+   */
+  workerPools?: readonly WorkerPoolName[] | undefined;
   retention: {
     /** root of the per-tenant erasure fingerprint keys (base64, 32+ bytes); absent = erasure refuses to fingerprint */
     fingerprintRootKey: Buffer | undefined;
@@ -466,6 +473,28 @@ function devSecrets(env: NodeJS.ProcessEnv): Config['devSecrets'] {
 
 export const DEFAULT_GRAPH_VERSION = 'v27.0';
 
+/** The work-queue pools (PADR-049): the same names as `Pool` in src/platform/work (src/platform/runtime checks they agree). */
+export const WORKER_POOL_NAMES = ['a', 'b', 'c', 'd', 'e'] as const;
+export type WorkerPoolName = (typeof WORKER_POOL_NAMES)[number];
+
+/** CRM_WORKER_POOLS (M15 C4): absent = every pool; otherwise each named pool once, nothing unknown, nothing empty. */
+function workerPools(env: NodeJS.ProcessEnv): readonly WorkerPoolName[] | undefined {
+  const raw = env.CRM_WORKER_POOLS;
+  if (raw === undefined) return undefined;
+  const names = raw.split(',').map((n) => n.trim());
+  const known = new Set<string>(WORKER_POOL_NAMES);
+  const seen = new Set<string>();
+  for (const n of names) {
+    if (!known.has(n))
+      throw new Error(
+        `CRM_WORKER_POOLS must be a comma-separated list of pools (${WORKER_POOL_NAMES.join(', ')}), each once; leave it unset for every pool`,
+      );
+    if (seen.has(n)) throw new Error(`CRM_WORKER_POOLS names pool ${n} twice`);
+    seen.add(n);
+  }
+  return names as WorkerPoolName[];
+}
+
 function webhookLocalReceivers(env: NodeJS.ProcessEnv): string[] | undefined {
   const raw = (env.CRM_WEBHOOK_LOCAL_RECEIVERS ?? '').trim();
   if (raw === '') return undefined;
@@ -686,6 +715,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         : undefined,
     webhookLocalReceivers: webhookLocalReceivers(env),
     ...(adResultsStopped(env) ? { adResultsStopped: adResultsStopped(env) } : {}),
+    workerPools: workerPools(env),
     unite: {
       sandboxUrl: env.UNITE_SANDBOX_URL || undefined,
       productionUrl: env.UNITE_PRODUCTION_URL || undefined,
