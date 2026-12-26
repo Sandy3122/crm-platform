@@ -3,24 +3,20 @@
 //  * Who: the owner role only (the ops permission point, policy.ts 'founder_look.*').
 //  * Start: the authenticator code entered at that moment (the router verifies it; an earlier step-up does not count), a
 //    reason code and a ticket; 2 hours by default, 1 to 8 hours. It ends by itself; a longer look is a new start.
-//  * How: the temporary operator Membership of PADR-023 (kind 'operator', with the look's end as its expiry; joinOperator),
-//    marked as a look by this row in platform.founder_look. The owner reaches the business only through the hand-off.
-//  * Hidden: nothing is written in the business's audit, member list, seats, notices or operator-access list. Our records:
-//    platform.operator_action (start with the chosen length, end) and platform.operator_look_read (every read).
+//  * How: this row in platform.founder_look and nothing else. A look creates, reactivates or changes NO Membership and writes
+//    nothing in the business: its view session (the hand-off) is authorised from this row, with the fixed read-only template
+//    applied at the one permission point, in a read-only transaction.
+//  * Hidden: nothing is written in the business at all (audit, members, seats, notices, operator-access list, export). Our
+//    records: platform.operator_action (start with the chosen length, end) and platform.operator_look_read (every read).
 // The rows of operator_action are written by the route through the one activity helper (start), or here in the platform
 // transaction that ends the look (end, expiry).
 import type { Clock } from '../clock/index.ts';
 import type { Database, PlatformTx } from '../db/index.ts';
-import {
-  type IdentityKeys,
-  isPlatformOperator,
-  joinOperator,
-  OperatorJoinRefused,
-} from '../identity/index.ts';
+import { type IdentityKeys, isPlatformOperator } from '../identity/index.ts';
 import { isUuid } from '../ids.ts';
 import { listOperatorAccessLocations, locationAllowedBy } from '../security/index.ts';
 import { tenantStateOf } from '../tenancy/index.ts';
-import { endViewsOf, mintHandoff } from './handoff.ts';
+import { endViewsOf, expireHandoffs, mintHandoff } from './handoff.ts';
 import { type OperatorRole, recordOperatorAction } from './operators.ts';
 
 /** 05f section 49 point 3: 2 hours by default, from 1 to 8 hours */
@@ -34,7 +30,6 @@ export type LookRefusalCode =
   | 'not_found'
   | 'business_not_active'
   | 'look_open'
-  | 'operator_access_live'
   | 'location_not_allowed'
   | 'look_ended'
   | 'not_operator';
@@ -72,7 +67,7 @@ const isOpen = (l: { ended_at: Date | null; expires_at: Date }, now: Date) =>
 /**
  * Ends the looks of one business whose time is over or whose owner is no longer active, each with its end row in our
  * activity log (result 'done', code 'expired' or 'operator_disabled'), in the caller's platform transaction. Their view
- * sessions end with them. The Membership has the look's end as its own expiry, so it already grants nothing.
+ * sessions end with them. Run when the looks are listed, started, and by the hourly sweep (sweepOperatorViews).
  */
 export async function closeFinishedLooks(
   tx: PlatformTx,
@@ -120,10 +115,9 @@ export async function closeFinishedLooks(
 /**
  * Starts a look (the route has checked the role, the reason, the ticket and the authenticator code at this moment, and
  * writes the start rows with the chosen length through the activity helper). In this order: the business exists and is
- * active; finished looks are closed; no open look of this owner here; then, in the business, the identity is an active
- * console operator, the business's allowed operator-access locations admit the declared one (M10-03), and the temporary
- * operator Membership is given with the look's end as its expiry. Nothing is written in the business's audit. Throws
- * LookRefused.
+ * active; finished looks are closed; no open look of this owner in any business (one at a time); then, read in the business (nothing written), the
+ * identity is an active console operator and the business's allowed operator-access locations admit the declared one
+ * (M10-03). Nothing is written in the business. Throws LookRefused.
  */
 export async function startLook(
   db: Database,
@@ -148,28 +142,30 @@ export async function startLook(
   if (state !== 'active') throw new LookRefused('business_not_active');
   const now = clock.now();
   await db.withPlatform(async (tx) => {
+    // 05f section 49: one look at a time, in one business. This owner's finished looks are closed first, wherever they are
+    const mine = await tx.db
+      .selectFrom('platform.founder_look')
+      .select('business_id')
+      .distinct()
+      .where('operator_id', '=', input.operatorId)
+      .where('ended_at', 'is', null)
+      .execute();
+    for (const l of mine) await closeFinishedLooks(tx, clock, l.business_id, now);
     await closeFinishedLooks(tx, clock, businessId, now);
     const open = await tx.db
       .selectFrom('platform.founder_look')
       .select('id')
       .where('operator_id', '=', input.operatorId)
-      .where('business_id', '=', businessId)
       .where('ended_at', 'is', null)
       .executeTakeFirst();
     if (open) throw new LookRefused('look_open');
   });
   const expiresAt = new Date(now.getTime() + minutes * 60_000);
-  const membershipId = await db.withTenant(businessId, async (tx) => {
-    // iam.identity and platform.operator are global: read here so the check and the Membership share one transaction
+  await db.withTenant(businessId, async (tx) => {
+    // reads only: the location list is the business's own (row level security); nothing is written in the business
     if (!(await isPlatformOperator(tx.db, input.identityId, []))) throw new LookRefused('not_operator');
     if (!locationAllowedBy(await listOperatorAccessLocations(tx.db), input.location))
       throw new LookRefused('location_not_allowed');
-    try {
-      return await joinOperator(tx, input.identityId, expiresAt, now);
-    } catch (e) {
-      if (e instanceof OperatorJoinRefused) throw new LookRefused('operator_access_live');
-      throw e;
-    }
   });
   try {
     const row = await db.withPlatform(({ db: tx }) =>
@@ -178,7 +174,6 @@ export async function startLook(
         .values({
           operator_id: input.operatorId,
           business_id: businessId,
-          membership_id: membershipId,
           reason_code: input.reasonCode,
           ticket: input.ticket,
           duration_minutes: minutes,
@@ -190,7 +185,7 @@ export async function startLook(
     );
     return { id: row.id, expiresAt };
   } catch (e) {
-    // a second start at the same moment won the one open look: this Membership grant stays unused and expires by itself
+    // a second start at the same moment won the one open look
     if ((e as { code?: string }).code === '23505') throw new LookRefused('look_open');
     throw e;
   }
@@ -250,7 +245,7 @@ export async function openLook(
   return db.withPlatform(async (tx) => {
     const look = await tx.db
       .selectFrom('platform.founder_look')
-      .select(['id', 'operator_id', 'membership_id', 'expires_at', 'ended_at'])
+      .select(['id', 'operator_id', 'expires_at', 'ended_at'])
       .where('id', '=', input.lookId)
       .where('business_id', '=', input.businessId)
       .executeTakeFirst();
@@ -259,7 +254,7 @@ export async function openLook(
     return mintHandoff(tx, keys, {
       operatorId: input.operatorId,
       businessId: input.businessId,
-      membershipId: look.membership_id,
+      membershipId: null,
       target: { kind: 'look', lookId: look.id },
       now,
     });
@@ -268,8 +263,7 @@ export async function openLook(
 
 /**
  * Ends an open look now (any owner may end any look of the business: a look of a stolen account can be stopped). The look
- * and its view sessions end in one platform transaction with its end row; then its Membership expires now in the business
- * (only if it is still the look's own, untouched by a later support grant). Nothing else is written in the business.
+ * and its view sessions end in one platform transaction with its end row. Nothing is written in the business.
  */
 export async function endLook(
   db: Database,
@@ -284,10 +278,10 @@ export async function endLook(
 ): Promise<void> {
   if (!isUuid(input.lookId) || !isUuid(input.businessId)) throw new LookRefused('not_found');
   const now = clock.now();
-  const look = await db.withPlatform(async (tx) => {
+  await db.withPlatform(async (tx) => {
     const l = await tx.db
       .selectFrom('platform.founder_look')
-      .select(['id', 'membership_id', 'expires_at', 'ended_at', 'duration_minutes'])
+      .select(['id', 'expires_at', 'ended_at', 'duration_minutes'])
       .where('id', '=', input.lookId)
       .where('business_id', '=', input.businessId)
       .forUpdate()
@@ -314,15 +308,31 @@ export async function endLook(
       },
       clock,
     );
-    return l;
   });
-  await db.withTenant(input.businessId, (tx) =>
-    tx.db
-      .updateTable('iam.membership')
-      .set({ expires_at: now })
-      .where('id', '=', look.membership_id)
-      .where('kind', '=', 'operator')
-      .where('expires_at', '=', look.expires_at)
+}
+
+/**
+ * The hourly sweep (src/app/worker.ts): every business with a look whose time is over, or whose owner is no longer active,
+ * gets the look ended with its end row (so our log does not wait for someone to open the list); then unused codes and idle
+ * view sessions are ended 'expired'. Answers the counts.
+ */
+export async function sweepOperatorViews(
+  db: Database,
+  clock: Clock,
+): Promise<{ businesses: number; handoffs: number }> {
+  const now = clock.now();
+  const due = await db.withPlatform(({ db: tx }) =>
+    tx
+      .selectFrom('platform.founder_look as l')
+      .innerJoin('platform.operator as o', 'o.id', 'l.operator_id')
+      .select('l.business_id')
+      .distinct()
+      .where('l.ended_at', 'is', null)
+      .where((eb) => eb.or([eb('l.expires_at', '<=', now), eb('o.state', '<>', 'active')]))
       .execute(),
   );
+  for (const { business_id } of due)
+    await db.withPlatform((tx) => closeFinishedLooks(tx, clock, business_id, now));
+  const handoffs = await db.withPlatform((tx) => expireHandoffs(tx, now));
+  return { businesses: due.length, handoffs };
 }

@@ -6,6 +6,12 @@ import type { PermissionCatalogue, ScopeType } from './catalogue.ts';
 export interface Actor {
   kind: 'membership' | 'service_client';
   id: string;
+  /**
+   * M17-17 (05f section 49): a founder look's view session. It has no Membership in the business (`id` is the look's id);
+   * it gets the fixed read-only operator template below and nothing else. Set only by the /v1 pipeline, for a view session
+   * it has authorised from the look row.
+   */
+  operatorLook?: true;
 }
 
 /**
@@ -151,6 +157,15 @@ export async function loadGrants(
   actor: Actor,
   now: Date,
 ): Promise<Grants> {
+  const operatorTemplate = () =>
+    new Grants(
+      OPERATOR_SUPPORT_PERMISSIONS.filter((p) => catalogue.has(p)).map((permission) => ({
+        permission,
+        scope: { type: 'tenant' },
+      })),
+      actor.id,
+    );
+  if (actor.kind === 'membership' && actor.operatorLook) return operatorTemplate();
   if (actor.kind === 'membership') {
     const m = await tx.db
       .selectFrom('iam.membership')
@@ -166,13 +181,7 @@ export async function loadGrants(
         m.expires_at !== null &&
         new Date(m.expires_at).getTime() > now.getTime();
       if (!live) return new Grants([], actor.id);
-      return new Grants(
-        OPERATOR_SUPPORT_PERMISSIONS.filter((p) => catalogue.has(p)).map((permission) => ({
-          permission,
-          scope: { type: 'tenant' },
-        })),
-        actor.id,
-      );
+      return operatorTemplate();
     }
   }
   const col = actor.kind === 'membership' ? 'a.membership_id' : 'a.service_client_id';
