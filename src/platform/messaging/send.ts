@@ -117,6 +117,10 @@ export type SendRefusal =
   | 'opted_out'
   | 'recipient_mismatch';
 export type SendResult = { ok: true; attemptId: string; duplicate?: true } | { ok: false; code: SendRefusal };
+/** M16-08f: what a caller may learn beside the result: with `conversation_cap`, which count was full. */
+export interface SendNotes {
+  cap?: 'hour' | 'day';
+}
 
 export interface OutboundSend {
   readonly category: SendCategory;
@@ -283,7 +287,8 @@ export interface SendDeps {
 }
 
 export interface SendPath {
-  requestSend(tx: TenantTx, req: OutboundSend): Promise<SendResult>;
+  /** `notes` (M16-08f), when given, is filled with what the caller may learn beside the result (which cap was full) */
+  requestSend(tx: TenantTx, req: OutboundSend, notes?: SendNotes): Promise<SendResult>;
   /**
    * Would `requestSend` refuse this send on its checks (M6-04 guards)? The SAME checks, in the same order: the
    * Location's connection, the recipient, the template, the window, the opt-out and the consent on the effective
@@ -620,8 +625,8 @@ async function conversationCapHit(
  * makes a lead, so PADR-088's reason for the exemption does not hold), and 10 a day per number over EVERY automated
  * send, booking messages included: the daily number is what reaches one phone, and the person feels every message.
  * Booking messages are never refused by this count (they keep `conversationCapHit`); they only use up the day's room
- * for the messages that are not about a visit. Row level security keeps the count inside this business. Soft like the
- * conversation cap: two requests in the same instant can both pass. Index: `message_attempt (tenant_id,
+ * for the messages that are not about a visit. Row level security keeps the count inside this business. EXACT since
+ * M16-08f F2: the caller holds the lock per business and number (`requestSend`), so two requests cannot both pass. Index: `message_attempt (tenant_id,
  * recipient_hash, created_at) include (workflow_id, status) where workflow_id is not null`.
  */
 async function numberCapHit(
@@ -705,7 +710,7 @@ export function createSendPath(deps: SendDeps): SendPath {
     // M16-08f (F1), for the tests: the new option is `OutboundSend.aboutBooking`. Only `aboutBooking: true` with a
     // `bookingId` keeps the booking rules; an automated send (`automationWorkflowId`) that leaves it out is under the
     // strict rule (caps by the hashed number also without a chat, a STOP stops every category, at request and run time).
-    async requestSend(tx, req) {
+    async requestSend(tx, req, notes) {
       if (!['reply', 'transactional', 'deferrable'].includes(req.category))
         throw new SendError('bad_category');
       if (typeof req.senderKey !== 'string' || req.senderKey.length === 0 || req.senderKey.length > 255)
@@ -799,6 +804,13 @@ export function createSendPath(deps: SendDeps): SendPath {
       // there is nothing to loop with. An automated send WITHOUT a booking (M16-08f) is counted by the hashed number
       // instead, with or without a conversation (`numberCapHit`).
       const hashOfRecipient = recipientHash(req.to, recipientKeyOf(deps));
+      // M16-08f (05f §47 addition A): the count by number is EXACT. One lock per business and number (its keyed hash, never
+      // the number), taken after the sender lock and held to the end of this transaction, so a second request for the
+      // same number counts after this one's row is committed. Booking sends are unchanged (soft, per conversation).
+      if (req.automationWorkflowId !== undefined && rule === 'strict')
+        await sql`select pg_advisory_xact_lock(hashtextextended(${`auto_cap:${tx.tenantId}:${hashOfRecipient}`}, 0))`.execute(
+          tx.db,
+        );
       const hit =
         req.automationWorkflowId === undefined
           ? null
@@ -844,6 +856,7 @@ export function createSendPath(deps: SendDeps): SendPath {
                 }
               : {}),
           });
+        if (notes) notes.cap = hit === 'automation_cap_day' ? 'day' : 'hour';
         return refuse('conversation_cap');
       }
 
@@ -910,8 +923,9 @@ export function createSendPath(deps: SendDeps): SendPath {
         notBefore,
         dropAfter,
         // PADR-098 point 2: a transactional send or a reply runs while the tenant is suspended, marketing holds;
-        // decided from the effective category (never the caller's label) and re-checked when the send runs
-        runsWhenSuspended: !checked.effectiveMarketing,
+        // decided from the effective category (never the caller's label) and re-checked when the send runs.
+        // M16-08f (05f §47 addition D): an automated send without a booking holds too, an answer to a lead included
+        runsWhenSuspended: !checked.effectiveMarketing && rule !== 'strict',
         ...(req.membershipId !== undefined ? { membershipId: req.membershipId } : {}),
       });
       if (itemId !== null)
@@ -1390,7 +1404,9 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
     if (!checked.ok) return fail(checked.code);
     // PADR-098 point 2, the run-time half: while the tenant is suspended a marketing send never goes, whatever the
     // item was told at enqueue (a template re-categorised since); it waits and its own deadline still drops it
-    if (checked.effectiveMarketing && (await tenantStandingIn(tx)).suspended)
+    // M16-08f (05f §47 addition D): so does an automated send without a booking (an answer to a lead included)
+    const strictRule = a.workflow_id !== null && a.booking_id === null;
+    if ((checked.effectiveMarketing || strictRule) && (await tenantStandingIn(tx)).suspended)
       return {
         go: false,
         outcome: { status: 'reschedule', notBefore: new Date(deps.clock.now().getTime() + HOUR) },
