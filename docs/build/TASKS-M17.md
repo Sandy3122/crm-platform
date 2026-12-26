@@ -224,13 +224,29 @@ check `src/platform/ops/policy.ts` (action → roles, step-up); the one log help
 Reviewers: isolation-auditor.
 
 ## M17-05 Ops web app shell
-Status: todo · Depends on: M17-04 · Migration: no
+Status: built 2026-12-26 (Claude Code), branch `m17-05-ops-shell`, waits for ui-reviewer · Depends on: M17-04 (built in parallel against `.local/m17-plans/ops-api-contract.md`) · Migration: no
 Steps: `apps/ops` (Vite, Tailwind 4, shared components and tokens), sign-in and TOTP enrolment screens, layout and
 menu (Home, Businesses, People, Money, Our team, Platform, Activity log), the four states, i18n, its own build and size
 limit, no service-worker caching of answers, nothing personal in the browser's storage. CI builds it (`.github/`,
 owner approval).
-- [ ] Builds separately; the CRM's bundle contains no ops code (size check).
-- [ ] Sign-in flow works in the browser (one browser spec).
+Choices made (standing permission of 2026-12-26): the staff UI's kit is shared without copying: `apps/ops` resolves `@/`
+to `apps/web/src` (only `components/ui`, `components/patterns` and `lib`, a dependency-cruiser rule) and replaces
+`@/lib/i18n` with its own (locales en and ar, key `crm-ops-locale`); tokens by importing `apps/web/src/index.css`.
+Menu by role: Home and Businesses all roles, People owner and support, Money owner and billing, Our team, Platform and
+Activity log owners only (the server's 403 stays the judge). QR code drawn in the page with `uqr` 0.1.3 (MIT, no
+dependencies). No service worker at all. Idle: warning at 28 minutes, sign-out at 30, activity shared across tabs.
+- [x] Builds separately; the CRM's bundle contains no ops code (size check). Evidence: `apps/ops/package.json` scripts
+  and `size-limit` (all JavaScript 175 kB, measured 157.9 kB gzip; CSS 15 kB, measured 10.2 kB); CI job `ops`
+  (`.github/workflows/ci.yml:183`) and the web job's step `apps/ops/build/check-web-bundle.ts` (`ci.yml:181`; local run:
+  "155 files, no operator-console code"; the same script on the ops build finds its marks); dependency-cruiser rules
+  `web-never-imports-ops`, `ops-shares-only-the-web-ui-kit` (`.dependency-cruiser.cjs:79,93`); storage rule
+  `ops-storage-only-display-choices` (`tools/checks/repo-rules.ts:50`, `test/repo-rules.test.ts`). Fetch client:
+  `apps/ops/src/api/client.test.ts:52-75` (CSRF), `:83-118` (one repeat after step-up), `:126-138` (401 -> sign-in);
+  menu by role `apps/ops/src/nav/menu.test.ts:9-34`.
+- [x] Sign-in flow works in the browser (one browser spec). Evidence: `apps/ops/tests/sign-in.spec.ts:11` (enrolment:
+  CSRF on every call, QR drawn in the page, address not in URL, title or storage, only display keys stored, no other
+  origin, sign-out) and `:92` (support role, wrong code, menu, typed address shows no permission). Written for the
+  milestone close; run once locally to check it: 2 passed.
 Reviewers: ui-reviewer.
 
 # Part B — Businesses
