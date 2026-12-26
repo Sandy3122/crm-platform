@@ -79,7 +79,7 @@ function invalid(err: Error & { validation?: { instancePath: string; keyword: st
 type SetBody = {
   field_id: string;
   month: string;
-  rows: { option_id: string; currency: string; amount_minor: number }[];
+  rows: { option_id: string; currency: string; amount_minor: number; version?: number | null }[];
 };
 
 export function registerCampaignCostRoutes(
@@ -158,6 +158,7 @@ export function registerCampaignCostRoutes(
                 required: ['option_id', 'currency', 'amount_minor'],
                 additionalProperties: false,
                 properties: {
+                  version: { type: ['integer', 'null'], minimum: 1, maximum: 2147483647 },
                   option_id: { type: 'string', minLength: 1, maxLength: 100 },
                   currency: { type: 'string', minLength: 3, maxLength: 3 },
                   amount_minor: { type: 'integer', minimum: 0, maximum: COST_AMOUNT_MAX },
@@ -191,7 +192,12 @@ export function registerCampaignCostRoutes(
             ctxOf(req, p),
             field,
             month,
-            b.rows.map((x) => ({ optionId: x.option_id, currency: x.currency, amountMinor: x.amount_minor })),
+            b.rows.map((x) => ({
+              optionId: x.option_id,
+              currency: x.currency,
+              amountMinor: x.amount_minor,
+              version: x.version ?? null,
+            })),
           );
           return { status: 200, body: { data: rows.map(view) } };
         } catch (e) {

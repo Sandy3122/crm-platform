@@ -47,6 +47,8 @@ export interface CostRowInput {
   optionId: string;
   currency: string;
   amountMinor: number;
+  /** the version the caller read; absent or null for a row it means to add */
+  version?: number | null;
 }
 
 /** The field the costs are for, as the routes may use it. */
@@ -117,6 +119,55 @@ export async function listCampaignCosts(
   return rows.rows.map((r) => toCost(r, retired));
 }
 
+const RETURNING = sql`id, option_id, to_char(month, 'YYYY-MM-DD') as month, currency, amount_minor::text as amount_minor, version`;
+/** a row removed between our insert and our read is inserted again; more rounds than this is a 412 (never seen) */
+const SET_ROUNDS = 3;
+
+/**
+ * One row of a PUT. `version` absent or null: the caller means a new row, so a row that is there already is 428 (it would be
+ * overwritten unseen). A version that is not the row's is 412: somebody changed it since the caller read it. A row that is gone
+ * (removed since the caller read it, or at this very moment by a DELETE) is inserted again: typed money is never lost to a 500.
+ */
+async function setOne(
+  c: CostCtx,
+  fieldId: string,
+  month: string,
+  r: CostRowInput,
+  now: Date,
+): Promise<{ row: Row; changed: boolean }> {
+  for (let round = 0; round < SET_ROUNDS; round++) {
+    const inserted = (
+      await sql<Row>`
+        insert into inquiry.campaign_cost (field_id, option_id, month, currency, amount_minor, created_at, updated_at, updated_by)
+        values (${fieldId}::uuid, ${r.optionId}, ${month}::date, ${r.currency}, ${r.amountMinor}, ${now}, ${now}, ${c.actor.actorId}::uuid)
+        on conflict (tenant_id, field_id, option_id, month, currency) do nothing
+        returning ${RETURNING}`.execute(c.tx.db)
+    ).rows[0];
+    if (inserted) return { row: inserted, changed: true };
+    const cur = (
+      await sql<Row>`
+        select ${RETURNING} from inquiry.campaign_cost
+         where field_id = ${fieldId}::uuid and option_id = ${r.optionId} and month = ${month}::date and currency = ${r.currency}
+         for update`.execute(c.tx.db)
+    ).rows[0];
+    // removed by a DELETE that committed between the insert and this read: insert again
+    if (!cur) continue;
+    if (r.version === undefined || r.version === null) throw new ProblemError('precondition_required');
+    if (r.version !== cur.version) throw new ProblemError('precondition_failed');
+    if (Number(cur.amount_minor) === r.amountMinor) return { row: cur, changed: false };
+    const updated = (
+      await sql<Row>`
+        update inquiry.campaign_cost
+           set amount_minor = ${r.amountMinor}, version = version + 1, updated_at = ${now}, updated_by = ${c.actor.actorId}::uuid
+         where id = ${cur.id}
+        returning ${RETURNING}`.execute(c.tx.db)
+    ).rows[0] as Row;
+    return { row: updated, changed: true };
+  }
+  // inserted and removed again every round: it keeps changing under the caller, as a stale version would
+  throw new ProblemError('precondition_failed');
+}
+
 /**
  * Sets the amounts of one month of one offered field: a row per option and currency, inserted or changed; rows not named stay
  * as they are (removing is DELETE). An option outside the field's definition throws CostOptionUnknown (404); a retired option
@@ -134,37 +185,7 @@ export async function setCampaignCosts(
   const retired = retiredIn(field.def);
   const out: CampaignCost[] = [];
   for (const r of rows) {
-    const inserted = await sql<Row>`
-      insert into inquiry.campaign_cost (field_id, option_id, month, currency, amount_minor, created_at, updated_at, updated_by)
-      values (${field.def.id}::uuid, ${r.optionId}, ${month}::date, ${r.currency}, ${r.amountMinor}, ${now}, ${now}, ${c.actor.actorId}::uuid)
-      on conflict (tenant_id, field_id, option_id, month, currency) do nothing
-      returning id, option_id, to_char(month, 'YYYY-MM-DD') as month, currency, amount_minor::text as amount_minor, version`.execute(
-      c.tx.db,
-    );
-    let row = inserted.rows[0];
-    let changed = row !== undefined;
-    if (!row) {
-      const cur = (
-        await sql<Row>`
-          select id, option_id, to_char(month, 'YYYY-MM-DD') as month, currency, amount_minor::text as amount_minor, version
-            from inquiry.campaign_cost
-           where field_id = ${field.def.id}::uuid and option_id = ${r.optionId} and month = ${month}::date and currency = ${r.currency}
-           for update`.execute(c.tx.db)
-      ).rows[0] as Row;
-      row = cur;
-      if (Number(cur.amount_minor) !== r.amountMinor) {
-        row = (
-          await sql<Row>`
-            update inquiry.campaign_cost
-               set amount_minor = ${r.amountMinor}, version = version + 1, updated_at = ${now}, updated_by = ${c.actor.actorId}::uuid
-             where id = ${cur.id}
-            returning id, option_id, to_char(month, 'YYYY-MM-DD') as month, currency, amount_minor::text as amount_minor, version`.execute(
-            c.tx.db,
-          )
-        ).rows[0] as Row;
-        changed = true;
-      }
-    }
+    const { row, changed } = await setOne(c, field.def.id, month, r, now);
     if (changed)
       await audit(c.tx, {
         ...c.actor,
