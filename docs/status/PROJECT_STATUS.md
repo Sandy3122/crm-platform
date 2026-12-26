@@ -74,9 +74,9 @@ The first free migration number is 000097.
 | M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server) done 2026-12-25; part 2 (the section on the customer's page and the choice in the form map) done 2026-12-26 |
 | M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |
 | M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
-| M16-12a, 12b | The sending engine and its screens (off by default) | 12a done 2026-12-26: the sender with its limits, emergency stop and notices, on the simulator only; 12b part 1 (the routes behind the screens) done 2026-12-26; the screens follow |
+| M16-12a, 12b | The sending engine and its screens (off by default) | 12a done 2026-12-26: the sender with its limits, emergency stop and notices, on the simulator only; 12b part 1 (the routes behind the screens) done 2026-12-26; 12b part 2 (the pages Connections, What is sent and Log) done 2026-12-26 after two design reviews |
 | M16-13a to 13c | Results to Meta | 13a, 13b (WhatsApp ads) and 13c (website leads) done 2026-12-26, audit safe; connected to the product, tested on a made-up Meta only; calls to the real Meta happen in production only. Still open, only a real Meta account can show it: that Meta takes and counts these events as expected |
-| M16-14a to 14c | Results to Google | The sign-in helper (14a) and the piece that speaks to Google (14b), each part 1, done 2026-12-26, tested on a made-up Google only; not connected to the product yet; the rest to do |
+| M16-14a to 14c | Results to Google | The server of "Sign in with Google" (14a) and the piece that speaks to Google (14b part 1) done 2026-12-26, tested on a made-up Google only; connecting the two (14b part 2), the button on the screen and picking accounts from a list (14c) to do |
 | M16-15 | Exit of M16 | To do |
 
 M12, the last closed milestone: task file `docs/build/TASKS-M12.md`, close note `docs/status/M12-CLOSE.md` (what was built, what is not proven, every follow-up with its date).

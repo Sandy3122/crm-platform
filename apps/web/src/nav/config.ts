@@ -228,6 +228,9 @@ export const NAV: NavItem[] = [
       },
       page('ads-url-values', 'url-values', m('nav.adsUrlValues', 'URL values'), 'tracking.manage'),
       page('ads-meaning', 'meaning', m('nav.adsMeaning', 'Meaning of values'), 'tracking.manage'),
+      page('ads-connections', 'connections', m('nav.adsConnections', 'Connections'), 'ad_results.view'),
+      page('ads-results', 'results', m('nav.adsResults', 'What is sent'), 'ad_results.view'),
+      page('ads-log', 'log', m('nav.adsLog', 'Log'), 'ad_results.view'),
     ],
   },
   {
