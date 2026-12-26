@@ -75,7 +75,7 @@ The first free migration number is 000097.
 | M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |
 | M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
 | M16-12a, 12b | The sending engine and its screens (off by default) | 12a done 2026-12-26: the sender with its limits, emergency stop and notices, on the simulator only; 12b part 1 (the routes behind the screens) done 2026-12-26; the screens follow |
-| M16-13a to 13c | Results to Meta | 13a done 2026-12-26 (connected to the product, tested on a made-up Meta only; calls to the real Meta happen in production only); 13b (WhatsApp ads) and 13c (website leads) to do |
+| M16-13a to 13c | Results to Meta | 13a, 13b (WhatsApp ads) and 13c (website leads) done 2026-12-26, audit safe; tested on a made-up Meta only. Still open, only a real Meta account can show it: that Meta takes and counts these events as expected |
 | M16-14a to 14c | Results to Google | To do |
 | M16-15 | Exit of M16 | To do |
 

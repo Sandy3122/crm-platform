@@ -827,7 +827,7 @@ Isolation cases: the token of one business is never used for another; another te
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-13b Send results of WhatsApp ad leads
-Status: todo · Depends on: M16-13a, M16-06 · Migration: no (its table came with C0, 000093) · Decisions: PADR-052, 081, 101
+Status: done 2026-12-26 (with M16-13c; audit: safe to merge). Tested on a made-up Meta only; how Meta counts a real WhatsApp event waits for a real account · Depends on: M16-13a, M16-06 · Migration: no (its table came with C0, 000093) · Decisions: PADR-052, 081, 101
 Building uses the simulator. No lock: a chat without a click id sends nothing, with the reason `no_click_id`. The owner's test click through Gallabox is advised.
 Steps: (1) the business's WhatsApp account and its dataset; (2) only "Lead received" and "Qualified", by click id; (3) Meta removes no duplicates here, so a send without an answer is **not** repeated: it ends as "not known"; (4) a
 warning if the business also uses Gallabox's own conversion feature, because each lead would count twice.
@@ -836,16 +836,18 @@ warning if the business also uses Gallabox's own conversion feature, because eac
 - [ ] Booking, visit and payment are not offered for WhatsApp, and the screen says why.
 Open for this task: how a WhatsApp result can be tested. Until then the adapter refuses it in test mode, because Meta would count it live.
 Noted 2026-12-26: Meta also takes WhatsApp leads without a click id in some countries (hashed contact and page). Not built; the text says "This chat has no click id", never "Meta cannot take it".
+Built 2026-12-26 (branch `m16-13b-c-whatsapp-website-results`, no migration; outline `m16-13bc-outline.md`): a lead whose first touch is a WhatsApp ad goes the WhatsApp way also without its click id, so its WhatsApp rule ends `no_click_id` and says so (the click can still join later); a new or changed WhatsApp rule for booking, visit or payment is refused with `event`/`whatsapp_not_possible` (an older stored one keeps `whatsapp_event_not_named`); in test mode the WhatsApp way sends nothing, its results wait with no attempt, and the page warns `whatsapp_no_test`. Tests: `test/ad-meta-whatsapp-website.test.ts` over the fake of Meta. The screen's words come with M16-12b part 2.
 Isolation cases: another tenant's chat, account or dataset.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-13c Send results of website leads that came from a Meta ad
-Status: todo · Depends on: M16-13a, M16-04 · Migration: no · Decisions: PADR-101
+Status: done 2026-12-26 (with M16-13b; audit: safe to merge). Tested on a made-up Meta only; how well Meta matches a non-web event with only `fbc` waits for a real account · Depends on: M16-13a, M16-04 · Migration: no · Decisions: PADR-101
 A switch of its own, off at first.
 Steps: (1) read Meta's rules again and fix the exact fields and the kind of event; if they need a page path or IP address, stop and ask the owner; (2) build `fbc` from the stored click; (3) simulator.
 - [ ] Only leads with a stored Meta click are sent.
 - [ ] "Lead received" for website leads warns that the website's own Pixel may already report the lead, which would count twice. A warning, never a block.
 - [ ] No page path, treatment word or IP address is in the request.
+Built 2026-12-26 (with M16-13b, no migration): Meta's facts forbid the CRM payload for website leads and a `website` event needs the page address and browser name, so the format of decision 2 is used: a non-web `system_generated` event with `user_data.fbc` only (and hashes when switched on), no `event_source`, no page, address, browser name or IP. The switch `send_website_leads` now decides: off, a lead with only a Meta click ends `no_click_id`; switching it on opens those never-tried rows again (as the hash switches); switched off while a result waits, it does not leave. `meta_website_leads` is the Pixel double-count warning, never a block.
 Isolation cases: as M16-13a.
 Reviewers: isolation-auditor, independent-reviewer.
 
