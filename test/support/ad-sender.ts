@@ -420,12 +420,12 @@ export const idleInTransaction = async (r: Rig): Promise<number> =>
   );
 
 let adminSeq = 0;
-/** a staff member of the business who holds `integrations.manage` (the notices go to them); answers the address */
+/** a staff member of the business who holds `ad_results.manage` (the notices go to them); answers the address */
 export async function admin(r: SenderRig, w: World, label: string): Promise<string> {
   const email = `${label.toLowerCase().replace(/[^a-z]/g, '')}-admin-${++adminSeq}@example.invalid`;
   const m = await addStaffMember(r.t.db, r.keys, { tenantId: w.tn.tenantId, email });
   await grantPermissions(r.t.db, w.tn.tenantId, { kind: 'membership', id: m.membershipId }, [
-    'integrations.manage',
+    'ad_results.manage',
   ]);
   return email;
 }
