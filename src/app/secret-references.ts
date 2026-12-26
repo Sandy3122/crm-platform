@@ -4,7 +4,7 @@
 // leaves out, and the census below reads the LIVE catalogue each time and reports an unknown column instead of a count (an
 // older program version during a rolling deployment or a rollback does not know a newer column).
 // The composition root may read the modules' tables for this, as the offboarding does (src/app/offboarding.ts).
-import { AD_CONNECTION_SECRET_PURPOSE } from '../modules/adresult/index.ts';
+import { AD_CONNECTION_SECRET_PURPOSE, GOOGLE_PICK_SECRET_PURPOSE } from '../modules/adresult/index.ts';
 import { sql, type TenantTx } from '../platform/db/index.ts';
 import { META_PAGE_TOKEN_PURPOSE } from '../platform/leadads/index.ts';
 import { GALLABOX_SECRET_PURPOSE } from '../platform/messaging/index.ts';
@@ -13,6 +13,7 @@ import { WEBHOOK_KEY_PURPOSE } from '../platform/webhooks/index.ts';
 
 export const SECRET_REFERENCE_COLUMNS = [
   'adresult.connection.secret_ref',
+  'adresult.google_sign_in.secret_ref',
   'inbound.connection_request.secret_ref',
   'inbound.meta_page_connection.secret_ref',
   'inbound.meta_page_request.secret_ref',
@@ -37,7 +38,8 @@ export const SECRET_MADE_ACTIONS: Readonly<Record<string, readonly string[]>> = 
   ],
   ...Object.fromEntries(
     Object.values(AD_CONNECTION_SECRET_PURPOSE).map((p) => [p, ['ad_result_connection.connected']]),
-  ),
+  ), // a Google "Pick from a list" sign-in: the pick itself is not audited, the save after it is (when in doubt, kept)
+  [GOOGLE_PICK_SECRET_PURPOSE]: ['ad_result_connection.connected'],
 };
 
 export const KNOWN_SECRET_PURPOSES: ReadonlySet<string> = new Set(Object.keys(SECRET_MADE_ACTIONS));

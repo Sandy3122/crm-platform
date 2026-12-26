@@ -1022,9 +1022,10 @@ export function registerAdResultRoutes(
         });
         // M16-14c: a new sign-in ends every open pick of the business (their secrets go after the commit)
         const ended = await endOpenPicksIn(p.tx, clock.now());
-        return { address: s.address, verifier: s.verifier, ended };
+        return { address: s.address, verifier: s.verifier, ended, tenantId: p.tx.tenantId };
       });
-      if (deps.secrets) await removePickSecrets(deps.secrets, started.ended).catch(() => undefined);
+      if (deps.secrets)
+        await removePickSecrets(deps.secrets, started.ended, started.tenantId).catch(() => undefined);
       return reply
         .header('cache-control', 'no-store')
         .header(
@@ -1092,7 +1093,7 @@ export function registerAdResultRoutes(
     });
     if (!made) return 'failed';
     if (made.kind === 'pick') {
-      await removePickSecrets(secrets, made.others).catch(() => undefined);
+      await removePickSecrets(secrets, made.others, made.tenantId).catch(() => undefined);
       const answer = await client
         .exchange({ code, verifier: new Concealed(verifier) })
         .catch(() => undefined);

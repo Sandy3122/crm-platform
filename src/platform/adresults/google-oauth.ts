@@ -116,6 +116,15 @@ export type GoogleExchangeAnswer =
   /** Our own client is refused (wrong secret, deleted client, wrong return address): an operations matter. */
   | { readonly kind: 'unusable' };
 
+/**
+ * The stored refresh token itself, for the one step that moves a pick's token to its connection (google-list-routes.ts save).
+ * Read here, the sign-in client being the one Google place that reveals it; with the business (M15: its tag must match).
+ * Throws the store's error unchanged (the caller answers it as one refusal).
+ */
+export function readGoogleRefreshToken(source: GoogleRefreshSource): Promise<string> {
+  return source.secrets.reveal(source.secretRef, source.tenantId);
+}
+
 /** The answer of a refresh. Closed. In the words of the ad results port where they match (`access_expired`, `busy`). */
 export type GoogleRefreshAnswer =
   | { readonly kind: 'ok'; readonly accessToken: Concealed; readonly expiresAt: Date }
@@ -131,7 +140,7 @@ export interface GoogleRefreshSource {
   /** The reference under which the caller stored the refresh token itself. */
   readonly secretRef: SecretRef;
   /** the business of the connection: its token must carry that business's tag (M15) */
-  readonly tenantId?: string;
+  readonly tenantId: string;
 }
 
 export interface GoogleCallOptions {

@@ -36,7 +36,8 @@ export function adResultValue(
   facts: SendFacts,
   fieldNumber: number | null,
 ): { value: number; currency: string } | null {
-  if (facts.sent !== undefined) return facts.sent && { value: facts.sent.value, currency: facts.sent.currency };
+  if (facts.sent !== undefined)
+    return facts.sent && { value: facts.sent.value, currency: facts.sent.currency };
   const { rule } = facts;
   if (rule.valueMode === 'none' || !rule.currency) return null;
   const n = rule.valueMode === 'fixed' ? Number(rule.valueAmount) : fieldNumber;

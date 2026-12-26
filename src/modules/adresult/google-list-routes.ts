@@ -21,10 +21,11 @@
 // 2-step verification), 429 rate_limited with Retry-After (our share of the day, or Google's), 503 database_unavailable when
 // Google does not answer or our project is refused. No new Problem code.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type {
-  GoogleAdsRead,
-  GoogleAdsReadAnswer,
-  GoogleOAuthClient,
+import {
+  type GoogleAdsRead,
+  type GoogleAdsReadAnswer,
+  type GoogleOAuthClient,
+  readGoogleRefreshToken,
 } from '../../platform/adresults/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
@@ -163,7 +164,7 @@ export function registerGoogleListRoutes(
     const taken = quota.take(tenantId, operations);
     if (!taken.ok)
       throw new ProblemError('rate_limited', undefined, retryAfterSeconds(taken.retryAt, clock.now()));
-    const a = await deps.oauth.refresh({ secrets: deps.secrets, secretRef });
+    const a = await deps.oauth.refresh({ secrets: deps.secrets, secretRef, tenantId });
     if (a.kind === 'access_expired') throw bad('token', 'wider_access_missing');
     if (a.kind !== 'ok') throw new ProblemError('database_unavailable');
     return { token: a.accessToken.expose(), near: taken.near };
@@ -300,7 +301,11 @@ export function registerGoogleListRoutes(
       const ownerId = owner.value.ownerId ?? c1.accountId;
       const via = asked ?? (ownerId !== c1.accountId ? ownerId : null);
       const loginAccountId = via === ownerId ? null : via;
-      const token = await deps.secrets.reveal(c1.secretRef).catch(() => {
+      const token = await readGoogleRefreshToken({
+        secrets: deps.secrets,
+        secretRef: c1.secretRef,
+        tenantId: c1.tenantId,
+      }).catch(() => {
         throw bad('token', 'no_access');
       });
       const run = <T>(fn: (tx: TenantTx) => Promise<T>) => pipeline.run(req, (p) => fn(p.tx));

@@ -137,7 +137,7 @@ describe('2. access tokens in memory', () => {
       secrets: r.secrets,
       clock: c,
     });
-    const conn = { id: 'conn-1', secretRef: 'ref-1' as SecretRef };
+    const conn = { id: 'conn-1', secretRef: 'ref-1' as SecretRef, tenantId: 'tenant-1' };
     const ten = Array.from({ length: 10 }, () => tokens.get(conn));
     release();
     const answers = await Promise.all(ten);
@@ -151,7 +151,7 @@ describe('2. access tokens in memory', () => {
     c.advance(2);
     await tokens.get(conn);
     expect(calls, 'renewed 5 minutes before the end').toBe(2);
-    await tokens.get({ id: 'conn-1', secretRef: 'ref-2' as SecretRef });
+    await tokens.get({ id: 'conn-1', secretRef: 'ref-2' as SecretRef, tenantId: 'tenant-1' });
     expect(calls, 'a Swap (new reference) never uses the old token').toBe(3);
     tokens.drop('conn-1', 'ref-2' as SecretRef);
     expect(tokens.size(), 'the older reference goes').toBe(1);
@@ -174,7 +174,7 @@ describe('2. access tokens in memory', () => {
       secrets: r.secrets,
       clock: c,
     });
-    const conn = { id: 'conn-2', secretRef: 'ref-x' as SecretRef };
+    const conn = { id: 'conn-2', secretRef: 'ref-x' as SecretRef, tenantId: 'tenant-1' };
     expect(await tokens.get(conn)).toEqual({ kind: 'access_expired', code: 'expired' });
     expect(await tokens.get(conn)).toEqual({ kind: 'busy', retryAt: null });
     expect(calls).toBe(2);
