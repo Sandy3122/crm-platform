@@ -164,7 +164,7 @@ describe('the same id with other content (plan test 3)', () => {
     expect(listed.count.total).toBe(listed.page.total);
   });
 
-  it('once the first entry\u2019s body hash is cleared after 24 hours, the same id with other content is a plain duplicate: no second lead, no `repeat_with_other_content`, no new entry (B4)', async () => {
+  it('once the first entry\u2019s body hash is cleared after 24 hours, the same id can no longer be compared: it is kept for staff as `repeat_with_other_content`, no second lead by itself (B4)', async () => {
     const s = await rig.addSource(rig.A, { idPath: 'event.id' });
     const id = eventId();
     const first = phoneAE();
@@ -188,8 +188,8 @@ describe('the same id with other content (plan test 3)', () => {
     expect(again.status, again.body).toBe(202);
     await rig.settle(2, MIN);
     const entries = await entriesOf(s);
-    expect(entries, 'no new entry').toHaveLength(1);
-    expect(entries.some((e) => e.event_type === 'repeat_with_other_content')).toBe(false);
+    expect(entries, 'kept for staff').toHaveLength(2);
+    expect(entries.some((e) => e.event_type === 'repeat_with_other_content')).toBe(true);
     expect(await rig.leadsOf(rig.A, later), 'no second lead').toHaveLength(0);
     expect(await rig.leadsOf(rig.A, first)).toHaveLength(1);
   });

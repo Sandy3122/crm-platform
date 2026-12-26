@@ -9,7 +9,7 @@
 //   L1  an over-size body with unproven signature headers is the same 401 for a real and an unknown id, with the same 429 count
 //   L2  a secret value lives at most 5 minutes in the cache; many misses at once make one store call
 //   L3  thousands of null fields are cut at the reader's cap
-//   L4  after 24 hours the same id is a plain duplicate, also when the purge has not run yet
+//   L4  after 24 hours the same id is kept for staff (its content can no longer be compared), once per content
 //   L6  an empty or over-long X-Webhook-Secret does not hide a valid Bearer token; a latin-1 form keeps an accented name
 // Not covered: the negative and positive id caches themselves (only their effect on the router pool), the gzip body (stays
 // "cannot be read"), the wording of the mark.
@@ -299,27 +299,25 @@ describe('L3: thousands of null fields', () => {
   });
 });
 
-describe('L4: the 24 hours of the repeat rule do not wait for the purge', () => {
-  it('30 hours later, with the purge not yet run, the same id with other content is a plain duplicate: no new entry, no repeat, no second lead', async () => {
+describe('L4: after 24 hours nobody can tell whether the same id holds the same content, so it is kept for staff', () => {
+  it('30 hours later (purge run or not) the same id is stored once as a repeat for staff, no second lead, and the same body again adds nothing', async () => {
     const s = await rig.addSource(rig.A, { idPath: 'event.id' });
     const id = eventId();
     const first = phoneAE();
     const later = phoneAE();
     expect((await rig.deliver(s, toolBody({ event: { id } }, first))).status).toBe(202);
     await rig.drain();
-    const [entry] = await rig.inbox(s);
-    rig.clock.advance(30 * HOUR); // no drain: the purge has not run
-    const hash = async () =>
-      (await (await rig.pg()).query('select body_hash from inbound.inbox where id = $1', [entry?.id])).rows[0]
-        ?.body_hash;
-    expect(await hash(), 'the purge has not cleared the hash').not.toBeNull();
-    const again = await rig.deliver(s, toolBody({ event: { id } }, later));
-    expect(again.status, again.body).toBe(202);
+    rig.clock.advance(30 * HOUR);
+    const body = toolBody({ event: { id } }, later);
+    for (let i = 0; i < 2; i += 1) {
+      const again = await rig.deliver(s, body);
+      expect(again.status, again.body).toBe(202);
+      await rig.drain(); // the purge runs and clears the first entry's hash
+    }
     const entries = await rig.inbox(s);
-    expect(entries, 'no new entry').toHaveLength(1);
-    expect(entries.some((e) => e.event_type === 'repeat_with_other_content')).toBe(false);
+    expect(entries.map((e) => e.event_type).sort()).toEqual(['lead.received', 'repeat_with_other_content']);
     await rig.settle(2, MIN);
-    expect(await rig.leadsOf(rig.A, later), 'no second lead').toHaveLength(0);
+    expect(await rig.leadsOf(rig.A, later), 'not processed by itself').toHaveLength(0);
     expect(await rig.leadsOf(rig.A, first)).toHaveLength(1);
   });
 });

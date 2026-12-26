@@ -233,6 +233,22 @@ export const eventName = (e: RuleEvent): string => {
   }
 };
 
+/** Why a booked visit, an attended visit and a win are not in the list for WhatsApp ads (Meta counts only two moments there). */
+export const whatsappEventsWhy = (): string =>
+  t(
+    'ads.results.rule.whatsappWhy',
+    'Meta counts WhatsApp ad {leads} only when one is received and when one reaches a stage. A booked visit, an attended visit and a win are not offered here.',
+    { leads: lower(entityLabel('inquiry', 'many')) },
+  );
+
+/** A WhatsApp rule saved earlier still holds a moment Meta does not take there, and the list keeps it. */
+export const whatsappKeptEvent = (e: RuleEvent): string =>
+  t(
+    'ads.results.rule.whatsappKept',
+    'Meta does not count "{event}" for WhatsApp ads. This rule keeps it so that you can read and change it.',
+    { event: eventName(e) },
+  );
+
 export const eventHelp = (e: RuleEvent): string => {
   switch (e) {
     case 'lead_received':
