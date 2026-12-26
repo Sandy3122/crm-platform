@@ -648,7 +648,7 @@ Isolation cases: trying with another tenant's lead answers 404.
 Reviewers: isolation-auditor, ui-reviewer.
 
 ## M16-08f Messages in lead automations
-Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2 to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
+Status: in progress (Claude Code) · F1 done 2026-12-26 (migrations 000094 and 000095, `05f` section 47); F2a done 2026-12-26 (migration 000096); F2b to F5 open · Depends on: M16-08a2; the screen part on M16-08d · Migration: yes, an index only · Decisions: PADR-035, 048, 051, 082, 088, 101 with an amendment of this task
 
 Found on 2026-12-25: `send_message` was for bookings only "until M16-08", and no task held it. Plan checked by plan-approver.
 
@@ -659,7 +659,9 @@ Rules:
 - A template takes the first name and the Location's name, nothing else. A name that is not known becomes a neutral word.
 - When a message cannot go, staff get one Task on the lead and the next steps go on.
 
-Parts: F1 the limit by number and STOP; F2 the action for leads; F3 the screen; F4 the example "Answer a new lead"; F5 contacts, marketing only. F2 is never merged before F1.
+F2a built 2026-12-26 (migration 000096, export format 16): `inquiry.first_touch.request_channel` (`website`, `webhook`, `meta_form`) says how the person's own request came in. Lead intake writes it once; a lead typed by staff, sent through the public API or made earlier has none, so it never gets an answer without a marketing yes. An incoming webhook can map the time the person sent the form ("submitted at": Unix seconds or milliseconds, a date, or a date and time with its zone). A mapped time that is missing or cannot be read: the lead is made as always, dated at the arrival, without a request channel. No path mapped: a warning (`submitted_at_not_mapped`), never a block. Tests: `test/inquiry-request-channel.test.ts`, `inquiry-request-channel-api.test.ts`. Follow-ups for F3: show on the source when times could not be read; say that a website form is dated by its arrival.
+
+Parts: F1 the limit by number and STOP; F2 the action for leads (F2a how the request came in, F2b the action); F3 the screen; F4 the example "Answer a new lead"; F5 contacts, marketing only. F2 is never merged before F1.
 
 - [ ] A stranger's number typed into a form many times gets one message an hour at most.
 - [ ] A number that said STOP gets no answer; staff get a Task.
