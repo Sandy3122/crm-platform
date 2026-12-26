@@ -65,6 +65,19 @@ ends that operator's console sessions and the next sign-in enrols a new app. `np
 an empty console: it refuses once any owner exists, disabled ones included. Keep at least two active owners, so one can
 always reset the other. A lockout by the sign-in limits ends by itself after 15 minutes.
 
+Break glass, when no other operator can do it (for example the only owner lost their app): on an operations host with
+the API's database settings and identity keys, after step 2 (verify who asks, a second person confirms),
+
+```
+npm run ops:reset-operator-factor -- --reason lost_phone --ticket <OPS-1234>        # dry run: says what it would do
+npm run ops:reset-operator-factor -- --reason lost_phone --ticket <OPS-1234> --yes  # does it
+```
+
+and type the operator's address as one line on stdin (never a flag; it is never printed). It revokes that operator's app,
+ends their console sessions and writes `operator.factor_reset_break_glass` to the console's activity log; the next sign-in
+sets up a new app. An unknown address and a disabled operator get the same refusal (exit 2) and nothing changes. Paste the
+output into the ticket.
+
 ## 4. Run the reset
 
 ```
