@@ -287,6 +287,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/businesses/{businessId}/support-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The business's operator access requests (pending, approved, ended), newest first
+         * @description Read under the business's row level security: status `ended` is an approved request past its end. `mine` marks the requests of the signed-in operator (only those can be opened). Codes, ids and times only.
+         */
+        get: operations["opsListSupportAccess"];
+        put?: never;
+        /**
+         * Ask the business for read-only access for some minutes (the business approves it in the CRM)
+         * @description The same function as `tools/ops/request-operator-access.ts`: one pending request in the business and one row in the business's own audit log. 1 to 480 minutes (120 by default). `location` is the operator's self-declared location label, checked against the business's allowed list (409 `conflict` with `location_not_allowed`).
+         */
+        post: operations["opsRequestSupportAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/support-access/{grantId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open an approved support access read-only in the CRM (a one-time hand-off address)
+         * @description Only for an approved request of the signed-in operator that has not ended (404 for another operator's or an unknown request, 409 `conflict` with `not_approved` otherwise). Answers the CRM address with a one-time code in its fragment: single use, 60 seconds, bound to this request. The CRM window gets a read-only session that ends with the access.
+         */
+        post: operations["opsOpenSupportAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/looks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The founder looks into this business, newest first (owners only)
+         * @description Looks whose time is over are ended first, each with its end row in our activity log.
+         */
+        get: operations["opsListLooks"];
+        put?: never;
+        /**
+         * Start a founder look (owners only; read only, hidden from the business)
+         * @description Needs the authenticator code entered now (`code`; an earlier step-up does not count: 400 `totp_invalid` when wrong), a reason and a ticket. 60 to 480 minutes, 120 by default; it ends by itself. 409 `conflict` with `look_open` (this owner already has an open look here), `operator_access_live` (a support access of this owner is still live here), `business_not_active` or `location_not_allowed`. Nothing is written in the business's audit or lists.
+         */
+        post: operations["opsStartLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/looks/{lookId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open my founder look read-only in the CRM (a one-time hand-off address)
+         * @description Only the owner who started the look, while it is open (409 `conflict` with `look_ended` after).
+         */
+        post: operations["opsOpenLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/businesses/{businessId}/looks/{lookId}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a founder look now (any owner may end any look of the business)
+         * @description Its CRM windows stop at their next request. 409 `conflict` with `look_ended` when it already ended.
+         */
+        post: operations["opsEndLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -395,6 +503,42 @@ export interface components {
             reasonCode: string | null;
             ticket: string | null;
         };
+        SupportGrant: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "denied" | "revoked" | "ended";
+            mine: boolean;
+            requestedMinutes: number;
+            reasonCode: string;
+            ticket: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            /** Format: date-time */
+            expiresAt: string | null;
+            /** Format: date-time */
+            revokedAt: string | null;
+        };
+        FounderLook: {
+            /** Format: uuid */
+            id: string;
+            mine: boolean;
+            /** @enum {string} */
+            status: "open" | "ended";
+            reasonCode: string;
+            ticket: string;
+            durationMinutes: number;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            endedAt: string | null;
+            /** @enum {string|null} */
+            endReason: "ended" | "expired" | "operator_disabled" | null;
+        };
         Me: {
             /** Format: uuid */
             operatorId: string;
@@ -447,6 +591,19 @@ export interface components {
                 "application/json": components["schemas"]["Me"];
             };
         };
+        /** @description The CRM address to open in a new window, with a one-time code in its fragment (never sent to a server; the CRM page clears it at once). Single use, 60 seconds. */
+        Handoff: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    url: string;
+                    /** Format: date-time */
+                    expiresAt: string;
+                };
+            };
+        };
         /** @description A problem with a stable code. */
         Problem: {
             headers: {
@@ -471,6 +628,7 @@ export interface components {
     parameters: {
         /** @description The business id (never its name). */
         BusinessId: string;
+        LookId: string;
         /** @description The csrfToken that belongs to this step (see the API description). */
         Csrf: string;
     };
@@ -987,6 +1145,234 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             503: components["responses"]["Problem"];
+        };
+    };
+    opsListSupportAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SupportGrant"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsRequestSupportAccess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    minutes?: number;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                    location?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Requested; it waits for the business's approval. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsOpenSupportAccess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                grantId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Handoff"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsListLooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The looks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["FounderLook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsStartLook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    minutes?: number;
+                    reason: components["schemas"]["ReasonCode"];
+                    ticket: components["schemas"]["Ticket"];
+                    code: string;
+                    location?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsOpenLook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                lookId: components["parameters"]["LookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Handoff"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsEndLook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                /** @description The business id (never its name). */
+                businessId: components["parameters"]["BusinessId"];
+                lookId: components["parameters"]["LookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
         };
     };
 }
