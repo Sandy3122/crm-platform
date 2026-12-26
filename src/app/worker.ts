@@ -828,6 +828,10 @@ if (import.meta.main) {
   const db = new Database(config.db);
   // the credential store is the same one the API uses (src/app/stores.ts)
   const secrets = secretStoreFromConfig(config);
+  // M17-21: every send noted for the operator console's delivery counts (never the address); flushed on shutdown
+  const recorded = configuredRecordedMailer(config, db, systemClock, (code) =>
+    log.error('mail.delivery_record_failed', { error_code: code }),
+  );
   const runtime = composeWorkerRuntime({
     config,
     db,
@@ -835,9 +839,7 @@ if (import.meta.main) {
     logger: rootLogger,
     ...(secrets ? { secrets } : {}),
     // M17-21: every send noted for the operator console's delivery counts (never the address)
-    mailer: configuredRecordedMailer(config, db, systemClock, (code) =>
-      log.error('mail.delivery_record_failed', { error_code: code }),
-    ),
+    mailer: recorded.mailer,
   });
   // PADR-074 Decision 3, the permission half: the delivery fence asks the ONE enforcement point whether the person
   // who started a work item still holds the permission its kind declares. Built here, at the composition root,
@@ -914,7 +916,13 @@ if (import.meta.main) {
     process.once(signal, () => {
       clearInterval(sweepTimer);
       workers.stop().then(
-        () => db.close().then(() => process.exit(0)),
+        // the mail delivery notes still held are written before the database closes; never rejects
+        () =>
+          recorded
+            .flush()
+            .catch(() => undefined)
+            .then(() => db.close())
+            .then(() => process.exit(0)),
         () => process.exit(1),
       );
     });
