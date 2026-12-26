@@ -1,5 +1,5 @@
 # The programs on ECS Fargate (M15-D7, PADR-055): api, web, worker, and three one-off tasks:
-#  * migrate    the migration of a release, as the owner of the tables. The only one-off task a deployment starts;
+#  * migrate    the migration of a release, as the owner of the tables. Started by a person only;
 #  * ops        operator commands, with the application roles. Started by a person only;
 #  * bootstrap  makes the database and its roles, with the master user of the database. Started by a person only.
 # The password of the owner (crm_owner) goes to migrate and bootstrap, to nothing else: whoever has it can switch off row security.
@@ -208,7 +208,8 @@ locals {
       }),
     ]
 
-    # The whole command stands in entryPoint: who starts a task can replace its command, never its entry point.
+    # The command stands in entryPoint, so that nobody has to type it. That is no protection: who starts the task can replace its
+    # environment. Therefore only a person may start it (modules/github-roles).
     migrate = [merge(local.base_container.migrate, {
       entryPoint  = ["node", "node_modules/.bin/graphile-migrate", "migrate"]
       command     = []

@@ -15,7 +15,7 @@ output "ops_task_definition_arn" {
 }
 
 output "migrate_task_definition_arn" {
-  description = "The only one-off task a deployment starts. ops and bootstrap are started by a person."
+  description = "The migration of a release. Started by a person, as ops and bootstrap; GitHub has no right to it."
   value       = aws_ecs_task_definition.this["migrate"].arn
 }
 
@@ -29,6 +29,6 @@ output "task_role_arns" {
 }
 
 output "execution_role_arns" {
-  description = "The deploy role may pass these and task_role_arns of migrate, api, web and worker only, never of ops or bootstrap."
+  description = "The deploy role may pass these and task_role_arns of api, web and worker only, never of migrate, ops or bootstrap."
   value       = { for name, r in aws_iam_role.execution : name => r.arn }
 }
