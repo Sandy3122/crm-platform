@@ -50,7 +50,8 @@ A 503 is never a wrong secret. Do not stop sending after a 503: send the same de
 Sending the same lead twice makes one lead. We know a repeat by the first of these that fits:
 
 1. **The id field.** The business can name one field that is the lead's id in your tool, for example `lead.id`. The same id makes one
-   lead. If the same id comes again with other content within 24 hours, it is kept for the business to decide, never lost.
+   lead. If the same id comes again with other content,
+   or more than 24 hours later, it is kept for the business to decide, never lost.
 2. **The `webhook-id`** of a signed delivery.
 3. **The same body** within 24 hours.
 
