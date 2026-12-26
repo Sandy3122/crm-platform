@@ -66,12 +66,12 @@ can start once this plan is approved. Live payments and the ops web address need
 3. **Two owners for risky actions**: declined by the owner, one owner is enough. Warning recorded: one person or one
    stolen owner account can close a business or change live payment keys alone. Kept: owner role only, reason,
    preview, the authenticator code again within 10 minutes, and the activity log.
-4. **(open, recommended)** **The panel's web address**: its own address, for example `ops.<your domain>`, separate from the CRM's. Optional
+4. **(taken as recommended 2026-12-26 under the owner's standing instruction)** **The panel's web address**: its own address, for example `ops.<your domain>`, separate from the CRM's. Optional
    office or VPN internet-address limit in front of it (set up in M15 infrastructure). Recommended: own address now,
    address limit on.
-5. **(open, recommended)** **Which provider for which business**: Razorpay for businesses billed in Indian rupees, Stripe for every other
+5. **(taken as recommended 2026-12-26 under the owner's standing instruction)** **Which provider for which business**: Razorpay for businesses billed in Indian rupees, Stripe for every other
    currency (for example AED). The owner can change the provider per business. Recommended: yes.
-6. **(open, recommended)** **Session lengths for our team**: signed out after 30 minutes idle and 8 hours at most; the authenticator code again
+6. **(taken as recommended 2026-12-26 under the owner's standing instruction)** **Session lengths for our team**: signed out after 30 minutes idle and 8 hours at most; the authenticator code again
    for sensitive actions if it was last entered over 10 minutes ago. Recommended: yes.
 7. **Tax details on invoices** (GST, VAT numbers, tax lines) belong to your finance and legal team. M17 keeps invoices as
    today (amount and currency) unless you give the rules.
@@ -180,12 +180,12 @@ look, and the safeguards; add them to the owner-decision list in `docs/status/ST
 Own-words check: not asked: the owner's standing instruction of 2026-12-26 ("Never stop for any kind of approvals"); can
 be asked at the milestone close. Not scored.
 - [x] Four records written in the required structure, owner's answers quoted, on the owner-decision list. Evidence:
-  `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §48 PADR-102 (lines 4193-4311, with the declined two-person rule and its
+  `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` §48 PADR-102 (lines 4193-4324, with the declined two-person rule and its
   warning in point 10), §49 amendment 1 to PADR-023, the founder look with the owner's warning and kept and declined
-  safeguards (4312-4386), §50 amendment 1 to PADR-091 and M10-14, issuer `crm-ops` (4387-4442), §51 amendment 1 to
-  PADR-097, Razorpay and Stripe, answers Q-052 (4443-4517; the 08b and 05f:14/525 lines are listed as "read as" and
+  safeguards (4325-4404), §50 amendment 1 to PADR-091 and M10-14, issuer `crm-ops` (4405-4463), §51 amendment 1 to
+  PADR-097, Razorpay and Stripe, answers Q-052 (4464-4540; the 08b and 05f:14/525 lines are listed as "read as" and
   "owner refresh only", the snapshot is not edited). Owner-decision list `docs/status/STAGE17.md` items 151-154.
-  Owner points 4, 5 and 6 taken as recommended and recorded in §48 and §51. Checked against PADR-003/019/020, 031, 071,
+  Owner points 4, 5 and 6 taken as recommended and recorded in §48 and §51. Fix round 1 after the independent review (NOT READY: 1 high, 2 medium): the operator hand-off to `/v1` and the issuer rule (§48 points 11-12, §50), the PADR-023 Stage 06 note marked CHANGED, look reads logged first in `platform.operator_look_read` (§49 point 6), provider callbacks on the public API address (§51 point 7), and the low findings. Checked against PADR-003/019/020, 031, 071,
   090 and 098: the only changed texts are named in each record's "Changes to accepted texts" or "Exact text that
   changes" (PADR-019 and PADR-071 for `/ops/v1` only). `AGENTS.md` next decision number: PADR-103.
 Reviewers: independent-reviewer.
@@ -392,5 +392,5 @@ or approved support access; a pass over logs, URLs and storage for personal data
 Status: todo · Depends on: M17-23
 Steps: browser tests for the new screens (at most 10 per screen) in the milestone-close run; close note
 `docs/status/M17-CLOSE.md`; `docs/status/PROJECT_STATUS.md`, `STAGE17.md`, `PROOFS.md` updated; release to `prod`
-after the owner's yes.
+after the owner's yes; ask the deferred M17-01 own-words check (sessions and the founder look) and score it.
 - [ ] Exit criteria 1 to 6 met, each with evidence.
