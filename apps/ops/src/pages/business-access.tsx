@@ -63,11 +63,30 @@ function grantStatusWord(s: SupportGrant['status']): string {
   }
 }
 
-/** Opens the read-only view; when the browser blocks the window, a link to open it by hand (it works for one minute). */
+/** How long the hand-by-hand link stays on screen: the address it carries works for one minute. */
+const BLOCKED_LINK_MS = 60_000;
+
+/**
+ * Opens the read-only view; when the browser blocks the window, a link to open it by hand (it works for one minute and is
+ * cleared after that, or once it is used). One open at a time: a second press while a code is being made does nothing, so
+ * no second code or window. A failure is focused so a keyboard or screen-reader user lands on it.
+ */
 function useOpen() {
   const [blocked, setBlocked] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const open = useCallback(async (mint: () => Promise<{ url: string }>) => {
+  const [minting, setMinting] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const failureRef = useRef<HTMLDivElement>(null);
+  useFocusOnFailure(failure, failureRef);
+  useEffect(() => {
+    if (!blocked) return;
+    const timer = setTimeout(() => setBlocked(null), BLOCKED_LINK_MS);
+    return () => clearTimeout(timer);
+  }, [blocked]);
+  const open = useCallback(async (key: string, mint: () => Promise<{ url: string }>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setMinting(key);
     setFailure(null);
     setBlocked(null);
     try {
@@ -75,12 +94,16 @@ function useOpen() {
       if (!r.opened) setBlocked(r.url);
     } catch (e) {
       setFailure(businessProblemWords(e));
+    } finally {
+      inFlight.current = false;
+      setMinting(null);
     }
   }, []);
-  return { open, blocked, failure };
+  const clearBlocked = useCallback(() => setBlocked(null), []);
+  return { open, blocked, failure, failureRef, minting, clearBlocked };
 }
 
-function OpenFallback({ url }: { url: string }) {
+function OpenFallback({ url, onUsed }: { url: string; onUsed: () => void }) {
   return (
     <p role="status" className="text-[length:var(--text-sm)]">
       {t('ops.access.blocked', 'Your browser blocked the new window.')}{' '}
@@ -88,6 +111,7 @@ function OpenFallback({ url }: { url: string }) {
         href={url}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={onUsed}
         className="text-[var(--color-accent)] underline"
       >
         {t('ops.access.openHere', 'Open the read-only view')}
@@ -97,7 +121,60 @@ function OpenFallback({ url }: { url: string }) {
   );
 }
 
-export function BusinessAccess({ businessId, role }: { businessId: string; role: OpsRole | undefined }) {
+/** The list could not be read: say so and offer to try again, never an empty list that looks like "nothing here". */
+function ListFailed({ onRetry }: { onRetry: () => void }) {
+  return (
+    <FormErrorSummary
+      message={t('ops.access.listFailed', 'The list could not be loaded.')}
+      action={
+        <Button variant="outline" size="sm" onPress={onRetry}>
+          {t('ops.access.retry', 'Try again')}
+        </Button>
+      }
+    />
+  );
+}
+
+function ListLoading() {
+  return (
+    <p role="status" className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+      {t('ops.access.loading', 'Loading…')}
+    </p>
+  );
+}
+
+/** A short note after a request or a look starts; focused so it is read out, then it stays until the next action. */
+function DoneNote({ message }: { message: string | null }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (message) ref.current?.focus();
+  }, [message]);
+  if (!message) return null;
+  return (
+    <p
+      ref={ref}
+      role="status"
+      tabIndex={-1}
+      className="text-[length:var(--text-sm)] text-[var(--color-success)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+    >
+      {message}
+    </p>
+  );
+}
+
+type ListState<T> = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; rows: T[] };
+
+/**
+ * The read-only panels load only on a live business page, and only owner and support use them: kept out of the business
+ * page's first load (business.tsx imports this module with React.lazy).
+ */
+export default function BusinessAccess({
+  businessId,
+  role,
+}: {
+  businessId: string;
+  role: OpsRole | undefined;
+}) {
   const can = accessActionsFor(role);
   return (
     <>
@@ -108,8 +185,9 @@ export function BusinessAccess({ businessId, role }: { businessId: string; role:
 }
 
 function SupportAccessPanel({ businessId }: { businessId: string }) {
-  const [grants, setGrants] = useState<SupportGrant[] | null>(null);
+  const [grants, setGrants] = useState<ListState<SupportGrant>>({ kind: 'loading' });
   const [asking, setAsking] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
   const [minutes, setMinutes] = useState(SUPPORT_DEFAULT_MINUTES);
@@ -122,12 +200,20 @@ function SupportAccessPanel({ businessId }: { businessId: string }) {
   useFocusOnFailure(failure, summary);
   useFocusFirstError(errors, tries, form);
   const opener = useOpen();
+  const askButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (!asking && returnFocus.current) {
+      returnFocus.current = false;
+      askButton.current?.focus();
+    }
+  }, [asking]);
 
   const reload = useCallback(
     () =>
       access.supportList(businessId).then(
-        (r) => setGrants(r.data),
-        () => setGrants([]),
+        (r) => setGrants({ kind: 'ready', rows: r.data }),
+        () => setGrants({ kind: 'failed' }),
       ),
     [businessId],
   );
@@ -151,6 +237,7 @@ function SupportAccessPanel({ businessId }: { businessId: string }) {
       setAsking(false);
       setReason('');
       setTicket('');
+      setDone(t('ops.access.requestDone', 'Asked. The business sees the request in its CRM.'));
       await reload();
     } catch (err) {
       if (err instanceof OpsError && err.status === 422 && err.errors.length > 0) {
@@ -171,11 +258,21 @@ function SupportAccessPanel({ businessId }: { businessId: string }) {
         'Ask the business for read-only access. Its admin approves it in the CRM, and it ends by itself.',
       )}
     >
-      {opener.failure ? <FormErrorSummary message={opener.failure} /> : null}
-      {opener.blocked ? <OpenFallback url={opener.blocked} /> : null}
-      {grants && grants.length > 0 ? (
+      <FormErrorSummary ref={opener.failureRef} message={opener.failure} />
+      {opener.blocked ? <OpenFallback url={opener.blocked} onUsed={opener.clearBlocked} /> : null}
+      <DoneNote message={done} />
+      {grants.kind === 'loading' ? <ListLoading /> : null}
+      {grants.kind === 'failed' ? (
+        <ListFailed
+          onRetry={() => {
+            setGrants({ kind: 'loading' });
+            void reload();
+          }}
+        />
+      ) : null}
+      {grants.kind === 'ready' && grants.rows.length > 0 ? (
         <ul className="flex flex-col divide-y divide-[var(--color-line)]">
-          {grants.slice(0, 10).map((g) => (
+          {grants.rows.slice(0, 10).map((g) => (
             <li key={g.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               <span className="flex flex-col">
                 <span className="flex items-center gap-2">
@@ -191,23 +288,32 @@ function SupportAccessPanel({ businessId }: { businessId: string }) {
                   </span>
                 </span>
                 <span className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
-                  {g.expiresAt && g.status === 'approved'
-                    ? t('ops.access.until', 'Until {time}', { time: dateTimeWord(g.expiresAt) })
-                    : t('ops.access.asked', 'Asked {time}', { time: dateTimeWord(g.createdAt) })}
+                  {g.expiresAt && g.status === 'approved' ? (
+                    <>
+                      {t('ops.access.untilWord', 'Until')} <bdi>{dateTimeWord(g.expiresAt)}</bdi>
+                    </>
+                  ) : (
+                    <>
+                      {t('ops.access.askedWord', 'Asked')} <bdi>{dateTimeWord(g.createdAt)}</bdi>
+                    </>
+                  )}
                 </span>
               </span>
               {canOpenGrant(g, now) ? (
                 <Button
                   variant="outline"
-                  onPress={() => void opener.open(() => access.openSupport(businessId, g.id))}
+                  isPending={opener.minting !== null}
+                  onPress={() => void opener.open(g.id, () => access.openSupport(businessId, g.id))}
                 >
-                  {t('ops.access.open', 'Open read-only view')}
+                  {opener.minting === g.id
+                    ? t('ops.access.opening', 'Opening…')
+                    : t('ops.access.open', 'Open read-only view')}
                 </Button>
               ) : null}
             </li>
           ))}
         </ul>
-      ) : grants ? (
+      ) : grants.kind === 'ready' ? (
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
           {t('ops.access.none', 'No access has been asked for yet.')}
         </p>
@@ -243,17 +349,31 @@ function SupportAccessPanel({ businessId }: { businessId: string }) {
             </LabelledSelect>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onPress={() => setAsking(false)} isDisabled={busy}>
+            <Button
+              variant="outline"
+              isPending={busy}
+              onPress={() => {
+                returnFocus.current = true;
+                setAsking(false);
+              }}
+            >
               {t('ops.form.cancel', 'Cancel')}
             </Button>
-            <Button type="submit" isDisabled={busy}>
+            <Button type="submit" isPending={busy}>
               {busy ? t('ops.access.asking', 'Asking…') : t('ops.access.ask', 'Ask the business')}
             </Button>
           </div>
         </form>
       ) : (
         <div>
-          <Button variant="outline" onPress={() => setAsking(true)}>
+          <Button
+            ref={askButton}
+            variant="outline"
+            onPress={() => {
+              setDone(null);
+              setAsking(true);
+            }}
+          >
             {t('ops.access.request', 'Ask for access')}
           </Button>
         </div>
@@ -263,8 +383,14 @@ function SupportAccessPanel({ businessId }: { businessId: string }) {
 }
 
 function LookPanel({ businessId }: { businessId: string }) {
-  const [looks, setLooks] = useState<FounderLook[] | null>(null);
+  const [looks, setLooks] = useState<ListState<FounderLook>>({ kind: 'loading' });
   const [starting, setStarting] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const [ending, setEnding] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [endFailure, setEndFailure] = useState<string | null>(null);
+  const endSummary = useRef<HTMLDivElement>(null);
+  useFocusOnFailure(endFailure, endSummary);
   const [reason, setReason] = useState('');
   const [ticket, setTicket] = useState('');
   const [code, setCode] = useState('');
@@ -278,12 +404,20 @@ function LookPanel({ businessId }: { businessId: string }) {
   useFocusOnFailure(failure, summary);
   useFocusFirstError(errors, tries, form);
   const opener = useOpen();
+  const startButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (!starting && returnFocus.current) {
+      returnFocus.current = false;
+      startButton.current?.focus();
+    }
+  }, [starting]);
 
   const reload = useCallback(
     () =>
       access.looks(businessId).then(
-        (r) => setLooks(r.data),
-        () => setLooks([]),
+        (r) => setLooks({ kind: 'ready', rows: r.data }),
+        () => setLooks({ kind: 'failed' }),
       ),
     [businessId],
   );
@@ -308,6 +442,7 @@ function LookPanel({ businessId }: { businessId: string }) {
       setReason('');
       setTicket('');
       setCode('');
+      setDone(t('ops.look.started', 'Look started. Open the read-only view from the list.'));
       await reload();
     } catch (err) {
       setCode('');
@@ -324,16 +459,23 @@ function LookPanel({ businessId }: { businessId: string }) {
   };
 
   const end = async (lookId: string) => {
+    if (ending) return;
+    setEnding(lookId);
+    setEndFailure(null);
+    setDone(null);
     try {
       await access.endLook(businessId, lookId);
+      setConfirming(null);
     } catch (err) {
-      setFailure(businessProblemWords(err));
+      setEndFailure(businessProblemWords(err));
+    } finally {
+      setEnding(null);
     }
     await reload();
   };
 
   const now = new Date();
-  const open = (looks ?? []).filter((l) => isLookOpen(l, now));
+  const open = looks.kind === 'ready' ? looks.rows.filter((l) => isLookOpen(l, now)) : [];
   const mineOpen = open.some((l) => l.mine);
   return (
     <Panel
@@ -343,38 +485,84 @@ function LookPanel({ businessId }: { businessId: string }) {
         'Owners only. A read-only view the business does not see. Nothing can be changed, sent or downloaded. Every page you read is in our activity log.',
       )}
     >
-      {opener.failure ? <FormErrorSummary message={opener.failure} /> : null}
-      {opener.blocked ? <OpenFallback url={opener.blocked} /> : null}
+      <FormErrorSummary ref={opener.failureRef} message={opener.failure} />
+      <FormErrorSummary ref={endSummary} message={endFailure} />
+      {opener.blocked ? <OpenFallback url={opener.blocked} onUsed={opener.clearBlocked} /> : null}
+      <DoneNote message={done} />
+      {looks.kind === 'loading' ? <ListLoading /> : null}
+      {looks.kind === 'failed' ? (
+        <ListFailed
+          onRetry={() => {
+            setLooks({ kind: 'loading' });
+            void reload();
+          }}
+        />
+      ) : null}
       {open.length > 0 ? (
         <ul className="flex flex-col divide-y divide-[var(--color-line)]">
           {open.map((l) => (
-            <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-              <span className="flex flex-col">
-                <span className="flex items-center gap-2">
-                  <Badge variant="warning">
-                    {l.mine ? t('ops.look.mine', 'Your look') : t('ops.look.other', 'Another owner')}
-                  </Badge>
-                  <span dir="ltr" className="text-[length:var(--text-sm)]">
-                    {l.ticket}
+            <li key={l.id} className="flex flex-col gap-2 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex flex-col">
+                  <span className="flex items-center gap-2">
+                    <Badge variant="warning">
+                      {l.mine ? t('ops.look.mine', 'Your look') : t('ops.look.other', 'Another owner')}
+                    </Badge>
+                    <span dir="ltr" className="text-[length:var(--text-sm)]">
+                      {l.ticket}
+                    </span>
+                  </span>
+                  <span className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+                    {t('ops.access.untilWord', 'Until')} <bdi>{dateTimeWord(l.expiresAt)}</bdi>
                   </span>
                 </span>
-                <span className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
-                  {t('ops.access.until', 'Until {time}', { time: dateTimeWord(l.expiresAt) })}
+                <span className="flex gap-2">
+                  {l.mine ? (
+                    <Button
+                      variant="outline"
+                      isPending={opener.minting !== null}
+                      onPress={() => void opener.open(l.id, () => access.openLook(businessId, l.id))}
+                    >
+                      {opener.minting === l.id
+                        ? t('ops.access.opening', 'Opening…')
+                        : t('ops.access.open', 'Open read-only view')}
+                    </Button>
+                  ) : null}
+                  {confirming === l.id ? null : (
+                    <Button
+                      variant="outline"
+                      isPending={ending === l.id}
+                      onPress={() => (l.mine ? void end(l.id) : setConfirming(l.id))}
+                    >
+                      {ending === l.id ? t('ops.look.ending', 'Ending…') : t('ops.look.end', 'End look')}
+                    </Button>
+                  )}
                 </span>
-              </span>
-              <span className="flex gap-2">
-                {l.mine ? (
+              </div>
+              {confirming === l.id ? (
+                <div className="flex flex-wrap items-center justify-end gap-2 text-[length:var(--text-sm)]">
+                  <span>
+                    {t('ops.look.confirmOther', 'End another owner’s look for ticket')}{' '}
+                    <bdi dir="ltr">{l.ticket}</bdi>?
+                  </span>
                   <Button
                     variant="outline"
-                    onPress={() => void opener.open(() => access.openLook(businessId, l.id))}
+                    size="sm"
+                    isPending={ending !== null}
+                    onPress={() => setConfirming(null)}
                   >
-                    {t('ops.access.open', 'Open read-only view')}
+                    {t('ops.look.keep', 'Keep it')}
                   </Button>
-                ) : null}
-                <Button variant="outline" onPress={() => void end(l.id)}>
-                  {t('ops.look.end', 'End look')}
-                </Button>
-              </span>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    isPending={ending === l.id}
+                    onPress={() => void end(l.id)}
+                  >
+                    {ending === l.id ? t('ops.look.ending', 'Ending…') : t('ops.look.endIt', 'End it')}
+                  </Button>
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -423,17 +611,31 @@ function LookPanel({ businessId }: { businessId: string }) {
             </div>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onPress={() => setStarting(false)} isDisabled={busy}>
+            <Button
+              variant="outline"
+              isPending={busy}
+              onPress={() => {
+                returnFocus.current = true;
+                setStarting(false);
+              }}
+            >
               {t('ops.form.cancel', 'Cancel')}
             </Button>
-            <Button type="submit" isDisabled={busy}>
+            <Button type="submit" isPending={busy}>
               {busy ? t('ops.look.starting', 'Starting…') : t('ops.look.start', 'Start look')}
             </Button>
           </div>
         </form>
       ) : mineOpen ? null : (
         <div>
-          <Button variant="outline" onPress={() => setStarting(true)}>
+          <Button
+            ref={startButton}
+            variant="outline"
+            onPress={() => {
+              setDone(null);
+              setStarting(true);
+            }}
+          >
             {t('ops.look.new', 'Start a look')}
           </Button>
         </div>

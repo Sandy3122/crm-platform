@@ -25,15 +25,26 @@ import {
 import { t } from '@ops/lib/t';
 import { useTitle } from '@ops/lib/use-title';
 import { canOpen } from '@ops/nav/menu';
-import { BusinessAccess } from '@ops/pages/business-access';
 import { session } from '@ops/session/store';
 import { Building2 } from 'lucide-react';
-import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type FormEvent,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+
+// M17-16/17: the access panels are used on live businesses by owner and support only; kept out of this page's first load.
+const BusinessAccess = lazy(() => import('@ops/pages/business-access'));
 
 type Load =
   | { kind: 'loading' }
@@ -296,7 +307,11 @@ export function BusinessPage() {
       ) : null}
 
       {/* M17-16/17: support access with the business's approval, and the founder look (owners only) */}
-      {b.state === 'active' ? <BusinessAccess businessId={b.id} role={me?.role} /> : null}
+      {b.state === 'active' ? (
+        <Suspense fallback={null}>
+          <BusinessAccess businessId={b.id} role={me?.role} />
+        </Suspense>
+      ) : null}
 
       <Panel title={t('ops.business.recent', 'Recent actions by our team')}>
         {load.actions.length === 0 ? (
