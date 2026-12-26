@@ -497,6 +497,8 @@ export interface IdentityTable {
   issuer: string;
   subject: string;
   created_at: Generated<Date>;
+  /** M17-15 (PADR-102): when an operator blocked this person's sign-in; null = not blocked (crm_app updates only this) */
+  sign_in_blocked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 export interface MembershipTable {
