@@ -5,10 +5,12 @@ export {
   type OpsActionMeta,
   type OpsActor,
   OpsLogUnavailable,
+  recordOpsPreview,
   recordOpsRefusal,
   runBusinessAction,
   runBusinessSteps,
   runPlatformAction,
+  runPlatformSteps,
 } from './activity.ts';
 export {
   changeOperatorRole,
