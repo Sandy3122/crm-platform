@@ -81,7 +81,6 @@ import {
   taskErasureHook,
   taskMergeMover,
 } from '../modules/task/index.ts';
-import type { GoogleOAuthClient } from '../platform/adresults/google-oauth.ts';
 import { checkMetaToken } from '../platform/adresults/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
@@ -696,9 +695,9 @@ export function composeApi(deps: {
   const production = deps.config.production === true && deps.secrets !== undefined;
   const simulated = deps.config.adResultsSimulator !== undefined;
   const adSender = production || simulated;
-  // M16-14b part 2: the same condition the worker uses (google-ad-senders.ts); the client comes with M16-14a part 2:
-  // googleOAuthClientOf(deps.config, clock)
-  const googleOAuth: Pick<GoogleOAuthClient, 'refresh'> | undefined = undefined;
+  // M16-14a part 2: THE Google sign-in client (config `googleOAuth` and the public address); M16-14b part 2: "sending available"
+  // asks the same condition the worker uses (google-ad-senders.ts), so the page and the worker never differ
+  const googleOAuth = googleOAuthClientOf(config, clock);
   registerAdResultRoutes(server.app, server.pipeline, {
     clock,
     secrets: deps.secrets,
@@ -710,7 +709,7 @@ export function composeApi(deps: {
     checkMetaToken: production ? (o) => checkMetaToken({ ...o, clock }) : undefined,
     // M16-14a part 2: Google sign-in only with the OAuth client AND the public address (the return address is registered at
     // Google exactly). Its token call reaches Google's real host from production only (google-oauth.ts)
-    google: googleOAuthClientOf(config, clock),
+    google: googleOAuth,
   });
   // WhatsApp settings (M4-10): connections, the asynchronous admin requests, checklist, Location map, templates and the
   // contact-time windows; a connect's key pair only in the secret store, the webhook address from the public base URL

@@ -19,6 +19,7 @@ import {
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
+import { googleOAuthClientOf, metaAdSenders } from './ad-results.ts';
 import { GoogleTokens } from './google-tokens.ts';
 
 export function googleAdSenders(d: {
@@ -81,4 +82,28 @@ export function googleSendersOf(d: {
   if (!googleSendingOn(d) || !oauth || !secrets) return undefined;
   const tokens = new GoogleTokens({ refresh: (source) => oauth.refresh(source), secrets, clock: d.clock });
   return googleAdSenders({ db: d.db, clock: d.clock, pace: new GooglePace(), tokens });
+}
+
+/**
+ * The real senders of the worker (worker.ts): none outside production or without a secret store; in production Meta, and Google
+ * when `googleSendingOn` holds for the sign-in client of this configuration (`googleOAuthClientOf`), the one the page asks too.
+ */
+export function workerAdSenders(d: {
+  config: Parameters<typeof googleOAuthClientOf>[0] & { production?: boolean | undefined };
+  db: Pick<Database, 'withTenant'>;
+  secrets: SecretStore | undefined;
+  clock: Clock;
+}): { meta: OpenAdSender; google: OpenAdSender | undefined } | undefined {
+  const { config, db, secrets, clock } = d;
+  if (!config.production || !secrets) return undefined;
+  return {
+    meta: metaAdSenders({ db, secrets, clock }),
+    google: googleSendersOf({
+      db,
+      production: true,
+      secrets,
+      clock,
+      oauth: googleOAuthClientOf(config, clock),
+    }),
+  };
 }
