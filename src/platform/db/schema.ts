@@ -844,6 +844,8 @@ export interface OperatorTable {
   state: Generated<'invited' | 'active' | 'disabled'>;
   created_at: ColumnType<Date, Date | string, never>;
   disabled_at: Timestamp | null;
+  /** M17-18: when the invite was last sent; null = created_at (an invite works for 7 days) */
+  invited_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 /** M17-02 (PADR-102): a server-side operator session; the HMAC of the cookie's secret, never the secret; ended stays ended */
