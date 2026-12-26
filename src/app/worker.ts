@@ -5,6 +5,7 @@ import {
   cleanUpAdConnections,
   ensureAdResultRuleNotices,
   ensureAdResultSenders,
+  finishGooglePicks,
   noneAcceptedCheck,
 } from '../modules/adresult/index.ts';
 import { ensureCompanySearchCurrent, registerCompanyKinds } from '../modules/company/index.ts';
@@ -302,6 +303,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     senders: config.production && secrets ? { meta: metaAdSenders({ db, secrets, clock }) } : undefined,
     stopped: config.adResultsStopped,
     ops: adResultOps(rootLogger, new MetricsRegistry()),
+    secrets,
   });
   // M7-12b: the rebuild of a custom field's index rows after `filterable` is switched on (the API enqueues it)
   registerFieldIndexBackfill(runtime.registry, {
@@ -672,6 +674,8 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
       // M16 C0: the tokens of ad connections that are not used (a connection removed, swapped or never finished): secret first
       try {
         await cleanUpAdConnections({ run: (fn) => db.withTenant(t.id, fn), clock, secrets });
+        // M16-14c: a Google pick past its 30 minutes that its own work item missed (secret first, then the row)
+        if (secrets) await finishGooglePicks({ run: (fn) => db.withTenant(t.id, fn), clock, secrets });
       } catch (e) {
         baseLog
           .with({ tenantId: t.id, correlationId })

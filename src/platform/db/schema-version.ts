@@ -93,6 +93,10 @@
 // read it, which schema 95 does not have (42703 on 95).
 // M16-08d B6: both move to 97. The export, the restore and the move name inquiry.first_touch_identifier.had_click_ids and
 // task.task.workflow_id, and the condition "is there a click id" reads had_click_ids, which schema 96 does not have (42703 on 96).
+// M16-14c, 99 WHEN JOINED (migrations/current.sql until 000099 is committed; ad cost is 000098): both move to 99. The sign-in, the
+// pick, the hourly clean-up and the offboarding read adresult.google_sign_in.secret_ref and pick_ended_at (42703 on 98).
+// TODO(M16-14c, at the join with 000098): set { min: 99, latest: 99 } here. Kept at 97 only until then, because the test keeps
+// `latest` in step with migrations/committed, where 000098 and 000099 are not yet.
 export const SUPPORTED_SCHEMA = { min: 97, latest: 97 } as const;
 
 export function schemaInRange(version: number | null): boolean {

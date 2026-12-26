@@ -13,6 +13,7 @@ import {
   adResultSendKind,
   adResultWakeOf,
   GOOGLE_CALLBACK_PATH,
+  googlePickEndKind,
   type OpenAdSender,
   subscribeAdResults,
 } from '../modules/adresult/index.ts';
@@ -147,10 +148,13 @@ export function registerAdResults(
     /** M16-12a part 2b: the platforms operations stopped (config CRM_AD_RESULTS_STOPPED): nothing is sent to them */
     stopped?: readonly AdPlatform[] | undefined;
     ops?: AdResultOps | undefined;
+    /** M16-14c: the worker's secret store, for the end of a Google pick (absent in the API, which only queues it) */
+    secrets?: Pick<SecretStore, 'remove'> | undefined;
   },
 ): void {
   const { registry, bus } = runtime;
   const { clock } = deps;
+  registry.register(googlePickEndKind({ clock, secrets: deps.secrets }));
   const meta = deps.senders?.meta;
   const openSender: OpenAdSender | undefined = meta
     ? (o) => (o.platform === 'meta' ? meta(o) : undefined)
