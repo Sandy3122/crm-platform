@@ -1,0 +1,381 @@
+# Tasks — M15 part 1: the first empty, safe environment on AWS
+
+Status: **CREATED 2026-12-26 from the approved plan "first empty, safe environment on AWS (M15, part 1)".** Started side by side with the end of M16: A1 (`dep-a`), C1 to C3 (`dep-c`), C4 and B1 are being built, each in its own
+worktree and branch from `main`. Nothing runs on AWS yet, and no AWS account exists. One task = one branch from the latest `main` = one pull request. Format follows `docs/build/TASKS-M16.md`. Next decision number: PADR-102.
+Decisions this part works inside: PADR-055 (hosting, deployment, recovery), PADR-069 (Node.js and the stack), PADR-058 (backups), PADR-094 (mail sender). None of them is changed here.
+
+## What part 1 is, in plain words
+
+- All code and Terraform can be written and tried today without an AWS account. A running environment cannot be promised for a date: it waits for the AWS accounts, the domain, and one database-role problem
+  that can only be tried on a real RDS (A1).
+- **First the non-production account**, with the same Terraform and `NODE_ENV=production`. Then production from the same code. The deploy runbook (A0) asks for a dry run on RDS before a production bootstrap anyway.
+- **"Empty and safe" means:** made-up data only, `CRM_SIGNUP_DAILY_CAP=0`, no Unite, WhatsApp, Meta or webhook connection, the database not reachable from the internet, backups on.
+
+Marks: **[repo]** read in the repository; **[AWS]/[GitHub]** read in their documentation on the day of the plan; **[CHECK]** not verified: look it up before relying on it.
+
+## This repository is public
+
+`gh repo view` says PUBLIC, and so are the workflow logs. Never commit or print an account number, a Terraform plan, a state file, an address of a real database or a secret. AWS never trusts a pull request.
+(05f §7.3 still speaks of making the repository public "after a review". Whether that review was done is a question for the owner.)
+
+## Findings that shaped the plan (read in the code, 2026-12-26)
+
+| Finding | Where | What it means |
+|---|---|---|
+| The bootstrap is expected to stop half-way on RDS, whose master user is no superuser | `tools/db/bootstrap.ts`, M12-29-F2 in `docs/build/TASKS-M12.md` | Task A1; the main technical blocker |
+| The web app calls the API on its own address | `apps/web/src/api/client.ts` | One address: the load balancer sends the API's paths to the API, everything else to the `web` container (fits PADR-055 D) |
+| One worker process runs every pool; PADR-055 A wants one deployment per pool | `src/app/worker.ts` | Task C4 adds the pool setting |
+| The API refuses to start in production without `CRM_OPERATOR_ISSUERS` (an https address), and there is no Keycloak | `src/platform/config/index.ts` `assertApiProductionConfig` | The owner names one (owner list, item 9) |
+| A customer-managed KMS key is needed from the first minute | [AWS] copies to another account need it; the key of an existing RDS database cannot simply be changed [CHECK] | D4, D5 |
+| The S3 removal in 05e §2.5 is about database exports only | 05e §2.5 | The files bucket is still needed (C2, D4) |
+
+## Rules for every task
+
+- `infra/`, `.github/`, AWS, money and every deployment need the owner's yes (AGENTS.md). Each `terraform apply` and each deployment is approved one by one.
+- Made-up data only outside production; no real person, clinic or number in a test, a log or a screenshot.
+- Secrets never pass through Git, an image, a build argument, Terraform state or a log. Terraform makes empty secret entries; the owner's operator puts the values in. RDS makes its own master password (`manage_master_user_password`).
+- No long-lived AWS key in GitHub or on a laptop: GitHub reaches AWS only by OIDC, with short-lived roles.
+- Migration as its own step before the new version, with the schema number checked (runbook B6, B7).
+- Every change to the order of a deployment also changes `docs/runbooks/deploy-release.md` in the same pull request.
+- Facts marked [CHECK] stay marked until somebody reads the official page and writes the page and the date next to them.
+
+## Order
+
+A, B1, C and D1 start together now. Then D2 to D6 (written side by side, applied in order), D7, then B3.
+**First run:** apply → bootstrap on an empty RDS → migrate → schema number → worker → API → `/readyz` → certificate test (runbook A0) → one made-up clinic → its sign-in code arrives → restore one snapshot.
+Correct the runbook the same day.
+
+---
+
+# Lane A — repairs that must be in the first release
+
+## M15-A1 Bootstrap with an RDS master user that is no superuser (M12-29-F2)
+Status: in progress (worktree `dep-a`) · Depends on: nothing · Migration: no · Decisions: PADR-003, 019, 055
+Steps: (1) the bootstrap works with a master user that has only `CREATEDB CREATEROLE` and no superuser: the database is made with an owner the master user may `SET ROLE` to, and a second run does not try
+to change role attributes it may not touch; (2) a test with a stand-in user with just these rights in a PostgreSQL 18 container; (3) the last proof on an empty RDS test database (needs D5).
+- [ ] First run with the stand-in user: `created` and `roles ready`; second run: `kept` and `roles ready`, no `permission denied`.
+- [ ] Nothing gives the program the master user as a way around: the API, the worker and the tools never connect as it.
+- [ ] On an empty RDS test database: the same two runs, then the extensions and the rights on schema `public` (not reached in the Mac test) [needs AWS].
+- [ ] `docs/runbooks/deploy-release.md` A2 and B4 say what was seen.
+Safety cases: a run that stops half-way is finished by the next one (M12-29-F1 stays true); two runs at once are still refused or harmless.
+Reviewers: isolation-auditor (roles and grants), independent-reviewer.
+Needs from the owner: nothing until the RDS proof; then an empty RDS test database (D5 in non-production).
+
+## M15-A2 API and worker refuse to start without their keys (M12-20-F2)
+Status: to do · Depends on: nothing · Migration: no · Decisions: PADR-029, 055
+Steps: in production the API **and** the worker refuse to start without `CRM_ERASURE_FINGERPRINT_KEY`, and without `CRM_DB_HOST`, `CRM_DB_NAME` or `CRM_DB_PASSWORD` (today they quietly mean `localhost` and
+`crm_dev`). The two small gaps of M12-20-F2: `src/app/message-erasure.ts` refuses WhatsApp senders known only by a user id when the key is missing, and a refused erasure names `fingerprint_key_missing`.
+Seen on 2026-12-26 with the `app` image (B1): in production the worker already stops without the erasure key, but by an uncaught error of the send path (`SendPortError: recipient_key_required_in_production`)
+that does not name the setting; without `CRM_WEBAUTHN_ORIGIN` it also stops with a stack trace (`passkey site required in production`). The API names its missing settings cleanly.
+- [ ] Each missing setting stops the start with its name and never its value, as one clear line, not a stack trace; one test per process.
+- [ ] Development and tests keep their defaults.
+- [ ] `tools/images/try.sh`: its INFO line "worker without CRM_ERASURE_FINGERPRINT_KEY: refused ... but does not name the setting" becomes PASS.
+- [ ] Runbook step 3 loses the sentences "the program starts without it" and "not checked by anybody" for these settings.
+Reviewers: independent-reviewer.
+Needs from the owner: nothing.
+
+## M15-A3 Two privacy repairs (M12-06b-F1 and F2)
+Status: to do (worktree `dep-b` exists, no commit) · Depends on: nothing · Migration: probably yes · Decisions: PADR-029, 052
+Steps: (F1) the Unite visit-type text (`unite_visit_type_map.raw_value`) is handled at an erasure and in the export so that a name typed there does not outlive the erased person; (F2)
+`message_attempts.recipient_hash` no longer gives the same code for the same phone number in two clinics' exports (a key per clinic, or the hash left out of the export).
+- [ ] F1: after an erasure the text of that person is gone from the table and from a new export.
+- [ ] F2: the same made-up phone number in two clinics gives two different codes in their exports.
+- [ ] Export, restore, move and offboarding still work on the changed data, one test each.
+Isolation cases: another tenant's export is never readable; the codes of one clinic say nothing about another.
+Reviewers: migration-reviewer (if a migration), isolation-auditor, independent-reviewer.
+Needs from the owner: `db:commit` of the migration, after the migration review.
+
+---
+
+# Lane B — images and pipeline
+
+## M15-B1 Three container images
+Status: in progress (worktree `m15-b1`, branch `m15-b1-container-images`): built and tried 2026-12-26; stays in progress until B2 has scanned the images; **one step open: the checksum of the RDS certificate bundle (the owner's step)** · Depends on: nothing · Migration: no · Decisions: PADR-055 A, C, D; PADR-069 point 1
+Steps, as built:
+- `Dockerfile` at the repository root, one file with three targets, multi-stage, base images fixed by digest (multi-platform index), the Dockerfile frontend fixed by digest too:
+  - **`app`**: one image for API and worker. Compiled with `tsc -p tsconfig.build.json` (`dist/`), production packages only (`npm ci --omit=dev --omit=peer --workspaces=false --ignore-scripts`; npm 11 still leaves some packages of the web workspace and the tools
+    behind, so `tools/images/prune-packages.ts` keeps only what the root's `dependencies` reach: 99 MB → 45 MB), on
+    `gcr.io/distroless/nodejs26-debian13:nonroot`: no shell, no package manager, user 65532. Node itself is process 1 and gets the stop signal (`ENTRYPOINT ["/nodejs/bin/node"]`).
+    API: the default command `dist/app/main.js`; worker: the command `dist/app/worker.js`. `NODE_ENV=production` is set in the image.
+  - **`web`**: `vite build` of `apps/web` on `nginxinc/nginx-unprivileged:stable-alpine` (user 101, port 8080). The security headers are made at build time from `apps/web/public/_headers`
+    (`tools/images/web-headers.ts`, one source; a block for an unknown path stops the build). A deep link gets `index.html`. The API's paths (`/v1`, `/webhooks`, `/oauth`, `/livez`, `/readyz`) answer 404,
+    never the app's page, and nothing is proxied. Only GET and HEAD. Source maps and `_headers` are not served. `index.html` and every other file outside `/assets` (service worker, workbox, icons, a manifest) are asked again every time (`no-cache`); `/assets/*` is kept a year.
+    Access log: method, path without query, status, size, time. nginx itself is process 1 (the image's start script is not used).
+  - **`ops`**: the full root install (graphile-migrate is a development package), `src/`, `tools/db`, `tools/ops`, `migrations/committed` (never `current.sql`), `.gmrc`; npm, npx, corepack and yarn removed.
+    Commands are `node tools/db/bootstrap.ts`, `node node_modules/.bin/graphile-migrate migrate`, `node tools/ops/<tool>.ts`.
+- `.dockerignore` is an allow-list: only what the images need is let in; `.env*`, `.git`, `.local`, tests, screenshots, documents, `node_modules` and old `dist` stay out even inside an allowed folder.
+- The build stages run on the builder's own platform and the last stages only copy, so linux/arm64 and linux/amd64 both build.
+- `tools/images/try.sh` (not CI): builds all three and checks them on this machine (below).
+- **A stop with work in hand (review finding, MEDIUM, 2026-12-26).** Before, a stopping worker waited without a limit for the items in hand (`WorkerPool.stop`), the longest timeout of a kind is 300 s, and
+  Fargate stops a task hard after its stop time (at most 120 s [CHECK in D7]). Now `stop({ graceMs })`: no new claims; the items in hand get `CRM_WORKER_STOP_GRACE_MS` (default 100 s, below the platform's
+  limit); an item still running then is **given back**: its handler's signal is aborted, the process records nothing more for it, and its lease ends at once, so another worker takes it right away (attempt + 1,
+  `reclaimed`) instead of after its lease. That is the path of a worker that died, so each kind's present rule holds unchanged: a kind that was speaking to an outside system finds its own record of it on the next
+  attempt and answers "unknown outcome" or reconciles (messaging send `reclaimed_while_pending`, Unite write `submitting`), never sends twice; the old attempt is fenced out of every write. Log line
+  `work.given_back_at_stop` (pool and kind only). `src/platform/work/index.ts`, `src/platform/runtime/index.ts`, `src/app/worker.ts`, `src/platform/config/index.ts`.
+  Tests: `src/platform/work/stop-grace.test.ts` (beside the code: the builder may not write under `test/`; a test-writer may move it unchanged).
+Node version: **26** (`node:26.15.1`), because PADR-069 point 1 moves the production image to Node.js 26 at its Active LTS. nodejs.org (read 2026-12-26): 26.x "Lithium" is LTS since 2026-10-28, newest 26.15.1 of
+2026-12-17. CI already runs the tests on 24 and 26 (`.github/workflows/ci.yml`); `engines.node` in `package.json` still says `>=22.18` (a later clean-up, not needed for the image).
+- [x] `app` starts as API against a local PostgreSQL 18 with production settings (made up) and answers `/livez` 200 and `/readyz` 200 `{"status":"ready"}`. (try.sh)
+- [x] The same image starts as worker (`worker.started`). (try.sh)
+- [x] API and worker stop on SIGTERM within 25 seconds with exit code 0. (try.sh)
+- [x] A slow item finishes inside the grace time; an item over it is given back, taken at once by another worker and runs to its end exactly once; an outside send in flight is not made again (the next attempt
+  records "unknown outcome"). (`src/platform/work/stop-grace.test.ts`, real PostgreSQL 18)
+- [x] The worker in the image, stopped with one slow made-up item running and a grace of 3 s: stops in about 3 s with exit 0, the item is given back, and a second worker takes it at once (attempt 2,
+  `reclaimed`, not after its 10-minute lease) and finishes it. (try.sh, `tools/images/try-slow-stop.mjs`, mounted for the try only)
+- [x] Every root dependency loads inside the `app` image; once the AWS SDK is a dependency (C1, C2), its credential provider too. (try.sh)
+- [x] All three run as a user other than root; `app` and `web` with a read-only root file system and no Linux capabilities (`web` with `/tmp` as a small in-memory volume). (try.sh)
+- [x] The API refuses to start without `CRM_HTTP_TRUST_PROXY_HOPS` or `CRM_OPERATOR_ISSUERS`, and the worker without `CRM_WEBAUTHN_ORIGIN`, each naming the setting. (try.sh. The worker stops without the
+  erasure key but does not name it: A2.)
+- [x] No `.env`, `.git`, `.local`, test, screenshot, document or source-map file in any image outside the third-party packages; no TypeScript source and no shell in `app`. (try.sh)
+- [x] `web` answers a deep link with `index.html` and every header of `apps/web/public/_headers` with exactly its value; the API's paths answer 404. (try.sh)
+- [x] The bootstrap and the migration run from the `ops` image, read-only, and the schema number equals the build's `latest` (schema 96 after `main` was merged in). (try.sh)
+- [x] `app` and `web` also build for linux/amd64 on an arm64 Mac, and node starts there (`x64 v26.15.1`). (try.sh with `TRY_AMD64=1`)
+Sizes measured 2026-12-26 (files in the image / compressed): `app` 232 MB / 68 MB, `web` 58 MB / 28 MB, `ops` 545 MB / 175 MB.
+Evidence: `TRY_AMD64=1 sh tools/images/try.sh` on 2026-12-26 (both platforms), then `sh tools/images/try.sh` on `main` `e78f1eaa` with the stop repair: 49 PASS, "try.sh: all checks passed" (one INFO line for A2, below); `src/platform/work/stop-grace.test.ts`, `test/proofs/a3-work-queue.test.ts`, `test/work-telemetry.test.ts` and `test/work-save-failure.test.ts` green.
+- [ ] **OPEN: the RDS certificate bundle.** The `rds-ca` stage downloads `global-bundle.pem` only from AWS's own truststore address with `ADD --checksum`. The checksum is not recorded yet: the download
+  was not possible from this session (a guard blocks every command that names an AWS database address), and AWS publishes no checksum for the file [CHECK]. Until it is written, the zeros in the
+  Dockerfile stop every build of `app` and `ops`, on purpose; certificate checking is never switched off instead. To close: download the file twice over HTTPS from two networks, compare the two sha256 values,
+  read the certificates once (`openssl x509 -noout -subject -enddate` for each: only Amazon RDS root authorities), write the value and the date into the Dockerfile, and say in the commit where it came from.
+  try.sh uses a stand-in file for its run (images labelled `crm.try=not-for-release`, never pushed).
+- [ ] An image scan (B2 runs it in CI; not run here: no scanner image on this machine and little disk).
+Safety cases: no secret in any layer or build argument (every key comes from the container's environment; try.sh makes made-up keys per run and deletes them); nothing is pushed; no AWS call.
+Known and accepted:
+- ECS runs `web` with a read-only root only when the task gives `/tmp` a writable volume; the exact form on Fargate is in D7 [CHECK].
+- `app` has no shell, so the container health check of D7 uses node: `["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]`.
+- Whether ECS sends the image's `STOPSIGNAL` (`SIGQUIT` for nginx) or always `SIGTERM` [CHECK]; for static files both are fine.
+- The runbook still says `npm run start:api`, `npx graphile-migrate` and `npm run ops:…`; with the images these become the commands above. B3 changes the runbook when the deployment uses the images.
+Reviewers: independent-reviewer; isolation-auditor not needed (no tenant data path changed).
+Needs from the owner: nothing to build. The recorded checksum is a fact anybody with a normal network can take; the owner only sees it in the review.
+
+## M15-B2 CI: build and scan the images, check Terraform
+Status: to do · Depends on: B1, D1 · Migration: no · Changes `.github/`: **owner's yes**
+Steps: a CI job builds the three images for linux/arm64 and linux/amd64 without pushing, scans them (fails on high and critical findings that have a fix), runs `terraform fmt -check`, `terraform validate`,
+`terraform test` with a mock provider and a policy scan. No AWS rights at all.
+- [ ] The job runs on every pull request that touches `Dockerfile`, `.dockerignore`, `tools/images/`, `apps/web/`, `src/`, `package-lock.json` or `infra/`.
+- [ ] A secret planted in a test layer is found by the scan (once, by hand).
+- [ ] No step of the job has an AWS credential or calls AWS.
+Reviewers: independent-reviewer.
+Needs from the owner: yes to the `.github/` change; which scanner (recommended: one that runs as a container with a fixed digest).
+
+## M15-B3 Deploy workflow
+Status: to do · Depends on: B1, D7 · Migration: no · Changes `.github/`: **owner's yes**
+Steps: GitHub OIDC, short-lived role, no stored AWS key. Order: push the image by digest, the migration as a one-off `ops` task, check the schema number, the worker, then the API. Started by hand, from a release tag,
+with a named approver in the protected GitHub environment. One deployment at a time (GitHub concurrency lock).
+- AWS trusts only this repository plus the protected GitHub environment; separate roles for "push image", "deploy" and "Terraform". The exact form of the OIDC `sub` claim [CHECK].
+- Required reviewers work because the repository is public. On Free, Pro or Team they are lost if it becomes private [GitHub]; then the approval needs another way.
+- [ ] A pull request cannot assume any of the roles (tried with the trust policy's own test, or by reading the claim) [needs AWS for the real proof].
+- [ ] The workflow refuses anything but a `release/*` tag.
+- [ ] The log shows no account number, address or plan.
+- [ ] `docs/runbooks/deploy-release.md` describes the deployment with the images.
+- [ ] The workflow refuses an image that carries the label `crm.try` (made by `tools/images/try.sh` with a stand-in certificate file), and an image whose `/etc/ssl/rds/global-bundle.pem` has another sha256
+  than the one written in the `Dockerfile` (checked on the image it is about to push, by digest).
+Reviewers: independent-reviewer.
+Needs from the owner: yes to the `.github/` change; the protected `production` environment with the approver (owner list, item 11).
+
+---
+
+# Lane C — adapters, independent of Terraform
+
+**Hard timeout (C1, C2):** one total deadline per call, covering all retries, plus short connection limits and few retries. A timeout is an error, never "not found". Do not trust the SDK's `requestTimeout`
+alone: it may only warn [CHECK], so use an abort signal. For large files, limit the idle time and not the total time.
+Both adapters are wired in **one** shared place for `main.ts`, `worker.ts` and the three tools (`offboard-tenant`, `restore-tenant`, `move-connections`). With different stores the offboarding tool would report 0
+and nobody would notice. New settings for the bucket and the secret store; `FILES_ROOT` and `CRM_DEV_SECRETS_DIR` stay refused in production.
+
+## M15-C1 Secret store adapter (AWS Secrets Manager)
+Status: in progress (worktree `dep-c`) · Depends on: nothing · Migration: no · Decisions: PADR-079 decision 10, PADR-055 D
+Steps: behind `SecretStore` (`src/platform/secrets/index.ts`): name = reference; the tenant is a tag in the same create call; `removeAllOf` reads every page and compares the whole tag (the rules in the port's comment).
+- [ ] Tested against a fake HTTP server: slow, hanging, throttled, half-failed pages, already gone.
+- [ ] A timeout is an error, never "not found"; one deadline per call.
+- [ ] API, worker and the three tools get the same store from one place.
+Isolation cases: `removeAllOf` of one tenant never removes another tenant's secret, also with a tag that starts the same.
+Reviewers: isolation-auditor, independent-reviewer.
+Needs from the owner: nothing to build; Secrets Manager behaviour on immediate delete and on reusing a name is checked in the AWS docs first [CHECK].
+
+## M15-C2 S3 files adapter
+Status: in progress (worktree `dep-c`) · Depends on: C3 before it is switched on · Migration: no · Decisions: PADR-055 D, PADR-058
+Steps: behind `FilesAdapter` (`src/platform/files/adapter.ts`): multipart upload; "not found" is an own error; `removeTenant` removes every version and every unfinished upload.
+- [ ] The same contract tests run against the disk adapter and a fake S3.
+- [ ] A timeout is an error, never "not found"; large files limit the idle time, not the total time.
+Isolation cases: `removeTenant` of one tenant leaves every other tenant's files.
+Reviewers: isolation-auditor, independent-reviewer.
+Needs from the owner: nothing to build.
+
+## M15-C3 Export files get an end date (M12-20-F4)
+Status: in progress (worktree `dep-c`) · Depends on: nothing · Migration: maybe · Decisions: PADR-058 C
+Steps: the files of an export go after a fixed number of days, at most the 35 days of the erasure lag; the export of a clinic that is being deleted stays until the deletion. **Must be in before C2 is switched on.**
+- [ ] An old export answers 404 (test).
+- [ ] A clinic being deleted keeps its export until the deletion.
+Reviewers: isolation-auditor, independent-reviewer.
+Needs from the owner: nothing.
+
+## M15-C4 Worker setting: which pools a process runs
+Status: in progress (worktree `m15-c4`) · Depends on: nothing · Migration: no · Decisions: PADR-049, PADR-055 A
+Steps: a setting names the pools one worker process runs; a wrong name stops the start. Unset in development: every pool, as today.
+- [ ] A worker with pool (b) only claims nothing of pool (a) (test on real PostgreSQL 18).
+- [ ] A wrong pool name stops the start and names the setting.
+Reviewers: independent-reviewer.
+Needs from the owner: nothing. One worker service per pool is due before real clinics, or the owner records a change to PADR-055 A.
+
+---
+
+# Lane D — Terraform
+
+For all of D today: write, `terraform validate`, `terraform test` with a mock provider, a policy scan. Terraform is not installed on this Mac (Docker is): run it from a container with a fixed digest.
+A real `plan` needs an account. Everything is made by Terraform; by hand only: the accounts, the first sign-in, the secret values. Every apply needs the owner's yes. Changes go under `infra/`: **owner's yes**.
+
+## M15-D1 Folders, versions, state, names, tags, budget
+Status: to do · Depends on: the owner's yes to start · Migration: no
+Steps: folder layout per account; Terraform and provider versions fixed; one state bucket per account (encrypted, versioned, locked, private); names and tags; a budget alarm.
+- [ ] `terraform validate` and `terraform test` pass with a mock provider; the policy scan has no high finding.
+- [ ] No account number, address or secret in the repository (the account ids come from the environment or a git-ignored file).
+Reviewers: independent-reviewer.
+Needs from the owner: the monthly budget limit (owner list, item 1).
+
+## M15-D2 Organization rules and OIDC roles
+Status: to do · Depends on: D1 · Migration: no
+Steps: only the two Indian regions (exceptions for global services), CloudTrail, no leaving the organization, the OIDC roles of B3.
+- [ ] The region rule is tried in non-production first; the exceptions for global services are listed with their page [CHECK].
+Reviewers: independent-reviewer.
+Needs from the owner: the organization and the three accounts (items 2 to 4).
+
+## M15-D3 Network
+Status: to do · Depends on: D1 · Migration: no
+Steps: 3 zones; public, private and database subnets; one NAT gateway with a fixed IP; security groups; S3 gateway endpoint.
+- [ ] No database port is open to anybody but the API, worker and ops tasks; no jump server.
+Reviewers: independent-reviewer.
+Needs from the owner: nothing beyond the accounts.
+
+## M15-D4 Keys, secret entries, image registry, files bucket
+Status: to do · Depends on: D1 (beside D3) · Migration: no
+Steps: customer-managed KMS keys; empty secret entries; ECR; the files bucket (lifecycle: old versions removed, total life at most 35 days for exports); ECR and secrets copied to Hyderabad.
+- [ ] Terraform never holds a secret value.
+- [ ] The backup account has its own key, which production cannot use.
+Reviewers: independent-reviewer.
+Needs from the owner: who keeps the keys (item 10).
+
+## M15-D5 The database (RDS PostgreSQL 18)
+Status: to do · Depends on: D3, D4 · Migration: no
+Steps: private; encrypted with our own KMS key; forced TLS with certificate check (`rds.force_ssl` 1); deletion protection; 35 days of backups; log settings without row values (as `compose.yaml`);
+the first database name left empty; RDS manages the master password (no read replica possible with it [AWS]: switch it off before the later Hyderabad replica); a second zone in production from the start, in
+non-production only for the drill.
+- [ ] PostgreSQL 18 with db.t4g.medium in both regions, and the exact minor version [CHECK].
+- [ ] A1's proof runs here on an empty test database first.
+Reviewers: isolation-auditor (roles), independent-reviewer.
+Needs from the owner: approval of the apply; the limits of a new account (item 8).
+
+## M15-D6 Load balancer, certificate, WAF
+Status: to do · Depends on: D3, the domain · Migration: no
+Steps: HTTPS only; ACM certificate; WAF with managed rules and a rate per IP. Path rules (read in `src/app` and `src/platform/http`, 2026-12-26):
+
+| Path | Goes to | Note |
+|---|---|---|
+| `/v1/*` | API | Includes the public form, lead-source, website-tracking and WhatsApp-tap routes under `/v1/public/...` and the token endpoint `/v1/oauth/token` |
+| `/webhooks/meta`, `/webhooks/gallabox/*` | API | Inbound webhooks; one rule `/webhooks/*` |
+| `/oauth/google/callback` (exactly, GET) | API | M16-14a, not merged yet. Its query string carries a one-time code: **the load balancer and WAF logs must leave out query strings** |
+| `/livez`, `/readyz` | API, but **not routed from the internet** | The target-group health check asks `/readyz` on each copy directly; the container check asks `/livez` (runbook B9) |
+| everything else | `web` | The staff app, deep links and `/t/v1.js` (the tracking script). The web image answers 404 for every API path above, never the app's page |
+
+The API serves no other path outside `/v1` today (searched: every route constant and every literal route registration). API documentation is a separate static build (`tools/api-docs`), not served by the API;
+its public address is an open owner item.
+- [ ] Load-balancer and WAF logs off, or on without query strings.
+- [ ] A request to `/v1/...` never reaches `web`, a request to `/` never reaches the API (checked with `curl` after the apply).
+Reviewers: independent-reviewer.
+Needs from the owner: the domain and who changes its DNS (item 6).
+
+## M15-D7 ECS Fargate services
+Status: to do · Depends on: B1, D4 to D6 · Migration: no
+Steps: 2 API, 2 web, 1 worker (one per pool later, C4), the `ops` image as a one-off task; one IAM role per task; the load balancer asks `/readyz`, the container check `/livez`; stop time above 25 seconds;
+automatic rollback. Settings: `CRM_HTTP_HOST=0.0.0.0`, `CRM_HTTP_TRUST_PROXY_HOPS=1`, `CRM_API_COPIES=2`, `PGSSLMODE=verify-full`, `NODE_EXTRA_CA_CERTS=/etc/ssl/rds/global-bundle.pem`, `CRM_SIGNUP_DAILY_CAP=0`.
+The identity-remover password goes to the ops task only. Read-only root for every task; `web` gets a small writable volume for `/tmp` [CHECK the Fargate form]. ARM (Graviton) if Fargate on ARM is in Mumbai, else x86 [CHECK].
+- [ ] The worker's stop time (`stopTimeout`) is above `CRM_WORKER_STOP_GRACE_MS` (default 100 s) plus a few seconds for the give-back; the Fargate maximum is 120 s [CHECK].
+- [ ] Secrets come from Secrets Manager at container start; after a change of a secret the service is restarted [CHECK: ECS reads them only at start].
+- [ ] The certificate test of runbook A0: without `NODE_EXTRA_CA_CERTS` `/readyz` says 503.
+Reviewers: independent-reviewer.
+Needs from the owner: approval of the apply and of the first deployment.
+
+## M15-D8 Mail (SES)
+Status: to do · Depends on: the domain · Migration: no
+Steps: SES domain and DNS records; a sending-only SMTP user, kept in Secrets Manager and changed on a schedule. If SES production access is late, PADR-094 allows any SMTP provider with TLS; no new decision.
+- [ ] Until production access: mail only to verified addresses, 200 a day [AWS] — enough for the empty environment.
+Reviewers: independent-reviewer.
+Needs from the owner: the sender address (item 9); the request for SES production access (item 7).
+
+## M15-D9 Logs and first alarms
+Status: to do · Depends on: D5, D7 · Migration: no
+Steps: logs with an end date; first alarms (API 5xx, `/readyz` unhealthy, worker stopped, `worker.schema_not_usable`, `reason_code = fingerprint_key_missing`, the database's CPU and storage); a message to a person.
+- [ ] No personal data in any log group (the privacy scan's rules).
+Reviewers: independent-reviewer.
+Needs from the owner: who gets the alarms (item 10).
+
+## M15-D10 Backup copies
+Status: to do · Depends on: D2, D5 · Migration: no
+Steps: copy of the automated backups to Hyderabad; a daily AWS Backup copy to the backup account (Vault Lock in governance mode first, PADR-058 B).
+- [ ] Automated backup copy to Hyderabad with our own key **and** an RDS-managed master password, and whether 35 days are kept there [CHECK].
+- [ ] One copy step to another account **and** another region for RDS in AWS Backup; Vault Lock on copies from another account [CHECK].
+- [ ] Before the first real clinic: one restore from each copy, really done.
+Reviewers: independent-reviewer.
+Needs from the owner: the backup account (item 3).
+
+---
+
+## What the owner must do, in this order
+
+| # | Action | Waiting time outside our control |
+|---|---|---|
+| 1 | Say yes to: non-production first, a monthly budget limit, M15 starts now | none |
+| 2 | Open the main AWS account with a company e-mail and card, **paid plan**. MFA on root; recovery codes on paper. A free plan closes by itself and may lack services [AWS] | **Yes:** card and account check. Length [CHECK] |
+| 3 | Create the organization and three accounts: production, non-production, backup. Each needs its own e-mail address. The main account runs no programs | Usually short; account limit [CHECK] |
+| 4 | Switch on Hyderabad (ap-south-2, off by default [repo]) in production, non-production and backup | **Yes**, some time [CHECK] |
+| 5 | Personal sign-ins with MFA (IAM Identity Center) for the owner and one operator. No shared user, no access keys | none |
+| 6 | Give the domain and say who can change its DNS. Choose names, for example `app.<domain>` and `staging.<domain>` | **Yes:** DNS and certificate check; longer if the domain must be bought |
+| 7 | **Ask for SES production access in Mumbai as soon as the domain is verified**, in the account that will send. Type: transactional. A website address is needed | **Yes:** first answer within 96 hours, can take longer [AWS] |
+| 8 | Look at the Fargate and RDS limits; ask for more if a new account is low [CHECK] | **Yes**, if a request is needed |
+| 9 | Name the operator address for `CRM_OPERATOR_ISSUERS` and the sender address | none |
+| 10 | Decide who keeps the keys and who gets the alarms | none |
+| 11 | Create the protected `production` environment in GitHub with the approver | none |
+| 12 | Approve each `terraform apply` and each deployment | our own speed |
+
+**Who keeps the keys:** two named people, not one. Values live in Secrets Manager; the operator makes them with a tool and never sends them by chat or e-mail. The keys for identity (two), second factor, erasure and files
+are **not** in a database backup, so keep a sealed offline copy. **Never change the erasure key later.** The backup account has its own key and sign-in, which production cannot use.
+
+## What may wait, and what must never wait
+
+**May wait until after the first empty environment:** C1 to C4 switched on (without them: no webhooks, no Unite, no exports, no deletion of a clinic; all needed before the first real clinic); an own outgoing
+address and network rules for the webhook worker (before webhooks run); one worker service per pool (before real clinics, or the owner changes PADR-055 A); the second database zone in non-production; full
+dashboards, proofs B1 to B13, load test, Hyderabad drill, compliance-mode Vault Lock, recovery replica, AI.
+
+**Must never wait, also not in the empty environment:** separate accounts, MFA, CloudTrail, no long-lived AWS key; the database private, encrypted with our own key, forced TLS with certificate check, deletion
+protection, 35 days of backups, logs without row values, first database name empty; secrets outside Git, images, Terraform state and logs; the erasure key set before the first start; WAF, HTTPS only,
+load-balancer and WAF logs off or without query strings; made-up data only outside production; signup closed; the migration as its own step with the schema number checked.
+
+**Before the first real clinic:** production's backup copy to Hyderabad from day one; the daily copy in the backup account; one restore from each, really done; lane A finished.
+
+## Monthly cost drivers (names only)
+
+Mostly fixed: RDS instance (double with a second zone), Fargate containers (API, web, worker), load balancer, NAT gateway, public IPv4 addresses, WAF rules, KMS keys. Grows with use: RDS storage and backups,
+the Hyderabad copy and transfer between regions, NAT traffic, logs and metrics, S3, ECR, SES. Grows with clinics: Secrets Manager charges per secret, and every connection has its own. Each full environment
+costs the fixed part again. PADR-055 H has an estimate from 2026-10-12; recalculate it in the AWS Pricing Calculator before owner item 1.
+
+## Risks
+
+| Risk | What we do |
+|---|---|
+| The bootstrap fails on RDS | A1 now; try it on an empty RDS first. Never give the program the master user as a way around |
+| Hurry leads to clicking by hand in the console | Everything from Terraform. By hand only: accounts, first sign-in, secret values |
+| The public repository shows too much | No plans or numbers in logs; secret scan; the AWS role refuses pull requests |
+| Old secrets after a change | ECS is expected to read secrets only at container start [CHECK]: restart after each change |
+| SES needs a long-lived SMTP password | Sending-only user, kept in Secrets Manager, changed on a schedule |
+| The region rule blocks a global service | Try the rule in non-production first |
+| Expired files stay as old versions | Lifecycle removes old versions; total life at most 35 days |
+| M16 merges change the release each hour | Cut one release tag; deploy only that |
+| Two migrations at once | One deployment at a time (GitHub concurrency lock) |
+| An image is built with the stand-in certificate file | Only try.sh uses it; those images are labelled `crm.try=not-for-release`; B2 and B3 build without the override, so the checksum stops them until it is recorded |
+
+## Check in the AWS documentation before use
+
+- PostgreSQL 18 with db.t4g.medium in both regions, and the exact minor version.
+- Automated backup copy to Hyderabad with our own key **and** an RDS-managed master password, and whether 35 days are kept there.
+- AWS Backup: one copy step to another account **and** another region for RDS; Vault Lock on copies from another account (already open in PADR-058 B).
+- Fargate on ARM in Mumbai (else x86); a read-only root with a writable `/tmp` on Fargate; whether ECS uses the image's stop signal. Secrets Manager: deleting at once, and reusing a name.
+- Region-deny exceptions; Hyderabad activation; new-account limits.
+- Whether AWS publishes a checksum or signature for the RDS certificate bundles.

@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **12 of 15 milestones are built (M1 to M12, plus the M10.1 follow-ups).** M1 to M11 are released to `prod`; M12 is closed and is released with the tag `release/M12`, after one last green full run.
-M16 (ads) is being built, then come M13 and M15; M14 when wanted. None of M13 to M15 has started.
+M16 (ads) is being built; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26; then M13; M14 when wanted.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -38,7 +38,7 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M12 Public API | Published API docs, partner change feed, signed webhooks, sandbox tenant per partner; safe restore, move and deletion of a business | Closed 2026-12-24. Released with the tag `release/M12` | see the tag |
 | M13 Import tooling | Bulk import, including the Ledsak data of the first clinic. An import must leave out people who were erased, with a test, before it is released (M12-02f-F4) | Not started | — |
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
-| M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Not started | — |
+| M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Part 1 (first empty, safe environment) started 2026-12-26: `docs/build/TASKS-M15.md`. The three container images (B1) are built and tried on a Mac, open: the RDS certificate checksum (owner) and the image scan; A1 and C1 to C4 in work. Nothing on AWS yet | — |
 | M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | In progress since 2026-12-24: M16-01, M16-01a, M16-02, M16-03a, M16-07a (side menu) and M16-08a1 done; M16-04, M16-05 and M16-08c done; first parts of M16-03b, M16-08a2, M16-08b and M16-09 done; M16-06 in work (`docs/build/TASKS-M16.md`) | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
