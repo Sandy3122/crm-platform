@@ -38,7 +38,10 @@ import { SelectItem } from '@/components/ui/select';
 
 function Panel({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-4 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4">
+    <section
+      data-access-panel
+      className="flex flex-col gap-4 rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4"
+    >
       <div className="flex flex-col gap-1">
         <h2 className="text-[length:var(--text-lg)] font-medium">{title}</h2>
         <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{lead}</p>

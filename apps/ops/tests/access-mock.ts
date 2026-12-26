@@ -7,7 +7,13 @@ const LOOK = '01900000-0000-7000-8000-0000000000d1';
 
 export async function mockAccess(
   page: Page,
-  opts: { approved?: boolean; lookOpen?: boolean; startProblem?: { status: number; body: unknown } } = {},
+  opts: {
+    approved?: boolean;
+    lookOpen?: boolean;
+    /** the open look belongs to another owner */
+    lookOthers?: boolean;
+    startProblem?: { status: number; body: unknown };
+  } = {},
 ): Promise<{ sent: Request[] }> {
   const sent: Request[] = [];
   const at = '2026-12-26T09:00:00.000Z';
@@ -43,7 +49,7 @@ export async function mockAccess(
             ? [
                 {
                   id: LOOK,
-                  mine: true,
+                  mine: !opts.lookOthers,
                   status: 'open',
                   reasonCode: 'bug_investigation',
                   ticket: 'OPS-42',
