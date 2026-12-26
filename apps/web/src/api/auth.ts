@@ -7,11 +7,17 @@ import { ApiError } from './errors';
 import { type ClientSession, sessionStore } from './session';
 import { standingStore } from './standing';
 
-type Started = { tenant_id: string; expires_at: string; csrf_token: string };
+type Started = {
+  tenant_id: string;
+  expires_at: string;
+  csrf_token: string;
+  operator_view?: 'support' | 'look';
+};
 const toSession = (s: Started): ClientSession => ({
   tenantId: s.tenant_id,
   expiresAt: s.expires_at,
   csrfToken: s.csrf_token,
+  ...(s.operator_view ? { operatorView: s.operator_view } : {}),
 });
 
 /**
@@ -74,6 +80,17 @@ export async function loadSession(): Promise<ClientSession | null> {
 export async function acceptInvite(token: string): Promise<void> {
   const r = await api().POST('/v1/auth/invite', { body: { token } }).then(unwrap);
   clearClientState(); // also tells the other tabs, as a tenant switch or a new sign-in does
+  start(r);
+}
+
+/**
+ * M17-16/17 (PADR-102 point 11): open the read-only session of a support access or a founder look with the one-time code
+ * from the hand-off address. Like an invite token, the code goes to one request body and is never kept; any refusal is the
+ * same 401. Everything from an earlier session is cleared first.
+ */
+export async function acceptHandoff(code: string): Promise<void> {
+  const r = await api().POST('/v1/auth/handoff', { body: { code } }).then(unwrap);
+  clearClientState();
   start(r);
 }
 
