@@ -104,6 +104,13 @@ export async function isStored(store: SecretStore, ref: SecretRef, tenantId?: st
   }
 }
 
+/**
+ * M17-20 (PADR-102): the owner of the platform's own secrets (the platform app keys an owner enters in the operator console;
+ * M17-12's payment provider keys use it too). The nil uuid: no business has it, so no offboarding or business secret listing
+ * ever reaches these, and a business's id can never open one (`secret_of_other_business`).
+ */
+export const PLATFORM_SECRET_SCOPE = '00000000-0000-0000-0000-000000000000';
+
 const PURPOSE = /^[a-z][a-z0-9._]{0,59}$/;
 const REF = /^sec_[a-z][a-z0-9._]{0,59}_[0-9a-f]{32}$/;
 
