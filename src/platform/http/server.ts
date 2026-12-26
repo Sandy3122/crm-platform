@@ -14,6 +14,7 @@ import type { SignupService } from '../identity/signup.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
 import type { Mailer } from '../mail/index.ts';
+import type { OpsActionPorts } from '../ops/action-ports.ts';
 import type { OpsBusinessPorts } from '../ops/business-ports.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
@@ -29,7 +30,10 @@ import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
 import { opsAuthRoutes } from './ops/auth-routes.ts';
 import { opsBusinessRoutes } from './ops/business-routes.ts';
+import { opsCloseRoutes } from './ops/close-routes.ts';
+import { opsPlanRoutes } from './ops/plan-routes.ts';
 import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
+import { opsStateRoutes } from './ops/state-routes.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
@@ -192,6 +196,8 @@ export function buildServer(deps: {
     routes?: readonly OpsRoutes[];
     /** M17-07: the shared functions of create-tenant and create-sandbox, and the invite; without them those routes answer 503 */
     businesses?: OpsBusinessPorts;
+    /** M17-09/10: what State and Close account need from the application; without them those routes answer 503 */
+    actions?: OpsActionPorts;
   };
 }): ApiServer {
   const { db, config, log } = deps;
@@ -467,7 +473,15 @@ export function buildServer(deps: {
           keys: { identity: deps.ops.identityKeys, secondFactor: sfKeys },
           mailer: deps.ops.mailer,
         },
-        [opsAuthRoutes, opsBusinessRoutes(deps.ops.businesses), ...(deps.ops.routes ?? [])],
+        [
+          opsAuthRoutes,
+          opsBusinessRoutes(deps.ops.businesses),
+          // M17-08 to M17-10: plans and limits, state and decision-due, close account and moves
+          opsPlanRoutes,
+          opsStateRoutes(deps.ops.actions),
+          opsCloseRoutes(deps.ops.actions),
+          ...(deps.ops.routes ?? []),
+        ],
       )
     : [];
 
