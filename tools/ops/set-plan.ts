@@ -13,10 +13,10 @@
 // Exit codes: 0 done (or dry run); 2 refused (nothing changed).
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/set-plan.ts ...
 import { parseArgs } from 'node:util';
-import { loadConfig } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid } from '../../src/platform/ids.ts';
 import { SetPlanRefused, setTenantPlan } from '../../src/platform/limits/admin.ts';
+import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
   'usage: node tools/ops/set-plan.ts --tenant <uuid> --plan <code> [--override <limit>=<integer> ...] --operator <handle> --ticket <ticket ref> [--confirm]';
@@ -67,7 +67,7 @@ for (const o of args.override ?? []) {
 }
 
 // the database settings come only from the environment it is given (the API's), never from a local file
-const db = new Database(loadConfig().db);
+const db = new Database(loadOpsConfig().db);
 try {
   const r = await setTenantPlan(db, {
     tenantId: args.tenant,
