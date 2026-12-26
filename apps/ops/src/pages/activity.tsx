@@ -4,15 +4,22 @@
 import { type ActivityEntry, activity, type Operator, saveFile, team } from '@ops/api/people';
 import { PageStates } from '@ops/components/page-states';
 import { LabeledSelect } from '@ops/components/why-fields';
-import { useLocale } from '@ops/lib/display';
 import { type ActivityFilters, badFilter, NO_FILTERS } from '@ops/lib/people-rules';
-import { peopleProblemWords, reasonLabel, roleLabel } from '@ops/lib/people-words';
+import {
+  ACTIVITY_ACTIONS,
+  actionLabel,
+  peopleProblemWords,
+  reasonLabel,
+  resultCodeLabel,
+  roleLabel,
+  whenUtc,
+} from '@ops/lib/people-words';
 import { t } from '@ops/lib/t';
 import { useTitle } from '@ops/lib/use-title';
 import { canOpen } from '@ops/nav/menu';
 import { session } from '@ops/session/store';
 import { ScrollText } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useAnnouncer } from '@/components/patterns/announcer';
 import { FormErrorSummary, FormField } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
@@ -25,7 +32,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 type Load =
   | { kind: 'loading' }
   | { kind: 'error'; words: string }
-  | { kind: 'ready'; items: ActivityEntry[]; nextCursor: string | null; more: boolean };
+  | {
+      kind: 'ready';
+      items: ActivityEntry[];
+      nextCursor: string | null;
+      more: boolean;
+      moreError: string | null;
+    };
 
 const ANY = '__any__';
 
@@ -49,25 +62,26 @@ export function ActivityPage() {
 }
 
 function ActivityWork({ title, canExport }: { title: string; canExport: boolean }) {
-  const locale = useLocale();
   const [draft, setDraft] = useState<ActivityFilters>(NO_FILTERS);
   const [applied, setApplied] = useState<ActivityFilters>(NO_FILTERS);
-  const [filterError, setFilterError] = useState<string | null>(null);
+  // the words and a count, so the same wrong filter twice still moves focus to the summary
+  const [filterError, setFilterError] = useState<{ words: string; n: number } | null>(null);
+  const filterSummary = useRef<HTMLDivElement>(null);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [operators, setOperators] = useState<Operator[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const { announce, region } = useAnnouncer();
 
-  const when = useMemo(
-    () => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
-    [locale],
-  );
+  useEffect(() => {
+    if (filterError) filterSummary.current?.focus();
+  }, [filterError]);
 
   const fetchPage = useCallback((f: ActivityFilters) => {
     setLoad({ kind: 'loading' });
     activity.list(f, null).then(
-      (r) => setLoad({ kind: 'ready', items: r.items, nextCursor: r.nextCursor, more: false }),
+      (r) =>
+        setLoad({ kind: 'ready', items: r.items, nextCursor: r.nextCursor, more: false, moreError: null }),
       (e) => setLoad({ kind: 'error', words: peopleProblemWords(e) }),
     );
   }, []);
@@ -80,16 +94,17 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
     );
   }, []);
 
+  // an operator not on the team list (the list did not load, or their address cannot be shown): words and the id's start
   const opName = (id: string) => {
     const op = operators.find((o) => o.operatorId === id);
-    return op?.email ?? id.slice(0, 8);
+    return op?.email ?? t('ops.activity.operatorUnlisted', 'Operator {id}', { id: id.slice(0, 8) });
   };
 
   const apply = (e: FormEvent) => {
     e.preventDefault();
     const bad = badFilter(draft);
     if (bad) {
-      setFilterError(filterWords(bad));
+      setFilterError((f) => ({ words: filterWords(bad), n: (f?.n ?? 0) + 1 }));
       return;
     }
     setFilterError(null);
@@ -102,17 +117,25 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
   };
   const more = () => {
     if (load.kind !== 'ready' || !load.nextCursor || load.more) return;
-    setLoad({ ...load, more: true });
+    setLoad({ ...load, more: true, moreError: null });
     activity.list(applied, load.nextCursor).then(
       (r) => {
         setLoad((l) =>
           l.kind === 'ready'
-            ? { kind: 'ready', items: [...l.items, ...r.items], nextCursor: r.nextCursor, more: false }
+            ? {
+                kind: 'ready',
+                items: [...l.items, ...r.items],
+                nextCursor: r.nextCursor,
+                more: false,
+                moreError: null,
+              }
             : l,
         );
         announce(t('ops.activity.moreLoaded', '{count} more entries shown.', { count: r.items.length }));
       },
-      (err) => setLoad({ kind: 'error', words: peopleProblemWords(err) }),
+      // the rows already shown stay; the error is beside the button, which can be pressed again
+      (err) =>
+        setLoad((l) => (l.kind === 'ready' ? { ...l, more: false, moreError: peopleProblemWords(err) } : l)),
     );
   };
   const download = async () => {
@@ -160,7 +183,7 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
           noValidate
           aria-label={t('ops.activity.filters', 'Filters')}
         >
-          <FormErrorSummary message={filterError} />
+          <FormErrorSummary ref={filterSummary} message={filterError?.words ?? null} />
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <LabeledSelect
               label={t('ops.activity.filter.operator', 'Operator')}
@@ -174,15 +197,15 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
               ]}
               onChange={(v) => set('operatorId')(v === ANY ? '' : v)}
             />
-            <FormField
-              name="action"
+            <LabeledSelect
               label={t('ops.activity.filter.action', 'Action')}
-              description={t('ops.activity.filter.actionHelp', 'Like staff.read')}
-              value={draft.action}
-              onChange={set('action')}
-            >
-              <Input dir="ltr" autoComplete="off" spellCheck={false} />
-            </FormField>
+              value={draft.action || ANY}
+              options={[
+                { id: ANY, label: t('ops.activity.filter.anyAction', 'Any action') },
+                ...ACTIVITY_ACTIONS.map((a) => ({ id: a, label: actionLabel(a) })),
+              ]}
+              onChange={(v) => set('action')(v === ANY ? '' : v)}
+            />
             <FormField
               name="businessId"
               label={t('ops.activity.filter.business', 'Business ID')}
@@ -193,7 +216,7 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
             </FormField>
             <FormField
               name="from"
-              label={t('ops.activity.filter.from', 'From')}
+              label={t('ops.activity.filter.fromUtc', 'From (UTC)')}
               type="date"
               value={draft.from}
               onChange={set('from')}
@@ -202,7 +225,7 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
             </FormField>
             <FormField
               name="to"
-              label={t('ops.activity.filter.to', 'To')}
+              label={t('ops.activity.filter.toUtc', 'To (UTC)')}
               type="date"
               value={draft.to}
               onChange={set('to')}
@@ -238,14 +261,14 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
       )}
       {load.kind === 'ready' && load.items.length > 0 && (
         <>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]">
             <Table>
               <caption id="activity-caption" className="sr-only">
                 {t('ops.activity.caption', 'Activity log entries, newest first')}
               </caption>
               <TableHeader>
                 <TableRow>
-                  <TableHead>{t('ops.activity.col.when', 'When')}</TableHead>
+                  <TableHead>{t('ops.activity.col.whenUtc', 'When (UTC)')}</TableHead>
                   <TableHead>{t('ops.activity.col.operator', 'Operator')}</TableHead>
                   <TableHead>{t('ops.activity.col.action', 'Action')}</TableHead>
                   <TableHead>{t('ops.activity.col.business', 'Business')}</TableHead>
@@ -257,29 +280,31 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
               <TableBody>
                 {load.items.map((e) => (
                   <TableRow key={e.id}>
-                    <TableCell className="whitespace-nowrap">{when.format(new Date(e.at))}</TableCell>
+                    <TableCell className="whitespace-nowrap">{whenUtc(e.at)}</TableCell>
                     <TableCell>
                       <span dir="ltr">{opName(e.operatorId)}</span>
                       <span className="ms-1 text-[length:var(--text-sm)] text-[var(--color-muted)]">
                         {roleLabel(e.operatorRole)}
                       </span>
                     </TableCell>
-                    <TableCell>
-                      <span dir="ltr" className="font-mono text-[length:var(--text-sm)]">
-                        {e.action}
-                      </span>
-                    </TableCell>
+                    <TableCell>{actionLabel(e.action)}</TableCell>
                     <TableCell>
                       {e.businessId ? (
-                        <span dir="ltr" className="font-mono text-[length:var(--text-sm)]">
-                          {e.businessId.slice(0, 8)}
-                        </span>
+                        (e.businessName ?? (
+                          <span className="text-[var(--color-muted)]">
+                            {t('ops.activity.businessUnreadable', 'Business {id}', {
+                              id: e.businessId.slice(0, 8),
+                            })}
+                          </span>
+                        ))
                       ) : (
-                        '—'
+                        <span className="text-[var(--color-muted)]">
+                          {t('ops.activity.noBusiness', 'No business')}
+                        </span>
                       )}
                     </TableCell>
                     <TableCell>{e.reasonCode ? reasonLabel(e.reasonCode) : '—'}</TableCell>
-                    <TableCell>
+                    <TableCell className="whitespace-nowrap">
                       <span dir="ltr">{e.ticket ?? '—'}</span>
                     </TableCell>
                     <TableCell>
@@ -291,7 +316,8 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
             </Table>
           </div>
           {load.nextCursor && (
-            <div>
+            <div className="flex flex-col items-start gap-2">
+              <FormErrorSummary message={load.moreError} />
               <Button variant="outline" onPress={more} isDisabled={load.more}>
                 {load.more ? <Spinner size="sm" tone="current" decorative /> : null}
                 {t('ops.activity.more', 'Show older entries')}
@@ -305,7 +331,7 @@ function ActivityWork({ title, canExport }: { title: string; canExport: boolean 
 }
 
 function ResultBadge({ result, code }: { result: string; code: string | null }) {
-  const suffix = code ? ` · ${code}` : '';
+  const suffix = code ? ` · ${resultCodeLabel(code)}` : '';
   switch (result) {
     case 'done':
       return <Badge variant="success">{t('ops.activity.result.done', 'Done')}</Badge>;
