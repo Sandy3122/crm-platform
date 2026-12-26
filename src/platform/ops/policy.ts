@@ -20,6 +20,11 @@ export interface OpsActionRule {
   ticket?: true;
   /** the authenticator code within the last 10 minutes */
   stepUp?: true;
+  /**
+   * M17-17 (05f section 49 point 2): the authenticator code entered AT THIS MOMENT, sent in the body as `code` and verified by
+   * the router after this table allowed the action and before the handler runs; an earlier step-up does not count.
+   */
+  codeNow?: true;
 }
 
 const ALL: readonly OperatorRole[] = ['owner', 'support', 'billing'];
@@ -56,8 +61,15 @@ export const OPS_ACTIONS = {
   // staff of a business, support access, the founder look (M17-15 to M17-17)
   'staff.second_factor_reset': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'staff.ip_allowlist_clear': { roles: OWNER_SUPPORT, reason: true, ticket: true },
-  'support_access.request': { roles: OWNER_SUPPORT, reason: true },
-  'founder_look.start': { roles: OWNER, reason: true, stepUp: true },
+  // M17-16: a ticket too, as the command and requestOperatorAccess ask (it reaches the business's list and audit)
+  'support_access.request': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'support_access.read': { roles: OWNER_SUPPORT },
+  'support_access.open': { roles: OWNER_SUPPORT },
+  // M17-17 (05f section 49): owners only; the start needs the authenticator code at that moment, a reason and a ticket
+  'founder_look.start': { roles: OWNER, reason: true, ticket: true, codeNow: true },
+  'founder_look.read': { roles: OWNER },
+  'founder_look.open': { roles: OWNER },
+  'founder_look.end': { roles: OWNER },
   // our team and the activity log (M17-18)
   'operator.read': { roles: OWNER },
   'operator.invite': { roles: OWNER, reason: true, stepUp: true },
