@@ -4143,3 +4143,33 @@ start, a transactional template, a short window. A hard count (a lock per number
 ### Sources
 `05c` PADR-035 and PADR-048; `05e` §12.1 point 2; 05f sections 22 (PADR-088) and 36; `docs/knowledge/claude/14` lines 239-240;
 `src/platform/messaging/send.ts` (`numberCapHit`, `automatedRule`, `check`), `src/app/workflow-messaging.ts`; the M16-08f plan.
+
+### Addition (2026-12-26, M16-08f part F2)
+Recorded under the same instruction, the recommended option taken; owner-decision list item 149 says it in plain words.
+- **A. The count by number is exact.** For an automated message without a booking, the request takes a lock per business and
+  number (its keyed hash, never the number) before it counts, held to the end of its transaction, so two requests at the
+  same moment cannot both pass. Booking messages are unchanged. For these messages the sentence "The count is soft" of
+  point 2 and the risk "one message over the cap at most per race" no longer hold.
+- **B. An answer needs a proven request.** The lead came in through a website form, an incoming webhook or a Meta lead
+  form (recorded once, by lead intake, as the lead's request channel), its first touch is `captured`, and the 24 hours of
+  point 1 count from the earlier of the request time and when the lead was stored, so a time in the future never helps. An
+  incoming webhook may name the field that says when the person sent the request; when it is named but missing or cannot be
+  read, the lead is made without a proven request. Leads typed by staff, sent through the public API or loaded get no
+  automatic answer and no Task for it; they may get marketing with a recorded yes.
+- **C. An answer is never sent more than 24 hours after the request.** A message held past that (a merge proposal, a
+  suspension) ends, and staff get one Task on the lead.
+- **D. Lead messages, answers included, are not sent while the business is suspended** (skipped before queueing, held
+  once queued) **and count against the plan allowance.** Both exceptions stay for
+  messages about a booking only.
+- **E. A restore or a move ends waiting lead runs that still have a message ahead** (reason `restored`, no Task); the
+  operator's list gives the number per automation. **A message step about a lead runs at most 24 hours after it became
+  due**: past that it is `expired` on the run (staff read "It was too late to do this"), no Task, and the Setup goes on, so
+  resuming a paused automation never sends an old chase.
+- **F. The same 24 hours hold for a message step about a booking:** more than 24 hours past its due time (a paused automation
+  resumed, a long worker stop) it is `expired`, no Task, and the run goes on; a reminder before a visit still ends at the
+  visit's start, and no booking message goes out after the visit started (as before). PADR-088 is otherwise unchanged.
+
+Also built with F2, inside points 5 to 7 as written: the run of a lead whose answer is refused by the action's own checks goes on (an author's explicit `consent` or `template_usable` guard that fails still stops the Setup there, as for a booking, and makes the Task); the guard `contact_not_erased` now passes for a live lead (before, every lead failed it);
+an answer refused for a STOP or a full day makes one Task per automation, person and day; a lead message refused by the
+hourly count or for a missing marketing yes makes none; an unknown first name is filled with "there" (English; Arabic has
+its own word; other languages fall back to English).

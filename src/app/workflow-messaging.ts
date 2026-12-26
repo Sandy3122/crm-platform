@@ -21,19 +21,31 @@
 //    now when that has passed), keyed by the step, once; a marketing step makes no Task (nothing is owed).
 //  * Permission to publish: `conversations.manage`, the permission a person needs to write to a patient by hand
 //    (`messages.send`, named as an example in `05d` 135, does not exist).
+//  * M16-08f F2 (05f §47 points 1 to 7 and its addition of 2026-12-26): an automation about a LEAD may send a message too
+//    (`leadSend`). To the lead's Contact as it is now, on the first usable phone, from the lead's Location only, filled from
+//    `first_name` and `location_name` only. An "answer" (`category: transactional`) needs the start "new lead", a proven
+//    request (`request_channel`, provenance `captured`) and less than 24 hours since it; everything else is marketing and
+//    needs a recorded yes. Always under the strict rule of the send path (no booking): STOP on any number of the business,
+//    one an hour per automation and number, 10 a day per number. A refusal skips the step and the Setup goes on; an answer
+//    that cannot go gives staff one Task on the lead. The booking part below is unchanged.
 
 import { getContact, listContactPoints } from '../modules/contact/index.ts';
+import { type InquiryCtx, leadRequestOf } from '../modules/inquiry/index.ts';
 import { createTask, DEADLINE_TASK_TYPE, type TaskCtx } from '../modules/task/index.ts';
-import type { ActionRequest } from '../platform/automation/engine.ts';
-import type { ActionResult, AutomationRegistry } from '../platform/automation/registry.ts';
+import { type ActionRequest, DAY_KEY } from '../platform/automation/engine.ts';
+import type { ActionPublisher, ActionResult, AutomationRegistry } from '../platform/automation/registry.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import { sql, type TenantTx } from '../platform/db/index.ts';
+import { ProblemError } from '../platform/http/problems.ts';
 import { changePayload, confirmPayload } from '../platform/inbound/booking-reply.ts';
 import { canSendTemplate, getTemplate } from '../platform/inbound/index.ts';
-import { getLocationLocale, localDateTime } from '../platform/locale/index.ts';
-import { SEND_KIND, type SendPath } from '../platform/messaging/send.ts';
+import { getLocationLocale, localDateTime, unknownNameWord } from '../platform/locale/index.ts';
+import { SEND_KIND, type SendNotes, type SendPath } from '../platform/messaging/send.ts';
 import { notificationGate } from '../platform/notifications/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
+import { NEW_CONTACT_NAME } from './inbound-identity.ts';
+import { NEW_LEAD_NAME } from './lead-intake.ts';
+import { lockLead } from './workflow-lead.ts';
 
 const DAY = 86_400_000;
 const DEADLINE_LEAD_MS = 24 * 3_600_000;
@@ -49,6 +61,23 @@ export type ApprovedField = (typeof APPROVED_FIELDS)[number];
 const FIELD = new Set<string>(APPROVED_FIELDS);
 const VAR_PREFIX = 'var_';
 const CATEGORIES = new Set(['transactional', 'marketing']);
+/** M16-08f: the fields a message about a lead may be filled from (no visit: no date, no time) */
+const LEAD_FIELDS = new Set<string>(['first_name', 'location_name']);
+/** M16-08f (05f §47 point 1): an answer goes within 24 hours of the person's request */
+const ANSWER_WINDOW_MS = 24 * 3_600_000;
+/** the one start an answer may follow ("new lead") */
+const ANSWER_TRIGGER = 'inquiry.created';
+/**
+ * A message step runs at most this long after it became due (05f §47 addition, points E and F): a lead's, and a booking's,
+ * so a resumed automation or a long worker stop never sends "your visit is in 2 days" hours before the visit, or a review
+ * request a week late. A reminder before a visit still ends at the visit's start (the run's deadline), whichever is first.
+ */
+const MESSAGE_STEP_WINDOW_MS = 24 * 3_600_000;
+/**
+ * What the `consent` guard of a lead step tells `checkSend`: an automated send (the strict STOP rule). `checkSend` reads
+ * only that a workflow asks; it counts no cap and stores nothing, so no id is needed here.
+ */
+const STRICT_PROBE = 'automated_lead_guard';
 
 /**
  * Which attendees a send reaches. `active` (the default) is the people a reminder or a confirmation is for.
@@ -85,6 +114,27 @@ export function checkSendMessageParams(p: Readonly<Record<string, string>>): str
   return null;
 }
 
+/**
+ * M16-08f: the publish rules of a message about a lead (the step's place: the start and the waits before it). An answer only
+ * after "new lead" and only when the waits before it stay under 24 hours; no visit fields, no recipient set, no buttons.
+ */
+export async function checkSendMessageLive(
+  _tx: TenantTx,
+  p: Readonly<Record<string, string>>,
+  publisher: ActionPublisher,
+): Promise<string | null> {
+  if (publisher.entityType !== 'inquiry') return null;
+  if (p.recipients !== undefined || p.reply_buttons !== undefined) return 'field_not_for_lead';
+  for (const [k, v] of Object.entries(p))
+    if (k.startsWith(VAR_PREFIX) && !LEAD_FIELDS.has(v)) return 'field_not_for_lead';
+  if (p.category === 'transactional') {
+    if (publisher.triggerEvent !== undefined && publisher.triggerEvent !== ANSWER_TRIGGER)
+      return 'answer_not_allowed';
+    if ((publisher.waitBeforeMs ?? 0) >= ANSWER_WINDOW_MS) return 'answer_too_late';
+  }
+  return null;
+}
+
 export interface WorkflowMessagingDeps {
   clock: Clock;
   registry: WorkRegistry;
@@ -115,10 +165,22 @@ export function registerWorkflowMessaging(
     emits: [],
     noEmitReason: 'the send path records delivery states, not business events (M4-07, PADR-081)',
     // a step that declares itself transactional (a reminder, a confirmation) is never held by the allowance; the
-    // template check below refuses a transactional step whose template is classed as marketing
-    transactional: (params) => params.category === 'transactional',
+    // template check below refuses a transactional step whose template is classed as marketing. M16-08f (05f §47
+    // addition D): both exceptions are for a booking only; an answer to a lead counts and is not sent while suspended
+    transactional: (params, record) =>
+      params.category === 'transactional' && (record === undefined || record.entityType === 'booking'),
     checkParams: checkSendMessageParams,
-    entityTypes: ['booking'],
+    checkParamsLive: checkSendMessageLive,
+    // the builder says it: a lead with no name given gets the neutral word (05f §47 point 6), never "Lead"
+    warningsOf: async (_tx, p, publisher) =>
+      publisher.entityType === 'inquiry' &&
+      Object.entries(p).some(([k, v]) => k.startsWith(VAR_PREFIX) && v === 'first_name')
+        ? [{ field: 'first_name', code: 'first_name_may_be_unknown' }]
+        : [],
+    // a message is worth sending only for 24 hours after its step became due (a resumed automation, a long worker stop)
+    stepDropAfterMs: (entityType) =>
+      entityType === 'inquiry' || entityType === 'booking' ? MESSAGE_STEP_WINDOW_MS : undefined,
+    entityTypes: ['booking', 'inquiry'],
   });
   automation.registerActionImpl('send_message', sendMessageAction(deps));
   registerMessagingGuards(automation, deps);
@@ -139,12 +201,23 @@ function registerMessagingGuards(automation: AutomationRegistry, deps: WorkflowM
     failCode: 'template_not_usable',
     actions: ['send_message'],
     async check(tx, entity, step) {
-      if (entity.type !== 'booking' || !step) return false; // fail closed: nothing to judge it on
+      if (!step) return false; // fail closed: nothing to judge it on
+      // M16-08f: a lead's template is the one of the lead's Location
+      if (entity.type === 'inquiry') {
+        const location = await leadLocationOf(tx, entity.id);
+        return location !== undefined && 'template' in (await stepTemplate(tx, location, step.params));
+      }
+      if (entity.type !== 'booking') return false;
       const booking = await bookingOf(tx, entity.id);
       return 'template' in (await stepTemplate(tx, booking.location_id, step.params));
     },
     // the visit still needs its transactional message: staff get the same one Task the action would have made
     async onFail(tx, a) {
+      // M16-08f: an answer to a lead that cannot go: one Task on the lead, as the action makes
+      if (a.entity.type === 'inquiry' && a.step.params.category === 'transactional') {
+        await leadTask(deps, tx, a.entity.id, { key: a.key, reason: '', run: a.run });
+        return;
+      }
       if (a.entity.type !== 'booking' || a.step.params.category !== 'transactional') return;
       const booking = await bookingOf(tx, a.entity.id);
       await visitDeadlineTask(deps, tx, booking, { key: a.key, reason: '', run: a.run });
@@ -159,9 +232,26 @@ function registerMessagingGuards(automation: AutomationRegistry, deps: WorkflowM
       const send = deps.sendPath();
       // loud, as the action is: a worker without the send path must retry, never record a false consent_missing
       if (!send) throw new Error('consent guard: no send path wired');
-      if (entity.type !== 'booking' || !step) return false; // fail closed
+      if (!step) return false; // fail closed
       const { template, language, category } = step.params;
       if (!template || !language || !category) return false;
+      // M16-08f: a lead's one recipient, under the strict rule (a STOP on any number of the business counts)
+      if (entity.type === 'inquiry') {
+        const who = await leadRecipientOf(tx, entity.id);
+        if (!who) return true; // nobody to ask about: the action skips with `no_recipient` and tells staff
+        const res = await send.checkSend(tx, {
+          category: category === 'transactional' ? 'transactional' : 'deferrable',
+          locationId: who.locationId,
+          senderKey: who.digits,
+          to: { kind: 'phone', digits: who.digits },
+          contactId: who.contactId,
+          contactPointId: who.pointId,
+          content: { kind: 'template', templateName: template, language, bodyValues: {} },
+          automationWorkflowId: STRICT_PROBE,
+        });
+        return res.ok || (res.code !== 'consent_missing' && res.code !== 'opted_out');
+      }
+      if (entity.type !== 'booking') return false;
       const booking = await bookingOf(tx, entity.id);
       const { recipients } = await recipientsOf(tx, entity.id, recipientSetOf(step.params.recipients));
       // nobody to ask about: the action ends the run `no_recipient` and tells staff; that is not a consent question
@@ -184,6 +274,10 @@ function registerMessagingGuards(automation: AutomationRegistry, deps: WorkflowM
     },
     // one behaviour with the action: a transactional step nobody may receive still gets the visit's one staff Task
     async onFail(tx, a) {
+      if (a.entity.type === 'inquiry' && a.step.params.category === 'transactional') {
+        await leadTask(deps, tx, a.entity.id, { key: a.key, reason: '', run: a.run });
+        return;
+      }
       if (a.entity.type !== 'booking' || a.step.params.category !== 'transactional') return;
       const booking = await bookingOf(tx, a.entity.id);
       await visitDeadlineTask(deps, tx, booking, { key: a.key, reason: '', run: a.run });
@@ -295,12 +389,8 @@ async function recipientsOf(
   for (const a of rows.rows) {
     const c = await getContact(tx, a.contact_id);
     if (!c || c.status !== 'active') continue; // merged and erased Contacts get nothing, and nobody is owed a Task
-    // the primary phone point first: a landline or an opted-out second number must not hide a good one
-    const point = (await listContactPoints(tx, c.id))
-      .filter((p) => p.kind === 'phone')
-      .sort((x, y) => Number(y.isPrimary) - Number(x.isPrimary))[0];
-    const digits = point?.value.replace(/^\+/, '') ?? '';
-    if (!point || !/^[1-9]\d{5,14}$/.test(digits)) {
+    const phone = await firstPhoneOf(tx, c.id);
+    if (!phone) {
       unreachable++;
       continue;
     }
@@ -308,11 +398,223 @@ async function recipientsOf(
       attendeeId: a.id,
       contactId: c.id,
       firstName: c.name.trim().split(/\s+/)[0] ?? '',
-      pointId: point.id,
-      digits,
+      ...phone,
     });
   }
   return { recipients: out, unreachable };
+}
+
+/**
+ * A Contact's first usable phone number, the primary point first (a landline or an opted-out second number must not hide a
+ * good one). One rule for a visit's attendees and a lead's Contact. Null: none that WhatsApp can reach.
+ */
+async function firstPhoneOf(
+  tx: TenantTx,
+  contactId: string,
+): Promise<{ pointId: string; digits: string } | null> {
+  const point = (await listContactPoints(tx, contactId))
+    .filter((p) => p.kind === 'phone')
+    .sort((x, y) => Number(y.isPrimary) - Number(x.isPrimary))[0];
+  const digits = point?.value.replace(/^\+/, '') ?? '';
+  if (!point || !/^[1-9]\d{5,14}$/.test(digits)) return null;
+  return { pointId: point.id, digits };
+}
+
+// ---- M16-08f F2: a message about a lead ----------------------------------------------------------------------------
+
+/** The lead's Location; undefined: no such lead here. */
+async function leadLocationOf(tx: TenantTx, inquiryId: string): Promise<string | undefined> {
+  const r = await sql<{ location_id: string }>`
+    select location_id from inquiry.inquiry where id = ${inquiryId}`.execute(tx.db);
+  return r.rows[0]?.location_id;
+}
+
+/** The lead's Contact as it is now (an active one) with its first usable phone, and the lead's Location. */
+async function leadRecipientOf(
+  tx: TenantTx,
+  inquiryId: string,
+): Promise<{
+  contactId: string;
+  firstName: string;
+  pointId: string;
+  digits: string;
+  locationId: string;
+} | null> {
+  const r = await sql<{ contact_id: string; location_id: string }>`
+    select contact_id, location_id from inquiry.inquiry where id = ${inquiryId}`.execute(tx.db);
+  const lead = r.rows[0];
+  if (!lead) return null;
+  const c = await getContact(tx, lead.contact_id);
+  if (!c || c.status !== 'active') return null;
+  const phone = await firstPhoneOf(tx, c.id);
+  if (!phone) return null;
+  const name = c.name.trim();
+  // a name nobody gave is stored as "Lead" (a form) or "WhatsApp contact" (a chat): never sent as a first name
+  const known = name !== '' && name !== NEW_LEAD_NAME && name !== NEW_CONTACT_NAME;
+  return {
+    contactId: c.id,
+    firstName: known ? (name.split(/\s+/)[0] ?? '') : '',
+    ...phone,
+    locationId: lead.location_id,
+  };
+}
+
+/** The one staff Task a lead gets when its answer cannot go: customer words, due now, on the lead and its Location. */
+async function leadTask(
+  deps: WorkflowMessagingDeps,
+  tx: TenantTx,
+  inquiryId: string,
+  a: { key: string; reason: string; run: { id: string; workflowId: string; correlationId: string } },
+): Promise<void> {
+  const location = await leadLocationOf(tx, inquiryId);
+  if (location === undefined) return; // the lead is gone: nobody to answer
+  const c: TaskCtx = {
+    tx,
+    clock: deps.clock,
+    registry: deps.registry,
+    actor: { actorType: 'automation', actorId: a.run.workflowId, correlationId: a.run.correlationId },
+    origin: 'automation',
+  };
+  await createTask(c, {
+    typeCode: DEADLINE_TASK_TYPE,
+    title: 'automatic answer to the customer could not be sent: answer them another way',
+    inquiryId,
+    locationId: location,
+    dueAt: deps.clock.now(),
+    // `key` is the step's own (once per step and reason), or a day key (once per automation, person and day)
+    executionKey: a.key.startsWith('wf_cap:') ? a.key : `wf_blocked:${a.key}${a.reason}`,
+    workflowRunId: a.run.id,
+  });
+}
+
+/**
+ * The lead part of `send_message` (M16-08f F2). Every check, in order, with the code the step is skipped with; the Setup goes
+ * on after each (05f §47 point 5), except a lead that is gone (the run stops) and a lead busy with an erasure or a merge
+ * (the step waits). An answer that cannot go gives staff one Task; a marketing step that cannot go gives none.
+ */
+async function leadSend(
+  deps: WorkflowMessagingDeps,
+  send: SendPath,
+  tx: TenantTx,
+  req: ActionRequest,
+): Promise<ActionResult> {
+  const { template, language, category } = req.params;
+  if (!template || !language || !category) throw new Error('send_message_bad_params'); // publish refused these
+  const answer = category === 'transactional';
+  const now = deps.clock.now();
+  const c: InquiryCtx = {
+    tx,
+    clock: deps.clock,
+    registry: deps.registry,
+    actor: { actorType: 'automation', actorId: req.run.workflowId, correlationId: req.run.correlationId },
+    origin: 'automation',
+  };
+  // 1-2: the lead, locked without waiting: busy (an erasure, a merge) waits; gone stops the run
+  const lead = await lockLead(c, req);
+  if (lead === 'busy' || 'stopped' in lead) return lead;
+  const task = (reason: string): Promise<void> =>
+    leadTask(deps, tx, lead.id, { key: req.key, reason, run: req.run });
+  const cannot = async (code: string, reason = ''): Promise<ActionResult> => {
+    if (answer) await task(reason);
+    return { skipped: code };
+  };
+
+  // 3-5: an answer needs the start "new lead", a proven request and less than 24 hours since it (05f §47 addition B)
+  let dropAfter = req.dropAfter ?? undefined;
+  if (answer) {
+    // the start of the version the run is pinned to (as the engine reads it), else the live one
+    const trigger = (
+      await sql<{ trigger_event: string }>`
+        select coalesce(v.trigger_event, w.trigger_event) as trigger_event
+          from platform.workflow_run r
+          join platform.workflow w on w.id = r.workflow_id
+          left join platform.workflow_version v on v.workflow_id = r.workflow_id and v.version = r.workflow_version
+         where r.id = ${req.run.id}`.execute(tx.db)
+    ).rows[0]?.trigger_event;
+    const request = await leadRequestOf(tx, lead.id);
+    // no proven request (typed by staff, the public API, a load, an unusable "submitted at"): nothing is owed, no Task
+    if (
+      trigger !== ANSWER_TRIGGER ||
+      !request ||
+      request.channel === null ||
+      request.provenance !== 'captured' ||
+      request.firstTouchAt === null
+    )
+      return { skipped: 'answer_not_allowed' };
+    // the earlier of the request and when the lead was stored: a time in the future never helps
+    const requestAt = Math.min(request.firstTouchAt.getTime(), request.createdAt.getTime());
+    if (now.getTime() - requestAt >= ANSWER_WINDOW_MS) return cannot('answer_too_late');
+    // never sent more than 24 hours after the request, also when held (a merge proposal, a suspension): addition C
+    const answerEnd = new Date(requestAt + ANSWER_WINDOW_MS);
+    if (!dropAfter || answerEnd < dropAfter) dropAfter = answerEnd;
+  }
+
+  // 6: the template of the lead's Location, its category agreeing (never relabelled)
+  const resolved = await stepTemplate(tx, lead.locationId, req.params);
+  if ('code' in resolved) return cannot(resolved.code);
+  // 7: the lead's Contact as it is now, on its first usable phone
+  const who = await leadRecipientOf(tx, lead.id);
+  if (!who) return cannot('no_recipient');
+  const locationName = (
+    await tx.db
+      .selectFrom('platform.location')
+      .select('name')
+      .where('id', '=', lead.locationId)
+      .executeTakeFirst()
+  )?.name;
+  if (!locationName) return cannot('no_location_locale');
+  const bodyValues: Record<string, string> = {};
+  for (const [k, v] of Object.entries(req.params)) {
+    if (!k.startsWith(VAR_PREFIX)) continue;
+    const variable = k.slice(VAR_PREFIX.length);
+    if (v === 'first_name') bodyValues[variable] = who.firstName || unknownNameWord(language);
+    else if (v === 'location_name') bodyValues[variable] = locationName;
+    else throw new Error('send_message_bad_params'); // publish refused visit fields for a lead
+  }
+
+  // 8-15: the one send path, under the strict rule (no booking): connection, STOP anywhere, consent, hold, caps, window
+  const notes: SendNotes = {};
+  let res: Awaited<ReturnType<SendPath['requestSend']>>;
+  try {
+    res = await send.requestSend(
+      tx,
+      {
+        category: answer ? 'transactional' : 'deferrable',
+        locationId: lead.locationId,
+        contactId: who.contactId,
+        contactPointId: who.pointId,
+        senderKey: who.digits,
+        to: { kind: 'phone', digits: who.digits },
+        content: { kind: 'template', templateName: template, language, bodyValues },
+        // one key per lead step, without the Contact: a merge cannot make a second one
+        idempotencyKey: `${req.key}|lead`,
+        automationWorkflowId: req.run.workflowId,
+        ...(dropAfter ? { dropAfter } : {}),
+        correlationId: req.run.correlationId,
+      },
+      notes,
+    );
+  } catch (e) {
+    // the number is being erased right now: the step looks again in a few seconds
+    if (e instanceof ProblemError && e.code === 'request_in_progress') return 'busy';
+    throw e;
+  }
+  if (res.ok) return 'handed_off';
+  // a marketing message nobody may receive is the normal case: nothing is owed
+  if (res.code === 'consent_missing') return { skipped: res.code };
+  // the hour of this automation is full: the person got its message less than an hour ago, no Task
+  if (res.code === 'conversation_cap' && notes.cap !== 'day') return { skipped: res.code };
+  // a STOP or a full day: one Task per automation, person and day, whatever the number of leads
+  if (res.code === 'opted_out' || res.code === 'conversation_cap') {
+    if (answer)
+      await leadTask(deps, tx, lead.id, {
+        key: `wf_cap:${req.run.workflowId}:${who.contactId}:${DAY_KEY(now)}`,
+        reason: '',
+        run: req.run,
+      });
+    return { skipped: res.code };
+  }
+  return cannot(res.code);
 }
 
 function fieldValue(
@@ -332,6 +634,7 @@ export function sendMessageAction(deps: WorkflowMessagingDeps) {
   return async (tx: TenantTx, req: ActionRequest): Promise<ActionResult> => {
     const send = deps.sendPath();
     if (!send) throw new Error('send_message: no send path wired'); // loud: a worker without it must not skip silently
+    if (req.run.entityType === 'inquiry') return leadSend(deps, send, tx, req);
     if (req.run.entityType !== 'booking') throw new Error('send_message_unsupported_record');
     const { template, language, category } = req.params;
     if (!template || !language || !category) throw new Error('send_message_bad_params'); // publish refused these

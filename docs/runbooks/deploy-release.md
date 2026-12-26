@@ -232,6 +232,8 @@ an earlier build (`af908ec1`) started on 78 with 79 and 80 missing, ready, no wa
 
 **B8. The worker, then the API.** [Mac: one copy of each, not a rolling deployment] Start the new worker first, then the new API copies one after the other. Stop an old copy only when a new one is ready.
 
+**A release with M16-08f part F2 (messages of an automation about a lead): workers first, and no old worker left.** Start the new workers, then stop EVERY old worker, and only then start the first new API copy. An old worker cannot run a lead message: it fails and is tried again until a new worker takes it, or it ends in the dead letters (nothing is sent twice, nothing silently). An old API cannot publish one. (`05f` §47, release order.)
+
 ```
 NODE_ENV=production npm run start:worker
 NODE_ENV=production npm run start:api

@@ -115,7 +115,16 @@ export interface ActionDef {
    * plan's monthly allowance is used up (PADR-022). Anything not marked is held once the budget and its grace are
    * over. A step whose kind has any transactional action registered is never held (patient safety over exact quotas).
    */
-  transactional?: boolean | ((params: Readonly<Record<string, string>>) => boolean);
+  transactional?:
+    | boolean
+    | ((params: Readonly<Record<string, string>>, record?: { entityType: string }) => boolean);
+  /**
+   * M16-08f: how long after it became due a step of this action is still worth running, by the run's record type
+   * (a message about a lead: 24 hours). Past it the step is `expired` on the run and the run goes on to its next step,
+   * so resuming a paused automation never sends an old message. It only shortens the run's own deadline. Absent or
+   * undefined for a record type: the run's deadline and the step's own `dropAfterMs` apply, as before.
+   */
+  stepDropAfterMs?: (entityType: string) => number | undefined;
   /**
    * The record types of the trigger this action can serve (`booking`, `contact` ...). A workflow whose trigger is about
    * another record type is refused at publish, instead of publishing fine and failing on every run. Absent: any.
@@ -186,6 +195,13 @@ export interface ActionPublisher {
   access: any;
   /** the record type of the trigger the definition starts from */
   entityType: string | undefined;
+  /** M16-08f: the trigger's event type, where the publish knows it */
+  triggerEvent?: string;
+  /**
+   * M16-08f: the longest time the waits before this step in its Setup can add up to (Infinity: a wait anchored on a
+   * record field). Given by the publish for a whole definition; absent when one row is checked alone.
+   */
+  waitBeforeMs?: number;
 }
 
 /** One value of a record a "set a field" step may copy (M16-08c part 2): never a value, only where to find one. */
