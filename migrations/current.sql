@@ -3,9 +3,10 @@
 -- M17-08 / M17-09 (PADR-097, PADR-102, the operator console). Number given at db:commit. Expand only: grants, one trigger
 -- and one new platform table; an older release neither writes the plan catalogue nor reads the new table.
 --
--- 1. The plan editor (Platform -> Plans, owner only): the console writes platform.plan as crm_app (src/platform/limits
---    plan-editor.ts, in one transaction with its activity-log row). Until now only migrations wrote it. crm_app may insert
---    a plan and change its limits and bounds; never its code, never delete one (tenant_plan refers to it).
+-- 1. The plan editor (Platform -> Plans, owner only): the console writes platform.plan as crm_provisioner (src/platform/
+--    limits/plan-editor.ts), the role that already writes platform.tenant_plan; crm_app keeps reading it only. Until now
+--    only migrations wrote it. The provisioner may insert a plan and change its limits and bounds; never its code, never
+--    delete one (tenant_plan refers to it).
 --    A guard trigger refuses a catalogue row the override check of platform.tenant_plan could not live with: every limit a
 --    whole number >= 0, a bounds entry for each limit and none other, min and max whole numbers with
 --    0 <= min <= value <= max. The message names no value. (Whether a business's override still fits new bounds is asked
