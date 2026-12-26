@@ -16,6 +16,7 @@ import type { BoundLogger } from '../log/index.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
+import type { SecretStore } from '../secrets/index.ts';
 import { createPlatformSigner } from '../security/jwt.ts';
 import type { WebAuthnSite } from '../security/webauthn.ts';
 import type { WorkRegistry } from '../work/index.ts';
@@ -39,6 +40,7 @@ import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
+import { registerPaymentHookRoutes } from './routes/payment-hooks.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
@@ -171,6 +173,11 @@ export function buildServer(deps: {
   clientUsage?: UsageFlushPort;
   /** M12-12b: the webhook endpoint routes exist only when it is given; without a secret store no key can be made (503) */
   webhookEndpoints?: Pick<WebhookEndpointDeps, 'egress' | 'secrets'>;
+  /**
+   * M17-12 (PADR-097 amendment 1 point 7): the Razorpay and Stripe callbacks `/ops-hooks/razorpay` and `/ops-hooks/stripe`
+   * are served when the secret store is given (their signing secrets live there); with no secret stored every call is 401.
+   */
+  paymentHooks?: { secrets: SecretStore };
   /** M12-16: the deprecated routes and fields (default: the one table in deprecation.ts); tests pass their own */
   deprecations?: readonly DeprecatedPart[];
 }): ApiServer {
@@ -430,6 +437,19 @@ export function buildServer(deps: {
       limiter: new RateLimiter(clock, config.rateLimit),
       parkKey: gallaboxKey,
       ...(deps.gallabox?.delivery ? { delivery: deps.gallabox.delivery } : {}),
+    });
+  }
+
+  if (deps.paymentHooks) {
+    if (!deps.registry)
+      throw new Error('payment callbacks need the work registry (recording is a work item)');
+    registerPaymentHookRoutes(app, {
+      db,
+      log,
+      clock,
+      registry: deps.registry,
+      secrets: deps.paymentHooks.secrets,
+      limiter: new RateLimiter(clock, config.rateLimit),
     });
   }
 
