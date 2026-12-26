@@ -6,15 +6,25 @@
 // The API sends no click id and no visitor id, so none can appear here: this page cannot say that one is kept, or until
 // when (open point for the API owner, in the task file).
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router';
 import { api, unwrap } from '@/api/client';
 import { ApiError } from '@/api/errors';
 import { RecordSection } from '@/components/patterns/record-page';
 import { ErrorState, LoadingState } from '@/components/patterns/states';
 import { formatDateTime } from '@/lib/format';
 import { FieldList } from '@/records/display';
+import { textLink } from '@/records/link-style';
 import { useLocations } from '@/records/lookups';
 import { t } from '@/records/t';
-import { otherValues, type Touch, type TouchKind, touchesToShow, usualValue } from './visit-rules';
+import { MEANING_PATH } from '../ads/rules';
+import {
+  hasUnnamedValue,
+  otherValues,
+  type Touch,
+  type TouchKind,
+  touchesToShow,
+  usualValue,
+} from './visit-rules';
 
 const usualLabel = (name: string): string => {
   switch (name) {
@@ -141,6 +151,14 @@ export function LeadVisit({ id, locationId }: { id: string; locationId: string }
           <TouchFields touch={touch} kind={kind} zone={zone} />
         </div>
       ))}
+      {touches.some(({ touch }) => hasUnnamedValue(touch.values)) ? (
+        // a value shown by its URL name has no label or meaning yet; the page it leads to says plainly when a person may not use it
+        <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+          <Link to={MEANING_PATH} className={textLink}>
+            {t('leads.visit.meaningLink', 'Give values a meaning')}
+          </Link>
+        </p>
+      ) : null}
     </RecordSection>
   );
 }

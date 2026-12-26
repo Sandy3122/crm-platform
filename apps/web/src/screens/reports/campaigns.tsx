@@ -36,6 +36,8 @@ import type { MonthRange } from './range';
 const NUM = 'border-b border-[var(--color-line)] px-3 py-2 text-end tabular-nums';
 const ALL = '__all__';
 const STAGES_PAGE = '/settings/lead-settings/stages';
+/** Ads > Meaning of values: where a URL value gets its meaning (a person without the right is told so there) */
+const MEANING_PAGE = '/ads/meaning';
 
 const leads = (): string => lower(entityLabel('inquiry', 'many'));
 
@@ -183,6 +185,11 @@ export function CampaignSection({ range }: { range: MonthRange }) {
             'reports.campaigns.noGroups.description',
             'A grouping appears here once a URL value has a meaning.',
           )}
+          action={
+            <Link to={MEANING_PAGE} className="underline underline-offset-2">
+              {t('reports.campaigns.meaningLink', 'Give values a meaning')}
+            </Link>
+          }
         />
       ) : groups.status !== 'success' ? (
         <ReportBody query={groups} isEmpty={false}>
@@ -334,6 +341,14 @@ export function CampaignSection({ range }: { range: MonthRange }) {
                     {leftOut(data.rows).map((k) => (
                       <Note key={k} kind={`campaign-${k}`}>
                         {noteWords(k, group.label)}
+                        {k === 'not_mapped' ? (
+                          <>
+                            {' '}
+                            <Link to={MEANING_PAGE} className="underline underline-offset-2">
+                              {t('reports.campaigns.meaningLink', 'Give values a meaning')}
+                            </Link>
+                          </>
+                        ) : null}
                       </Note>
                     ))}
                   </div>

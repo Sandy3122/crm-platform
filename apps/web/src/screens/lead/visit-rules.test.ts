@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { otherValues, touchesToShow, usualValue } from './visit-rules';
+import { hasUnnamedValue, otherValues, touchesToShow, usualValue } from './visit-rules';
 
 const touch = (at: string, values: { name: string; label: string | null; value: string }[] = []) => ({
   at,
@@ -30,5 +30,14 @@ describe('the lead page visit rules', () => {
     expect(usualValue(values, 'utm_source')).toBe('newsletter');
     expect(usualValue(values, 'utm_medium')).toBeUndefined();
     expect(otherValues(values).map((v) => v.name)).toEqual(['promo']);
+  });
+
+  it('points to the meaning page only when a kept value has no label', () => {
+    const named = [{ name: 'promo', label: 'Promotion', value: 'spring' }];
+    const bare = [{ name: 'ref', label: null, value: 'friend' }];
+    expect(hasUnnamedValue(named)).toBe(false);
+    expect(hasUnnamedValue([...named, ...bare])).toBe(true);
+    // the five usual names are drawn on their own and never ask for a label
+    expect(hasUnnamedValue([{ name: 'utm_source', label: null, value: 'x' }])).toBe(false);
   });
 });
