@@ -11,6 +11,7 @@
 --    (AES-256-GCM under the identity encryption key, the operator id as additional data) and found by an HMAC of its own
 --    domain ('operator_email'), so an operator who is also staff of a business never collides with iam.identity_email's
 --    unique hash. crm_app may change only the role, the state and when it was disabled; never the address or the identity.
+--    A trigger holds the identity to issuer crm-ops and subject = the operator id. States: invited, active, disabled.
 --  * platform.operator_session: the server-side session behind the cookie __Host-crm_ops_session. Only the HMAC of the
 --    cookie's secret is stored, never the secret. expires_at is the 8-hour end; last_seen_at drives the 30-minute idle end;
 --    step_up_at is the last authenticator code in THIS session (sensitive actions want one within 10 minutes). An ended
@@ -38,7 +39,8 @@ begin
       -- 12-byte IV | 16-byte tag | ciphertext; opens only with this row's id as additional data
       email_ciphertext  bytea not null check (octet_length(email_ciphertext) > 28),
       role              text not null check (role in ('owner', 'support', 'billing')),
-      state             text not null default 'active' check (state in ('active', 'disabled')),
+      -- invited: made by an owner from the panel, not signed in yet (M17-18); the bootstrap makes an active owner
+      state             text not null default 'active' check (state in ('invited', 'active', 'disabled')),
       created_at        timestamptz not null,
       disabled_at       timestamptz,
       constraint operator_disabled_when check ((state = 'disabled') = (disabled_at is not null))
@@ -60,7 +62,8 @@ begin
       expires_at    timestamptz not null,
       step_up_at    timestamptz,
       ended_at      timestamptz,
-      end_reason    text check (end_reason in ('logout', 'idle', 'overall', 'disabled', 'revoked')),
+      end_reason    text check (end_reason in ('logout', 'idle', 'overall', 'disabled', 'revoked', 'role_changed',
+                                               'factor_reset')),
       constraint operator_session_ends_after_start check (expires_at > created_at and last_seen_at >= created_at),
       constraint operator_session_end_has_reason check ((ended_at is null) = (end_reason is null))
     );
@@ -87,7 +90,9 @@ begin
       result_code     text check (result_code ~ '^[a-z][a-z0-9_]{0,63}$'),
       correlation_id  uuid,
       -- PADR-102: the founder look's chosen length (60 to 480 minutes); null for every other action
-      duration_minutes integer check (duration_minutes between 60 and 480)
+      duration_minutes integer check (duration_minutes between 60 and 480),
+      -- an 'attempted' row is joined to its result row by the correlation id
+      constraint operator_action_attempt_correlated check (result <> 'attempted' or correlation_id is not null)
     );
     create index operator_action_at on platform.operator_action (at desc);
     create index operator_action_operator on platform.operator_action (operator_id, at desc);
@@ -99,15 +104,14 @@ begin
 end
 $m17_02$ language plpgsql;
 
--- An ended session stays ended: its end time and reason are written once (the grants allow the update; this keeps it
--- one-way, so a logged-out session cannot be revived by a later bug). A fixed search path: the function names only pg_catalog.
+-- An ended session stays ended: once its end is written, no column of the row changes again (the grants allow the update;
+-- this keeps it one-way, so a logged-out session cannot be revived or stamped by a later bug). A fixed search path: the function names only pg_catalog.
 create or replace function platform.operator_session_guard() returns trigger
   language plpgsql
   set search_path = pg_catalog
   as $$
 begin
-  if old.ended_at is not null
-     and (new.ended_at is distinct from old.ended_at or new.end_reason is distinct from old.end_reason) then
+  if old.ended_at is not null then
     raise exception 'an ended operator session stays ended' using errcode = '23514';
   end if;
   return new;
@@ -116,6 +120,26 @@ $$;
 drop trigger if exists operator_session_guard on platform.operator_session;
 create trigger operator_session_guard before update on platform.operator_session
   for each row execute function platform.operator_session_guard();
+
+-- An operator's identity is its own crm-ops identity: issuer crm-ops and subject = the operator id, checked on every insert
+-- and on any change of the identity column (crm_app cannot change it; this holds the owner role and later code too). So a
+-- staff identity (crm-local or a staff issuer) can never become an operator, and an operator's sign-in never reaches a
+-- business's Membership by accident. iam.identity is insert-only for crm_app, so the pair cannot change afterwards.
+create or replace function platform.operator_identity_guard() returns trigger
+  language plpgsql
+  set search_path = pg_catalog
+  as $$
+begin
+  if not exists (select 1 from iam.identity i
+                  where i.id = new.identity_id and i.issuer = 'crm-ops' and i.subject = new.id::text) then
+    raise exception 'an operator needs its own crm-ops identity (subject = the operator id)' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists operator_identity_guard on platform.operator;
+create trigger operator_identity_guard before insert or update of identity_id, id on platform.operator
+  for each row execute function platform.operator_identity_guard();
 
 -- The activity log is add-only for every role, the owner role included (the grants already refuse crm_app with 42501; this
 -- holds if a later grant is wrong). Removing entries would need a reviewed migration that drops these triggers.
