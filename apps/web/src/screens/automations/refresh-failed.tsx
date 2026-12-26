@@ -12,7 +12,7 @@ export function RefreshFailed({ onRetry }: { onRetry: () => void }) {
       <span>
         {t(
           'builder.refreshFailed',
-          'We could not refresh this page just now. What is on it is kept, and it may be out of date.',
+          'We could not refresh this page. What is on it is kept and may be out of date.',
         )}
       </span>
       <Button variant="outline" size="sm" onPress={onRetry}>

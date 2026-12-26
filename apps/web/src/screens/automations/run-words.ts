@@ -54,11 +54,11 @@ export function statusLine(w: {
       return w.pause_reason === 'circuit_breaker'
         ? t(
             'automations.statusLine.pausedBreaker',
-            'Paused by the safety limit: it tried to act far more often than usual. Check it before you turn it back on.',
+            'Paused by the safety limit: it tried to act far more often than usual. Check it before turning it on.',
           )
         : t(
             'automations.statusLine.pausedManual',
-            'Paused by a person. No new run starts and waiting runs hold where they are.',
+            'Paused by a person. No new run starts; waiting runs hold.',
           );
     case 'archived':
       return t('automations.statusLine.archived', 'Archived. This cannot be undone.');
@@ -159,13 +159,11 @@ const REASONS: Record<string, () => string> = {
     }),
   condition_false: () => t('automations.reason.condition_false', 'a condition was not true'),
   expired: () => t('automations.reason.expired', 'it became due too late to be worth doing'),
-  guard_failed: () => t('automations.reason.guard_failed', 'a check before the step said no'),
   chain_depth_exceeded: () =>
     t('automations.reason.chain_depth_exceeded', 'too many automations started one another'),
   blocked_no_contact: () =>
     t('automations.reason.blocked_no_contact', 'the person this is about could not be worked out'),
   blocked_no_location: () => t('automations.reason.blocked_no_location', 'the record has no Location'),
-  blocked_record_gone: () => t('automations.reason.blocked_record_gone', 'the record is no longer there'),
   blocked_unknown_field: () =>
     t('automations.reason.blocked_unknown_field', 'a field a condition uses is gone or cannot be read'),
   blocked_unknown_operator: () =>
@@ -178,25 +176,6 @@ const REASONS: Record<string, () => string> = {
     t('automations.reason.blocked_wrong_entity', 'the condition does not fit this kind of record'),
   blocked_unreadable: () =>
     t('automations.reason.blocked_unreadable', 'the saved automation is damaged and cannot be read'),
-  setup_not_found: () =>
-    t(
-      'automations.reason.setup_not_found',
-      'the next Setup was removed after this run started, so it did not start',
-    ),
-  hand_on_failed: () =>
-    t(
-      'automations.reason.hand_on_failed',
-      'the run could not hand over to the next Setup, so that Setup did not start',
-    ),
-  reminder_passed_at_opening: () =>
-    t(
-      'automations.reason.reminder_passed_at_opening',
-      'the reminder time had passed while the business was closed, so it was not sent',
-    ),
-  reminder_time_passed: () =>
-    t('automations.reason.reminder_time_passed', 'the reminder time had passed, so it was not sent'),
-  setup_not_matched: () =>
-    t('automations.reason.setup_not_matched', "this Setup's conditions were not met, so it was skipped"),
   blocked_value_expired: () =>
     t(
       'automations.reason.blocked_value_expired',
@@ -220,24 +199,49 @@ const REASONS: Record<string, () => string> = {
     t('automations.reason.blocked_option', 'an option the step names is gone from its list'),
 };
 
-/** One line for a run: its state, and why when the run says why. */
+/** Reasons that say what a step outcome says (under the outcome's code, or another): the same sentence, in the middle of a line. */
+const AS_OUTCOME: Record<string, string> = {
+  guard_failed: 'guard_failed',
+  blocked_record_gone: 'record_gone',
+  setup_not_found: 'setup_not_found',
+  hand_on_failed: 'hand_on_failed',
+  reminder_passed_at_opening: 'reminder_passed_at_opening',
+  reminder_time_passed: 'reminder_time_passed',
+  setup_not_matched: 'setup_not_matched',
+};
+
 /** A reason code as words (the run history's own list); a code this list does not know is shown readable. */
 export function reasonWords(code: string): string {
   const known = REASONS[code];
-  return known ? known() : readable(code);
+  if (known) return known();
+  const same = AS_OUTCOME[code];
+  if (same) {
+    const w = outcomeWord(same);
+    return w.charAt(0).toLocaleLowerCase(i18nLocale()) + w.slice(1);
+  }
+  return readable(code);
 }
 
+/** One line for a run: its state, and why when the run says why. */
 export function runLine(run: { state: RunState; reason: string | null }): string {
   const state = runStateWord(run.state);
   if (!run.reason) return state;
-  const known = REASONS[run.reason];
-  return t('automations.run.withReason', '{state}: {why}', {
-    state,
-    why: known ? known() : readable(run.reason),
-  });
+  return t('automations.run.withReason', '{state}: {why}', { state, why: reasonWords(run.reason) });
 }
 
 /* ---- which Setup a run belongs to ---- */
+
+/** The Setups of a version, for the filter of the run list: id and title; none unless there are several. */
+export function setupChoices(definition: unknown): { id: string; title: string }[] {
+  if (typeof definition !== 'object' || definition === null) return [];
+  const setups = (definition as { setups?: unknown }).setups;
+  if (!Array.isArray(setups) || setups.length <= 1) return [];
+  return setups.flatMap((x) => {
+    const id = (x as { id?: unknown } | null)?.id;
+    const title = (x as { title?: unknown } | null)?.title;
+    return typeof id === 'string' ? [{ id, title: typeof title === 'string' ? title : '' }] : [];
+  });
+}
 
 /** What a run row says about its Setup: nothing, a number (and the Setup's title when it has one), or that it cannot be told. */
 export type RunSetup = { kind: 'none' } | { kind: 'number'; n: number; title: string } | { kind: 'unknown' };
@@ -325,10 +329,7 @@ const OUTCOMES: Record<string, () => string> = {
       'The next Setup was removed after this run started, so it did not start',
     ),
   hand_on_failed: () =>
-    t(
-      'automations.outcome.hand_on_failed',
-      'The run could not hand over to the next Setup, so that Setup did not start',
-    ),
+    t('automations.outcome.hand_on_failed', 'The run could not hand over, so the next Setup did not start'),
   reminder_time_passed: () =>
     t('automations.outcome.reminder_time_passed', 'The reminder time had passed, so it was not sent'),
   reminder_passed_at_opening: () =>
@@ -339,12 +340,49 @@ const OUTCOMES: Record<string, () => string> = {
   conversation_cap: () =>
     t(
       'automations.outcome.conversation_cap',
-      'Not sent: this customer had already received the most automated messages allowed for this hour (from this automation) or this day (from all automations)',
+      'Not sent: this customer had already received the most automated messages allowed for this hour or day',
     ),
   consent_missing: () =>
     t('automations.outcome.consent_missing', 'Not sent: the customer has not agreed to this kind of message'),
   opted_out: () => t('automations.outcome.opted_out', 'Not sent: the customer opted out of messages'),
   no_recipient: () => t('automations.outcome.no_recipient', 'Not sent: there was nobody to send it to'),
+  no_location: () =>
+    t(
+      'automations.outcome.no_location',
+      'Not sent: the record has no Location, so no WhatsApp number to send from',
+    ),
+  no_location_locale: () =>
+    t(
+      'automations.outcome.no_location_locale',
+      "Not sent: the record's Location could not be read, so the message could not be filled in",
+    ),
+  answer_not_allowed: () =>
+    t(
+      'automations.outcome.answer_not_allowed',
+      'Not sent: an answer goes only to a new {lead} that asked for it, and no request was found',
+      { lead: leadWord() },
+    ),
+  answer_too_late: () =>
+    t('automations.outcome.answer_too_late', 'Not sent: more than a day had passed since the request'),
+  field_not_for_contact: () =>
+    t(
+      'automations.outcome.field_not_for_contact',
+      'Not sent: the message holds a value that only a visit has',
+    ),
+  template_unknown: () =>
+    t(
+      'automations.outcome.template_unknown',
+      "Not sent: the template is not on this Location's list in this language",
+    ),
+  template_not_sendable: () =>
+    t('automations.outcome.template_not_sendable', 'Not sent: the template is not approved for sending'),
+  template_category_mismatch: () =>
+    t(
+      'automations.outcome.template_category_mismatch',
+      'Not sent: the template was approved as another kind than this step says',
+    ),
+  no_connection: () =>
+    t('automations.outcome.no_connection', 'Not sent: the Location has no WhatsApp number connected'),
 };
 
 export function outcomeWord(code: string): string {
