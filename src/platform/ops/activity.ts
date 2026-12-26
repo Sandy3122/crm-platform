@@ -82,6 +82,22 @@ export async function recordOpsRefusal(
 }
 
 /**
+ * M17-08: the dry run of an action (the console's preview), as one 'preview' row in its own transaction: who looked at what
+ * an action would do, before doing it. Codes and ids only.
+ */
+export async function recordOpsPreview(
+  db: Database,
+  clock: Clock,
+  actor: OpsActor,
+  meta: OpsActionMeta,
+  code: string | null = null,
+): Promise<void> {
+  await db.withPlatform((tx) =>
+    write(tx, clock, actor, meta, 'preview', code, actor.correlationId ?? uuidv7()),
+  );
+}
+
+/**
  * An ops action on platform tables: `fn` and its 'done' row in ONE platform transaction. When `fn` throws, nothing of it
  * is kept, a 'refused' or 'failed' row is written in a transaction of its own, and the error is thrown on.
  */
