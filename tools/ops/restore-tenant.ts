@@ -58,6 +58,7 @@
 
 import { parseArgs } from 'node:util';
 import { buildPermissionCatalogue } from '../../src/app/compose.ts';
+import { leadCheck } from '../../src/app/ops-maintenance.ts';
 import { setUpRemindersDeps } from '../../src/app/restore-reminders.ts';
 import { uniteReadDeps } from '../../src/app/restore-unite.ts';
 import { filesFromConfig, secretDeploymentRefusal, secretStoreFromConfig } from '../../src/app/stores.ts';
@@ -67,7 +68,6 @@ import {
   registerTenantRestore,
 } from '../../src/app/tenant-export.ts';
 import { buildToolRuntime, setupsNotStartedLines } from '../../src/app/tool-runtime.ts';
-import { existingInquiries, inquiriesOfLeads } from '../../src/modules/inquiry/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { TENANT_EXPORT_KIND, tenantExportKind, waitingLine } from '../../src/platform/export/index.ts';
@@ -95,7 +95,6 @@ import {
   unfinishedRestores,
   uniteChangesSinceRestore,
 } from '../../src/platform/restore/index.ts';
-import { leadsNotHere } from '../../src/platform/restore/leads-left.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { commandLines } from '../../src/platform/tenancy/after-export.ts';
 import { entriesHeld, entriesSinceExport, entryLines } from '../../src/platform/tenancy/entries-left.ts';
@@ -625,11 +624,9 @@ try {
   else if (command === 'unite-changes')
     printUniteChanges(await uniteChangesSinceRestore(db, args.tenant as string));
   else if (command === 'check-leads') {
-    const found = await leadsNotHere(
-      { db, leads: { inquiriesOfLeads, existingInquiries } },
-      args.tenant as string,
-    );
-    for (const line of notHereLines(found)) console.log(line);
+    // M17-20: the same function the operator console's Maintenance page calls
+    const { notHere } = await leadCheck(db, args.tenant as string);
+    for (const line of notHereLines(notHere)) console.log(line);
   } else if (command === 'abandon-restore') {
     const given = await abandonRestore(db, {
       ...actor,

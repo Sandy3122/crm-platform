@@ -181,4 +181,9 @@ drop trigger if exists operator_look_read_no_truncate on platform.operator_look_
 create trigger operator_look_read_no_truncate before truncate on platform.operator_look_read
   for each statement execute function platform.operator_look_read_add_only();
 
--- The schema number is decided at db:commit (the first free one then); SUPPORTED_SCHEMA is raised by that commit, not here.
+-- ===================================================================================================================
+-- 104 WHEN COMMITTED. SUPPORTED_SCHEMA {min: 104, latest: 104}: the hand-off exchange, the view gate, the look and support
+-- routes, the hourly view sweep and the offboarding step read and write platform.founder_look, operator_handoff and
+-- operator_look_read (42P01 on 103).
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 104';

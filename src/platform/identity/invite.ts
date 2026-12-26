@@ -113,7 +113,7 @@ export function createInviteService(deps: InviteDeps): InviteService {
       const link = `${origin}/invite#i1.${tenantId}.${secret}`;
       // Promise.resolve().then: a mailer that throws at once is caught the same as one that rejects.
       void Promise.resolve()
-        .then(() => mailer.sendInvite({ to: email, link }))
+        .then(() => mailer.sendInvite({ to: email, link, businessId: tenantId }))
         .catch(() => deps.onMailFailure?.());
       return { membershipId };
     },

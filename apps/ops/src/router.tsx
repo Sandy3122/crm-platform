@@ -1,14 +1,30 @@
 // The console's addresses: page names only, never a business name or anything about a person (PADR-102 point 8).
 
 import { Layout } from '@ops/components/layout';
+import { ActivityPage } from '@ops/pages/activity';
 import { BusinessPage } from '@ops/pages/business';
 import { BusinessesPage } from '@ops/pages/businesses';
 import { NewBusinessPage } from '@ops/pages/new-business';
 import { NewTestBusinessPage } from '@ops/pages/new-test-business';
 import { NotFoundPage } from '@ops/pages/not-found';
+import { PlatformEmailPage } from '@ops/pages/platform/email';
+import { PlatformIndexPage } from '@ops/pages/platform/index';
+import { PlatformMaintenancePage } from '@ops/pages/platform/maintenance';
+import { PlatformSettingsPage } from '@ops/pages/platform/settings';
+import { PeoplePage } from '@ops/pages/people';
 import { SectionPage } from '@ops/pages/section';
 import { SignInPage } from '@ops/pages/sign-in';
+import { TeamPage } from '@ops/pages/team';
+import { lazy, type ReactNode, Suspense } from 'react';
 import { createBrowserRouter } from 'react-router';
+import { LoadingState } from '@/components/patterns/states';
+
+// M17-11 to M17-13: the money pages load on first visit (the console's bundle stays small)
+const MoneyPage = lazy(() => import('@ops/pages/money'));
+const PlatformPaymentsPage = lazy(() => import('@ops/pages/platform-payments'));
+const later = (page: ReactNode) => (
+  <Suspense fallback={<LoadingState variant="table" rows={6} />}>{page}</Suspense>
+);
 
 export const router = createBrowserRouter([
   { path: '/sign-in', element: <SignInPage /> },
@@ -22,11 +38,16 @@ export const router = createBrowserRouter([
       { path: 'businesses/new', element: <NewBusinessPage /> },
       { path: 'businesses/new-test', element: <NewTestBusinessPage /> },
       { path: 'businesses/:businessId', element: <BusinessPage /> },
-      { path: 'people', element: <SectionPage section="people" key="people" /> },
-      { path: 'money', element: <SectionPage section="money" key="money" /> },
-      { path: 'team', element: <SectionPage section="team" key="team" /> },
-      { path: 'platform', element: <SectionPage section="platform" key="platform" /> },
-      { path: 'activity', element: <SectionPage section="activity" key="activity" /> },
+      { path: 'people', element: <PeoplePage /> },
+      { path: 'money', element: later(<MoneyPage />) },
+      { path: 'team', element: <TeamPage /> },
+      // M17-20 / M17-21: the Platform pages (owners)
+      { path: 'platform', element: <PlatformIndexPage /> },
+      { path: 'platform/settings', element: <PlatformSettingsPage /> },
+      { path: 'platform/maintenance', element: <PlatformMaintenancePage /> },
+      { path: 'platform/email', element: <PlatformEmailPage /> },
+      { path: 'platform/payments', element: later(<PlatformPaymentsPage />) },
+      { path: 'activity', element: <ActivityPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

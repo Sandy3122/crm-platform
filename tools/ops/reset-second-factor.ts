@@ -23,7 +23,7 @@
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/reset-second-factor.ts ...
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
-import { configuredMailer } from '../../src/app/mailer.ts';
+import { configuredRecordedMailer } from '../../src/app/mailer.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import type { Config } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
@@ -86,14 +86,23 @@ async function readAddressLine(): Promise<string> {
 // PADR-094: the notice goes through the same sender as the API's; a bad setting, or production without CRM_SMTP_*, is
 // refused here with exit 2, before anything changes (the messages name the setting, never a value)
 let config: Config;
-let mailer: Mailer;
 try {
   config = loadOpsConfig();
-  mailer = configuredMailer(config);
 } catch (e) {
   fail((e as Error).message);
 }
 const db = new Database(config.db);
+// M17-21: the notice is noted in the mail delivery record like every system mail (never the address); flushed before the end
+let recorded: { mailer: Mailer; flush: () => Promise<void> };
+try {
+  recorded = configuredRecordedMailer(config, db, systemClock, () =>
+    console.error('The e-mail delivery note could not be written (the notice itself is not affected).'),
+  );
+} catch (e) {
+  await db.close();
+  fail((e as Error).message);
+}
+const mailer = recorded.mailer;
 const correlationId = uuidv7();
 // with --tenant: the person is named by the address, resolved as the sign-in does, only within that tenant's staff
 let targetId = args.target ?? '';
@@ -169,5 +178,6 @@ try {
   if (e instanceof SecondFactorResetRefused) fail(e.message);
   throw e;
 } finally {
+  await recorded.flush().catch(() => undefined);
   await db.close();
 }

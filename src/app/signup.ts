@@ -36,7 +36,10 @@ export interface SignupSettings {
   mailsPerHour: number;
 }
 
-export const DEFAULT_SIGNUP_DAILY_CAP = 50;
+// the constant lives with the platform settings (M17-20), which the operator console reads too
+import { DEFAULT_SIGNUP_DAILY_CAP } from '../platform/settings/index.ts';
+
+export { DEFAULT_SIGNUP_DAILY_CAP };
 export const DEFAULT_HOSTING_COUNTRY = 'IN';
 export const DEFAULT_SIGNUP_MAILS_PER_HOUR = 200;
 

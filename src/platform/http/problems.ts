@@ -86,6 +86,8 @@ export const PROBLEMS = {
   shutting_down: { status: 503, title: 'Service not ready' },
   /** M11-09 (PADR-021, 031): a write to a tenant in maintenance; carries Retry-After from configuration */
   tenant_maintenance: { status: 503, title: 'Service in maintenance' },
+  /** M17-14: "Pay now" or automatic renewal refused; errors[0].code says why (provider_off, already_paid, renewal_on, ...) */
+  payment_refused: { status: 409, title: 'The payment could not be started' },
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEMS;

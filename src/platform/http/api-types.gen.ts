@@ -3056,6 +3056,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/online": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read online payment for the tenant (provider, payment links, automatic renewal)
+         * @description Needs a staff session holding `billing.pay` tenant-wide (a service client is 403 `forbidden`). The caller's own tenant only. `provider` is the payment provider for the tenant's billing currency (null before any invoice is recorded) and whether the platform has switched it on. `links` are the payment links being made (`requested`) or open (`open`, with the provider's hosted page in `url`), the newest first. `renewal` is the automatic renewal (the live one, else the last one; null when it was never switched on). No card data is ever held or shown. Never cached.
+         */
+        get: operations["getBillingOnline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/bundles/{bundle_id}/pay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a hosted payment link for a bundle recorded unpaid
+         * @description Needs a staff session holding `billing.pay` tenant-wide (a service client is 403 `forbidden`). The bundle must be one of the caller's own tenant: another tenant's bundle, an unknown and a malformed id all answer the same 404. 202: the link is being made at the provider; read `GET /v1/billing/online` until it is `open` with a `url`, then open that page (the provider's own page takes the payment; no card data enters the CRM). 200: the bundle already had a link being made or open, and that one is the answer. 409 `payment_refused` with errors[0].code: `provider_off` (the platform has not switched the provider on), `already_paid`, `already_replaced`, `nothing_to_pay`. Allowed for a tenant admin while the tenant is suspended (paying never changes the tenant's state). A repeat with the same `Idempotency-Key` returns the first answer. Audited (`billing.payment_link_requested`).
+         */
+        post: operations["payBillingBundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/renewal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch automatic renewal on
+         * @description Needs a staff session holding `billing.pay` tenant-wide (a service client is 403 `forbidden`). Renewal repeats the current bundle: its term, and the amount and currency of its invoice. 202: the provider's page where the tenant agrees is being made; it appears as `renewal.url` in `GET /v1/billing/online` while the state is `awaiting_customer`. Each successful charge then records the next bundle and its invoice; a failed charge never changes the tenant's state. 409 `payment_refused` with errors[0].code: `no_bundle` (no current bundle with an invoice), `provider_off`, `renewal_on`. A repeat with the same `Idempotency-Key` returns the first answer. Audited (`billing.renewal_started`).
+         */
+        post: operations["startBillingRenewal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/renewal/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch automatic renewal off
+         * @description Needs a staff session holding `billing.pay` tenant-wide (a service client is 403 `forbidden`). The renewal reads `cancel_requested` at once and is cancelled at the provider, so no further charge is made. 409 `payment_refused` with errors[0].code `renewal_off` when no renewal is on. Works with the provider switched off, and for a tenant admin while the tenant is suspended. A repeat with the same `Idempotency-Key` returns the first answer. Audited (`billing.renewal_cancelled`).
+         */
+        post: operations["cancelBillingRenewal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/exports": {
         parameters: {
             query?: never;
@@ -8050,6 +8130,49 @@ export interface components {
             state: "issued" | "void";
             /** Format: date-time */
             issued_at: string;
+        };
+        BillingOnline: {
+            provider: {
+                /** @enum {string} */
+                name: "razorpay" | "stripe";
+                /** @description Switched on by the platform; while off no link or renewal can be made. */
+                enabled: boolean;
+            } | null;
+            links: components["schemas"]["BillingPaymentLink"][];
+            renewal: components["schemas"]["BillingRenewal"] | null;
+        };
+        BillingPaymentLink: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            bundle_id: string;
+            /** @enum {string} */
+            state: "requested" | "open";
+            /** @description The provider's hosted payment page, once the link is `open`; null while it is being made. */
+            url: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        BillingPaymentLinkAnswer: {
+            link: components["schemas"]["BillingPaymentLink"];
+        };
+        BillingRenewal: {
+            /** @enum {string} */
+            state: "requested" | "awaiting_customer" | "active" | "past_due" | "cancel_requested" | "cancelled" | "failed";
+            /** @enum {integer} */
+            term_months: 3 | 6 | 12;
+            /** @description Integer minor units charged each term. */
+            amount_minor: number;
+            currency: string;
+            /** @description The provider's page where the tenant agrees, while the state is `awaiting_customer`. */
+            url: string | null;
+            /** Format: date-time */
+            last_charged_at: string | null;
+            /** Format: date-time */
+            cancelled_at: string | null;
+        };
+        BillingRenewalAnswer: {
+            renewal: components["schemas"]["BillingRenewal"] | null;
         };
         Usage: {
             /** @description The tenant's plan code, for example `plan1`. */
@@ -17595,6 +17718,141 @@ export interface operations {
             403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getBillingOnline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Online payment for the tenant. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingOnline"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    payBillingBundle: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                bundle_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link already being made or open for this bundle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPaymentLinkAnswer"];
+                };
+            };
+            /** @description The link is being made. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPaymentLinkAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    startBillingRenewal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Renewal is being set up. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRenewalAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    cancelBillingRenewal: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Renewal is being stopped. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRenewalAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     requestTenantExport: {

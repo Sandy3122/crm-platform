@@ -45,6 +45,8 @@ import { Icon } from '@/components/ui/icon';
 
 // M17-16/17: the access panels are used on live businesses by owner and support only; kept out of this page's first load.
 const BusinessAccess = lazy(() => import('@ops/pages/business-access'));
+// M17-11: the billing panel, loaded only for owner and billing (the console's bundle stays small)
+const BusinessBillingPanel = lazy(() => import('@ops/pages/business-billing'));
 
 type Load =
   | { kind: 'loading' }
@@ -310,6 +312,18 @@ export function BusinessPage() {
       {b.state === 'active' ? (
         <Suspense fallback={null}>
           <BusinessAccess businessId={b.id} role={me?.role} />
+        </Suspense>
+      ) : null}
+
+      {canOpen(me?.role, 'money') ? (
+        <Suspense
+          fallback={
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t('ops.money.loading', 'Loading…')}
+            </p>
+          }
+        >
+          <BusinessBillingPanel businessId={b.id} />
         </Suspense>
       ) : null}
 

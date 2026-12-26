@@ -783,3 +783,56 @@ console code (`apps/ops/build/check-web-bundle.ts`).
 - Gallery: none (console) · Tests: `apps/ops/tests/access.spec.ts` (one axe check on the two panels),
   `apps/ops/src/lib/access.test.ts`, `apps/ops/tests/access-screenshots.spec.ts` (local only)
 - Used in: `apps/ops/src/pages/business.tsx`
+### ActionDialog
+- Source: project (on `DialogContent` with `role="alertdialog"`, `FormErrorSummary`, `ReasonField`, `TicketField`,
+  `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.5 kB gzip
+- Adaptations: the confirm step of every People and Our team action: what happens, extra fields, a reason that is never
+  chosen for the operator, a ticket (required, optional or not asked); the first wrong field or the refusal summary takes
+  focus; the step-up prompt opens over it and the action repeats once; it cannot be closed while sending
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`, `apps/ops/tests/team.spec.ts`
+- Used in: `apps/ops/src/pages/people.tsx`, `apps/ops/src/pages/team.tsx`
+
+### LabeledSelect
+- Source: project (React Aria `Select` with the shared `Label`, `FieldDescription`, `FieldError`, `SelectItem` and the
+  Select look) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.3 kB gzip
+- Adaptations: a real label wired to the list, a help line in the same place as a text field's (so fields in one row
+  line up), a placeholder, an error under the list, and a ref to the trigger so a screen can focus it on an error
+- Gallery: none (console) · Tests: `apps/ops/tests/activity.spec.ts`, `apps/ops/tests/team.spec.ts`
+- Used in: `apps/ops/src/components/why-fields.tsx`, `apps/ops/src/pages/activity.tsx`, `apps/ops/src/pages/team.tsx`
+
+### ReasonField
+- Source: project (on `LabeledSelect`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.1 kB gzip
+- Adaptations: the reason list of an operator action (short codes in words, never free text); starts empty with "Choose
+  a reason" and says "Choose a reason." when sent without one
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`
+- Used in: `apps/ops/src/components/action-dialog.tsx`, `apps/ops/src/pages/people.tsx`
+
+### TicketField
+- Source: project (on `FormField`, `Input`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.1 kB gzip
+- Adaptations: the support ticket reference (like OPS-1234), left to right in both directions, no autocomplete or spell
+  check, sent in capitals; required or optional; an input ref so a screen can focus it on an error
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`, `apps/ops/src/lib/people-rules.test.ts`
+- Used in: `apps/ops/src/components/action-dialog.tsx`, `apps/ops/src/pages/people.tsx`
+
+### MoneyAction
+- Source: project (on `LabelledSelect`, `FormField`, `FormErrorSummary`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: in the lazy money chunks only
+- Adaptations: one console money action (record a bundle or a payment, send a link, renewal on or off, provider, keys,
+  clear a payment matter): a button opens a short form with the action's fields, a reason (never chosen in advance) and an
+  optional ticket; with a preview the first press shows the server's dry run, the second does it; focus goes to the first
+  field, the error or the result, and back to the opener on Cancel; buttons are aria-disabled while it works
+- Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/business-billing.tsx`, `apps/ops/src/pages/platform-payments.tsx`,
+  `apps/ops/src/components/payment-issues.tsx`
+
+### PaymentIssues (PaymentIssues, PaymentIssueList)
+- Source: project (on `MoneyAction`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy
+- Adaptations: the payment half of "Needs a decision" (failed charge, wrong amount, paid twice...): reason in words, the
+  business as a link by id, the provider and the time with its zone; owner and billing mark one dealt with
+- Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/money.tsx`, `apps/ops/src/pages/business-billing.tsx`; ready for Home (M17-09)

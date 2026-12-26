@@ -35,6 +35,7 @@ import { buildPermissionCatalogue } from '../../src/app/compose.ts';
 import { offboardingOutsideSteps, webhookRemovedByHand } from '../../src/app/offboarding.ts';
 import { filesFromConfig, secretDeploymentRefusal, secretStoreFromConfig } from '../../src/app/stores.ts';
 import { registerTenantExport } from '../../src/app/tenant-export.ts';
+import { endAutoRenewalNow } from '../../src/platform/billing/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { identityRemoverRole } from '../../src/platform/config/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
@@ -209,6 +210,15 @@ try {
     console.log(
       `Step 2 recorded: frozen; service clients disabled ${r.serviceClientsDisabled}, sessions ended ${r.sessionsEnded}.`,
     );
+    // M17-13: no automatic renewal charges a business that is leaving; the deletion step tries again if this cannot
+    try {
+      const n = await endAutoRenewalNow({ db, clock, secrets }, actor.tenantId);
+      console.log(`Automatic renewals cancelled at the payment provider: ${n}.`);
+    } catch {
+      console.log(
+        'Automatic renewal could not be cancelled at the payment provider now; the deletion step tries again.',
+      );
+    }
   } else if (command === 'export') {
     const registry = new WorkRegistry();
     const files = filesFromConfig(config);

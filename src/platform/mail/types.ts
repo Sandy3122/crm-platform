@@ -9,6 +9,8 @@ export interface LoginCodeMail {
 export interface InviteMail {
   to: string;
   link: string;
+  /** M17-21: the business the invite is for, for the delivery counts only (never in the mail) */
+  businessId?: string;
 }
 
 /**
@@ -44,7 +46,10 @@ export type AdResultNoticeKind =
   | 'ad_results_access_expired'
   | 'ad_results_blocked'
   | 'ad_results_none_accepted';
+/** M17-13 (PADR-097 amendment 1): an automatic renewal charge did not go through (a link only) */
+export type PaymentNoticeKind = 'payment_failed';
 export type AdminNoticeKind =
+  | PaymentNoticeKind
   | UsageNoticeKind
   | RenewalNoticeKind
   | LifecycleNoticeKind
@@ -95,12 +100,17 @@ export type AdminNoticeFacts =
   | WebhookNoticeFacts
   | AdResultNoticeFacts;
 
-export type AdminNoticeMail =
-  | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
-  | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
-  | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
-  | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
-  | { to: string; kind: AdResultNoticeKind; facts: AdResultNoticeFacts };
+/** M17-21: the business a notice is about, for the delivery counts only (never in the mail) */
+type About = { businessId?: string };
+export type AdminNoticeMail = About &
+  (
+    | { to: string; kind: PaymentNoticeKind; facts: LifecycleNoticeFacts }
+    | { to: string; kind: UsageNoticeKind; facts: UsageNoticeFacts }
+    | { to: string; kind: RenewalNoticeKind; facts: RenewalNoticeFacts }
+    | { to: string; kind: LifecycleNoticeKind; facts: LifecycleNoticeFacts }
+    | { to: string; kind: WebhookNoticeKind; facts: WebhookNoticeFacts }
+    | { to: string; kind: AdResultNoticeKind; facts: AdResultNoticeFacts }
+  );
 
 /**
  * M17-03 (PADR-102, section 50): the notice to an operator that their account was used to sign in to the operator console (no other facts)
@@ -109,6 +119,22 @@ export type AdminNoticeMail =
 export interface OperatorSignInMail {
   to: string;
   at: Date;
+}
+
+/** M17-21 (PADR-102): the operator console's test send: the product name and the time only */
+export interface TestMail {
+  to: string;
+  at: Date;
+}
+
+/**
+ * M17-18 (PADR-102 point 3): the invite to our own operator console: its address only (no name, no role, no
+ * code): the person signs in there with this e-mail address and sets up an authenticator app at the first sign-in.
+ */
+export interface OperatorInviteMail {
+  to: string;
+  /** the console's own address, e.g. https://ops.example.com */
+  consoleUrl: string;
 }
 
 export interface Mailer {
@@ -124,4 +150,8 @@ export interface Mailer {
   sendOperatorCode(mail: LoginCodeMail): Promise<void>;
   /** M17-03: "your operator account signed in" after every new operator console session */
   sendOperatorSignIn(mail: OperatorSignInMail): Promise<void>;
+  /** M17-21: the operator console's test send to one address an owner typed */
+  sendTestMessage(mail: TestMail): Promise<void>;
+  /** M17-18: the invite to the operator console (its own fixed text) */
+  sendOperatorInvite(mail: OperatorInviteMail): Promise<void>;
 }

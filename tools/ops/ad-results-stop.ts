@@ -15,21 +15,16 @@
 // Exit codes: 0 done; 2 refused (nothing changed); 3 INCOMPLETE (some businesses failed: their ids are printed; run it again).
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/ad-results-stop.ts ...
 import { parseArgs } from 'node:util';
+import { adResultsStopRun, MaintenanceRefused } from '../../src/app/ops-maintenance.ts';
 import {
   AD_RESULT_STOP_REASONS,
   type AdResultStopReason,
   type AdResultStopScope,
-  adResultSendKind,
-  adResultStopTarget,
   isAdResultOperatorCode,
-  resumeAdResults,
-  stopAdResults,
 } from '../../src/modules/adresult/index.ts';
 import { systemClock } from '../../src/platform/clock/index.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { isUuid, uuidv7 } from '../../src/platform/ids.ts';
-import { runnableTenantIds } from '../../src/platform/tenancy/index.ts';
-import { WorkRegistry } from '../../src/platform/work/index.ts';
 import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
@@ -86,43 +81,41 @@ const scope: AdResultStopScope = args.tenant ? 'business' : 'platform';
 
 // the database settings come only from the environment it is given (the worker's), never from a local file
 const db = new Database(loadOpsConfig().db);
-const clock = systemClock;
 const correlationId = uuidv7();
-// the send kind is only queued here (a wake after a resume); no sender is made
-const registry = new WorkRegistry();
-registry.register(adResultSendKind({ clock, registry: () => registry }));
 try {
-  const all = await runnableTenantIds(db);
-  const tenantIds = args.tenant ? all.filter((id) => id === args.tenant) : all;
-  if (args.tenant && tenantIds.length === 0) fail('no such business (or it is not active or suspended)');
+  // M17-20: the same function the operator console's Maintenance page calls
+  const lines = await adResultsStopRun(db, systemClock, {
+    platform,
+    reason,
+    operator,
+    correlationId,
+    ...(args.tenant ? { tenantId: args.tenant } : {}),
+    mode: args.resume ? 'resume' : args.yes ? 'stop' : 'preview',
+  }).catch((e: unknown) => {
+    if (e instanceof MaintenanceRefused) fail('no such business (or it is not active or suspended)');
+    throw e;
+  });
   const failed: string[] = [];
   let changed = 0;
-  for (const tenantId of tenantIds) {
-    try {
-      const done = await db.withTenant(tenantId, async (tx) => {
-        const target = await adResultStopTarget(tx, platform);
-        if (!target.hasSetting) return null;
-        if (!args.yes && !args.resume) {
-          console.log(
-            `business ${tenantId}: ${platform} has a setting, ${target.open} result(s) open: would be stopped`,
-          );
-          return null;
-        }
-        const o = { platform, scope, reason, operator, correlationId };
-        return args.resume ? resumeAdResults(tx, registry, clock, o) : stopAdResults(tx, clock.now(), o);
-      });
-      if (done === true) {
-        changed++;
-        console.log(`business ${tenantId}: ${platform} ${args.resume ? 'resumed' : 'stopped'} (${scope})`);
-      } else if (done === false) console.log(`business ${tenantId}: nothing to change`);
-    } catch (e) {
-      failed.push(tenantId);
-      console.error(`NOT DONE: business ${tenantId} (${e instanceof Error ? e.name : 'error'})`);
+  let looked = 0;
+  for (const l of lines) {
+    looked++;
+    if (l.outcome === 'would_stop')
+      console.log(
+        `business ${l.businessId}: ${platform} has a setting, ${l.open} result(s) open: would be stopped`,
+      );
+    else if (l.outcome === 'stopped' || l.outcome === 'resumed') {
+      changed++;
+      console.log(`business ${l.businessId}: ${platform} ${l.outcome} (${scope})`);
+    } else if (l.outcome === 'unchanged') console.log(`business ${l.businessId}: nothing to change`);
+    else {
+      failed.push(l.businessId);
+      console.error(`NOT DONE: business ${l.businessId} (error)`);
     }
   }
   if (!args.yes && !args.resume)
     console.log(
-      `Dry run over ${tenantIds.length} business(es). Nothing changed. Run again with --yes to stop.`,
+      `Dry run over ${looked} business(es) with a setting. Nothing changed. Run again with --yes to stop.`,
     );
   else
     console.log(

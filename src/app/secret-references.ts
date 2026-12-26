@@ -18,6 +18,8 @@ export const SECRET_REFERENCE_COLUMNS = [
   'inbound.meta_page_connection.secret_ref',
   'inbound.meta_page_request.secret_ref',
   'inbound.whatsapp_connection.secret_ref',
+  // M17-20: a platform app key; its secret is at the platform scope (no business's orphan report lists it)
+  'platform.platform_key.secret_ref',
   'platform.unite_connection.credential_ref',
   'platform.webhook_key.secret_ref',
 ] as const;

@@ -58,6 +58,12 @@ export const OPS_ACTIONS = {
   'payment_link.create': { roles: OWNER_BILLING, reason: true },
   'provider.keys_set': { roles: OWNER, reason: true, stepUp: true },
   'provider.enable': { roles: OWNER, reason: true, stepUp: true },
+  // M17-12/13 (05f §51 points 4 and 6): an owner changes one business's provider; owner or billing switches its automatic
+  // renewal on or off and clears a payment matter on the decision-due list (money, so billing may; support may not)
+  'provider.business_set': { roles: OWNER, reason: true },
+  'renewal.start': { roles: OWNER_BILLING, reason: true },
+  'renewal.stop': { roles: OWNER_BILLING, reason: true },
+  'payment_attention.clear': { roles: OWNER_BILLING, reason: true },
   // staff of a business, support access, the founder look (M17-15 to M17-17)
   'staff.second_factor_reset': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   'staff.ip_allowlist_clear': { roles: OWNER_SUPPORT, reason: true, ticket: true },
@@ -70,6 +76,11 @@ export const OPS_ACTIONS = {
   'founder_look.read': { roles: OWNER },
   'founder_look.open': { roles: OWNER },
   'founder_look.end': { roles: OWNER },
+  // M17-15 People: finding a staff user by their exact address is logged with its reason and ticket like every action on them
+  'staff.read': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_out_everywhere': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_block': { roles: OWNER_SUPPORT, reason: true, ticket: true },
+  'staff.sign_in_unblock': { roles: OWNER_SUPPORT, reason: true, ticket: true },
   // our team and the activity log (M17-18)
   'operator.read': { roles: OWNER },
   'operator.invite': { roles: OWNER, reason: true, stepUp: true },
@@ -77,11 +88,23 @@ export const OPS_ACTIONS = {
   'operator.role_change': { roles: OWNER, reason: true, stepUp: true },
   'operator.second_factor_reset': { roles: OWNER, reason: true, ticket: true, stepUp: true },
   'activity.read': { roles: OWNER },
+  // M17-18: the CSV download of the activity log (codes and ids only); the download itself is logged
+  'activity.export': { roles: OWNER },
   // the platform (M17-19 to M17-22)
   'health.read': { roles: ALL },
   'settings.change': { roles: OWNER, reason: true },
   'maintenance.run': { roles: OWNER, reason: true },
   'notice.send': { roles: OWNER, reason: true },
+  // platform settings, maintenance and e-mail (M17-20, M17-21; panel places in docs/build/TASKS-M17.md). Owners only: the
+  // Platform menu is the owners'. A job on one business's connections or security keeps that business action's rule above
+  // (business.connections, staff.ip_allowlist_clear); a job over every business is maintenance.run.
+  'settings.read': { roles: OWNER },
+  'platform_key.set': { roles: OWNER, reason: true, stepUp: true },
+  'maintenance.read': { roles: OWNER },
+  'partner_key.check': { roles: OWNER, reason: true },
+  'email.read': { roles: OWNER },
+  'email.test_send': { roles: OWNER, reason: true },
+  'email.lookup': { roles: OWNER, reason: true },
 } as const satisfies Record<string, OpsActionRule>;
 
 export type OpsAction = keyof typeof OPS_ACTIONS;

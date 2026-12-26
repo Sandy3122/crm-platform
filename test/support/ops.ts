@@ -71,7 +71,7 @@ export class OpsBrowser {
   }
 
   async call(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     body?: unknown,
     extra: { csrf?: string | null; headers?: Record<string, string> } = {},

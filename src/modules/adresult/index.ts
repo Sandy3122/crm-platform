@@ -138,6 +138,7 @@ export {
   AD_RESULT_STOP_REASONS,
   type AdResultStopReason,
   type AdResultStopScope,
+  adResultStopState,
   adResultStopTarget,
   isAdResultOperatorCode,
   isStopMarker,

@@ -164,12 +164,19 @@ function allowedWhileRestricted(req: FastifyRequest): boolean {
 /**
  * What a tenant admin may still do while the tenant is suspended (M11-07, PADR-031): read (GET, HEAD, which covers the
  * export status and the download), plus sign-out, switching tenant, the second-factor routes and "am I signed in?" (the
- * second-factor gate's list), and starting a tenant export (M11-11: an admin may still take the tenant's data out).
+ * second-factor gate's list), starting a tenant export (M11-11: an admin may still take the tenant's data out), and paying a
+ * due bundle or stopping automatic renewal (M17-14: paying never changes the state; reactivation stays an operator's).
  * Matched on the route's pattern, never on the raw URL. Everything else is 403 tenant_suspended.
  */
+/** M17-14: a suspended business may still pay a due bundle online and stop its automatic renewal (route patterns) */
+const PAY_WHILE_SUSPENDED: ReadonlySet<string> = new Set([
+  '/v1/billing/bundles/:bundleId/pay',
+  '/v1/billing/renewal/cancel',
+]);
 function allowedWhileSuspended(req: FastifyRequest): boolean {
   if (req.method === 'GET' || req.method === 'HEAD') return true;
   if (req.method === 'POST' && req.routeOptions.url === '/v1/exports') return true;
+  if (req.method === 'POST' && PAY_WHILE_SUSPENDED.has(req.routeOptions.url ?? '')) return true;
   return allowedWhileRestricted(req) || leavingTenant(req);
 }
 
@@ -473,7 +480,10 @@ export function createPipeline(deps: {
     const row = await tx.db
       .selectFrom('iam.session as s')
       .innerJoin('iam.membership as m', 'm.id', 's.membership_id')
+      // M17-15: a blocked sign-in stops a live session at its next request too (the block also ends them all)
+      .innerJoin('iam.identity as i', 'i.id', 'm.identity_id')
       .select([
+        'i.sign_in_blocked_at',
         's.id as session_id',
         's.authenticated_at',
         's.last_seen_at',
@@ -493,6 +503,7 @@ export function createPipeline(deps: {
       row &&
       row.status === 'active' &&
       row.removed_at === null &&
+      row.sign_in_blocked_at === null &&
       (row.expires_at === null || new Date(row.expires_at).getTime() > t) &&
       t - new Date(row.authenticated_at).getTime() <= SESSION_OVERALL_MS &&
       t - new Date(row.last_seen_at).getTime() <= SESSION_IDLE_MS;
