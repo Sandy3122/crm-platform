@@ -1,7 +1,7 @@
 // Platform -> Maintenance (M17-20): the terminal commands of operations as page actions. Each one calls the SAME function as
 // its command on the server, shows a preview (nothing changes) first, and runs only after the preview of the same inputs and a
-// confirmation. Every preview and run is in the activity log with its reason. Owners only; the deployment's settings that are
-// not secret are listed at the end.
+// confirmation. Every preview and run is in the activity log with its reason. Owners only. The tools are one list of
+// disclosures (one open at a time, so the page shows one action panel), the deployment's settings that are not secret last.
 
 import { OpsError } from '@ops/api/client';
 import { type BusinessLine, platform, type Why } from '@ops/api/platform';
@@ -9,6 +9,7 @@ import { PageStates } from '@ops/components/page-states';
 import { isBusinessId, previewKey, totalsOf } from '@ops/lib/platform';
 import { problemWords } from '@ops/lib/problem-words';
 import { t } from '@ops/lib/t';
+import { ChevronDown } from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
@@ -19,10 +20,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
+import { Radio, RadioGroup } from '@/components/ui/radio-group';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
-import { PlatformFrame, Result, Section, useLoad, useReasonFields, when } from './parts';
+import {
+  ActionButton,
+  PlatformFrame,
+  Result,
+  refusalWords,
+  ScrollRegion,
+  useLoad,
+  useReasonFields,
+  whenInText,
+} from './parts';
 
 type Scope = 'none' | 'optional' | 'required';
 type Summary = { lines: string[] };
@@ -48,13 +60,19 @@ interface Job {
 const businessLines = (lines: BusinessLine[], what: (sums: Record<string, number>) => string[]): string[] => {
   const total = totalsOf(lines);
   return [
-    t('ops.platform.job.businesses', '{count} business(es) looked at.', { count: total.businesses }),
+    t(
+      'ops.platform.job.businesses',
+      '{count, plural, one {# business looked at.} other {# businesses looked at.}}',
+      { count: total.businesses },
+    ),
     ...what(total.sums),
     ...(total.failed > 0
       ? [
-          t('ops.platform.job.failed', '{count} business(es) failed. Run it again; it is safe to repeat.', {
-            count: total.failed,
-          }),
+          t(
+            'ops.platform.job.failed',
+            '{count, plural, one {# business failed.} other {# businesses failed.}} Run it again; it is safe to repeat.',
+            { count: total.failed },
+          ),
         ]
       : []),
   ];
@@ -76,9 +94,11 @@ function jobs(): Job[] {
           lines:
             mode === 'preview'
               ? [
-                  t('ops.platform.job.renewFeedPreview', '{count} feed(s) would get a new id.', {
-                    count: r.count,
-                  }),
+                  t(
+                    'ops.platform.job.renewFeedPreview',
+                    '{count, plural, =0 {No feed would get a new id.} one {# feed would get a new id.} other {# feeds would get a new id.}}',
+                    { count: r.count },
+                  ),
                 ]
               : businessLines(r.businesses, () => []),
         };
@@ -96,10 +116,14 @@ function jobs(): Job[] {
         const r = await platform.clearErasedMessages({ mode, ...why });
         return {
           lines: businessLines(r.businesses, (s) => [
-            t('ops.platform.job.clearErasedCounts', '{raw} stored message(s), {queued} waiting message(s).', {
-              raw: s.rawMessages ?? 0,
-              queued: s.queuedMessages ?? 0,
-            }),
+            t(
+              'ops.platform.job.clearErasedCounts',
+              '{raw, plural, one {# stored message} other {# stored messages}}, {queued, plural, one {# waiting message} other {# waiting messages}}.',
+              {
+                raw: s.rawMessages ?? 0,
+                queued: s.queuedMessages ?? 0,
+              },
+            ),
           ]),
         };
       },
@@ -118,7 +142,7 @@ function jobs(): Job[] {
           lines: businessLines(r.businesses, (s) => [
             t(
               'ops.platform.job.backfillCounts',
-              '{created} role(s) to add, {toppedUp} to top up, {differs} changed by the business.',
+              '{created, plural, one {# role} other {# roles}} to add, {toppedUp} to top up, {differs} changed by the business.',
               {
                 created: s.created ?? 0,
                 toppedUp: s.toppedUp ?? 0,
@@ -148,9 +172,11 @@ function jobs(): Job[] {
           lines:
             r.outcome === 'listed'
               ? [
-                  t('ops.platform.job.orphansListed', '{count} secret(s) can be removed.', {
-                    count: r.removable.length,
-                  }),
+                  t(
+                    'ops.platform.job.orphansListed',
+                    '{count, plural, =0 {No secret can be removed.} one {# secret can be removed.} other {# secrets can be removed.}}',
+                    { count: r.removable.length },
+                  ),
                   ...(r.unknownPurpose + r.keptUnknownDay > 0
                     ? [
                         t(
@@ -163,7 +189,13 @@ function jobs(): Job[] {
                       ]
                     : []),
                 ]
-              : [t('ops.platform.job.orphansDeleted', '{count} secret(s) removed.', { count: r.deleted })],
+              : [
+                  t(
+                    'ops.platform.job.orphansDeleted',
+                    '{count, plural, one {# secret removed.} other {# secrets removed.}}',
+                    { count: r.deleted },
+                  ),
+                ],
           count: r.removable.length,
         } as Summary;
       },
@@ -183,10 +215,16 @@ function jobs(): Job[] {
         return {
           lines: [
             mode === 'preview'
-              ? t('ops.platform.job.clearIpPreview', '{count} address range(s) would be removed.', {
-                  count: r.entries,
-                })
-              : t('ops.platform.job.clearIpDone', '{count} address range(s) removed.', { count: r.removed }),
+              ? t(
+                  'ops.platform.job.clearIpPreview',
+                  '{count, plural, one {# address range would be removed.} other {# address ranges would be removed.}}',
+                  { count: r.entries },
+                )
+              : t(
+                  'ops.platform.job.clearIpDone',
+                  '{count, plural, one {# address range removed.} other {# address ranges removed.}}',
+                  { count: r.removed },
+                ),
           ],
         };
       },
@@ -203,14 +241,55 @@ export function PlatformMaintenancePage() {
           'Each tool does what its terminal command does. Preview first: nothing changes. Then run it. Both are in the activity log.',
         )}
       </p>
-      {jobs().map((j) => (
-        <JobCard key={j.id} job={j} />
-      ))}
-      <AdResultsStop />
-      <LeadCheck />
-      <PartnerKey />
-      <ConfigView />
+      <section
+        aria-label={t('ops.platform.maintenance.tools', 'Maintenance tools')}
+        className="flex flex-col divide-y divide-[var(--color-line)] rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]"
+      >
+        {jobs().map((j) => (
+          <JobCard key={j.id} job={j} />
+        ))}
+        <AdResultsStop />
+        <LeadCheck />
+        <PartnerKey />
+        <ConfigView />
+      </section>
     </PlatformFrame>
+  );
+}
+
+/**
+ * One tool: a disclosure whose summary is its name and what it does; opening one closes the one open before (`name`), so
+ * the page has one action panel at a time. Closed tools keep what was typed.
+ */
+function Tool({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  return (
+    <details name="maintenance-tool" className="group">
+      <summary className="flex cursor-pointer list-none items-start gap-3 px-5 py-4 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--color-focus)] [&::-webkit-details-marker]:hidden">
+        <Icon
+          icon={ChevronDown}
+          name="ChevronDown"
+          className="mt-0.5 size-4 shrink-0 text-[var(--color-muted)] transition-transform group-open:rotate-180 motion-reduce:transition-none"
+        />
+        <span className="flex flex-col gap-1">
+          <span className="font-semibold text-[var(--color-ink)]">{title}</span>
+          <span className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{description}</span>
+        </span>
+      </summary>
+      <div className="flex flex-col gap-4 px-5 pb-5">{children}</div>
+    </details>
+  );
+}
+
+/** The answer lines of a tool. */
+function Lines({ lines }: { lines: string[] }) {
+  return (
+    <>
+      {lines.map((l) => (
+        <span key={l} className="block">
+          {l}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -259,6 +338,7 @@ function JobCard({ job }: { job: Job }) {
   const key = previewKey(job.id, { id, reason: why.reason, ticket: why.ticket });
 
   const go = async (mode: 'preview' | 'run') => {
+    if (busy) return;
     const body = why.check();
     const needsId = job.scope === 'required' || (job.scope === 'optional' && id.trim() !== '');
     const badId = needsId && !isBusinessId(id);
@@ -282,7 +362,7 @@ function JobCard({ job }: { job: Job }) {
   const canRun = previewed?.key === key;
 
   return (
-    <Section title={job.title} description={job.description}>
+    <Tool title={job.title} description={job.description}>
       <form
         className="flex flex-col gap-4"
         noValidate
@@ -305,27 +385,28 @@ function JobCard({ job }: { job: Job }) {
         )}
         {why.fields(job.id)}
         {out && (
-          <Result tone={out.tone}>
+          <Result tone={out.tone} focusKey={out}>
             {out.ran && <strong className="block">{t('ops.platform.job.ranTitle', 'Done.')}</strong>}
             {!out.ran && out.tone === 'ok' && (
               <strong className="block">
                 {t('ops.platform.job.previewTitle', 'Preview: nothing has changed.')}
               </strong>
             )}
-            {out.lines.map((l) => (
-              <span key={l} className="block">
-                {l}
-              </span>
-            ))}
+            <Lines lines={out.lines} />
           </Result>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="outline" isDisabled={busy}>
+          <ActionButton type="submit" variant="outline" busy={busy}>
             {t('ops.platform.job.preview', 'Preview')}
-          </Button>
-          <Button variant="destructive" isDisabled={busy || !canRun} onPress={() => setConfirming(true)}>
+          </ActionButton>
+          <ActionButton
+            variant="destructive"
+            busy={busy}
+            isDisabled={!canRun}
+            onPress={() => setConfirming(true)}
+          >
             {t('ops.platform.job.run', 'Run')}
-          </Button>
+          </ActionButton>
         </div>
         {!canRun && (
           <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
@@ -345,28 +426,14 @@ function JobCard({ job }: { job: Job }) {
           onConfirm={() => void go('run')}
         />
       )}
-    </Section>
+    </Tool>
   );
 }
 
 function jobProblem(err: unknown): string {
   if (err instanceof OpsError) {
     if (err.code === 'not_found') return t('ops.platform.job.notFound', 'No business has this id.');
-    const job = err.errors.find((e) => e.field === 'job')?.code;
-    if (err.code === 'conflict' && job === 'store_cannot_list')
-      return t(
-        'ops.platform.job.storeCannotList',
-        'The secret store of this deployment cannot list its secrets.',
-      );
-    if (err.code === 'conflict' && job === 'no_fingerprint_key')
-      return t(
-        'ops.platform.job.noFingerprintKey',
-        'This deployment has no fingerprint key, so this tool cannot run.',
-      );
-    if (err.code === 'conflict' && job === 'count_mismatch')
-      return t('ops.platform.job.countMismatch', 'The number changed since the preview. Preview again.');
-    if (err.code === 'conflict')
-      return t('ops.platform.job.refused', 'Refused ({code}). Nothing changed.', { code: job ?? err.code });
+    if (err.code === 'conflict') return refusalWords(err.errors.find((e) => e.field === 'job')?.code);
   }
   return problemWords(err);
 }
@@ -401,9 +468,9 @@ function Confirm({
         <Button variant="outline" onPress={onCancel} isDisabled={busy} autoFocus>
           {t('ops.platform.cancel', 'Cancel')}
         </Button>
-        <Button variant="destructive" onPress={onConfirm} isDisabled={busy}>
+        <ActionButton variant="destructive" onPress={onConfirm} busy={busy}>
           {confirmLabel ?? t('ops.platform.job.run', 'Run')}
-        </Button>
+        </ActionButton>
       </DialogFooter>
     </DialogContent>
   );
@@ -415,7 +482,12 @@ function AdResultsStop() {
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState<{ tone: 'ok' | 'problem'; lines: string[] } | null>(null);
   const [confirm, setConfirm] = useState<'stop' | 'resume' | null>(null);
+  // like every tool: Stop and Resume only after a preview of the same platform, reason and ticket
+  const [previewed, setPreviewed] = useState<string | null>(null);
+  const key = previewKey('ad-stop', { platform: which, reason: why.reason, ticket: why.ticket });
+  const canRun = previewed === key;
   const call = async (mode: 'preview' | 'stop' | 'resume') => {
+    if (busy) return;
     const body = why.check();
     if (!body) return;
     setBusy(true);
@@ -423,6 +495,7 @@ function AdResultsStop() {
       const stopReason = why.reason === 'abuse' || why.reason === 'incident' ? why.reason : 'other';
       const r = await platform.adResultsStop({ mode, platform: which, stopReason, ...body });
       const changed = r.businesses.filter((b) => b.outcome === 'stopped' || b.outcome === 'resumed').length;
+      const failed = r.businesses.filter((b) => b.outcome === 'failed').length;
       setOut({
         tone: 'ok',
         lines:
@@ -430,16 +503,33 @@ function AdResultsStop() {
             ? [
                 t(
                   'ops.platform.adStop.preview',
-                  'Preview: {count} business(es) send results to this platform; {open} result(s) are waiting.',
+                  'Preview: {count, plural, =0 {no business sends} one {# business sends} other {# businesses send}} results to this platform; {open, plural, one {# result is} other {# results are}} waiting.',
                   {
                     count: r.businesses.length,
                     open: r.businesses.reduce((n, b) => n + (b.open ?? 0), 0),
                   },
                 ),
               ]
-            : [t('ops.platform.adStop.done', 'Done: {count} business(es) changed.', { count: changed })],
+            : [
+                t(
+                  'ops.platform.adStop.done',
+                  'Done: {count, plural, =0 {no business} one {# business} other {# businesses}} changed.',
+                  { count: changed },
+                ),
+                ...(failed > 0
+                  ? [
+                      t(
+                        'ops.platform.job.failed',
+                        '{count, plural, one {# business failed.} other {# businesses failed.}} Run it again; it is safe to repeat.',
+                        { count: failed },
+                      ),
+                    ]
+                  : []),
+              ],
       });
+      setPreviewed(mode === 'preview' ? key : null);
     } catch (err) {
+      setPreviewed(null);
       setOut({ tone: 'problem', lines: [jobProblem(err)] });
     } finally {
       setBusy(false);
@@ -447,52 +537,56 @@ function AdResultsStop() {
     }
   };
   return (
-    <Section
+    <Tool
       title={t('ops.platform.adStop.title', 'Stop ad results for every business')}
       description={t(
         'ops.platform.adStop.text',
         'Stops (or resumes) sending ad results to one platform for every business, for example during an incident at Meta or Google. One business at a time is on the Settings page.',
       )}
     >
-      <fieldset className="flex flex-wrap gap-4">
-        <legend className="mb-2 text-[length:var(--text-sm)] font-medium">
+      <RadioGroup
+        value={which}
+        onChange={(v) => setWhich(v === 'google' ? 'google' : 'meta')}
+        orientation="horizontal"
+        aria-labelledby="ad-stop-platform"
+        className="flex-row flex-wrap gap-4"
+      >
+        <span id="ad-stop-platform" className="w-full text-[length:var(--text-sm)] font-medium">
           {t('ops.platform.adStop.platform', 'Platform')}
-        </legend>
-        {(['meta', 'google'] as const).map((p) => (
-          <label key={p} className="inline-flex items-center gap-2 text-[length:var(--text-base)]">
-            <input
-              type="radio"
-              name="ad-stop-platform"
-              value={p}
-              checked={which === p}
-              onChange={() => setWhich(p)}
-              className="size-4 accent-[var(--color-accent)]"
-            />
-            {p === 'meta' ? 'Meta' : 'Google'}
-          </label>
-        ))}
-      </fieldset>
+        </span>
+        <Radio value="meta">Meta</Radio>
+        <Radio value="google">Google</Radio>
+      </RadioGroup>
       {why.fields('ad-stop')}
       {out && (
-        <Result tone={out.tone}>
-          {out.lines.map((l) => (
-            <span key={l} className="block">
-              {l}
-            </span>
-          ))}
+        <Result tone={out.tone} focusKey={out}>
+          <Lines lines={out.lines} />
         </Result>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" isDisabled={busy} onPress={() => void call('preview')}>
+        <ActionButton variant="outline" busy={busy} onPress={() => void call('preview')}>
           {t('ops.platform.job.preview', 'Preview')}
-        </Button>
-        <Button variant="destructive" isDisabled={busy} onPress={() => setConfirm('stop')}>
+        </ActionButton>
+        <ActionButton
+          variant="destructive"
+          busy={busy}
+          isDisabled={!canRun}
+          onPress={() => setConfirm('stop')}
+        >
           {t('ops.platform.adStop.stop', 'Stop for every business')}
-        </Button>
-        <Button variant="outline" isDisabled={busy} onPress={() => setConfirm('resume')}>
+        </ActionButton>
+        <ActionButton variant="outline" busy={busy} isDisabled={!canRun} onPress={() => setConfirm('resume')}>
           {t('ops.platform.adStop.resume', 'Resume for every business')}
-        </Button>
+        </ActionButton>
       </div>
+      {!canRun && (
+        <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+          {t(
+            'ops.platform.adStop.previewFirst',
+            'Stop and Resume are available after a preview with the same values.',
+          )}
+        </p>
+      )}
       {confirm && (
         <Confirm
           title={
@@ -517,7 +611,7 @@ function AdResultsStop() {
           onConfirm={() => void call(confirm)}
         />
       )}
-    </Section>
+    </Tool>
   );
 }
 
@@ -529,6 +623,7 @@ function LeadCheck() {
   const [out, setOut] = useState<{ tone: 'ok' | 'problem'; lines: string[] } | null>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const body = why.check();
     const bad = !isBusinessId(id);
     setIdInvalid(bad);
@@ -542,14 +637,14 @@ function LeadCheck() {
           ? [
               t(
                 'ops.platform.leads.missing',
-                '{count} lead(s) did not arrive by themselves; enter them by hand.',
-                {
-                  count: r.missing.length,
-                },
+                '{count, plural, =0 {No lead is missing.} one {# lead did not arrive by itself; enter it by hand.} other {# leads did not arrive by themselves; enter them by hand.}}',
+                { count: r.missing.length },
               ),
-              t('ops.platform.leads.waiting', '{count} lead form page(s) still waiting.', {
-                count: r.pagesWaiting,
-              }),
+              t(
+                'ops.platform.leads.waiting',
+                '{count, plural, =0 {No lead form page is waiting.} one {# lead form page is still waiting.} other {# lead form pages are still waiting.}}',
+                { count: r.pagesWaiting },
+              ),
             ]
           : [t('ops.platform.leads.notMoved', 'This business was not moved, so no lead is missing.')],
       });
@@ -560,7 +655,7 @@ function LeadCheck() {
     }
   };
   return (
-    <Section
+    <Tool
       title={t('ops.platform.leads.title', 'Leads after a move')}
       description={t(
         'ops.platform.leads.text',
@@ -580,21 +675,17 @@ function LeadCheck() {
         />
         {why.fields('leads')}
         {out && (
-          <Result tone={out.tone}>
-            {out.lines.map((l) => (
-              <span key={l} className="block">
-                {l}
-              </span>
-            ))}
+          <Result tone={out.tone} focusKey={out}>
+            <Lines lines={out.lines} />
           </Result>
         )}
         <div>
-          <Button type="submit" variant="outline" isDisabled={busy}>
+          <ActionButton type="submit" variant="outline" busy={busy}>
             {t('ops.platform.leads.check', 'Check leads')}
-          </Button>
+          </ActionButton>
         </div>
       </form>
-    </Section>
+    </Tool>
   );
 }
 
@@ -606,6 +697,7 @@ function PartnerKey() {
   const [out, setOut] = useState<{ tone: 'ok' | 'problem'; lines: string[] } | null>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     let jwk: Record<string, unknown> | null = null;
     try {
       const v: unknown = JSON.parse(text);
@@ -650,7 +742,7 @@ function PartnerKey() {
     }
   };
   return (
-    <Section
+    <Tool
       title={t('ops.platform.partner.title', "Check a partner's key")}
       description={t(
         'ops.platform.partner.text',
@@ -678,62 +770,68 @@ function PartnerKey() {
         </FormField>
         {why.fields('partner')}
         {out && (
-          <Result tone={out.tone}>
-            {out.lines.map((l) => (
-              <span key={l} className="block">
-                {l}
-              </span>
-            ))}
+          <Result tone={out.tone} focusKey={out}>
+            <Lines lines={out.lines} />
           </Result>
         )}
         <div>
-          <Button type="submit" variant="outline" isDisabled={busy}>
+          <ActionButton type="submit" variant="outline" busy={busy}>
             {t('ops.platform.partner.check', 'Check key')}
-          </Button>
+          </ActionButton>
         </div>
       </form>
-    </Section>
+    </Tool>
   );
 }
 
 function ConfigView() {
-  const [state, reload] = useLoad(platform.config);
+  // the time of the answer, not of the drawing: "Shown" says when these values were read
+  const [state, reload] = useLoad(async () => ({
+    ...(await platform.config()),
+    readAt: new Date().toISOString(),
+  }));
   let body: ReactNode;
   if (state.kind === 'loading') body = <PageStates state={{ kind: 'loading' }} />;
   else if (state.kind === 'error') body = <PageStates state={{ kind: 'error', onRetry: reload }} />;
   else
     body = (
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('ops.platform.config.name', 'Setting')}</TableHead>
-              <TableHead>{t('ops.platform.config.value', 'Value')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {state.data.settings.map((s) => (
-              <TableRow key={s.name}>
-                <TableCell className="font-mono text-[length:var(--text-sm)]" dir="ltr">
-                  {s.name}
-                </TableCell>
-                <TableCell dir="ltr">{s.value}</TableCell>
+      <>
+        <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+          {t('ops.platform.config.readAt', 'Read {at}.', { at: whenInText(state.data.readAt) })}
+        </p>
+        <ScrollRegion label={t('ops.platform.config.title', 'Deployment settings')}>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('ops.platform.config.name', 'Setting')}</TableHead>
+                <TableHead>{t('ops.platform.config.value', 'Value')}</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+            </TableHeader>
+            <TableBody>
+              {state.data.settings.map((s) => (
+                <TableRow key={s.name}>
+                  <TableCell className="font-mono text-[length:var(--text-sm)]">
+                    <bdi>{s.name}</bdi>
+                  </TableCell>
+                  <TableCell>
+                    <bdi>{s.value}</bdi>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ScrollRegion>
+      </>
     );
   return (
-    <Section
+    <Tool
       title={t('ops.platform.config.title', 'Deployment settings')}
       description={t(
         'ops.platform.config.text',
-        'The settings of this deployment that are not secret. A key, password or token shows only whether it is set. Shown {at}.',
-        { at: when(new Date().toISOString()) },
+        'The settings of this deployment that are not secret. A key, password or token shows only whether it is set.',
       )}
     >
       {body}
-    </Section>
+    </Tool>
   );
 }
