@@ -386,8 +386,13 @@ paths:
                 reason: { $ref: '#/components/schemas/ReasonCode' }
                 ticket: { $ref: '#/components/schemas/Ticket' }
       responses:
+        '200':
+          description: The address is still invited; the invite is sent again (it works for 7 more days) with this role.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operator' }
         '201':
-          description: Invited; the invite e-mail is sent after the commit.
+          description: Invited; the invite e-mail is sent after the commit. It works for 7 days.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Operator' }
@@ -677,7 +682,7 @@ components:
       enum: [owner, support, billing]
     Operator:
       type: object
-      required: [operatorId, email, role, state, createdAt, disabledAt, authenticatorSet]
+      required: [operatorId, email, role, state, createdAt, disabledAt, authenticatorSet, inviteExpiresAt]
       additionalProperties: false
       properties:
         operatorId: { type: string, format: uuid }
@@ -689,9 +694,13 @@ components:
         createdAt: { type: string, format: date-time }
         disabledAt: { type: [string, 'null'], format: date-time }
         authenticatorSet: { type: boolean }
+        inviteExpiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: For an invited operator, when the invite stops working (an owner can send it again); null otherwise.
     ActivityEntry:
       type: object
-      required: [id, at, operatorId, operatorRole, action, businessId, reasonCode, ticket, result, resultCode, correlationId, durationMinutes]
+      required: [id, at, operatorId, operatorRole, action, businessId, businessName, reasonCode, ticket, result, resultCode, correlationId, durationMinutes]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -700,6 +709,9 @@ components:
         operatorRole: { $ref: '#/components/schemas/OperatorRole' }
         action: { type: string }
         businessId: { type: [string, 'null'], format: uuid }
+        businessName:
+          type: [string, 'null']
+          description: The business's name for the list on screen (null when it cannot be read); the CSV keeps the id only.
         reasonCode: { type: [string, 'null'] }
         ticket: { type: [string, 'null'] }
         result: { type: string, enum: [attempted, done, refused, failed, preview] }

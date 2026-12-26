@@ -431,6 +431,11 @@ export interface components {
             /** Format: date-time */
             disabledAt: string | null;
             authenticatorSet: boolean;
+            /**
+             * Format: date-time
+             * @description For an invited operator, when the invite stops working (an owner can send it again); null otherwise.
+             */
+            inviteExpiresAt: string | null;
         };
         ActivityEntry: {
             /** Format: uuid */
@@ -443,6 +448,8 @@ export interface components {
             action: string;
             /** Format: uuid */
             businessId: string | null;
+            /** @description The business's name for the list on screen (null when it cannot be read); the CSV keeps the id only. */
+            businessName: string | null;
             reasonCode: string | null;
             ticket: string | null;
             /** @enum {string} */
@@ -966,7 +973,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Invited; the invite e-mail is sent after the commit. */
+            /** @description The address is still invited; the invite is sent again (it works for 7 more days) with this role. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operator"];
+                };
+            };
+            /** @description Invited; the invite e-mail is sent after the commit. It works for 7 days. */
             201: {
                 headers: {
                     [name: string]: unknown;

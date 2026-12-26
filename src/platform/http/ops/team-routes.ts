@@ -10,6 +10,7 @@ import { InvalidEmail, normalizeEmail } from '../../identity/index.ts';
 import {
   ActivityFilterError,
   type ActivityFilters,
+  businessNames,
   changeOperatorRole,
   checkActivityFilters,
   disableOperator,
@@ -61,6 +62,7 @@ const json = (o: OperatorView) => ({
   createdAt: o.createdAt.toISOString(),
   disabledAt: o.disabledAt?.toISOString() ?? null,
   authenticatorSet: o.authenticatorSet,
+  inviteExpiresAt: o.inviteExpiresAt?.toISOString() ?? null,
 });
 
 const filtersOf = (q: FilterQuery): ActivityFilters => {
@@ -110,10 +112,12 @@ export function opsTeamRoutes(router: OpsRouter): void {
       },
     },
     async (req, reply, ctx) => {
+      let resent = false;
       const made = await runPlatformAction(db, clock, ctx.actor, meta(ctx, 'operator.invite'), async (tx) => {
         try {
-          const { operatorId } = await inviteOperator(tx, keys, req.body, clock.now());
-          return one(tx, operatorId);
+          const invited = await inviteOperator(tx, keys, req.body, clock.now());
+          resent = invited.resent;
+          return one(tx, invited.operatorId);
         } catch (e) {
           if (e instanceof InvalidEmail)
             throw refusal('validation_failed', 'email_format', {
@@ -129,7 +133,8 @@ export function opsTeamRoutes(router: OpsRouter): void {
         .catch(() =>
           deps.log.error('ops.mail_failed', { error_code: 'mail_failed', reason_code: 'operator_invite' }),
         );
-      return reply.code(201).send(made);
+      // a person still invited gets the invite again (200); a new operator is 201
+      return reply.code(resent ? 200 : 201).send(made);
     },
   );
 
@@ -275,8 +280,16 @@ export function opsTeamRoutes(router: OpsRouter): void {
             ...(q.limit !== undefined ? { limit: q.limit } : {}),
           }),
         );
+        const names = await businessNames(
+          db,
+          page.items.flatMap((e) => (e.businessId ? [e.businessId] : [])),
+        );
         return reply.code(200).send({
-          items: page.items.map((e) => ({ ...e, at: e.at.toISOString() })),
+          items: page.items.map((e) => ({
+            ...e,
+            at: e.at.toISOString(),
+            businessName: e.businessId ? (names.get(e.businessId) ?? null) : null,
+          })),
           nextCursor: page.nextCursor,
         });
       } catch (e) {
