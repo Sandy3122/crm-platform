@@ -67,13 +67,13 @@ export function moveConnectionDeps(o: MoveConnectionOptions): ConnectTargetDeps 
           registry,
           secrets,
           alert: pageAlert(logger),
-          openChannel: (ref) =>
-            graphLeadAdsFromSecret(secrets, ref, {
-              version,
-              appId,
-              clock,
-              ...(o.graphBaseUrl ? { baseUrl: o.graphBaseUrl } : {}),
-            }),
+          openChannel: (ref, tenantId) =>
+            graphLeadAdsFromSecret(
+              secrets,
+              ref,
+              { version, appId, clock, ...(o.graphBaseUrl ? { baseUrl: o.graphBaseUrl } : {}) },
+              tenantId,
+            ),
         }
       : undefined;
   const reach = {
@@ -203,7 +203,7 @@ async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
   /** a run that stopped between the row and the value leaves a row that names nothing */
   const inStore = async (ref: string): Promise<boolean> => {
     if (!secrets) throw new ConnectionMoveRefused('not_configured');
-    return isStored(secrets, ref as SecretRef);
+    return isStored(secrets, ref as SecretRef, i.to);
   };
   const unknown = i.keys.filter((k) => !wanted.some((w) => w.id === k.id)).map((k) => k.id);
   if (unknown.length > 0) throw new ConnectionMoveRefused('unknown_connection', unknown);
@@ -256,7 +256,7 @@ async function connectAll(d: UniteDeps, i: UniteInput): Promise<UniteMoved[]> {
         });
         if (!made) throw new ConnectionMoveRefused('service_missing', [w.id]);
       }
-      await (kept ? secrets.rotate(ref, value) : secrets.putAt(i.to, ref, value));
+      await (kept ? secrets.rotate(ref, value, i.to) : secrets.putAt(i.to, ref, value));
       one.connection = 'connected';
     }
     if (one.connection !== 'connected') continue;
