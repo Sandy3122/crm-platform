@@ -25,9 +25,10 @@ output "repository_urls" {
 }
 
 output "run_task" {
-  description = "For the one-off tasks: bootstrap, migration, operator commands."
+  description = "For the one-off tasks: migrate (the deployment starts it), ops and bootstrap (a person starts them)."
   value = {
     cluster              = module.services.cluster_name
+    migrate_task         = module.services.migrate_task_definition_arn
     ops_task             = module.services.ops_task_definition_arn
     bootstrap_task       = module.services.bootstrap_task_definition_arn
     subnets              = module.network.private_subnet_ids

@@ -127,14 +127,14 @@ module "services" {
   environment = local.environment
   tags        = local.tags
 
-  services_enabled       = var.services_enabled
-  image_digests          = var.image_digests
-  bootstrap_image_digest = var.bootstrap_image_digest
-  repository_urls        = module.registry.repository_urls
-  repository_arns        = module.registry.repository_arns
-  api_count              = local.api_count
-  web_count              = local.web_count
-  secrets_revision       = var.secrets_revision
+  services_enabled      = var.services_enabled
+  image_digests         = var.image_digests
+  operator_image_digest = var.operator_image_digest
+  repository_urls       = module.registry.repository_urls
+  repository_arns       = module.registry.repository_arns
+  api_count             = local.api_count
+  web_count             = local.web_count
+  secrets_revision      = var.secrets_revision
 
   private_subnet_ids = module.network.private_subnet_ids
   security_group_ids = module.network.security_group_ids
