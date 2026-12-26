@@ -307,7 +307,15 @@ export async function resetOperatorFactorBreakGlass(
   clock: Clock,
 ): Promise<
   | { status: 'refused' }
-  | { status: 'would_reset' | 'reset'; operatorId: string; credentialsRevoked: number; sessionsEnded: number }
+  | { status: 'would_reset'; operatorId: string; credentialsRevoked: number; sessionsEnded: number }
+  | {
+      status: 'reset';
+      operatorId: string;
+      credentialsRevoked: number;
+      sessionsEnded: number;
+      /** the operator's address, for the notice after the commit only: never print or log it */
+      notify: string | null;
+    }
 > {
   if (!CODE.test(input.reasonCode))
     throw new OperatorActionInputError('reason must be a short lower-case code');
@@ -317,7 +325,7 @@ export async function resetOperatorFactorBreakGlass(
   return db.withPlatform(async (tx) => {
     const op = await tx.db
       .selectFrom('platform.operator')
-      .select(['id', 'identity_id', 'role', 'state'])
+      .select(['id', 'identity_id', 'role', 'state', 'email_ciphertext'])
       .where('email_hash', '=', hash)
       .forUpdate()
       .executeTakeFirst();
@@ -363,15 +371,24 @@ export async function resetOperatorFactorBreakGlass(
         reasonCode: input.reasonCode,
         ticket: input.ticket,
         result: 'done',
+        // who ran it: the terminal, never a person in the console (a fixed code; no name, no host)
+        resultCode: 'break_glass',
         correlationId: input.correlationId,
       },
       clock,
     );
+    let notify: string | null = null;
+    try {
+      notify = openOperatorEmail(keys, op.id, op.email_ciphertext);
+    } catch {
+      notify = null; // an address the key cannot open: no notice (the command says so)
+    }
     return {
       status: 'reset',
       operatorId: op.id,
       credentialsRevoked: Number(revoked.numUpdatedRows),
       sessionsEnded: Number(ended.numUpdatedRows),
+      notify,
     } as const;
   });
 }
