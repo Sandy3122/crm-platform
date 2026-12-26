@@ -68,15 +68,11 @@ Nothing has ever been sent to Google or Meta. Everything below was tested on mad
 
 ## 6. Boxes still open
 
+The six screen boxes that were open (M16-08d three, M16-12b, M16-13a, M16-13b) were proven on branch `m16-close-tests` on 2026-12-26 and ticked in `docs/build/TASKS-M16.md`; they passed locally, and GitHub's browser run at the close is their last proof. M16-13b also needed a small screen change: the rule sheet now says why a booked visit, an attended visit and a win are not offered for WhatsApp ads. Only menus and the model prove contact and task automations (no saved contact automation in a browser).
+
 | Task | Box | Why open |
 |---|---|---|
-| M16-08d | The two-Setup example built from nothing, saved, opened again, published | The browser spec only publishes a two-Setup draft |
-| M16-08d | Warning when a stage **or option** in use is retired | No screen test retires a choice option |
-| M16-08d | Contacts, bookings and tasks work in the same builder | Screen specs cover a lead and a booking only |
 | M16-10 | No high or medium finding is open | The final independent review has not run |
-| M16-12b | Every warning of the table is shown and stops nothing | Only some are asserted in a browser test |
-| M16-13a | A blocked dataset shows "Blocked by Meta" | No test reads those words |
-| M16-13b | The screen says why booking, visit and payment are not offered for WhatsApp | The spec checks only that they are not offered |
 | M16-14b | Behaviour for a daily limit of one account | No adapter gives that answer today |
 
 ## 7. Smaller follow-ups
