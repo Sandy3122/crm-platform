@@ -47,6 +47,7 @@ import {
   inquiryErasureHook,
   inquirySearchEntity,
   keptTrackingNames,
+  LEAD_EXAMPLES,
   loadTracking,
   makeInquiryMergeMover,
   readableReferrerNames,
@@ -406,6 +407,8 @@ export function composeRuntime(
   registerWorkflowVisits(automation);
   // the workflow `fact` condition (M16-08b): what a lead's facts say; the worker the same
   registerWorkflowFacts(automation, buildPermissionCatalogue());
+  // M16-08d B6: the starting examples a business may copy into a new automation (the API only)
+  automation.registerExamples(LEAD_EXAMPLES);
   // M16-08e: who may try a lead automation with which lead ("try it"); the API only, the worker never tries
   automation.registerRecordTry(inquiryTryPort());
   // M16-08b: which Contacts a run is about, for the erasure check before every condition; the worker the same

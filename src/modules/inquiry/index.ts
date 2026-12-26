@@ -241,6 +241,8 @@ export {
   visitShownTo,
   visitValue,
 } from './visit-read.ts';
+// M16-08d B6: the starting examples of a lead automation
+export { LEAD_EXAMPLES } from './workflow-examples.ts';
 // M16-08c: the ready-made field "Working source"
 export {
   ensureWorkingSourceField,
