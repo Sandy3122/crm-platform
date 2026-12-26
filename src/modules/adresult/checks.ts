@@ -191,7 +191,8 @@ async function switchedOn(
 export async function resultSwitchedOn(tx: TenantTx, resultId: string): Promise<boolean> {
   const r = await getAdResult(tx, resultId);
   const lead = r && (await inquiryResultFacts(tx, r.inquiryId));
-  return r && lead ? (await switchedOn(tx, r, lead.locationId)).on : false;
+  if (!r || !lead) return false;
+  return (await switchedOn(tx, r, lead.locationId, (await tenantOpenIn(tx)).lastRestoreAt)).on;
 }
 
 /** 6: the answer to sharing, or `unreadable`. */
