@@ -45,6 +45,8 @@ import { Icon } from '@/components/ui/icon';
 
 // M17-11: the billing panel, loaded only for owner and billing (the console's bundle stays small)
 const BusinessBillingPanel = lazy(() => import('@ops/pages/business-billing'));
+// M17-19: the business's health (counts and ages), loaded only for owner and support
+const BusinessHealthPanel = lazy(() => import('@ops/components/business-health'));
 
 type Load =
   | { kind: 'loading' }
@@ -315,6 +317,18 @@ export function BusinessPage() {
           }
         >
           <BusinessBillingPanel businessId={b.id} />
+        </Suspense>
+      ) : null}
+
+      {canOpen(me?.role, 'health') ? (
+        <Suspense
+          fallback={
+            <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+              {t('ops.health.loading', 'Checking…')}
+            </p>
+          }
+        >
+          <BusinessHealthPanel businessId={b.id} />
         </Suspense>
       ) : null}
 

@@ -506,11 +506,17 @@ Reviewers: isolation-auditor, ui-reviewer, migration-reviewer: findings fixed.
 # Part E — Platform
 
 ## M17-19 System health
-Status: todo · Depends on: M17-06 · Migration: maybe (read functions)
+Status: built 2026-12-26 (Claude Code), branch `m17-19-system-health`; isolation-auditor safe to merge, ui-reviewer findings repaired (partial read says Partly checked, worst first, per-source ages, 45-second shared system read, deleted business 404) · Depends on: M17-06 · Migration: no (no read function: `db-catalog` allows no SECURITY DEFINER; background tasks are one dispatcher query across businesses, the rest one tenant transaction per business, at most 500 per view, `complete: false` past that)
 Steps: per business and in total: failed and stuck background tasks, failing partner deliveries, broken WhatsApp,
 Meta, Google and Unite connections, held messages; counts and ages only; link to the business page.
-- [ ] Counts only, no customer data (test).
-Reviewers: isolation-auditor.
+- [x] Counts only, no customer data (test). `test/ops-health.test.ts` "both answers carry only allowed fields and
+  strings": a planted error text, phone number, customer name and host never appear; each of the 12 codes counted
+  with the age of its oldest; Beta's page counts only Beta's; owner and support 200 with no log row, billing 403
+  logged as refused, CRM session 401 (8 tests). Server: `src/platform/ops/health.ts`, `src/platform/http/ops/health-routes.ts`,
+  ad connections through `src/modules/adresult/health.ts` (a source port wired in `src/app/compose.ts`). Screen:
+  `apps/ops/src/pages/health.tsx` (lazy), section `apps/ops/src/components/business-health.tsx`, menu entry for owner
+  and support; browser spec `apps/ops/tests/health.spec.ts` (9 tests, one axe check) passed once with the API mocked.
+Reviewers: isolation-auditor, ui-reviewer.
 
 ## M17-20 Platform settings and maintenance tools
 Status: built 2026-12-26 (Claude Code), branch `m17-20-platform`, not pushed · Depends on: M17-06 · Migration: committed as

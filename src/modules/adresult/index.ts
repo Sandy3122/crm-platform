@@ -85,6 +85,7 @@ export {
   adResultRestoreSinks,
 } from './export-sources.ts';
 export { GOOGLE_LISTS_DAY_BUDGET, GoogleListsQuota } from './google-lists-quota.ts';
+export { adResultHealthSource } from './health.ts';
 export {
   beginGooglePick,
   endGooglePicks,

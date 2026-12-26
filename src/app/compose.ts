@@ -1,7 +1,12 @@
 // Composition of the API: the one place that joins the platform and the feature modules (the platform never imports
 // a module). `main.ts` starts it; tests and the dev seed call the same functions, so what they run is what the API runs.
 
-import { adResultErasureHook, adResultWakeOf, registerAdResultRoutes } from '../modules/adresult/index.ts';
+import {
+  adResultErasureHook,
+  adResultHealthSource,
+  adResultWakeOf,
+  registerAdResultRoutes,
+} from '../modules/adresult/index.ts';
 import {
   companyErasureHook,
   companyMergeMover,
@@ -609,6 +614,8 @@ export function composeApi(deps: {
               ...(deps.secrets ? { secrets: deps.secrets } : {}),
               production: config.production ?? isProductionEnv(),
             },
+            // M17-19: system health; the adresult module counts its own ad connections
+            health: { sources: [adResultHealthSource] },
           },
         }
       : {}),

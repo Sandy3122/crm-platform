@@ -4,6 +4,7 @@ import { t } from '@ops/lib/t';
 import type { MenuKey } from '@ops/nav/menu';
 import {
   Building2,
+  HeartPulse,
   House,
   type LucideIcon,
   ScrollText,
@@ -80,6 +81,16 @@ export function menuWords(key: MenuKey): MenuWords {
         emptyDescription: t(
           'ops.platform.empty.description',
           'System health, settings, payment providers, e-mail and maintenance tools will be here.',
+        ),
+      };
+    case 'health':
+      return {
+        label: t('ops.menu.health', 'System health'),
+        icon: HeartPulse,
+        emptyTitle: t('ops.health.empty.title', 'Every business is running smoothly'),
+        emptyDescription: t(
+          'ops.health.empty.description',
+          'A business shows up here when one of its background tasks fails, a partner delivery or a connection breaks, or messages are held.',
         ),
       };
     case 'activity':

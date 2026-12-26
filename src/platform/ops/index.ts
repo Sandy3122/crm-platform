@@ -15,6 +15,19 @@ export {
   runPlatformAction,
   runPlatformSteps,
 } from './activity.ts';
+// M17-19: system health (counts and ages only)
+export {
+  type BusinessHealthRow,
+  businessHealth,
+  HEALTH_CODES,
+  type HealthCode,
+  type HealthEntry,
+  type HealthSignal,
+  type OneBusinessHealth,
+  type OpsHealthSource,
+  type SystemHealth,
+  systemHealth,
+} from './health.ts';
 export {
   ACTIVITY_CSV_COLUMNS,
   ACTIVITY_CSV_MAX,
