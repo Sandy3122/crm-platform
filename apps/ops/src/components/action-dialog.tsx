@@ -1,7 +1,7 @@
 // The confirm step of a People or Our team action: what will happen, the reason and the ticket, then the action. If the
 // server asks for the authenticator code (step-up), the console's one prompt opens over this dialog and the action is
 // repeated once after a good code (the client does that); a refusal stays in this dialog with its words.
-import { ReasonField, TicketField } from '@ops/components/why-fields';
+import { ReasonField, reasonMissing, TicketField } from '@ops/components/why-fields';
 import { isTicket, normalTicket } from '@ops/lib/people-rules';
 import { peopleProblemWords } from '@ops/lib/people-words';
 import { t } from '@ops/lib/t';
@@ -35,16 +35,26 @@ export interface ActionDialogProps {
 }
 
 export function ActionDialog(p: ActionDialogProps) {
-  const [reason, setReason] = useState<string>(p.reasons[0] ?? '');
+  // no reason is chosen for the operator: they pick one each time
+  const [reason, setReason] = useState<string | null>(null);
   const [ticket, setTicket] = useState(p.initialTicket ?? '');
+  const [reasonError, setReasonError] = useState<string | undefined>();
   const [ticketError, setTicketError] = useState<string | undefined>();
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // which wrong field to focus once its error is drawn (a count, so the same field twice still moves focus)
+  const [focusWrong, setFocusWrong] = useState<{ field: 'reason' | 'ticket'; n: number } | null>(null);
   const summary = useRef<HTMLDivElement>(null);
+  const reasonTrigger = useRef<HTMLButtonElement>(null);
+  const ticketInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (failure) summary.current?.focus();
   }, [failure]);
+  useEffect(() => {
+    if (focusWrong?.field === 'reason') reasonTrigger.current?.focus();
+    if (focusWrong?.field === 'ticket') ticketInput.current?.focus();
+  }, [focusWrong]);
 
   const close = () => {
     if (!busy) p.onClose();
@@ -58,11 +68,15 @@ export function ActionDialog(p: ActionDialogProps) {
       return;
     }
     const typed = ticket.trim();
-    if ((p.ticket === 'required' || typed) && p.ticket !== 'none' && !isTicket(typed)) {
-      setTicketError(t('ops.why.ticketInvalid', 'Enter the ticket reference, like OPS-1234.'));
+    const ticketWrong = (p.ticket === 'required' || typed) && p.ticket !== 'none' && !isTicket(typed);
+    setReasonError(reason ? undefined : reasonMissing());
+    setTicketError(
+      ticketWrong ? t('ops.why.ticketInvalid', 'Enter the ticket reference, like OPS-1234.') : undefined,
+    );
+    if (!reason || ticketWrong) {
+      setFocusWrong((f) => ({ field: !reason ? 'reason' : 'ticket', n: (f?.n ?? 0) + 1 }));
       return;
     }
-    setTicketError(undefined);
     setFailure(null);
     setBusy(true);
     try {
@@ -88,7 +102,16 @@ export function ActionDialog(p: ActionDialogProps) {
         <div className="flex flex-col gap-4 px-6 pt-4">
           <FormErrorSummary ref={summary} message={failure} />
           {p.children}
-          <ReasonField reasons={p.reasons} value={reason} onChange={setReason} />
+          <ReasonField
+            reasons={p.reasons}
+            value={reason}
+            onChange={(v) => {
+              setReason(v);
+              setReasonError(undefined);
+            }}
+            error={reasonError}
+            triggerRef={reasonTrigger}
+          />
           {p.ticket !== 'none' && (
             <TicketField
               value={ticket}
@@ -98,6 +121,7 @@ export function ActionDialog(p: ActionDialogProps) {
               }}
               error={ticketError}
               optional={p.ticket === 'optional'}
+              inputRef={ticketInput}
             />
           )}
         </div>
