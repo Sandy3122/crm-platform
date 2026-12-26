@@ -166,6 +166,10 @@ describe('platform.ops_notice: a platform table', () => {
       { title: `' padded '` }, // trimmed
       { body: `'bell' || chr(7)` }, // a control character in the text
       { audience: `'everyone'` },
+      // a NULL element in a list is refused (array_to_string alone would skip it)
+      { audience: `'plan'`, plan_codes: `array['plan2', null]::text[]` },
+      { audience: `'country'`, country_codes: `array[null, 'AE']::text[]` },
+      { audience: `'businesses'`, business_ids: `array[null]::uuid[]` },
     ];
     for (const over of bad) expect(await pgCode(insertNotice(over)), JSON.stringify(over)).toBe(CHECK);
     expect(

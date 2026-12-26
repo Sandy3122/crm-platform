@@ -12,7 +12,8 @@
 --    business. The identity comes from the session, never from the request.
 --  * platform.ops_notice_mail (tenant table, standard row security): this business's admins were queued the notice's e-mail;
 --    the primary key makes it once per business per notice.
--- Expand only and re-runnable. Code of schema 101 never reads the new tables. CREATE TABLE with its foreign keys takes a SHARE
+-- Commit as 000106 (after 000105); then SUPPORTED_SCHEMA becomes { min: 106, latest: 106 } (prepared, commented, in
+-- src/platform/db/schema-version.ts). Expand only and re-runnable. Code of schema 105 never reads the new tables. CREATE TABLE with its foreign keys takes a SHARE
 -- ROW EXCLUSIVE lock on platform.tenant and platform.operator for moments. Give up loudly rather than queue.
 set local lock_timeout = '5s';
 
@@ -46,8 +47,10 @@ begin
         or (audience = 'country' and cardinality(country_codes) between 1 and 250 and cardinality(plan_codes) = 0 and cardinality(business_ids) = 0)
         or (audience = 'businesses' and cardinality(business_ids) between 1 and 500 and cardinality(plan_codes) = 0 and cardinality(country_codes) = 0)
       ),
-      constraint ops_notice_plan_codes check (array_to_string(plan_codes, ',') ~ '^([a-z0-9_]{1,32}(,|$))*$'),
-      constraint ops_notice_country_codes check (array_to_string(country_codes, ',') ~ '^([A-Z]{2}(,|$))*$')
+      -- a NULL element is written as '?' (array_to_string would skip it), so it fails the pattern
+      constraint ops_notice_plan_codes check (array_to_string(plan_codes, ',', '?') ~ '^([a-z0-9_]{1,32}(,|$))*$'),
+      constraint ops_notice_country_codes check (array_to_string(country_codes, ',', '?') ~ '^([A-Z]{2}(,|$))*$'),
+      constraint ops_notice_business_ids check (array_position(business_ids, null) is null)
     );
     create index ops_notice_open on platform.ops_notice (ends_at) where ended_at is null;
     comment on table platform.ops_notice is
@@ -83,7 +86,9 @@ end
 $m17_22$;
 
 -- rights (outside the guards, so a re-run sets them again): the application role reads and writes notices and never deletes
--- one; it reads and adds dismissals and mail claims of its own tenant only (row security), never changes or deletes them
+-- one; it reads and adds dismissals and mail claims of its own tenant only (row security), never changes or deletes them.
+-- Accepted (security review 2026-12-26): crm_app can read every notice row, business_ids included, inside any tenant
+-- transaction (the banner read matches there); the CRM route answers only this business's notices and no audience data.
 revoke all on platform.ops_notice from crm_app;
 grant select, insert on platform.ops_notice to crm_app;
 grant update (title, body, starts_at, ends_at, audience, plan_codes, country_codes, business_ids, email_admins, updated_at,
