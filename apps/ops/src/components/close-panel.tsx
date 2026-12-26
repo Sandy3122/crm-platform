@@ -4,16 +4,17 @@
 // nobody else uses are removed by the command on the operations host (the API never holds that role); the panel says so.
 
 import { type CloseStanding, type CloseStep, closing, type StepResult } from '@ops/api/business-actions';
-import { ActionFlow, ActionPanel, ResultNote } from '@ops/components/action-flow';
+import { ActionFlow, ActionPanel, ResultNote, useOpenerFocus } from '@ops/components/action-flow';
+import { CommandHelp, CommandLine } from '@ops/components/command-line';
+import { Badge } from '@ops/components/tone-badge';
 import { actionFieldWord, refusalWord } from '@ops/lib/action-words';
 import { checkCloseFields, closeSteps, type StepStatus } from '@ops/lib/business-actions';
 import { dateTimeWord } from '@ops/lib/business-words';
-import { closeStepWord } from '@ops/lib/step-words';
+import { closeStepWord, notExportedWord } from '@ops/lib/step-words';
 import { t } from '@ops/lib/t';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { FormField } from '@/components/patterns/form-pattern';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -103,12 +104,11 @@ function StepDone({ r, businessId }: { r: StepResult; businessId: string }) {
                   { count: n('identitiesPending') },
                 )}
               </p>
-              <pre
-                dir="ltr"
-                className="overflow-x-auto rounded-[var(--radius-control)] bg-[var(--color-surface)] p-2 font-mono text-[length:var(--text-sm)]"
-              >
-                {identitiesCommand(businessId)}
-              </pre>
+              <CommandLine
+                line={identitiesCommand(businessId)}
+                label={t('ops.close.identities.label', 'Remove the sign-ins nobody else uses')}
+              />
+              <CommandHelp />
             </>
           ) : null}
         </>
@@ -118,12 +118,14 @@ function StepDone({ r, businessId }: { r: StepResult; businessId: string }) {
 
 function StepFlow({
   businessId,
+  businessName,
   step,
   notExported,
   onDone,
   onCancel,
 }: {
   businessId: string;
+  businessName: string;
   step: CloseStep;
   notExported: readonly string[];
   onDone: (r: StepResult) => void;
@@ -134,6 +136,27 @@ function StepFlow({
   const [accepted, setAccepted] = useState<string[]>([]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const word = (f: string) => (fieldErrors[f] ? actionFieldWord(f, fieldErrors[f] as string) : undefined);
+  const deletePreview = (
+    <>
+      <p>
+        {t(
+          'ops.close.preview.delete',
+          'This deletes {name} for good: every record, file, sign-in link and outside connection of this business. It cannot be undone.',
+          { name: businessName },
+        )}
+      </p>
+      {notExported.length > 0 ? (
+        <>
+          <p>{t('ops.close.preview.gaps', 'These were not in the export the business admin confirmed:')}</p>
+          <ul className="list-disc ps-5">
+            {notExported.map((c) => (
+              <li key={c}>{notExportedWord(c)}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </>
+  );
   return (
     <ActionFlow
       labelledBy={`close-${step}`}
@@ -144,11 +167,9 @@ function StepFlow({
       onFieldProblems={setFieldErrors}
       preview={async () => {
         const p = await closing.preview(businessId, step);
-        return p.inOrder ? (
-          <p>{t('ops.close.preview.inOrder', 'This is the next step. Nothing has changed yet.')}</p>
-        ) : (
-          <p>{refusalWord('out_of_order')}</p>
-        );
+        if (!p.inOrder) return <p>{refusalWord('out_of_order')}</p>;
+        if (step === 'delete') return deletePreview;
+        return <p>{t('ops.close.preview.inOrder', 'This is the next step. Nothing has changed yet.')}</p>;
       }}
       run={async (why) =>
         onDone(
@@ -160,7 +181,11 @@ function StepFlow({
           }),
         )
       }
-      confirmLabel={closeStepWord(step).title}
+      confirmLabel={
+        step === 'delete'
+          ? t('ops.close.deleteForGood', 'Delete this business for good')
+          : closeStepWord(step).title
+      }
       destructive={DESTRUCTIVE.has(step)}
       onCancel={onCancel}
     >
@@ -220,9 +245,7 @@ function StepFlow({
                 setFieldErrors(({ acceptNotExported: _gone, ...rest }) => rest);
               }}
             >
-              <span dir="ltr" className="font-mono text-[length:var(--text-sm)]">
-                {code}
-              </span>
+              <span className="text-[length:var(--text-sm)]">{notExportedWord(code)}</span>
             </Checkbox>
           ))}
           {word('acceptNotExported') ? (
@@ -239,11 +262,25 @@ function StepFlow({
   );
 }
 
-export function ClosePanel({ businessId, onChanged }: { businessId: string; onChanged: () => void }) {
+export function ClosePanel({
+  businessId,
+  businessName,
+  onChanged,
+}: {
+  businessId: string;
+  businessName: string;
+  onChanged: () => void;
+}) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [started, setStarted] = useState(false);
   const [result, setResult] = useState<{ seq: number; r: StepResult } | null>(null);
+  const opener = useOpenerFocus();
+  const firstStep = useRef<HTMLHeadingElement>(null);
+  // after "Start closing this account" the first step's heading takes the focus (its form follows it)
+  useEffect(() => {
+    if (started) firstStep.current?.focus();
+  }, [started]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is Try again and the reload after a step
   useEffect(() => {
@@ -287,6 +324,7 @@ export function ClosePanel({ businessId, onChanged }: { businessId: string; onCh
   const s = load.s;
   const steps = closeSteps(s);
   const notStarted = s.step === null && s.state !== 'deleted';
+  const folded = notStarted && !started;
   return (
     <ActionPanel id="close-panel" title={title} lead={lead}>
       {result ? (
@@ -305,59 +343,95 @@ export function ClosePanel({ businessId, onChanged }: { businessId: string; onCh
           </Link>
         </p>
       ) : null}
-      {s.state === 'deleted' && s.deletedAt ? (
+      {s.exportId ? (
         <p className="text-[length:var(--text-sm)]">
-          {t('ops.close.deletedAt', 'Closed on {date}.', { date: dateTimeWord(s.deletedAt) })}
+          {t('ops.close.exportId', 'Export for the business admin:')}{' '}
+          <bdi dir="ltr" className="font-mono">
+            {s.exportId}
+          </bdi>
         </p>
       ) : null}
-      <ol className="flex flex-col gap-3">
-        {steps.map(({ step, status }, i) => {
-          const words = closeStepWord(step);
-          const showFlow = status === 'next' && (!notStarted || started);
-          return (
-            <li
-              key={step}
-              aria-current={status === 'next' ? 'step' : undefined}
-              className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-[var(--color-line)] p-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 id={`close-${step}`} className="font-medium">
-                  {t('ops.close.stepTitle', '{n}. {title}', { n: i + 1, title: words.title })}
-                </h3>
-                {statusBadge(status, s)}
-              </div>
-              <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{words.help}</p>
-              {status === 'next' && notStarted && !started ? (
-                <div>
-                  <Button
-                    variant="outline"
-                    onPress={() => {
-                      setResult(null);
-                      setStarted(true);
-                    }}
+      {s.state === 'deleted' ? (
+        <div className="flex flex-col gap-2 text-[length:var(--text-sm)]">
+          {s.deletedAt ? (
+            <p>{t('ops.close.deletedAt', 'Closed on {date}.', { date: dateTimeWord(s.deletedAt) })}</p>
+          ) : null}
+          <p>
+            {t(
+              'ops.close.identities.open',
+              'If the deletion left sign-ins that nobody else uses, remove them with this command on the operations host. It changes nothing when there are none.',
+            )}
+          </p>
+          <CommandLine
+            line={identitiesCommand(businessId)}
+            label={t('ops.close.identities.label', 'Remove the sign-ins nobody else uses')}
+          />
+          <CommandHelp />
+        </div>
+      ) : null}
+      {folded ? (
+        <div>
+          <Button
+            id={opener.openerId('start')}
+            variant="outline"
+            onPress={() => {
+              setResult(null);
+              setStarted(true);
+            }}
+          >
+            {t('ops.close.start', 'Start closing this account')}
+          </Button>
+        </div>
+      ) : (
+        <ol className="flex flex-col gap-3">
+          {steps.map(({ step, status }, i) => {
+            const words = closeStepWord(step);
+            const showFlow = status === 'next';
+            return (
+              <li
+                key={step}
+                aria-current={status === 'next' ? 'step' : undefined}
+                className="flex flex-col gap-2 rounded-[var(--radius-control)] border border-[var(--color-line)] p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3
+                    id={`close-${step}`}
+                    ref={i === 0 ? firstStep : undefined}
+                    tabIndex={i === 0 ? -1 : undefined}
+                    className="font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
                   >
-                    {t('ops.close.start', 'Start closing this account')}
-                  </Button>
+                    {t('ops.close.stepTitle', '{n}. {title}', { n: i + 1, title: words.title })}
+                  </h3>
+                  {statusBadge(status, s)}
                 </div>
-              ) : null}
-              {showFlow ? (
-                <StepFlow
-                  key={`${step}-${attempt}`}
-                  businessId={businessId}
-                  step={step}
-                  notExported={s.notExported.map((c) => c.code)}
-                  onCancel={notStarted ? () => setStarted(false) : undefined}
-                  onDone={(r) => {
-                    setResult((x) => ({ seq: (x?.seq ?? 0) + 1, r }));
-                    setAttempt((n) => n + 1);
-                    onChanged();
-                  }}
-                />
-              ) : null}
-            </li>
-          );
-        })}
-      </ol>
+                <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{words.help}</p>
+                {showFlow ? (
+                  <StepFlow
+                    key={`${step}-${attempt}`}
+                    businessId={businessId}
+                    businessName={businessName}
+                    step={step}
+                    notExported={s.notExported.map((c) => c.code)}
+                    onCancel={
+                      notStarted
+                        ? () => {
+                            setStarted(false);
+                            opener.cancelled('start');
+                          }
+                        : undefined
+                    }
+                    onDone={(r) => {
+                      setResult((x) => ({ seq: (x?.seq ?? 0) + 1, r }));
+                      setAttempt((n) => n + 1);
+                      onChanged();
+                    }}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </ActionPanel>
   );
 }

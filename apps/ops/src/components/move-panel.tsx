@@ -5,24 +5,32 @@
 
 import { type MoveStep, moves, type StepResult } from '@ops/api/business-actions';
 import type { FieldProblem } from '@ops/api/client';
-import { ActionFlow, ActionPanel, ResultNote } from '@ops/components/action-flow';
+import { ActionFlow, ActionPanel, ResultNote, useOpenerFocus } from '@ops/components/action-flow';
+import { CommandHelp, CommandList } from '@ops/components/command-line';
 import { actionFieldWord, refusalWord } from '@ops/lib/action-words';
 import { UUID } from '@ops/lib/business-actions';
-import { moveStepWord } from '@ops/lib/step-words';
-import { t } from '@ops/lib/t';
+import { exportStateWord, moveStepWord } from '@ops/lib/step-words';
+import { isolate, t } from '@ops/lib/t';
 import { useState } from 'react';
 import { FormField } from '@/components/patterns/form-pattern';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 
-/** The command lines of the steps that stay on the operations host, with this business's id (and nothing about a person). */
-export function moveCommands(businessId: string): { label: string; line: string }[] {
+/**
+ * The command lines of the steps that stay on the operations host, with this business's id (and nothing about a person).
+ * The export id is filled in once the export for the move has been asked for here.
+ */
+export function moveCommands(
+  businessId: string,
+  exportId?: string | null,
+): { label: string; line: string }[] {
   const who = '--operator <handle> --ticket <ticket>';
+  const exp = exportId ?? '<export id>';
   return [
     {
       label: t('ops.move.cmd.restore', 'Restore this business from one of its exports'),
-      line: `npm run ops:restore-tenant -- restore --tenant ${businessId} --export <export id> ${who} --confirm`,
+      line: `npm run ops:restore-tenant -- restore --tenant ${businessId} --export ${exp} ${who} --confirm`,
     },
     {
       label: t('ops.move.cmd.move', 'Load its export into a new, empty business'),
@@ -48,8 +56,14 @@ function Outcome({ r }: { r: StepResult }) {
   const lines: string[] = [];
   if (r.dryRun === true) lines.push(t('ops.move.out.dryRun', 'Nothing has changed yet.'));
   if (r.step === 'export_for_move') {
+    if (typeof r.exportId === 'string')
+      lines.push(
+        t('ops.move.out.exportId', 'Export id: {id}. It is filled into the commands below.', {
+          id: isolate(r.exportId),
+        }),
+      );
     if (typeof r.state === 'string')
-      lines.push(t('ops.move.out.state', 'Export: {state}.', { state: r.state }));
+      lines.push(t('ops.move.out.state', 'The export is {state}.', { state: exportStateWord(r.state) }));
     if (yes('requested')) lines.push(t('ops.move.out.requested', 'A new export was asked for.'));
     if (yes('workInFlight'))
       lines.push(
@@ -173,6 +187,8 @@ function MoveFlow({
 export function MovePanel({ businessId, onChanged }: { businessId: string; onChanged: () => void }) {
   const [step, setStep] = useState<MoveStep | null>(null);
   const [result, setResult] = useState<{ seq: number; r: StepResult } | null>(null);
+  const [exportId, setExportId] = useState<string | null>(null);
+  const opener = useOpenerFocus();
   return (
     <ActionPanel
       id="move-panel"
@@ -192,6 +208,7 @@ export function MovePanel({ businessId, onChanged }: { businessId: string; onCha
           {(['export_for_move', 'cancel_move'] as const).map((s) => (
             <Button
               key={s}
+              id={opener.openerId(s)}
               variant="outline"
               onPress={() => {
                 setResult(null);
@@ -207,9 +224,14 @@ export function MovePanel({ businessId, onChanged }: { businessId: string; onCha
           key={step}
           businessId={businessId}
           step={step}
-          onCancel={() => setStep(null)}
+          onCancel={() => {
+            opener.cancelled(step);
+            setStep(null);
+          }}
           onDone={(r) => {
             setStep(null);
+            if (r.step === 'export_for_move' && r.dryRun !== true && typeof r.exportId === 'string')
+              setExportId(r.exportId);
             setResult((x) => ({ seq: (x?.seq ?? 0) + 1, r }));
             onChanged();
           }}
@@ -222,22 +244,13 @@ export function MovePanel({ businessId, onChanged }: { businessId: string; onCha
         <p className="mt-2 text-[var(--color-muted)]">
           {t(
             'ops.move.commands.why',
-            'A restore or a move loads a whole export into memory, so it runs as a command on the operations host, not in this console. Fill in the parts in angle brackets.',
+            'A restore or a move loads a whole export into memory, so it runs as a command on the operations host, not in this console. Run them in this order.',
           )}
         </p>
-        <ul className="mt-2 flex flex-col gap-3">
-          {moveCommands(businessId).map((c) => (
-            <li key={c.line} className="flex flex-col gap-1">
-              <span>{c.label}</span>
-              <pre
-                dir="ltr"
-                className="overflow-x-auto rounded-[var(--radius-control)] bg-[var(--color-canvas)] p-2 font-mono text-[length:var(--text-xs,0.75rem)]"
-              >
-                {c.line}
-              </pre>
-            </li>
-          ))}
-        </ul>
+        <div className="mt-2 flex flex-col gap-3">
+          <CommandHelp />
+          <CommandList commands={moveCommands(businessId, exportId)} />
+        </div>
       </details>
     </ActionPanel>
   );
