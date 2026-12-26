@@ -205,7 +205,7 @@ Google gets no name: the business picks one of its Google conversion actions for
 | `custom_data.event_source`, `lead_event_source` | `crm`; the product's name |
 | `custom_data.value`, `currency` | Only when the business switched value on |
 | WhatsApp ads instead: `action_source` `business_messaging`, `messaging_channel` `whatsapp`, `whatsapp_business_account_id`, `ctwa_clid` | The business's account and the click id; no lead id |
-| Website clicks instead: `fbc`, `fbp`, and what Meta requires for the kind of event | Read again in M16-13c; the website address is cut to its domain |
+| Website clicks instead: `fbc` only | Read again 2026-12-26: a `system_generated` event **without** `event_source` and `lead_event_source` (Meta: that form is only for leads of its own forms). No page address, no browser name, no `fbp` |
 | **Never** | Page path, IP address, Location, notes, messages, sensitive or health fields (treatment, doctor) |
 
 **Corrections.** A stage moved back sends nothing. If a value was sent to Google and the event proves wrong, value 0 is sent for the same
@@ -780,24 +780,33 @@ Reviewers: isolation-auditor, ui-reviewer.
 # Part C — Meta results
 
 ## M16-13a Connect Meta and send results of lead-form leads
-Status: todo · Depends on: M16-12b · Migration: **yes**, small (connection table) · Decisions: PADR-041, 045, 101
+Status: in progress · part 1 (the adapter: exact requests, answers, token check; nothing calls it yet) done 2026-12-26; part 2 (account lookup per business, wiring, check when connecting, texts) is to do · Depends on: M16-12b · Migration: no (its table came with C0, 000093) · Decisions: PADR-041, 045, 101
 Steps: (1) read Meta's facts again; (2) connect with a dataset id and an Events Manager token, kept in the secret store; (3) the exact fields of the table, one event per request; (4) error
 classes: expired, refused, blocked, busy; (5) the go-live check list: the business opens "Manage categories" in Events Manager and says what is limited; (6) simulator.
 - [ ] The request holds exactly the fields of the table; a test fails on any extra field.
 - [ ] An event older than 7 days is `too_old` and never sent.
 - [ ] A blocked dataset shows "Blocked by Meta" and stops sending; the product offers no other name or dataset as a way around.
 - [ ] An ordinary retry is within 48 hours with the same id; after that the result ends with a reason.
+Meta's facts read again 2026-12-26 (recommended options taken under the owner's M16 instruction):
+- API version v27.0 in one constant. One event per request; the token is a form field in the body, never in an address or a log.
+- Sent means: a 2xx answer that says one event was received. A 2xx without that is "not known".
+- Meta's error numbers are kept, its texts never. Wrong or expired token, missing permission, blocked, and "wait" each have their own answer; everything unknown is a refusal of that one result.
+- Connecting checks the token once by reading the dataset's name. Only "Meta did not accept this token" saves nothing; any other answer is saved with "Meta did not let us check it. The first result will show whether it works."
+- For part 2 (safety review 2026-12-26): the account is read in the turn's own business, from the active row only, with purpose, dataset and secret reference of the same row; one sender per business; test seams never from configuration; the token check runs before anything is stored; the same dataset typed for test and live gets a warning (test events would count live), never a block.
+- Go-live check list (words with links, nothing blocks): choose the data source category (Meta gives 60 days, then limits by itself); on a limited dataset someone confirms our event names in Events Manager; Meta's test code is not a sandbox, so a test uses a second dataset; do not change the dataset later.
 Isolation cases: the token of one business is never used for another; another tenant's connection answers 404.
 Reviewers: migration-reviewer, isolation-auditor.
 
 ## M16-13b Send results of WhatsApp ad leads
-Status: todo · Depends on: M16-13a, M16-06 · Migration: **yes**, small · Decisions: PADR-052, 081, 101
+Status: todo · Depends on: M16-13a, M16-06 · Migration: no (its table came with C0, 000093) · Decisions: PADR-052, 081, 101
 Building uses the simulator. No lock: a chat without a click id sends nothing, with the reason `no_click_id`. The owner's test click through Gallabox is advised.
 Steps: (1) the business's WhatsApp account and its dataset; (2) only "Lead received" and "Qualified", by click id; (3) Meta removes no duplicates here, so a send without an answer is **not** repeated: it ends as "not known"; (4) a
 warning if the business also uses Gallabox's own conversion feature, because each lead would count twice.
 - [ ] A WhatsApp ad lead that becomes qualified sends one event; a chat without a click id sends none and says so.
 - [ ] A timeout never leads to a second send.
 - [ ] Booking, visit and payment are not offered for WhatsApp, and the screen says why.
+Open for this task: how a WhatsApp result can be tested. Until then the adapter refuses it in test mode, because Meta would count it live.
+Noted 2026-12-26: Meta also takes WhatsApp leads without a click id in some countries (hashed contact and page). Not built; the text says "This chat has no click id", never "Meta cannot take it".
 Isolation cases: another tenant's chat, account or dataset.
 Reviewers: migration-reviewer, isolation-auditor.
 
@@ -806,6 +815,7 @@ Status: todo · Depends on: M16-13a, M16-04 · Migration: no · Decisions: PADR-
 A switch of its own, off at first.
 Steps: (1) read Meta's rules again and fix the exact fields and the kind of event; if they need a page path or IP address, stop and ask the owner; (2) build `fbc` from the stored click; (3) simulator.
 - [ ] Only leads with a stored Meta click are sent.
+- [ ] "Lead received" for website leads warns that the website's own Pixel may already report the lead, which would count twice. A warning, never a block.
 - [ ] No page path, treatment word or IP address is in the request.
 Isolation cases: as M16-13a.
 Reviewers: isolation-auditor, independent-reviewer.
@@ -815,7 +825,7 @@ Reviewers: isolation-auditor, independent-reviewer.
 # Part D — Google results
 
 ## M16-14a Google sign-in
-Status: todo · Depends on: M16-12b · Migration: **yes**, small · Decisions: PADR-041, 101
+Status: todo · Depends on: M16-12b · Migration: no (its table came with C0, 000093) · Decisions: PADR-041, 101
 Steps: (1) read Google's facts again; (2) sign-in with the `datamanager` scope only: state, PKCE, one-time code; the refresh token in the secret store; (3) account number and a conversion action per event; (4) status, reconnect, remove.
 - [ ] A forged, reused or other business's sign-in answer connects nothing.
 - [ ] No code or token is in an address we keep, a log or an API answer.
