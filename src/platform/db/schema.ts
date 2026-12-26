@@ -880,7 +880,6 @@ export interface FounderLookTable {
   id: Generated<string>;
   operator_id: ColumnType<string, string, never>;
   business_id: ColumnType<string, string, never>;
-  membership_id: ColumnType<string, string, never>;
   reason_code: ColumnType<string, string, never>;
   ticket: ColumnType<string, string, never>;
   duration_minutes: ColumnType<number, number, never>;
@@ -904,7 +903,8 @@ export interface OperatorHandoffTable {
   code_hash: ColumnType<Buffer, Buffer, never>;
   operator_id: ColumnType<string, string, never>;
   business_id: ColumnType<string, string, never>;
-  membership_id: ColumnType<string, string, never>;
+  /** the grant's operator Membership; null for a look (a look touches no Membership) */
+  membership_id: ColumnType<string | null, string | null | undefined, never>;
   look_id: ColumnType<string | null, string | null | undefined, never>;
   grant_id: ColumnType<string | null, string | null | undefined, never>;
   created_at: ColumnType<Date, Date | string, never>;
@@ -915,7 +915,7 @@ export interface OperatorHandoffTable {
   ended_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
   end_reason: ColumnType<HandoffEndReason | null, HandoffEndReason | null | undefined, HandoffEndReason>;
 }
-export type HandoffEndReason = 'logout' | 'ended' | 'refused';
+export type HandoffEndReason = 'logout' | 'ended' | 'refused' | 'expired';
 
 /** M17-17 (05f section 49 point 6): the add-only log of each read of a view session (route template and uuids only) */
 export interface OperatorLookReadTable {
@@ -928,7 +928,8 @@ export interface OperatorLookReadTable {
   business_id: ColumnType<string, string, never>;
   method: ColumnType<'GET' | 'HEAD' | 'POST', 'GET' | 'HEAD' | 'POST', never>;
   route: ColumnType<string, string, never>;
-  path_ids: ColumnType<string[], string[] | undefined, never>;
+  /** emptied only by the offboarding of the business (the trigger allows nothing else) */
+  path_ids: ColumnType<string[], string[] | undefined, string[]>;
 }
 
 /** M10-04 (PADR-091): a second-factor credential of a global identity (platform-scoped; revoked, never deleted) */

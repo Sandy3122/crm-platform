@@ -49,7 +49,7 @@ const NON_TENANT_TABLES: Record<string, string> = {
   'platform.founder_look':
     'founder looks (05f section 49, M17-17): owner, business id, reason code, ticket, length and times; hidden from the business by design',
   'platform.operator_handoff':
-    'one-time hand-off codes and the read-only CRM view sessions they become (PADR-102 point 11, M17-16): HMACs, ids and times only',
+    'one-time hand-off codes and the read-only CRM view sessions they become (PADR-102 point 11, M17-16): HMACs, ids and times only; ended (never deleted) when unused, idle or the business is deleted',
   'platform.operator_look_read':
     'the add-only log of every read in a founder look or support view (05f section 49 point 6): route template and uuids only',
 };
@@ -312,7 +312,9 @@ const APPEND_ONLY = [
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
   'platform.tenant_offboarding_event', // M11-14: the record of each offboarding step, never rewritten
   'platform.operator_action', // M17-02 (PADR-102): the operator activity log; a trigger also refuses every role
-  'platform.operator_look_read', // M17-17 (05f section 49 point 6): the look read log; a trigger also refuses every role
+  // M17-17 (05f section 49 point 6): the look read log; a trigger also refuses every role. One column grant: path_ids, which
+  // the trigger lets offboarding (step 5) empty for the business being deleted, and nothing else
+  'platform.operator_look_read',
 ];
 
 // Never rewritten (no UPDATE for crm_app) but deleted by a retention pruner, so DELETE is allowed (PADR-084).
