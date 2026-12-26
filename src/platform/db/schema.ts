@@ -831,6 +831,50 @@ export interface IdentityEmailTable {
   created_at: Generated<Date>;
 }
 
+/** M17-02 (PADR-102): one of our own operators; platform-scoped; the address sealed (operator id as AAD) and found by HMAC */
+export interface OperatorTable {
+  id: Generated<string>;
+  identity_id: ColumnType<string, string, never>;
+  issuer: ColumnType<'crm-ops', 'crm-ops' | undefined, never>;
+  email_hash: ColumnType<Buffer, Buffer, never>;
+  email_ciphertext: ColumnType<Buffer, Buffer, never>;
+  role: 'owner' | 'support' | 'billing';
+  state: Generated<'active' | 'disabled'>;
+  created_at: ColumnType<Date, Date | string, never>;
+  disabled_at: Timestamp | null;
+}
+
+/** M17-02 (PADR-102): a server-side operator session; the HMAC of the cookie's secret, never the secret; ended stays ended */
+export interface OperatorSessionTable {
+  id: Generated<string>;
+  token_hash: ColumnType<Buffer, Buffer, never>;
+  operator_id: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+  last_seen_at: Timestamp;
+  expires_at: ColumnType<Date, Date | string, never>;
+  step_up_at: Timestamp | null;
+  ended_at: Timestamp | null;
+  end_reason: 'logout' | 'idle' | 'overall' | 'disabled' | 'revoked' | null;
+}
+
+/** M17-02 (PADR-102): the add-only activity log of operator actions; codes, ids and times only (no update, no delete) */
+export interface OperatorActionTable {
+  id: Generated<string>;
+  at: ColumnType<Date, Date | string, never>;
+  operator_id: ColumnType<string, string, never>;
+  operator_role: ColumnType<'owner' | 'support' | 'billing', 'owner' | 'support' | 'billing', never>;
+  action: ColumnType<string, string, never>;
+  business_id: ColumnType<string | null, string | null | undefined, never>;
+  reason_code: ColumnType<string | null, string | null | undefined, never>;
+  ticket: ColumnType<string | null, string | null | undefined, never>;
+  result: ColumnType<OperatorActionResultValue, OperatorActionResultValue, never>;
+  result_code: ColumnType<string | null, string | null | undefined, never>;
+  correlation_id: ColumnType<string | null, string | null | undefined, never>;
+  /** the founder look's chosen length, 60 to 480 minutes; null for every other action */
+  duration_minutes: ColumnType<number | null, number | null | undefined, never>;
+}
+type OperatorActionResultValue = 'attempted' | 'done' | 'refused' | 'failed' | 'preview';
+
 /** M10-04 (PADR-091): a second-factor credential of a global identity (platform-scoped; revoked, never deleted) */
 export interface IdentityCredentialTable {
   id: Generated<string>;
@@ -2725,6 +2769,9 @@ export interface DB {
   'platform.field_settings': FieldSettingsTable;
   'platform.tenant_sign_in_policy': TenantSignInPolicyTable;
   'platform.plan': PlanTable;
+  'platform.operator': OperatorTable;
+  'platform.operator_session': OperatorSessionTable;
+  'platform.operator_action': OperatorActionTable;
   'platform.tenant_plan': TenantPlanTable;
   'platform.tenant_bundle': TenantBundleTable;
   'platform.tenant_invoice': TenantInvoiceTable;
