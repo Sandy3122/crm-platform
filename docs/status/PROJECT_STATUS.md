@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-24 (M12 closed; M16 is being built).
+Last updated: 2026-12-26 (M12-29-F2 and M12-20-F2 built, before the first deployment; M16 is being built).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -119,7 +119,7 @@ owner's settings.
 | Revenue reports (Q-018) | Built but hidden until the Unite finance link is verified | Owner |
 | No move of a real clinic with partners' programs before M12-02f-F1 is merged | Nothing tells a partner of the last erasures but a step by hand in the runbook | Build, then operator |
 | Go-live settings: SMTP mail, identity keys, service token keys, operator issuers, number of proxies | Set at deployment; production refuses to start without them | Owner |
-| Settings nobody checks for us: the key for the list of erased people (`CRM_ERASURE_FINGERPRINT_KEY`, the same on the API, the workers and the operations host), `CRM_DB_HOST`, `CRM_DB_NAME`, `CRM_DB_IDENTITY_REMOVER_PASSWORD` (never on the API or the workers) | The program starts without them and says little (for the erasure key M12-20-F2 changes that, due before the first deployment). Without the erasure key no customer with an own number or e-mail can be erased: the request fails and nothing is changed. In a business that already erased somebody, new visits, leads and older messages of unknown people wait until the key is set. Set it before the first start and never change it later: with a wrong one an erased person could come back unseen. Without host and name a command works on `localhost` and `crm_dev`. An alarm on `fingerprint_key_missing` is needed too | Owner and operator, at deployment |
+| Settings nobody checks for us: `CRM_DB_IDENTITY_REMOVER_PASSWORD` (never on the API or the workers); `CRM_DB_HOST`, `CRM_DB_NAME` and `CRM_DB_PASSWORD`, which production now requires for the API, the workers and every operator command (M12-29-F2) but cannot tell right from wrong; and the key for the list of erased people (`CRM_ERASURE_FINGERPRINT_KEY`, the same on the API, the workers and the operations host), which production now requires (M12-20-F2, built 2026-12-26) but cannot compare between the three | Without the database settings, and without the erasure key, the API and the worker now refuse to start in production. Without the erasure key no customer with an own number or e-mail can be erased: the request fails and nothing is changed. In a business that already erased somebody, new visits, leads and older messages of unknown people wait until the key is set. Set it before the first start and never change it later: with a wrong one an erased person could come back unseen. An alarm on `fingerprint_key_missing` is needed too | Owner and operator, at deployment |
 | Backups on, one finished before the first business is made, and the keys kept outside them | The keys are in no database backup. Without them a backup cannot be used in full. Who keeps them is not decided | Owner, at deployment |
 | Two privacy repairs before the first deployment: M12-06b-F1 (a visit type text from Unite stays after an erasure) and M12-06b-F2 (two businesses could find shared customers in their exports) | The first deployment serves the first real business | Build |
 | Files of an export have no end date (M12-20-F4) | A file made before an erasure still holds the erased person. Production stores no export yet | Build, before the S3 files adapter |
@@ -135,7 +135,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
 2. M16 (`docs/build/TASKS-M16.md`): M16-06 part 3 (the WhatsApp button) comes next, then the screens (M16-07, M16-08d) and sending results back. No role has the right `tracking.manage` before M16-07.
-3. Before the first deployment: the database roles on AWS (M12-29-F2), no start without the erasure key (M12-20-F2) and the two privacy repairs M12-06b-F1 and -F2 (table above).
+3. Before the first deployment: the dry run of the bootstrap on an empty RDS test database (M12-29-F2 is built: it works with a master user without superuser on PostgreSQL 18 here; only RDS itself is not tried), and the two privacy repairs M12-06b-F1 and -F2 (table above). No start without the erasure key (M12-20-F2) is built.
 4. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
 
