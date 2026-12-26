@@ -3,9 +3,12 @@
 // per screen (business page 7, Home 1, Plans 2); one accessibility check per screen, inside those tests.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
+import { mockAccess } from './access-mock';
 import { BUSINESS_A, BUSINESS_B, CLOSING_ROWS, mockBusinessActions } from './business-actions-mock';
 import { mockBusinesses } from './business-mock';
+import { mockHealth } from './health-mock';
 import { mockOpsApi } from './mock-api';
+import { mockMoney } from './money-mock';
 
 /** One accessibility check per screen (light, left to right): no WCAG 2.2 AA violation. */
 async function noAxeViolations(page: Page) {
@@ -70,6 +73,11 @@ test.describe('business page actions', () => {
   test('owner: suspend previews its impact; a missing business phone is refused in plain words', async ({ page }) => {
     await mockOpsApi(page, { role: 'owner', next: 'totp', signedIn: true });
     await mockBusinesses(page);
+    // the page's other sections (support access, look inside, billing, system health) load too, so the refusal is the
+    // only alert on the page
+    await mockAccess(page);
+    await mockMoney(page);
+    await mockHealth(page);
     await mockBusinessActions(page, {
       refuse: {
         [`POST /businesses/${BUSINESS_A}/state/suspend`]: {
