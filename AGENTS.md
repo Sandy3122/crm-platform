@@ -25,7 +25,7 @@ React web client. Team: 1–2 developers working with AI agents.
 - Never change an accepted decision silently. Record decisions and amendments in `docs/decisions/05f_*.md` in the
   required structure (Decision, Problem/Context, Alternatives, Reason, Trade-offs, Risks, Operational Impact,
   Security/Scalability Impact, Future Migration Path, Sources) and put them on the owner-decision list. Next number:
-  **PADR-103** (100 is used by M12, 101 by M16, 102 by M17).
+  **PADR-104** (100 is used by M12, 101 by M16, 102 and 103 by M17).
 - Legal and regulatory matters belong to the owner's team: no legal gates. Still raise security, tenant isolation,
   patient safety, data loss and silent-failure risks.
 - Verify current facts (library versions, vendor behaviour, prices, AWS features) from authoritative sources; never
@@ -62,7 +62,8 @@ Tenant isolation (PADR-003, 019, 020):
   `tenant_id = platform.current_tenant_id()`; `tenant_id` NOT NULL with the context default; unique constraints
   include `tenant_id`. Other policies only from the approved list in `tools/checks/db-catalog.ts`.
 - All SQL through `src/platform/db` (`withTenant`, `withPlatform`, `withDispatcher`, `withProvisioner`). Never import
-  `pg` or `kysely` elsewhere; never set `app.tenant_id` outside that helper; no nested transactions.
+  `pg` or `kysely` elsewhere; never set `app.tenant_id` outside that helper; no nested transactions, except the one in PADR-103
+  (`withProvisionerChecked`, used only by `src/platform/tenancy/billing.ts`, repo rule `provisioner-checked-only-in-billing`).
 - No application role has BYPASSRLS, owns objects or alters tables. Another tenant's record answers like an unknown
   one (404). The tenant comes from the session, token or work item — never from the requested record.
 - Caches, files, logs and search go through their one helper each.
