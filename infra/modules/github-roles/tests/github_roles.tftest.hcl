@@ -38,6 +38,18 @@ run "only_the_protected_environment_of_this_repository" {
     ])
     error_message = "Something other than a release tag can push or deploy."
   }
+  # pull_request_target and workflow_run run on main, so the ref alone does not keep them out
+  assert {
+    condition = {
+      for name, r in aws_iam_role.github : name =>
+      one(jsondecode(r.assume_role_policy).Statement[0].Condition.StringLike["token.actions.githubusercontent.com:job_workflow_ref"])
+      } == {
+      push   = "example-owner/example-repo/.github/workflows/release-push.yml@refs/tags/release/*"
+      deploy = "example-owner/example-repo/.github/workflows/release-deploy.yml@refs/tags/release/*"
+      plan   = "example-owner/example-repo/.github/workflows/infra-plan.yml@refs/heads/main"
+    }
+    error_message = "A role is not tied to its own workflow file."
+  }
 }
 
 run "rights_are_narrow" {
@@ -51,10 +63,25 @@ run "rights_are_narrow" {
     ]))
     error_message = "A role may do everything in a service."
   }
-  # the task that gets the master user of the database is started by a person, never by GitHub
+  # ops and bootstrap are started by a person, never by GitHub
   assert {
-    condition     = !strcontains(aws_iam_role_policy.github["deploy"].policy, "bootstrap")
-    error_message = "The deploy role reaches the bootstrap task or its roles."
+    condition     = length(regexall("crm-np[-/](ops|bootstrap)", aws_iam_role_policy.github["deploy"].policy)) == 0
+    error_message = "The deploy role reaches the ops or bootstrap task, their roles or their log."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.github["deploy"].policy).Statement :
+      flatten([s.Resource]) == ["arn:aws:ecs:ap-south-1:111111111111:task-definition/crm-np-migrate:*"] if s.Effect == "Allow" && contains(s.Action, "ecs:RunTask")
+    ])
+    error_message = "The deploy role can start another task than the migration."
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.github["deploy"].policy).Statement :
+      s.Condition.ArnLike["ecs:task-definition"] == "arn:aws:ecs:ap-south-1:111111111111:task-definition/${element(split("/", s.Resource), 2)}:*"
+      if s.Effect == "Allow" && contains(s.Action, "ecs:UpdateService")
+    ])
+    error_message = "The deploy role can put another task into a service."
   }
   assert {
     condition = alltrue([
@@ -79,6 +106,26 @@ run "rights_are_narrow" {
       ])
     ])
     error_message = "A role from GitHub can read secrets."
+  }
+  assert {
+    condition = alltrue([
+      for name in ["deploy", "plan"] : anytrue([
+        for s in jsondecode(aws_iam_role_policy.github[name].policy).Statement :
+        s.Effect == "Deny" && try(s.Resource, "") == "*" && length(setsubtract([
+          "ses:ListSuppressedDestinations", "ses:GetSuppressedDestination", "sns:ListSubscriptions", "sns:ListSubscriptionsByTopic"
+        ], s.Action)) == 0
+      ])
+    ])
+    error_message = "A role from GitHub can list addresses of people."
+  }
+  assert {
+    condition = alltrue([
+      for name in ["deploy", "plan"] : one([
+        for s in jsondecode(aws_iam_role_policy.github[name].policy).Statement : s.NotResource
+        if s.Effect == "Deny" && contains(s.Action, "logs:GetLogEvents")
+      ]) == "arn:aws:logs:ap-south-1:111111111111:log-group:/crm-np/migrate:log-stream:*"
+    ])
+    error_message = "A role from GitHub can read another log than the one of the migration."
   }
 }
 
