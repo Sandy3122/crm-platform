@@ -195,6 +195,12 @@ export interface Config {
      * Gallabox webhook route `/webhooks/gallabox/:token` is served; absent = no provider can reach this platform.
      */
     webhookParkKey?: string | undefined;
+    /**
+     * M17-03/04 (PADR-102 point 2): the operator console's own address, `host` or `host:port` as the browser sends it in
+     * the Host header (CRM_OPS_HOST). The /ops/v1 routes answer only for it; on any other address they answer like an
+     * unknown route. Absent: no /ops/v1 route is served (development and tests default to `ops.localhost:<port>`).
+     */
+    opsHost?: string | undefined;
     rateLimit: {
       copies: number;
       partnerPerMinute: number;
@@ -676,6 +682,21 @@ function webhookParkKey(value: string | undefined): string | undefined {
   return value;
 }
 
+const OPS_HOST = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$/;
+
+/**
+ * M17-03/04: CRM_OPS_HOST, the operator console's address (`host` or `host:port`, lower case, no scheme or path). Unset:
+ * `ops.localhost:<port>` in development and test (a browser sends *.localhost to this machine), none in production.
+ */
+export function opsHost(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.CRM_OPS_HOST?.trim();
+  if (raw === undefined || raw === '')
+    return isDevelopmentEnv(env) ? `ops.localhost:${int(env.CRM_HTTP_PORT, 3000)}` : undefined;
+  if (!OPS_HOST.test(raw))
+    throw new Error('CRM_OPS_HOST must be a lower-case host name, optionally with :port (no scheme or path)');
+  return raw;
+}
+
 function publicBaseUrl(value: string | undefined): string | undefined {
   if (value === undefined || value === '') return undefined;
   const v = value.replace(/\/+$/, '');
@@ -713,6 +734,10 @@ export const DEV_OPERATOR_ISSUER = 'https://ops.example.invalid/realms/support';
  * production (fails closed), the synthetic DEV_OPERATOR_ISSUER in development and test. Read at call time.
  * M10-14: required in production; `assertApiProductionConfig` refuses to start the API when it is unset, empty or
  * malformed (runbook docs/runbooks/second-factor-lost.md needs a listed issuer).
+ * M17-03 (section 50 of 05f, amendment 1 to PADR-091): a second fixed issuer, `crm-ops` (OPERATOR_ISSUER in
+ * src/platform/ops), belongs to the operator console's own e-mail sign-in (PADR-102). Its identities are platform operators.
+ * It is fixed in code, not listed here, and this list keeps its https rule for outside providers. Production now starts
+ * with either this list or the console's sign-in configured (CRM_OPS_HOST).
  */
 export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] {
   const raw = env.CRM_OPERATOR_ISSUERS;
@@ -741,7 +766,9 @@ export function operatorIssuers(env: NodeJS.ProcessEnv = process.env): string[] 
  * CRM_HTTP_TRUST_PROXY_HOPS: behind the load balancer, leaving it unset (default 0) makes req.ip the balancer's own
  * address for every caller, so the IP allow-list (M9-08) either matches everyone or locks everyone out, silently.
  * Any explicit value, 0 included (no balancer), is accepted: only "never decided" is refused.
- * CRM_OPERATOR_ISSUERS (M10-14): a valid, non-empty list, or no lost second factor can ever be reset.
+ * CRM_OPERATOR_ISSUERS (M10-14): a valid, non-empty list, or no lost second factor can ever be reset. M17-03 (section 50):
+ * OR the operator console's sign-in configured (CRM_OPS_HOST; its identity keys are required below anyway). A malformed
+ * list still stops the start.
  * CRM_SMTP_HOST, CRM_SMTP_USER, CRM_SMTP_PASSWORD, CRM_SMTP_FROM (PADR-094): or no sign-in code or invite is delivered.
  * CRM_IDENTITY_HMAC_KEY, CRM_IDENTITY_ENCRYPTION_KEY (M10-13a): or nobody signs in and the invite route is missing.
  * CRM_DB_HOST, CRM_DB_NAME, CRM_DB_PASSWORD and CRM_ERASURE_FINGERPRINT_KEY (M12-29-F2, M12-20-F2): the same as the worker
@@ -764,9 +791,12 @@ export function assertApiProductionConfig(env: NodeJS.ProcessEnv = process.env):
   // M10-14 (review HIGH-3, PADR-023/091): unset, nobody is an operator, so nobody can reset a lost second factor and the
   // person stays locked out, silently. Refuse to start; a malformed value stops the start too (operatorIssuers throws,
   // naming the setting, never its value), instead of failing on first use.
-  if (operatorIssuers(env).length === 0)
+  // M17-03 (section 50): the operator console's own sign-in (issuer crm-ops) is an operator's way in as well, so either is
+  // enough; the purpose stays that production always has a way for an operator to sign in and reset a lost factor
+  const issuers = operatorIssuers(env);
+  if (issuers.length === 0 && opsHost(env) === undefined)
     throw new Error(
-      'CRM_OPERATOR_ISSUERS must be set in production: the https sign-in issuers of platform operators (comma-separated)',
+      'CRM_OPERATOR_ISSUERS or CRM_OPS_HOST must be set in production: the https sign-in issuers of platform operators (comma-separated), or the operator console address',
     );
   assertProductionMailSender(env);
   // M10-13a (review HIGH-1): without the identity keys there is no sign-in and no invite route (it would answer 404)
@@ -901,6 +931,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       trustProxyHops: int(env.CRM_HTTP_TRUST_PROXY_HOPS, 0),
       publicBaseUrl: publicBaseUrl(env.CRM_PUBLIC_BASE_URL),
       webhookParkKey: webhookParkKey(env.CRM_WEBHOOK_PARK_KEY),
+      opsHost: opsHost(env),
       rateLimit: {
         copies: Math.max(1, int(env.CRM_API_COPIES, 1)),
         partnerPerMinute: int(env.CRM_RATE_PARTNER_PER_MINUTE, 60),
