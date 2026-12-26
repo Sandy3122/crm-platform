@@ -196,7 +196,7 @@ describe(`A1 coverage: ${CATALOGUE} (platform catalogue, no tenant_id)`, () => {
     expect(rows.rows[0].n).toBeGreaterThanOrEqual(2);
   });
 
-  it('the application role reads it (same rows from either tenant) and may not write it (42501)', async () => {
+  it('the application role reads it (same rows from either tenant) and may not delete or rename it, nor write it out of shape', async () => {
     const read = (tenantId: string) =>
       t.db.withTenant(tenantId, async (tx) =>
         (
@@ -223,6 +223,8 @@ describe(`A1 coverage: ${CATALOGUE} (platform catalogue, no tenant_id)`, () => {
       trunc: false,
     });
 
+    // M17-08 (PADR-102): the plan editor may insert and update limits and bounds (column grants only, so the table-level
+    // privileges above stay false), never a plan out of shape (platform.plan_guard, 23514), never a delete or a rename
     expect(
       await sqlstate(() =>
         t.db.withTenant(A, (tx) =>
@@ -231,10 +233,17 @@ describe(`A1 coverage: ${CATALOGUE} (platform catalogue, no tenant_id)`, () => {
           ),
         ),
       ),
-    ).toBe('42501');
+    ).toBe('23514');
     expect(
       await sqlstate(() =>
         t.db.withTenant(A, (tx) => sql`update platform.plan set limits = '{}'::jsonb`.execute(tx.db)),
+      ),
+    ).toBe('23514');
+    expect(
+      await sqlstate(() =>
+        t.db.withTenant(A, (tx) =>
+          sql`update platform.plan set code = 'plan7' where code = 'plan2'`.execute(tx.db),
+        ),
       ),
     ).toBe('42501');
     expect(

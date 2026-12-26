@@ -71,6 +71,17 @@ begin
         using errcode = '23514', constraint = 'plan_catalogue_shape';
     end if;
   end loop;
+  -- a plan never loses a limit, and every plan names at least the limits of plan 1 (a missing limit would read as none)
+  if tg_op = 'UPDATE' and exists (select 1 from jsonb_object_keys(old.limits) as x(k) where not (new.limits ? x.k)) then
+    raise exception 'plan limit removed'
+      using errcode = '23514', constraint = 'plan_catalogue_shape';
+  end if;
+  if new.code <> 'plan1' and exists (
+       select 1 from platform.plan p, jsonb_object_keys(p.limits) as x(k)
+        where p.code = 'plan1' and not (new.limits ? x.k)) then
+    raise exception 'plan does not name every limit'
+      using errcode = '23514', constraint = 'plan_catalogue_shape';
+  end if;
   if exists (select 1 from jsonb_object_keys(new.bounds) as x(k) where not (new.limits ? x.k)) then
     raise exception 'plan bounds name a limit the plan does not have'
       using errcode = '23514', constraint = 'plan_catalogue_shape';
