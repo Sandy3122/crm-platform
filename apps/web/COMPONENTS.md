@@ -766,3 +766,21 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   business as a link by id, the provider and the time with its zone; owner and billing mark one dealt with
 - Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
 - Used in: `apps/ops/src/pages/money.tsx`, `apps/ops/src/pages/business-billing.tsx`; ready for Home (M17-09)
+
+### HealthSignals (HealthSignals, OldestAge)
+- Source: project · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy (health chunks only)
+- Adaptations: what is in trouble in one business, one line per code: the count as a whole ICU plural sentence and the
+  age of the oldest as "3 hours" (Intl.NumberFormat long units) inside `<bdi>`; counts and ages only, nothing about a
+  customer, a message or a payload (the API carries nothing else)
+- Gallery: none (console) · Tests: `apps/ops/tests/health.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/health.tsx`, `apps/ops/src/components/business-health.tsx`
+
+### BusinessHealthPanel
+- Source: project (on `HealthSignals`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy
+- Adaptations: the System health section of a business's page, owner and support only (the page does not load it for
+  billing): loading, an error with Try again (focus goes to it) distinct from "Nothing needs a look", the check time with
+  its zone, a link to the System health page
+- Gallery: none (console) · Tests: `apps/ops/tests/health.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/business.tsx`
