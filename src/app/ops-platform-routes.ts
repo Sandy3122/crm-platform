@@ -12,6 +12,7 @@ import type { FastifyRequest } from 'fastify';
 import { AD_RESULT_STOP_REASONS, type AdResultStopReason } from '../modules/adresult/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database } from '../platform/db/index.ts';
+import { ProblemError } from '../platform/http/problems.ts';
 import { OpsProblem, type OpsRoutes } from '../platform/http/ops/router.ts';
 import { isUuid, uuidv7 } from '../platform/ids.ts';
 import { deliveryCounts, lookupDeliveries, MailLookupRefused } from '../platform/mail/delivery.ts';
@@ -95,6 +96,17 @@ function toProblem(e: unknown): unknown {
   return e;
 }
 
+/** A job's answer that lists businesses, one of which failed (a `failed` flag or the outcome 'failed'). */
+function someBusinessFailed(out: unknown): boolean {
+  const list = (out as { businesses?: unknown } | null)?.businesses;
+  return (
+    Array.isArray(list) &&
+    list.some(
+      (b: { failed?: unknown; outcome?: unknown } | null) => b?.failed === true || b?.outcome === 'failed',
+    )
+  );
+}
+
 async function businessExists(db: Database, id: string): Promise<boolean> {
   if (!isUuid(id)) return false;
   // the dispatcher role reads the tenant list (ids and states only), as existingTenantIds does
@@ -145,12 +157,21 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
       await recordOpsPreview(db, clock, actor, meta);
       return out;
     };
-    /** a run: 'attempted', the job (its own transactions), then its result row */
+    /**
+     * a run: 'attempted', the job (its own transactions), then its result row; a job where some businesses failed is logged
+     * 'failed' / 'incomplete'
+     */
     const run = <T>(actor: OpsActor, meta: Parameters<typeof recordOpsPreview>[3], fn: () => Promise<T>) =>
-      runLoggedAction(db, clock, actor, meta, () =>
-        fn().catch((e: unknown) => {
-          throw toProblem(e);
-        }),
+      runLoggedAction(
+        db,
+        clock,
+        actor,
+        meta,
+        () =>
+          fn().catch((e: unknown) => {
+            throw toProblem(e);
+          }),
+        someBusinessFailed,
       );
 
     // ---------------- M17-20 Settings ----------------
@@ -244,9 +265,10 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
           );
         const store = p.secrets;
         if (!store) return refuse(new OpsProblem('unavailable', { retryAfterSeconds: 60 }));
-        // the value goes to the store and nowhere else: the answer is the state only
-        const state = await runPlatformAction(db, clock, ctx.actor, meta, (tx) =>
-          savePlatformKey(tx, store, {
+        // the value goes to the store and nowhere else: the answer is the state only. The store is written after the row's
+        // own transaction (savePlatformKey), so the log is 'attempted' then its result
+        const state = await runLoggedAction(db, clock, ctx.actor, meta, () =>
+          savePlatformKey(db, store, {
             name,
             value: req.body.value,
             operatorId: ctx.actor.operatorId,
@@ -722,6 +744,14 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
         const meta = { action: 'email.lookup', reasonCode: ctx.reason, ticket: ctx.ticket };
         const deliveries = await runLoggedAction(db, clock, ctx.actor, meta, async () => {
           if (!key) throw new OpsProblem('unavailable', { retryAfterSeconds: 60 });
+          // a small budget per operator (logged as a refusal when spent)
+          try {
+            router.deps.limiter.opsMailLookup(ctx.actor.operatorId);
+          } catch (e) {
+            if (e instanceof ProblemError && e.code === 'rate_limited')
+              throw new OpsProblem('rate_limited', { retryAfterSeconds: e.retryAfterSeconds ?? 60 });
+            throw e;
+          }
           try {
             return await db.withPlatform((tx) => lookupDeliveries(tx, key, req.body.address));
           } catch (e) {
