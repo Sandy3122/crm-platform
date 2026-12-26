@@ -4,7 +4,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, makeTenant, type TestDb } from '../../../test/support/db.ts';
 import { systemClock } from '../clock/index.ts';
-import { enqueue, type Outcome, WorkerPool, type WorkKind, WorkRegistry } from './index.ts';
+import { loadConfig } from '../config/index.ts';
+import { enqueue, FencedOut, type Outcome, WorkerPool, type WorkKind, WorkRegistry } from './index.ts';
 
 let t: TestDb;
 let tenant: string;
@@ -39,8 +40,8 @@ const rowOf = (id: string) =>
       .executeTakeFirstOrThrow(),
   );
 
-const poolFor = (registry: WorkRegistry, workerId: string) =>
-  new WorkerPool(t.db, registry, systemClock, { pool: 'b', workerId, concurrency: 2, pollMs: 20 });
+const poolFor = (registry: WorkRegistry, workerId: string, hooks: { onLeftToLease?: () => void } = {}) =>
+  new WorkerPool(t.db, registry, systemClock, { pool: 'b', workerId, concurrency: 2, pollMs: 20, ...hooks });
 
 /** a promise and the function that ends it, for a handler that waits as long as the test wants */
 function gate(): { wait: Promise<void>; open: () => void } {
@@ -51,13 +52,18 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
-async function addAndStart(registry: WorkRegistry, kind: WorkKind, started: Promise<void>) {
+async function addAndStart(
+  registry: WorkRegistry,
+  kind: WorkKind,
+  started: Promise<void>,
+  hooks: { onLeftToLease?: () => void } = {},
+) {
   registry.register(kind);
   const id = await t.db.withTenant(tenant, (tx) =>
     enqueue(tx, registry, systemClock, { kind: kind.name, correlationId: tenant }),
   );
   if (!id) throw new Error('the item was not added');
-  const first = poolFor(registry, `${kind.name}-first`);
+  const first = poolFor(registry, `${kind.name}-first`, hooks);
   first.start();
   await started;
   return { id, first };
@@ -128,8 +134,9 @@ describe('a stop with a grace time', () => {
     const began = gate();
     const answer = gate(); // the outside system answers only after the item was given back
     let sends = 0;
-    // The rule every kind that speaks to an outside system follows (messaging send, Unite write): it writes down that it
-    // is about to send, and an attempt that finds the item taken over from another worker reconciles, never resends.
+    // A stand-in for the rule of the kinds that speak to an outside system. The real ones keep their own record before the
+    // call (messaging send: its `pending` attempt row; Unite write: its `submitting` state) and a later attempt that finds
+    // that record reconciles or answers "unknown outcome", never resends. Here the queue's `reclaimed` stands for it.
     const { id, first } = await addAndStart(
       registry,
       kindOf('test.stop_outside_send', async (ctx): Promise<Outcome> => {
@@ -171,5 +178,141 @@ describe('a stop with a grace time', () => {
     );
     expect(await first.stop()).toBe(0);
     expect(await rowOf(id)).toMatchObject({ state: 'done', attempt: 1 });
+  });
+  it('the given-back attempt records nothing, even before another worker took the item', async () => {
+    const registry = new WorkRegistry();
+    const began = gate();
+    const wake = gate();
+    const late: string[] = [];
+    const { id, first } = await addAndStart(
+      registry,
+      kindOf('test.stop_fenced_late', async (ctx) => {
+        began.open();
+        await wake.wait;
+        // every way back into the database is closed for this attempt, in the process, before any SQL (the three fences
+        // are called in a transaction of the test's own, so each one's own check is what refuses)
+        const calls: [string, () => Promise<unknown>][] = [
+          ['inTenant', () => ctx.inTenant(async () => 'written')],
+          ['completeIn', () => t.db.withTenant(tenant, (tx) => ctx.completeIn(tx))],
+          ['stillClaimedIn', () => t.db.withTenant(tenant, (tx) => ctx.stillClaimedIn(tx))],
+          ['deliverIn', () => t.db.withTenant(tenant, (tx) => ctx.deliverIn(tx, async () => {}))],
+        ];
+        for (const [what, call] of calls)
+          await call().then(
+            () => late.push(`${what}: allowed`),
+            (e) => late.push(`${what}: ${e instanceof FencedOut ? 'fenced' : 'other'}`),
+          );
+        late.push(`heartbeat: ${await ctx.heartbeat()}`);
+        late.push(`claimSeenIn: ${await t.db.withTenant(tenant, (tx) => ctx.claimSeenIn(tx))}`);
+        return { status: 'done' };
+      }),
+      began.wait,
+    );
+    expect(await first.stop({ graceMs: 200 })).toBe(1);
+    const given = await rowOf(id);
+    wake.open(); // nobody has taken the item yet: its claim and attempt are still the old ones
+    await expect.poll(() => late.length).toBe(6);
+    expect(late).toEqual([
+      'inTenant: fenced',
+      'completeIn: fenced',
+      'stillClaimedIn: fenced',
+      'deliverIn: fenced',
+      'heartbeat: false',
+      'claimSeenIn: false',
+    ]);
+    // the row is exactly as the give-back left it: no lease taken back, nothing recorded
+    expect(await rowOf(id)).toEqual(given);
+    expect(given).toMatchObject({ state: 'claimed', attempt: 1 });
+  });
+
+  it('a database that refuses the give-back leaves the item to its lease, and the old attempt still records nothing', async () => {
+    const registry = new WorkRegistry();
+    const began = gate();
+    const wake = gate();
+    let left = 0;
+    let wrote = false;
+    const name = 'test.stop_give_back_refused';
+    const owner = await t.raw('crm_owner');
+    await owner.query(`
+      create function platform.test_refuse_give_back() returns trigger language plpgsql as
+        $$ begin raise exception 'planted-message-text' using errcode = 'XX002'; end $$;
+      create trigger test_refuse_give_back before update on platform.work_item for each row
+        when (old.kind = '${name}' and old.state = 'claimed' and new.state = 'claimed')
+        execute function platform.test_refuse_give_back();`);
+    try {
+      const { id, first } = await addAndStart(
+        registry,
+        kindOf(name, async (ctx) => {
+          began.open();
+          await wake.wait;
+          await ctx
+            .inTenant((tx) => ctx.completeIn(tx))
+            .then(
+              () => {
+                wrote = true;
+              },
+              () => {},
+            );
+          return { status: 'done' };
+        }),
+        began.wait,
+        { onLeftToLease: () => left++ },
+      );
+      expect(await first.stop({ graceMs: 200 })).toBe(0); // nothing could be given back
+      expect(left).toBe(1); // told by code, as an outcome that could not be saved
+      const row = await rowOf(id);
+      expect(row).toMatchObject({ state: 'claimed', attempt: 1 });
+      expect((row.lease_until as Date).getTime()).toBeGreaterThan(Date.now() + LEASE_MS / 2); // its own lease, unchanged
+      wake.open();
+      await new Promise((r) => setTimeout(r, 200));
+      expect(wrote).toBe(false);
+      expect(await rowOf(id)).toMatchObject({ state: 'claimed', attempt: 1 });
+      // another worker does not take it before the lease ends
+      expect(await poolFor(registry, `${name}-second`).runOnce()).toEqual([]);
+    } finally {
+      await owner.query(`drop trigger test_refuse_give_back on platform.work_item;
+        drop function platform.test_refuse_give_back();`);
+      // its lease would hold the business's place in pool b (one item in hand per business) for the next tests
+      await t.db.withTenant(tenant, (tx) =>
+        tx.db
+          .updateTable('platform.work_item')
+          .set({ lease_until: new Date(Date.now() - 1000) })
+          .where('kind', '=', name)
+          .execute(),
+      );
+    }
+  });
+
+  it('a second stop shares the first, and the grace counts from the first call', async () => {
+    const registry = new WorkRegistry();
+    const began = gate();
+    const never = gate();
+    const { first } = await addAndStart(
+      registry,
+      kindOf('test.stop_twice', async () => {
+        began.open();
+        await never.wait;
+        return { status: 'done' };
+      }),
+      began.wait,
+    );
+    const t0 = Date.now();
+    const a = first.stop({ graceMs: 300 });
+    await new Promise((r) => setTimeout(r, 100));
+    const b = first.stop({ graceMs: 60_000 }); // a later, longer stop does not start a new wait
+    expect(b).toBe(a);
+    expect(await b).toBe(1);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    never.open();
+  });
+});
+
+describe('CRM_WORKER_STOP_GRACE_MS', () => {
+  it('takes 5 to 115 seconds, 100 s when unset, and stops the start for anything else', () => {
+    expect(loadConfig({}).worker.stopGraceMs).toBe(100_000);
+    expect(loadConfig({ CRM_WORKER_STOP_GRACE_MS: '5000' }).worker.stopGraceMs).toBe(5_000);
+    expect(loadConfig({ CRM_WORKER_STOP_GRACE_MS: '115000' }).worker.stopGraceMs).toBe(115_000);
+    for (const bad of ['4999', '115001', '0', '-1', '100s', '1e5'])
+      expect(() => loadConfig({ CRM_WORKER_STOP_GRACE_MS: bad })).toThrow(/CRM_WORKER_STOP_GRACE_MS/);
   });
 });

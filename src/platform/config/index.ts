@@ -129,8 +129,8 @@ export interface Config {
   worker: {
     /**
      * M15-B1: CRM_WORKER_STOP_GRACE_MS, how long a stopping worker lets the items in hand finish before it gives the rest
-     * back to the queue (default 100 s). Keep it below the platform's own stop limit (ECS: the task's stopTimeout, at most
-     * 120 s), so the give-back runs before the process is killed.
+     * back to the queue (default 100 s; 5 to 115 s, see stopGraceMs). The platform's own stop time (ECS: the task's
+     * stopTimeout, at most 120 s) must be at least this plus 10 s, so the give-back runs before the process is killed.
      */
     stopGraceMs: number;
   };
@@ -677,6 +677,18 @@ export function identityRemoverRole(env: NodeJS.ProcessEnv = process.env): DbRol
   return { user: 'crm_identity_remover', password: own ?? env.CRM_DB_PASSWORD, poolSize: 1 };
 }
 
+/**
+ * M15-B1: CRM_WORKER_STOP_GRACE_MS in milliseconds, 5 to 115 seconds (default 100 s); anything else stops the start. Under 5 s
+ * hardly any item could end in time; above 115 s nothing is left of ECS's 120 s for the give-back before the hard stop.
+ */
+function stopGraceMs(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return 100_000;
+  const n = Number(raw.trim());
+  if (!/^[0-9]+$/.test(raw.trim()) || n < 5_000 || n > 115_000)
+    throw new Error('CRM_WORKER_STOP_GRACE_MS must be a number of milliseconds from 5000 to 115000');
+  return n;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const password = env.CRM_DB_PASSWORD;
   return {
@@ -703,7 +715,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     files: filesStore(env),
     signup: signupSettings(env),
     retention: { fingerprintRootKey: key(env.CRM_ERASURE_FINGERPRINT_KEY, 'CRM_ERASURE_FINGERPRINT_KEY') },
-    worker: { stopGraceMs: int(env.CRM_WORKER_STOP_GRACE_MS, 100_000) },
+    worker: { stopGraceMs: stopGraceMs(env.CRM_WORKER_STOP_GRACE_MS) },
     http: {
       host: env.CRM_HTTP_HOST ?? '127.0.0.1',
       port: int(env.CRM_HTTP_PORT, 3000),
