@@ -6,7 +6,9 @@
 //   - an operator Membership's ordinary session (cookie s1, signed in another way) is refused the same way by the pipeline;
 //   - a sweep of every GET route and every POST a view may call (the read-only POSTs) with the look session writes nothing
 //     in the business (no tenant row inserted or changed, no audit row) and logs each admitted read first in
-//     platform.operator_look_read. The founder look has no Membership at all.
+//     platform.operator_look_read. The founder look has no Membership at all. Since 05f section 53 the look template reads
+//     the customers, leads, messages and appointments, so the sweep reads real records of the clinic: none of those reads
+//     may need a write (a read that writes would answer 403 operator_read_only and the look could not see that screen).
 // Synthetic data only (the demo clinics of the contract world).
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { csrfToken, operatorMayCall } from '../../src/platform/http/auth.ts';
@@ -210,10 +212,14 @@ it('a sweep of every read with the look session writes nothing in the business a
   const readsBefore = await reads();
   let admitted = 0;
   const failed: string[] = [];
+  const writesOnRead: string[] = [];
   for (const r of routes().filter((x) => x.method === 'GET')) {
     const path = fill(r.url, true);
     const res = await call(look, 'GET', path);
-    await res.arrayBuffer();
+    const text = await res.text();
+    // a read the look may call that still met the read-only transaction: a handler that writes on a read
+    if (res.status === 403 && operatorMayCall('GET', r.url) && text.includes('"operator_read_only"'))
+      writesOnRead.push(r.url);
     // a read through the pipeline (an anonymous caller gets 401 there) is admitted, so logged, unless it is refused first
     const anonymous = await call(null, 'GET', path);
     await anonymous.arrayBuffer();
@@ -241,9 +247,10 @@ it('a sweep of every read with the look session writes nothing in the business a
     posted.push(`${r.url} ${res.status} ${body.code ?? ''}`.trim());
     admitted++;
   }
-  // each reached its handler (the read-only template may lack the permission: 403 forbidden, never a write)
+  // each reached its handler (the look template may lack the permission: 403 forbidden, never a write)
   for (const p of posted) expect(p).toMatch(/ (200|201|403 forbidden|422 [a-z_]+)$/);
   expect(failed).toEqual([]);
+  expect(writesOnRead).toEqual([]);
   expect(admitted).toBeGreaterThan(100);
   expect(await audit()).toBe(auditBefore);
   expect((await reads()) - readsBefore).toBe(admitted);
