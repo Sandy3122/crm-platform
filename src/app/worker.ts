@@ -90,9 +90,9 @@ import {
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { armNoticeMails, registerNoticeMail } from '../platform/notices/index.ts';
 import { type DecisionDueMailDeps, sendDecisionDueMail } from '../platform/ops/decision-due-mail.ts';
 import { sweepOperatorViews } from '../platform/ops/index.ts';
-import { armNoticeMails, registerNoticeMail } from '../platform/notices/index.ts';
 import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
 import { type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';

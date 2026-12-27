@@ -181,7 +181,11 @@ export const SYSTEM_MAILS: readonly { kind: SystemMailKind; group: SystemMailGro
     sample: {
       kind: 'platform_notice',
       to: SAMPLE_TO,
-      facts: { title: 'Planned work on Sunday', text: 'The CRM is read-only from 02:00 to 03:00.', link: SAMPLE_LINK },
+      facts: {
+        title: 'Planned work on Sunday',
+        text: 'The CRM is read-only from 02:00 to 03:00.',
+        link: SAMPLE_LINK,
+      },
     },
   },
   ...(
