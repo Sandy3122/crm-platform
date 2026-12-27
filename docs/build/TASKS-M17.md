@@ -552,6 +552,16 @@ the business's log.
   Membership at all (authorised from the look row; the read-only template at the one permission point), the view's business
   transaction is read only, files are refused by what the answer is, one look at a time, the hourly sweep ends looks and idle
   codes, offboarding empties the read rows' ids; tests in `test/operator-view-guards.test.ts`, the look and support tests.
+- [x] Owner decision 2026-12-27 (`05f` §53, amendment 2 to PADR-023, STAGE17 item 158): the look also shows customers,
+  leads, messages and appointments, read-only. Its own fixed list `FOUNDER_LOOK_PERMISSIONS`
+  (`src/platform/policy/grants.ts:159`, given at `:192`): the support template plus `contacts.view`, `companies.view`,
+  `inquiries.view`, `conversations.view`, `bookings.view`, `scheduling.view`, `tasks.view`; no tier right, so sensitive and
+  health fields and message text stay hidden. Support access (M17-16) keeps the support template (approved by the business,
+  no customer rights). Evidence: `test/proofs/m17-ops-no-tenant-data.test.ts:217` (a look reads A's contacts, leads,
+  conversations, messages without text and bookings, one read-log row each, first; B's records 404; writes and exports
+  403 `operator_read_only`); `test/proofs/m17-operator-view-read-only.test.ts:253` (the sweep of every read with real
+  records meets no read that writes). The CRM screens are not changed: the banner and the `operator_read_only` message
+  stand for read-only (edit buttons stay visible until the browser has a permission source, owner decision 2026-11-10).
 Reviewers: isolation-auditor, independent-reviewer.
 
 ## M17-18 Our team and the activity log
@@ -680,9 +690,10 @@ Build part (evidence):
   company or task text, or a staff address (`:123`; the marker check is shown to find them in the admin's own `/v1/contacts`);
   allowed data is there: business name, People gives business ids and role names and never echoes the address, billing 403
   (`:155`); the ops cookie on the CRM address gets exactly the status no cookie gets on every `/v1` route, over 150 of them
-  401 (`:181`); a look's hand-off session reads with the shared read-only template (which holds no customer-records
-  permission: `/v1/contacts` 403 even in a look, as 05f section 49 point 4 says), any write is 403 `operator_read_only`, and
-  the CRM session is 401 on `/ops/v1` (`:215`). The whole-API read-only sweep stays in `m17-operator-view-read-only.test.ts`.
+  401 (`:181`); a look's hand-off session reads the customers, leads, messages (no text) and appointments of that business
+  with the look template (05f section 53, amended 2026-12-27; before, `/v1/contacts` was 403 in a look), each read logged
+  first, another business's records 404, any write or export is 403 `operator_read_only`, and the CRM session is 401 on
+  `/ops/v1` (`:217`). The whole-API read-only sweep stays in `m17-operator-view-read-only.test.ts`.
 - Personal-data pass over `git diff main..HEAD` (355 files): logger calls carry codes, ids and counts only; terminal tools print
   ids and counts, never the address they were given; ops URLs carry ids and codes (the business search text and the People
   address stay in memory, never in the address bar); page titles are fixed words (`apps/ops/src/lib/use-title.ts`); the only
