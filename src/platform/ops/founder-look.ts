@@ -4,8 +4,9 @@
 //  * Start: the authenticator code entered at that moment (the router verifies it; an earlier step-up does not count), a
 //    reason code and a ticket; 2 hours by default, 1 to 8 hours. It ends by itself; a longer look is a new start.
 //  * How: this row in platform.founder_look and nothing else. A look creates, reactivates or changes NO Membership and writes
-//    nothing in the business: its view session (the hand-off) is authorised from this row, with the fixed read-only template
-//    applied at the one permission point, in a read-only transaction.
+//    nothing in the business: its view session (the hand-off) is authorised from this row, with the fixed read-only look
+//    template (customers, leads, messages, appointments: 05f section 53) applied at the one permission point, in a read-only
+//    transaction.
 //  * Hidden: nothing is written in the business at all (audit, members, seats, notices, operator-access list, export). Our
 //    records: platform.operator_action (start with the chosen length, end) and platform.operator_look_read (every read).
 // The rows of operator_action are written by the route through the one activity helper (start), or here in the platform
