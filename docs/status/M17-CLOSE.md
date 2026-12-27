@@ -38,7 +38,7 @@ The code needs schema 106 (`SUPPORTED_SCHEMA` {106, 106}, `src/platform/db/schem
 | Check | Result | Evidence |
 |---|---|---|
 | A1 rows of the 19 new tables | Green, 2026-12-27 (M17-23 run, docker lane: the a1-m17 files 41 tests) | `test/proofs/a1-m17-operator.test.ts`, `a1-m17-payments.test.ts`, `a1-m17-platform.test.ts`, `a1-m17-founder-look.test.ts`, `a1-m17-notices.test.ts`; guard over the committed files `a1-m17-coverage.test.ts` |
-| No business records for an operator session | 4 of 4 | `test/proofs/m17-ops-no-tenant-data.test.ts`: 84 session routes x 3 roles, the ops cookie on `/v1`, a look with the read-only template |
+| No business records for an operator session | 4 of 4 | `test/proofs/m17-ops-no-tenant-data.test.ts`: 84 session routes x 3 roles, the ops cookie on `/v1`, a look reads that business's customers, leads, messages and appointments only (`05f` §53), never writes |
 | A look and support access are read-only | 3 of 3 | `test/proofs/m17-operator-view-read-only.test.ts`: every write route of `/v1` (over 150) refused |
 | Whole-milestone isolation re-check | SAFE TO MERGE, 2026-12-27 | 67 of 67 on the 8 fix and proof files; catalog check clean on a fresh template from `01d97ff7` |
 | Payments | Green against **simulated** provider answers | `test/payments-online.test.ts`, `test/ops-billing.test.ts`, `test/billing-pay.test.ts`; never run against the real Razorpay or Stripe test modes (section 6) |
@@ -56,6 +56,7 @@ A1 stays PARTIAL as a whole (its gaps close milestone by milestone); M17's part 
 | 2026-12-27 | **Size budget of the console: two limits, like the CRM.** First load (entry chunk) 215 kB, all JavaScript 300 kB gzip, replacing one 175 kB limit for all chunks. Measured 206.7 and 251.8 kB. | `apps/ops/package.json` (commit `63cc60e9`); STAGE17 item 156 |
 | 2026-12-27 | **PADR-103 accepted**: the bundle write's one nested transaction (lock, read-only check on a second connection, write), billing only | `05f` §52; STAGE17 item 155; `AGENTS.md` |
 | 2026-12-27 | **Restore, move and connecting Unite stay terminal commands for M17** (a restore holds the whole export in the web server's memory); exit criterion 3 reworded | Task file exit criterion 3; STAGE17 item 157 |
+| 2026-12-27 | **The founder look also shows customers, read-only** (amendment 2 to PADR-023): the same look (app code, reason, ticket, ends by itself, hidden, each read logged first) now reads customers, leads, messages and appointments of that one business; message text and sensitive or health fields stay hidden; no write, export or download. Support access unchanged | `05f` §53; STAGE17 item 158; `src/platform/policy/grants.ts` `FOUNDER_LOOK_PERMISSIONS`; `test/proofs/m17-ops-no-tenant-data.test.ts:217` |
 
 ## 5. For the owner to look at (taken under the standing instruction)
 
@@ -68,9 +69,8 @@ A1 stays PARTIAL as a whole (its gaps close milestone by milestone); M17's part 
 - `register-client` from the panel is the key check only; registering a partner stays the business admin's step (M12-18).
 - Accepted at review: `crm_app` reads every notice row in a tenant transaction; an admin may get a notice e-mail twice
   after a crash mid-send.
-- The founder look sees no customer records at all, by design: it uses the shared support read-only template, which holds
-  no customer permission (`05f` §49 point 4 says "the same platform read-only template as support access").
-- The two warnings of 2026-12-26 stand: a stolen founder account can read businesses unseen; one owner alone can close a
+- The two warnings of 2026-12-26 stand: a stolen founder account can read businesses unseen, and since `05f` §53 that
+  includes their customers, leads and appointments (not message text or sensitive and health fields); one owner alone can close a
   business or change live payment keys.
 
 ## 6. Follow-ups
@@ -107,9 +107,9 @@ Later (low unless marked):
 - Fold the console's entries in `apps/ops/COMPONENTS.md` into the one register `apps/web/COMPONENTS.md`.
 - The console at phone width hides the theme and language choices; the Arabic catalogue is empty like the CRM's.
 
-## 7. Own-words check of M17-01 (deferred, to be asked at this close)
+## 7. Own-words check of M17-01 (asked at this close, 2026-12-27)
 
-The orchestrator asks it as multiple choice with a one-line reason, then scores 0-4 from the owner's own words only.
+Asked as multiple choice with a one-line reason; scored 0-4 from the owner's own words only.
 
 > **Question.** An owner's console session is platform-wide. Why is it refused on the CRM's `/v1` routes, and how can a
 > founder still read one business?
@@ -126,4 +126,22 @@ The orchestrator asks it as multiple choice with a one-line reason, then scores 
 
 Recommended answer: B. A good reason names one of: a stolen or forgotten console session reaches no customer data by
 itself; each look is a separate, short, read-only session for one business; every read is recorded first (no log, no
-read). Not scored here.
+read).
+
+**What happened.** The owner first answered "I want the early requirement and i really did not understand this question.
+Can you simplyfy it". Asked again in simple words ("why can't our team's console login open a business's CRM directly, and
+what do we do instead when the founder needs to look inside one business?"), the owner answered: **"I think it has to
+allow."**
+
+**Score: 1 of 4.** In plain words: the answer is about what the founder should be ABLE to see, which is a fair business
+wish, but it does not say why the console login itself must stay out of the CRM. The point is this: the console login is
+not tied to any one business, so if it worked in the CRM, a stolen or forgotten console login would open every business's
+customers at once, with no new app code, no reason, no time limit and no record of each read. The founder look gives the
+same view in a safer way: the app code again, a reason and a ticket, one business only, read only, it closes by itself
+after 2 hours (8 at most), and every read is written to our log before it happens. One point is given because the answer
+shows the real need (the founder must be able to see customers), which the look did not meet yet.
+
+**What it led to.** The follow-up question "What should the founder be able to see when looking inside one business?" was
+answered "Look shows customers, read-only" (recommended). That is amendment 2 to PADR-023 (`05f` §53, STAGE17 item 158):
+the look keeps all its safeguards and now also shows customers, leads, messages and appointments, read-only. The console
+login itself still opens nothing in the CRM.
