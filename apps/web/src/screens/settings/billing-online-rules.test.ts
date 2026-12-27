@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { type BillingOnline, invoiceOf, payableBundles, payStep, renewalOn, waiting } from './billing-online-rules';
+import {
+  type BillingOnline,
+  invoiceOf,
+  payableBundles,
+  payStep,
+  renewalOn,
+  waiting,
+} from './billing-online-rules';
 
 const bundle = (id: string, payment_state: 'recorded_paid' | 'recorded_unpaid') => ({
   id,
@@ -68,7 +75,9 @@ describe('the amount beside Pay now', () => {
       state,
       issued_at: '2026-11-28T09:00:00Z',
     });
-    expect(invoiceOf(bundle('b', 'recorded_unpaid'), [inv('void', 1), inv('issued', 2)])?.amount_minor).toBe(2);
+    expect(invoiceOf(bundle('b', 'recorded_unpaid'), [inv('void', 1), inv('issued', 2)])?.amount_minor).toBe(
+      2,
+    );
     expect(invoiceOf(bundle('b', 'recorded_unpaid'), [inv('void', 1)])).toBeNull();
   });
 });

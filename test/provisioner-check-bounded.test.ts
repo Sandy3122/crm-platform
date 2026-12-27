@@ -20,7 +20,11 @@ const bundle = (startsOn: string, endsOn: string): BundleWrite => ({
   currency: 'AED',
   now: new Date('2026-12-27T10:00:00Z'),
   recordedBy: 'ops_test',
-  audit: { action: 'billing.bundle_recorded', correlationId: '0194a000-0000-7000-8000-00000000b0de', data: {} },
+  audit: {
+    action: 'billing.bundle_recorded',
+    correlationId: '0194a000-0000-7000-8000-00000000b0de',
+    data: {},
+  },
 });
 const bundles = async () =>
   Number(
