@@ -4632,3 +4632,91 @@ sql-createtable, transaction-iso. node-postgres Pool documentation (`connectionT
 
 ### Classification
 Build for launch: built in M17-11, wait bounded in M17-23.
+
+## 53. Amendment 2 to PADR-023: the founder look also shows customers, leads, messages and appointments, read-only (AMENDMENT of `05f` §49 point 4)
+
+Status: AMENDMENT, **ACCEPTED** by the owner on 2026-12-27. Asked as a multiple-choice question ("What should the founder be able to see when looking inside one business?"); answer "Look shows
+customers, read-only" (the recommended option: "Keep the separate, logged, self-closing look, but let it also show customers, leads, messages and appointments, read-only. Every read is logged;
+nothing can be changed."). It came from the M17-01 own-words check, where the owner answered "I think it has to allow" (`docs/status/M17-CLOSE.md` section 7). On the owner-decision list
+(`docs/status/STAGE17.md`, item 158). Built on the M17 branch (`m17-look-customers`). The rest of §49 and of PADR-023 stands.
+
+### Exact text that changes
+- `05f` §49 point 4, first sentence, "The look uses the same platform read-only template as support access." becomes "The look uses its own fixed read-only template: the support template plus the
+  view rights of customers, leads, messages and appointments and of what the customer page shows with them (amendment 2, `05f` §53)." The rest of point 4 (no edits, exports, downloads, file
+  links, sends or other writes, enforced twice) stays word for word. (Recorded here; the accepted text at §49 is not edited.)
+- `05f` §49 "Reason", "the existing read-only template": for the founder look read "a fixed read-only template of its own".
+- Code: `src/platform/policy/grants.ts` 141-168 (the two templates) and 192 (the look gets its own); comments in `src/platform/http/auth.ts` 735-737 and `src/platform/ops/founder-look.ts` 5-7.
+- Unchanged: support access keeps the support template (`OPERATOR_SUPPORT_PERMISSIONS`, `grants.ts` 141, M10-02), which the business approves and which holds no customer right; owner decision b of
+  M10-02 (an operator never reads health data or clinical records); operators never hold `retention_hold.view`; the snapshot in `docs/knowledge/` (owner refresh only).
+
+### Decision
+1. **What a look reads.** A founder look's session gets the fixed list `FOUNDER_LOOK_PERMISSIONS` (`src/platform/policy/grants.ts` 159-167), tenant-wide in the one business: the support template
+   (`changes.view`, `locations.view`, `referral_report.view`, `reports.view`, `workflows.view`) plus `contacts.view` and `companies.view` (customers), `inquiries.view` (leads),
+   `conversations.view` (messages), `bookings.view` and `scheduling.view` (appointments and the calendar's set-up), `tasks.view` (the tasks on the customer page). Only `view` codes, a literal list
+   changed only on review.
+2. **Through the one enforcement point.** The list is applied by `loadGrants` (`grants.ts` 175-192), the one place that turns rights into answers, for the look actor the `/v1` pipeline builds from
+   the look row (`src/platform/http/auth.ts` 737). Every module asks its usual question (`has`, `locations`); nothing else knows about looks.
+3. **Field rules of a role without a tier right.** The list holds no `sensitive_data.view`, `health_data.view` or `clinical_record.view`: every field the business classifies sensitive or health is
+   left out of the answer, as for a staff role without those rights (`src/platform/policy/fields.ts` 27-43). Message bodies are health data (`src/modules/conversation/routes.ts` 87-93): a look sees
+   the conversations and each message's direction, time and delivery state, never its text. A held customer stays unknown (no `retention_hold.view`). No `revenue.view` (Q-018), no deals.
+4. **Still read only, still hidden, still logged first.** Nothing else changes: the one-time hand-off; the read-only database transaction (`auth.ts` 686); every write, export and download refused
+   before and after authentication whatever a template holds (`operatorMayCall` 213, the onRequest guard 226, the onSend guard 246, export reads 199); each read written FIRST to
+   `platform.operator_look_read` with its route and record ids, and refused when that row cannot be written; the look ends by itself or when an owner ends it, and at the next request when its
+   owner is demoted or disabled; nothing in the business's audit, member list or notices (§49 point 6).
+5. **Support access unchanged.** Support access is asked for set-up questions and approved by the business on its own grant screen, with the support template the business sees and approves
+   (escalation check, `src/platform/http/routes/operator-access.ts` 216-225). It gets no customer rights from this amendment.
+
+### Problem/Context
+§49 point 4 gave the look "the same platform read-only template as support access". That template holds no customer right (M10-02: module codes deliberately left out), so a founder in a look saw the
+set-up and reports but no customer, lead, message or appointment (`docs/status/M17-CLOSE.md` section 5, as built). The founders want the look to understand a complaint or how a business uses the
+product; that needs the records. The owner's security warning of §49 already assumed it ("someone can read every business's customers and messages").
+
+### Alternatives
+- **Let the console login reach the CRM directly** (the ops session accepted on `/v1`). Simplest for the founder. Rejected: a stolen or forgotten console session would reach every business's
+  customers with no new code, reason, ticket, time limit or per-read log; the business always comes from the session on `/v1`, and an ops session belongs to no business (PADR-102 point 11).
+- **Keep the look without customers** (as built). Smallest reach. Rejected by the owner on 2026-12-27.
+- **Give the look the business's own roles or a full staff template** (writes refused at the enforcement point). Rejected: wider than asked (deals, revenue, members, integrations) and it would
+  depend on each business's role set-up.
+- **Also show message text and health fields.** Rejected: owner decision b of M10-02 (operators never read health data); a body read writes the business's audit, which a look must not do.
+- **Chosen:** a fixed read-only look template with the view rights of the four screens the owner named and what the customer page shows with them.
+
+### Reason
+It gives the founders the records they asked for with no new path: the same look (code again, reason, ticket, ends by itself, log first, hidden), one more literal list at the one enforcement point,
+and the field rules every staff role already has.
+
+### Trade-offs
+- A look now reads customer names and contact points: what a stolen founder account can read unseen grows from set-up data to customer data (the warning of §49 now applies in full).
+- Message text, sensitive and health fields stay hidden, so a founder may still need the business (or an approved support access with the business's staff) to see a message's words.
+- Two operator templates to keep apart: support (approved by the business) and look (owners only).
+- The CRM's screens still show their edit buttons in a look (the browser has no permission source yet, owner decision 2026-11-10); the banner says "read only" and every write answers "This is a
+  read-only view. Nothing can be changed from here."
+
+### Risks
+- **A stolen founder account reads every business's customers unseen.** Mitigations unchanged from §49: the app code at sign-in and again at each start, reason and ticket, 2 hours by default (8 at
+  most), read only, the per-read log nobody can change, the optional address limit. No alert to other owners (declined by the owner).
+- **A read handler that writes** (a "last seen" row, an audit line): the read-only transaction refuses it and the read answers 403 `operator_read_only`, so nothing is written; the proof's sweep of
+  every read fails on such a route (`test/proofs/m17-operator-view-read-only.test.ts` 253).
+- **A new module's `.view` code** reaches a look only by being added to the list on review.
+
+### Operational Impact
+Owners review the look entries of the activity log and the read log as before; the read log now names customer, lead, conversation and booking ids (opaque ids, never contents). The runbook for a
+stolen owner account is unchanged (disable, end its sessions, read its look entries and reads).
+
+### Security/Scalability Impact
+Tenant isolation unchanged: the look reads through `withTenant` of the one business under row level security; another business's record answers 404 like an unknown one
+(`test/proofs/m17-ops-no-tenant-data.test.ts` 217). Tests: a look reads the contacts, leads, conversations, messages (without text) and bookings of that business, each with its read-log row
+first; it is refused every write and export (403 `operator_read_only`); the console cookie still gets on `/v1` exactly what no cookie gets; a demoted owner's look is refused at its next request
+(`test/ops-view-ends-with-role.test.ts` 93). No new table, grant, route or migration. No scaling effect.
+
+### Future Migration Path
+Deals or another module join the look by adding one `.view` code to the list, on review. If the owner later wants message text in a look, it needs its own amendment of owner decision b and a
+look-side record of body reads in our log (never the business's audit). Hiding edit buttons in a look comes with the browser's permission source.
+
+### Sources (read 2026-12-27)
+Code: `src/platform/policy/grants.ts` 1-15, 130-192; `src/platform/policy/fields.ts` 27-43; `src/platform/http/auth.ts` 195-268, 655-760; `src/modules/conversation/routes.ts` 87-93, 812-860;
+`src/platform/http/routes/operator-access.ts` 216-225; `src/platform/ops/founder-look.ts` 1-12. Tests: `test/proofs/m17-ops-no-tenant-data.test.ts` 217-349;
+`test/proofs/m17-operator-view-read-only.test.ts` 193-272; `test/ops-view-ends-with-role.test.ts` 93-109. Decisions: `05f` §48 (PADR-102 point 11), §49 (amendment 1 to PADR-023); `05b` 128-136
+(PADR-023); M10-02 owner decision b. Owner answers of 2026-12-27 (M17-01 own-words check and the follow-up question).
+
+### Classification
+Build for launch: built on the M17 branch before release/M17.
