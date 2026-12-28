@@ -3,6 +3,8 @@
 // by hand, so a new write route is covered the day it is added):
 //   - every /v1 route other than reads (GET/HEAD) and the read-only POSTs that write nothing answers 403 operator_read_only to a
 //     look session and to a support session; so do the export and download routes and the audited held search;
+//   - a look reads customers and message lists (05f section 53); a support view is refused them (403 forbidden), so widening
+//     the look template to support access fails here;
 //   - an operator Membership's ordinary session (cookie s1, signed in another way) is refused the same way by the pipeline;
 //   - a sweep of every GET route and every POST a view may call (the read-only POSTs) with the look session writes nothing
 //     in the business (no tenant row inserted or changed, no audit row) and logs each admitted read first in
@@ -173,6 +175,18 @@ it('every write route of the API refuses a look session and a support session (4
     expect(res.status, r.url).toBe(403);
   }
   expect((await call(look, 'POST', '/v1/search/held')).status).toBe(403);
+});
+
+it('05f section 53: a look reads customers and messages; a support view keeps the support template (403)', async () => {
+  for (const api of ['/v1/contacts', '/v1/conversations/{id}/messages']) {
+    const path = fill(api.replace(/\{(\w+)\}/g, ':$1'), true);
+    const asLook = await call(look, 'GET', path);
+    expect(asLook.status, `look ${path}`).toBe(200);
+    await asLook.arrayBuffer();
+    const asSupport = await call(support, 'GET', path);
+    expect(asSupport.status, `support ${path}`).toBe(403);
+    expect(((await asSupport.json()) as { code?: string }).code, path).toBe('forbidden');
+  }
 });
 
 it('an operator Membership signed in the ordinary way is refused every write by the pipeline', async () => {
