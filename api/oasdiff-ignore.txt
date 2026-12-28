@@ -63,3 +63,4 @@ GET /v1/bookings added the optional property `new_bookings_held` to the response
 GET /v1/workflows/{id}/runs added the optional property `data/items/setup_id` to the response with the `200` status
 GET /v1/workflows/{id}/runs/{run_id} added the optional property `setup_id` to the response with the `200` status
 GET /v1/workflows/{id}/runs added the optional property `some_hidden` to the response with the `200` status
+GET /v1/auth/session added the optional property `operator_view` to the response with the `200` status

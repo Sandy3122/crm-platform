@@ -15,9 +15,16 @@ export type {
   LifecycleNoticeKind,
   LoginCodeMail,
   Mailer,
+  OperatorInviteMail,
+  OperatorSignInMail,
+  OpsDecisionDueMail,
+  PaymentNoticeKind,
+  PlatformNoticeFacts,
+  PlatformNoticeKind,
   RenewalNoticeFacts,
   RenewalNoticeKind,
   SecondFactorChangedMail,
+  TestMail,
   UsageNoticeFacts,
   UsageNoticeKind,
   WebhookNoticeFacts,
@@ -34,7 +41,32 @@ export const unconfiguredMailer: Mailer = {
   sendInvite: () => Promise.reject(new Error('no mail sender configured')),
   sendSecondFactorChanged: () => Promise.reject(new Error('no mail sender configured')),
   sendAdminNotice: () => Promise.reject(new Error('no mail sender configured')),
+  sendOperatorCode: () => Promise.reject(new Error('no mail sender configured')),
+  sendOperatorSignIn: () => Promise.reject(new Error('no mail sender configured')),
+  sendOpsDecisionDue: () => Promise.reject(new Error('no mail sender configured')),
+  sendTestMessage: () => Promise.reject(new Error('no mail sender configured')),
+  sendOperatorInvite: () => Promise.reject(new Error('no mail sender configured')),
 };
 
 export { isPlainAddress } from './address.ts';
+export {
+  type DeliveryCount,
+  deliveryCounts,
+  lookupDeliveries,
+  MAIL_DELIVERY_KEEP_DAYS,
+  type MailDeliveryRecorder,
+  MailLookupRefused,
+  mailAddressHash,
+  pruneMailDeliveries,
+  recordingMailer,
+} from './delivery.ts';
 export { createSmtpMailer, type SmtpConfig, type SmtpMailerOptions, SmtpSendError } from './smtp.ts';
+export {
+  isSystemMailKind,
+  PRODUCT,
+  SYSTEM_MAILS,
+  type SystemMail,
+  type SystemMailGroup,
+  type SystemMailKind,
+  systemMailText,
+} from './texts.ts';

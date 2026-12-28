@@ -4,7 +4,7 @@
 // data, so the row is updated blind (row level security keeps it to this tenant's one row) and inserted when there was
 // none. The override trigger refuses a value outside the plan's bounds (23514) whatever the caller checked first.
 import { type AuditValue, audit } from '../audit/index.ts';
-import type { Database, TenantTx } from '../db/index.ts';
+import { type Database, sql, type TenantTx } from '../db/index.ts';
 
 export interface TenantPlanWrite {
   plan: string;
@@ -31,9 +31,20 @@ export async function insertStartingPlan(tx: TenantTx, now: Date): Promise<void>
     .execute();
 }
 
+/**
+ * M17-08: the one lock a plan change and a business's plan change share (the plan editor's save and set-plan), so a
+ * change of bounds and an override cannot pass each other's checks at the same time: whichever comes second waits, then
+ * checks against what the first committed (set-plan through the override trigger, the editor by counting again).
+ */
+export async function lockPlanCatalogue(tx: Pick<TenantTx, 'db'>): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended('platform.plan-catalogue', 0))`.execute(tx.db);
+}
+
 /** Sets the tenant's plan and overrides and writes one audit row, in one transaction. */
 export async function writeTenantPlan(db: Database, tenantId: string, w: TenantPlanWrite): Promise<void> {
   await db.withProvisioner(tenantId, async (tx) => {
+    // the override trigger then reads the bounds as the plan editor last committed them
+    await lockPlanCatalogue(tx);
     const values = {
       plan_code: w.plan,
       overrides: JSON.stringify(w.overrides),

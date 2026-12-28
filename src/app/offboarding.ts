@@ -9,6 +9,10 @@
 //             row that names it
 //   ad_result_connections (M16 C0) the token of every connection to Meta and Google: secret first, then the reference. No
 //             call to Meta or Google: the business ends its access there itself (the report says so)
+//   operator_views (M17-16/17) our own view sessions of the business end and its look-read rows lose their record ids (who
+//             looked, when and why stay in our logs). No outside system: platform tables that name the business by id
+//   payment_subscriptions (M17-13) every automatic renewal the provider may still charge is cancelled at Razorpay or Stripe,
+//             and our row ends cancelled (also done at the freeze by tools/ops/offboard-tenant.ts; here again, to be sure)
 //   setup_requests (M12-07, always last) the key pair or Page token of a WhatsApp or Meta setup that never finished: only
 //             the request names it. Secret first, then the request is ended and names none; a stopped run goes on there.
 //             Last, because a half-made connection may hold the same secret and needs it to be removed at its provider
@@ -17,6 +21,7 @@
 // `outside_failed`, so a connection is never silently left behind; one with none passes. Routing entries the removals
 // leave (and any other) go with the tenant's tables, so a later notification for that Page or number is parked.
 import { type ConnectionRun, endEveryAdConnection, finishGooglePicks } from '../modules/adresult/index.ts';
+import { endAutoRenewalNow, PAYMENT_SUBSCRIPTIONS } from '../platform/billing/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
 import { isUuid } from '../platform/ids.ts';
@@ -33,6 +38,7 @@ import {
   removeConnectionByHand,
   requestSecrets,
 } from '../platform/messaging/index.ts';
+import { forgetOperatorViewsOf } from '../platform/ops/index.ts';
 import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
 import {
   AD_RESULT_CONNECTIONS,
@@ -48,6 +54,9 @@ import { removeWebhookKey } from '../platform/webhooks/index.ts';
 import type { WorkRegistry } from '../platform/work/index.ts';
 import { connectionDeps } from './template-ports.ts';
 
+/** M17-16/17: the step that ends our operator view sessions of the business (platform tables only, no outside call). */
+const OPERATOR_VIEWS = 'operator_views';
+
 export interface OffboardingOutsideOptions {
   db: Database;
   clock: Clock;
@@ -59,6 +68,8 @@ export interface OffboardingOutsideOptions {
   gallaboxBaseUrl?: string | undefined;
   /** the Meta app (config `meta`); absent = Pages cannot be unsubscribed from this process */
   meta?: { appId: string; graphVersion: string } | undefined;
+  /** tests only: the payment providers' HTTP (a mock) */
+  paymentsFetch?: typeof fetch | undefined;
 }
 
 class Unreachable extends Error {
@@ -199,6 +210,22 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         const run: ConnectionRun = (fn) => db.withTenant(tenantId, fn);
         const picks = await finishGooglePicks({ run, secrets, clock }, { all: true });
         return picks + (await endEveryAdConnection({ run, secrets, clock }));
+      },
+    },
+    {
+      system: PAYMENT_SUBSCRIPTIONS,
+      async run(tenantId) {
+        return endAutoRenewalNow(
+          { db, clock, secrets, ...(o.paymentsFetch ? { fetch: o.paymentsFetch } : {}) },
+          tenantId,
+        );
+      },
+    },
+    {
+      // M17-16/17: our own read-only view sessions of the business end; the look-read rows lose their record ids
+      system: OPERATOR_VIEWS,
+      async run(tenantId) {
+        return forgetOperatorViewsOf(db, tenantId, clock.now());
       },
     },
     {

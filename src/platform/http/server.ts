@@ -8,23 +8,47 @@ import { type Config, isProductionEnv, type ServiceTokenConfig } from '../config
 import { type Database, isRetryableConflict } from '../db/index.ts';
 import type { FeedRules } from '../feed/index.ts';
 import type { Files } from '../files/index.ts';
-import type { IdentityProvider } from '../identity/index.ts';
+import type { IdentityKeys, IdentityProvider } from '../identity/index.ts';
 import type { InviteService } from '../identity/invite.ts';
 import type { SignupService } from '../identity/signup.ts';
 import { uuidv7 } from '../ids.ts';
 import type { BoundLogger } from '../log/index.ts';
+import type { Mailer } from '../mail/index.ts';
+import type { OpsActionPorts } from '../ops/action-ports.ts';
+import type { OpsBusinessPorts } from '../ops/business-ports.ts';
+import { admitView } from '../ops/handoff.ts';
 import { type PermissionCatalogue, platformPermissions } from '../policy/index.ts';
 import type { AdNameLookup, QueueSource } from '../reporting/index.ts';
 import type { MembershipRemovedNotice } from '../runtime/index.ts';
+import type { SecretStore } from '../secrets/index.ts';
 import { createPlatformSigner } from '../security/jwt.ts';
 import type { WebAuthnSite } from '../security/webauthn.ts';
 import type { WorkRegistry } from '../work/index.ts';
-import { createPipeline, type Pipeline, rejectQueryCredentials } from './auth.ts';
+import {
+  createPipeline,
+  type OperatorViewGate,
+  type Pipeline,
+  refuseOperatorViewDownloads,
+  refuseOperatorViewWrites,
+  rejectQueryCredentials,
+} from './auth.ts';
 import { ClientUsage, problemCodeOf, type UsageFlushPort } from './client-usage.ts';
 import { createDeprecations, type DeprecatedPart } from './deprecation.ts';
 import { checkReadiness } from './health.ts';
 import { IDEMPOTENCY_EXPIRE_KIND } from './idempotency.ts';
 import type { BearerVerifier } from './identity.ts';
+import { opsAccessRoutes } from './ops/access-routes.ts';
+import { opsAuthRoutes } from './ops/auth-routes.ts';
+import { opsBillingRoutes } from './ops/billing-routes.ts';
+import { opsBusinessRoutes } from './ops/business-routes.ts';
+import { opsCloseRoutes } from './ops/close-routes.ts';
+import { type OpsHealthDeps, opsHealthRoutes } from './ops/health-routes.ts';
+import { opsNoticeRoutes } from './ops/notice-routes.ts';
+import { opsPeopleRoutes } from './ops/people-routes.ts';
+import { opsPlanRoutes } from './ops/plan-routes.ts';
+import { type OpsRouteInfo, type OpsRoutes, registerOps } from './ops/router.ts';
+import { opsStateRoutes } from './ops/state-routes.ts';
+import { opsTeamRoutes } from './ops/team-routes.ts';
 import { PROBLEM_CONTENT_TYPE, type ProblemCode, ProblemError, problemBody } from './problems.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
@@ -37,8 +61,11 @@ import { registerInviteRoutes } from './routes/invites.ts';
 import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
 import { registerMemberRoutes } from './routes/members.ts';
+import { registerNoticeRoutes } from './routes/notices.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
 import { registerOperatorAccessLocationRoutes } from './routes/operator-access-locations.ts';
+import { registerOperatorViewRoutes } from './routes/operator-view.ts';
+import { registerPaymentHookRoutes } from './routes/payment-hooks.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
@@ -98,6 +125,13 @@ export interface ApiServer {
   readonly limiter: RateLimiter;
   /** M12-16: the usage counts of service clients; undefined when no writer was given (tests write them at once) */
   readonly usage: ClientUsage | undefined;
+  /** M17-04: every /ops/v1 route and the action it declared (filled when the app is ready; empty without `ops`) */
+  readonly opsRoutes: readonly OpsRouteInfo[];
+  /**
+   * M17-16/17: every route of the app as Fastify registered it (method and pattern), for the proof that a read-only operator
+   * session is refused on every write route (test/proofs/m17-operator-view-read-only.test.ts); filled as routes register.
+   */
+  readonly routes: readonly { method: string; url: string }[];
   /** start listening; resolves to the bound port */
   listen(): Promise<number>;
   shutdown(): Promise<void>;
@@ -169,10 +203,42 @@ export function buildServer(deps: {
   files?: Files;
   /** M12-16: where the usage counts of service clients are written; absent: nothing is counted */
   clientUsage?: UsageFlushPort;
+  /**
+   * M17-21: called once on shutdown after the in-flight requests are done and before the database closes (the mail delivery
+   * notes still held in memory); its failure is ignored
+   */
+  onDrained?: () => Promise<void>;
   /** M12-12b: the webhook endpoint routes exist only when it is given; without a secret store no key can be made (503) */
   webhookEndpoints?: Pick<WebhookEndpointDeps, 'egress' | 'secrets'>;
+  /**
+   * M17-12 (PADR-097 amendment 1 point 7): the Razorpay and Stripe callbacks `/ops-hooks/razorpay` and `/ops-hooks/stripe`
+   * are served when the secret store is given (their signing secrets live there); with no secret stored every call is 401.
+   */
+  paymentHooks?: { secrets: SecretStore };
   /** M12-16: the deprecated routes and fields (default: the one table in deprecation.ts); tests pass their own */
   deprecations?: readonly DeprecatedPart[];
+  /**
+   * M17-03/04 (PADR-102): the operator console's API under /ops/v1, answered only for `host` (CRM_OPS_HOST). Its sign-in
+   * uses the identity keys (code hashes, sealed addresses, the session HMAC), the second factor's keys and the mailer.
+   * Absent: no /ops/v1 route. `routes`: later tasks' ops routes (each declares an action of src/platform/ops/policy.ts).
+   */
+  ops?: {
+    host: string;
+    identityKeys: IdentityKeys;
+    mailer: Mailer;
+    routes?: readonly OpsRoutes[];
+    /** M17-07: the shared functions of create-tenant and create-sandbox, and the invite; without them those routes answer 503 */
+    businesses?: OpsBusinessPorts;
+    /** M17-09/10: what State and Close account need from the application; without them those routes answer 503 */
+    actions?: OpsActionPorts;
+    /**
+     * M17-11 to M17-13: the money routes' secret store (provider keys; absent: keys and switches answer 503) and the
+     * deployment's production flag (absent: the environment's), passed to every provider key and switch call
+     */
+    billing?: { secrets?: SecretStore; production: boolean };
+    /** M17-19: system health; `sources` are the modules' own counts (absent: the platform's numbers only) */
+    health?: OpsHealthDeps;
+  };
 }): ApiServer {
   const { db, config, log } = deps;
   const clock = deps.clock ?? systemClock;
@@ -192,6 +258,14 @@ export function buildServer(deps: {
       : {}),
   });
   let shuttingDown = false;
+  // M17-16/17: a hand-off session (support view, founder look) never writes; refused before the body is even read
+  app.addHook('onRequest', async (req) => refuseOperatorViewWrites(req));
+  // ... and never takes a file away: whatever a route answers it, a download becomes 403 (registered first: the others see it)
+  app.addHook('onSend', async (req, reply, payload) => refuseOperatorViewDownloads(req, reply, payload));
+  const routes: { method: string; url: string }[] = [];
+  app.addHook('onRoute', (r) => {
+    for (const method of [r.method].flat()) routes.push({ method: String(method), url: r.url });
+  });
 
   // While stopping, tell clients to drop the connection after each response so keep-alive sockets cannot
   // hold shutdown open.
@@ -296,8 +370,12 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
     ...(usage ? { usage } : {}),
+    // M17-16/17 (PADR-102 point 11): hand-off sessions exist only where the operator console does
+    ...(deps.ops ? { views: operatorViewGate(db, deps.ops.identityKeys) } : {}),
   });
   registerLocationRoutes(app, pipeline, clock);
+  // M17-16/17: the CRM side of the hand-off (a one-time code from /ops/v1 -> a read-only session)
+  if (deps.ops) registerOperatorViewRoutes(app, { db, clock, keys: deps.ops.identityKeys, limiter });
   registerChangeFeedRoutes(app, pipeline, { clock, log, rules: deps.feedRules ?? {} });
   registerReportRoutes(app, {
     pipeline,
@@ -328,11 +406,12 @@ export function buildServer(deps: {
     ...(deps.permissions ? { permissions: deps.permissions } : {}),
   });
   // The signed-in person's second factor (M10-04, PADR-091); the approval of operator access reads its stamp
+  const sfKeys = secondFactorKeys(deps.secondFactor);
   registerSecondFactorRoutes(app, {
     pipeline,
     clock,
     db,
-    keys: secondFactorKeys(deps.secondFactor),
+    keys: sfKeys,
     site: passkeySite(deps.webauthn),
     log,
     ...(deps.secondFactor?.notices ? { notices: deps.secondFactor.notices } : {}),
@@ -381,8 +460,11 @@ export function buildServer(deps: {
   registerSignInPolicyRoutes(app, { pipeline, clock });
   // M11-04: the plan's limits, this month's usage and WhatsApp volume (usage.view)
   registerUsageRoutes(app, { pipeline, clock });
+  // M17-22: the platform notices our team wrote for this business, and dismissing one (per person)
+  registerNoticeRoutes(app, { pipeline, clock });
   // M11-06: the bundle, days left and the invoice records (billing.view)
-  registerBillingRoutes(app, { pipeline, clock });
+  // M17-14: "Pay now" and automatic renewal (billing.pay); links and renewals are queued through the work registry
+  registerBillingRoutes(app, { pipeline, clock, ...(deps.registry ? { registry: deps.registry } : {}) });
   // M11-11: the tenant export (export.run): request, status and the download through the API only
   registerExportRoutes(app, {
     pipeline,
@@ -433,6 +515,56 @@ export function buildServer(deps: {
     });
   }
 
+  if (deps.paymentHooks) {
+    if (!deps.registry)
+      throw new Error('payment callbacks need the work registry (recording is a work item)');
+    registerPaymentHookRoutes(app, {
+      db,
+      log,
+      clock,
+      registry: deps.registry,
+      secrets: deps.paymentHooks.secrets,
+      limiter: new RateLimiter(clock, config.rateLimit),
+    });
+  }
+
+  // M17-03/04 (PADR-102): the operator console's API, its own plugin with its own rules (src/platform/http/ops/router.ts)
+  const opsRoutes: OpsRouteInfo[] = deps.ops
+    ? registerOps(
+        app,
+        {
+          db,
+          clock,
+          log,
+          limiter,
+          host: deps.ops.host,
+          keys: { identity: deps.ops.identityKeys, secondFactor: sfKeys },
+          mailer: deps.ops.mailer,
+          crmOrigin: passkeySite(deps.webauthn).origin,
+        },
+        [
+          opsAuthRoutes,
+          opsBusinessRoutes(deps.ops.businesses),
+          // M17-08 to M17-10: plans and limits, state and decision-due, close account and moves
+          opsPlanRoutes,
+          opsStateRoutes(deps.ops.actions),
+          opsCloseRoutes(deps.ops.actions),
+          opsAccessRoutes(),
+          opsBillingRoutes({
+            secrets: deps.ops.billing?.secrets,
+            registry: deps.registry,
+            production: deps.ops.billing?.production ?? isProductionEnv(),
+          }),
+          opsHealthRoutes(deps.ops.health),
+          opsPeopleRoutes,
+          opsTeamRoutes,
+          // M17-22: notices to businesses (owner and support)
+          opsNoticeRoutes(),
+          ...(deps.ops.routes ?? []),
+        ],
+      )
+    : [];
+
   app.get(LIVENESS_PATH, async (_req, reply) =>
     reply.header('cache-control', 'no-store').send({ status: 'ok' }),
   );
@@ -453,6 +585,8 @@ export function buildServer(deps: {
     pipeline,
     limiter,
     usage,
+    opsRoutes,
+    routes,
     async listen() {
       if (tokens) await tokens; // a service-token key that does not import stops the start, loudly
       await app.listen({ host: config.host, port: config.port });
@@ -476,6 +610,7 @@ export function buildServer(deps: {
         } finally {
           clearTimeout(timer);
           await usage?.stop(); // the last counts, for a bounded time; never rejects
+          await deps.onDrained?.().catch(() => undefined);
           await db.close();
         }
         log.info('http.shutdown_finished', { outcome });
@@ -483,4 +618,9 @@ export function buildServer(deps: {
       return stopped;
     },
   };
+}
+
+/** M17-16/17: the pipeline's gate for hand-off sessions (src/platform/ops/handoff.ts admitView, log first). */
+function operatorViewGate(db: Database, keys: IdentityKeys): OperatorViewGate {
+  return { admit: (input) => admitView(db, keys, input) };
 }

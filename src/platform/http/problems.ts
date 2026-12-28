@@ -18,6 +18,8 @@ export const PROBLEMS = {
     status: 403,
     title: 'A second-factor verification within the last 10 minutes is required',
   },
+  // M17-16/17 (05f section 49 point 4): a support view or a founder look never writes, exports or downloads
+  operator_read_only: { status: 403, title: 'This session can only read' },
   ip_lockout: { status: 409, title: 'The change would block your own address; confirm it to go ahead' },
   field_owned_by_external_system: { status: 422, title: 'Field owned by an external system' },
   plan_limit_reached: { status: 403, title: 'Plan limit reached' },
@@ -84,6 +86,8 @@ export const PROBLEMS = {
   shutting_down: { status: 503, title: 'Service not ready' },
   /** M11-09 (PADR-021, 031): a write to a tenant in maintenance; carries Retry-After from configuration */
   tenant_maintenance: { status: 503, title: 'Service in maintenance' },
+  /** M17-14: "Pay now" or automatic renewal refused; errors[0].code says why (provider_off, already_paid, renewal_on, ...) */
+  payment_refused: { status: 409, title: 'The payment could not be started' },
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEMS;

@@ -15,7 +15,7 @@ import {
 import { pageRequestKind } from '../../src/platform/leadads/requests.ts';
 import { createAccess } from '../../src/platform/policy/index.ts';
 import { buildRuntime } from '../../src/platform/runtime/index.ts';
-import { type SecretRef } from '../../src/platform/secrets/index.ts';
+import type { SecretRef } from '../../src/platform/secrets/index.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
 import { SOME_TENANT, WatchedSecrets } from './secrets.ts';
 

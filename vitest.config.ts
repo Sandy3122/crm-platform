@@ -14,9 +14,20 @@ guardChildren([`${DB_HOST}:${DB_PORT}`, `${root.hostname}:${root.port || 5432}`]
 export default defineConfig({
   // The staff UI imports itself as `@/...` (its own Vite alias). This suite includes `apps/web/src/**/*.test.ts`,
   // so it has to resolve the app the same way the app does, or a unit test is red here and green in `apps/web`.
-  resolve: { alias: { '@': resolve(import.meta.dirname, 'apps/web/src') } },
+  // The operator console (apps/ops) imports its own code as `@ops/...`; its unit tests run here too.
+  resolve: {
+    alias: {
+      '@': resolve(import.meta.dirname, 'apps/web/src'),
+      '@ops': resolve(import.meta.dirname, 'apps/ops/src'),
+    },
+  },
   test: {
-    include: ['src/**/*.test.ts', 'test/**/*.test.ts', 'apps/web/src/**/*.test.ts'],
+    include: [
+      'src/**/*.test.ts',
+      'test/**/*.test.ts',
+      'apps/web/src/**/*.test.ts',
+      'apps/ops/src/**/*.test.ts',
+    ],
     globalSetup: ['test/support/global-setup.ts'],
     pool: 'forks',
     testTimeout: 30_000,

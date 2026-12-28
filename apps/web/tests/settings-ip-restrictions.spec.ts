@@ -277,6 +277,8 @@ test.describe('IP restrictions', () => {
     // Tab from Cancel then Enter on the main button confirms by keyboard alone
     await page.keyboard.press('Enter');
     await expect(dialog(page)).toBeVisible();
+    // the dialog opens a frame after Enter and then puts focus on Cancel: a Tab sent before that starts outside it
+    await expect(dialog(page).getByRole('button', { name: 'Cancel' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(dialog(page).getByRole('button').last()).toBeFocused();
     await page.keyboard.press('Enter');

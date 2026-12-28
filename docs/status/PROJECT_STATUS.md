@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-26 (M16 released: `prod` and tag `release/M16`; M15 has #353, #354, #357 and #355 in `main`, nothing on AWS).
+Last updated: 2026-12-27 (M17 operator console: every task M17-01 to M17-23 done and merged into the milestone branch `m17-operator-console`, migrations 000100-000106; close note `docs/status/M17-CLOSE.md`; owner decisions of 2026-12-27: PADR-103 accepted, two size limits for the console, restore, move and Unite connect stay commands; open: the browser close run, GitHub's full run, the merge into `main` and `release/M17`. M16 released: `prod` and tag `release/M16`; M15 has #353, #354, #357 and #355 in `main`, nothing on AWS).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **12 of 15 milestones are built (M1 to M12, plus the M10.1 follow-ups).** M1 to M11 are released to `prod`; M12 is closed and is released with the tag `release/M12`, after one last green full run.
-M16 (ads) is released; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26 and its first part is in `main` (#353); then M13; M14 when wanted.
+M16 (ads) is released; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26 and its first part is in `main` (#353). M17 (the operator console) is built on its milestone branch and waits for its last runs and the release; then M13; M14 when wanted.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -40,47 +40,36 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Part 1 (first empty, safe environment) started 2026-12-26: `docs/build/TASKS-M15.md`; merged into `main`: #353, #354 and #357 (2026-12-26). The three container images (B1) are built and tried on a Mac, open: the RDS certificate checksum (owner) and the image scan; A1 (database roles, erasure key check) and C4 (worker pools) are built; C1 to C3 (secrets and files on AWS, an end date for export files) are built, not switched on; the table owner's database login now has its own password; the setup files for AWS (`infra/`) are written, reviewed and in `main` (#355, the owner's yes on 2026-12-26), not applied. Nothing on AWS yet | — |
 | M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | All tasks done, in `main` (`docs/status/M16-CLOSE.md`): #348, #350, #351, #356, #359; two independent reviews. Released 2026-12-26 (`release/M16`, `0833b2d6`, full run 51949957256 green, browser tests included). Nothing was sent to a real Google or Meta | — |
-| M17 Operator console | Our own admin panel: e-mail code + app code sign-in with owner, support and billing roles; all businesses in one list; create, plan, bill, suspend, close, restore and move businesses; Razorpay and Stripe (off until switched on); staff user help; founder look; system health; platform and e-mail settings; notices; our team's activity log. Every `tools/ops` command moves into the panel | Planned and approved 2026-12-26: `docs/build/TASKS-M17.md` (24 tasks); not started | — |
+| M17 Operator console | Our own admin panel: e-mail code + app code sign-in with owner, support and billing roles; all businesses in one list; create, plan, bill, suspend, reactivate, put in maintenance and close businesses; Razorpay and Stripe (off until switched on); staff user help; support access and the founder look; system health; platform and e-mail settings; notices; our team's activity log. Every `tools/ops` command used in normal work has a panel action; the restore and move loads and connecting Unite stay terminal commands (owner, 2026-12-27) | All 23 build tasks done 2026-12-27 and merged into the milestone branch `m17-operator-console` (not yet in `main`); migrations 000100-000106, schema 106; the whole-milestone isolation re-check passed; close note `docs/status/M17-CLOSE.md`. Open: the browser close run, the milestone pull request with GitHub's full run, the merge into `main`, `release/M17`. Payments tested on simulated Razorpay and Stripe answers only | — |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
 Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are merged.
 
-## Current milestone: M16 Ads (plan approved 2026-12-23)
+## Current milestone: M17 Operator console (plan approved 2026-12-26)
 
-UTM values and click ids are saved with each lead, automations become one flexible builder, and later lead results can go back to Meta and Google. Task file: `docs/build/TASKS-M16.md`.
-The first free migration number is 000100. M16's tasks are done; what is unproven, not built and needed from the owner is in `docs/status/M16-CLOSE.md`.
+A separate, locked panel for our own team, on its own address. Task file: `docs/build/TASKS-M17.md`; close note
+`docs/status/M17-CLOSE.md`. All tasks are built on one milestone branch, `m17-operator-console` (owner, 2026-12-26), merged
+into `main` once, with one pull request and GitHub's full run at the end. The first free migration number is 000107.
 
 | Task | What it does | Status |
 |---|---|---|
-| M16-01 | Own-words check, and the facts about Google and Meta read again | Done 2026-12-24 (#300) |
-| M16-01a | Repair: a lead from outside starts automations and counts in reports | Done 2026-12-23 (#288) |
-| M16-02 | The visit of a lead is stored (UTM values, click ids, page) | Done 2026-12-24 (#303) |
-| M16-03a | URL values, what they mean, and rules for the source | Done 2026-12-24 (#305 and part 2). Used from M16-04 and M16-05 on, which bring the visit |
-| M16-03b | The settings for URL values and source rules | Done: the settings routes and visit of a lead (2026-12-24), values without a mapping and filling older leads (2026-12-25), the screen (2026-12-26) |
-| M16-04 | The tracking script and our forms | Done 2026-12-24 (#309 and part 2). The website list, where a business copies its script line, comes with M16-07 |
-| M16-05 | One incoming webhook for any website or tool | Done 2026-12-25 (the storage, receiving leads, the settings and the list of stuck leads). Its screen comes with M16-07; until then only through the API |
-| M16-06 | WhatsApp: the ad click is joined to the lead | Done 2026-12-25 (the button on the website adds a short code; a message with it gets its click and campaign, and so does the lead; staff can link a chat to a lead; click ids deleted after 90 days). A test on real phones belongs to going live |
-| M16-07a | Side menu with the work areas | Done 2026-12-24 (#301) |
-| M16-07 | Screens for tracking and webhooks | Done 2026-12-26: Websites, URL values, incoming webhooks, Meaning of values, values waiting for a meaning and filling older leads |
-| M16-08a1 | The engine reads and checks automations with several Setups | Done 2026-12-24 (#302) |
-| M16-08a2 | The engine runs the Setups of an automation in order, each once | Done 2026-12-26 (the engine; reminders, restore and reports; publishing several Setups, #341) |
-| M16-08b | Automations: conditions on every ordinary field of the lead, customer and visit | Done 2026-12-26 (the ordinary fields, custom fields, typed values; URL values such as UTM Source, and whether there is a click id) |
-| M16-08c | Automations: actions that change the lead | Done 2026-12-26 (set a field, the stage, the Location, assign to a named person, start on a stage change; copy a URL value or click id; "Working source"; the warning row on the screen) |
-| M16-08d, 08e | Done 2026-12-26: the new builder screen, several Setups, "Try it", run history per Setup, four examples, "used by" before retiring |
-| M16-08f | Automations that answer a new lead with a message | Done 2026-12-26, in `main`: the limit per phone number, how each new lead came in, the message action for leads and customers, the example "Answer a new lead", its screen. A reminder or confirmation of a visit is not sent more than 24 hours late (owner item 149) |
-| M16-09 | Campaign report | Done 2026-12-25 (the numbers; the report on the Reports page, the "Qualified" switch on stages and the website visit on the lead page) |
-| M16-10 | Done 2026-12-26: the end-to-end test, the chat-link repair, the proofs again and the independent review |
-| M16-16 | What campaigns cost (typed by the business; optional part, included at the owner's word of 2026-12-26) | Done 2026-12-26, server and screen, in `main` |
-| M16-17 | Repair: texts in the finished web app showed raw codes instead of counts and names | Done 2026-12-25 |
-| M16-11a | A customer's yes or no to sharing results with ad platforms | Part 1 of 2 (the server) done 2026-12-25; part 2 (the section on the customer's page and the choice in the form map) done 2026-12-26 |
-| M16-11b | Which lead results go to which ad platform, and one record per result | Done 2026-12-25: the rules, the record, and events fill the record. Sending follows in M16-12a |
-| M16 C0 | Where the connections to Meta and Google are kept (the token stays in the secret store) | Done 2026-12-25; the screen to connect follows in M16-12b |
-| M16-12a, 12b | The sending engine and its screens (off by default) | 12a done 2026-12-26: the sender with its limits, emergency stop and notices, on the simulator only; 12b part 1 (the routes behind the screens) done 2026-12-26; 12b part 2 (the pages Connections, What is sent and Log) done 2026-12-26 after two design reviews |
-| M16-13a to 13c | Results to Meta | 13a, 13b (WhatsApp ads) and 13c (website leads) done 2026-12-26, audit safe; connected to the product, tested on a made-up Meta only; calls to the real Meta happen in production only. Still open, only a real Meta account can show it: that Meta takes and counts these events as expected |
-| M16-14a to 14c | Done 2026-12-26, tested on a made-up Google only: sign-in and the Google card, sending, the lists of accounts and conversion actions |
-| M16-15 | Done 2026-12-26: the Meta and Google paths end to end on made-up platforms, the browser run, `M16-CLOSE.md`, the reviews. Released 2026-12-26 |
+| M17-01 | Own-words check and the decision records (PADR-102, amendments to PADR-023, 091, 097) | Done 2026-12-26; the own-words check is asked at the close |
+| M17-02 | Operator accounts, sessions and the add-only activity log | Done 2026-12-26 (migration 000100) |
+| M17-03, 04 | Sign-in with the e-mail code and the app code; the `/ops/v1` base with one role check and one log helper | Done 2026-12-26 |
+| M17-05 | The console web app `apps/ops` | Done 2026-12-26; size limits by the owner 2026-12-27: first load 206.7 of 215 kB, all JavaScript 251.8 of 300 kB |
+| M17-06, 07 | Business list and page; create a business, a test business, resend the invite | Done 2026-12-26 |
+| M17-08, 09, 10 | Plans and limits; suspend, reactivate, extend, maintenance, "Needs a decision"; close an account, the light move steps | Done 2026-12-26 (migration 000105) |
+| M17-11 to 14 | Billing in the panel; Razorpay and Stripe links and renewal; Pay now in the CRM | Done 2026-12-26 (migration 000101); tested on simulated provider answers |
+| M17-15, 18 | People; our team and the activity log | Done 2026-12-26 (migration 000102) |
+| M17-16, 17 | Support access the business approves; the founder look (since 2026-12-27 it also shows customers, leads, messages and appointments, read-only; `05f` §53) | Done 2026-12-26 (migration 000104); look template widened 2026-12-27 |
+| M17-19 | System health | Done 2026-12-26 |
+| M17-20, 21 | Platform settings, Maintenance, E-mail | Done 2026-12-26 (migration 000103) |
+| M17-22 | Notices to businesses | Done 2026-12-27 (migration 000106) |
+| M17-23 | Security and isolation review | Done 2026-12-27; the re-check passed, no open high or medium finding |
+| M17-24 | Exit | Documents done 2026-12-27; open: the browser close run, GitHub's full run, the merge into `main`, `release/M17`, the own-words check |
 
+M16, released 2026-12-26: task file `docs/build/TASKS-M16.md`, close note `docs/status/M16-CLOSE.md`.
 M12, the last closed milestone: task file `docs/build/TASKS-M12.md`, close note `docs/status/M12-CLOSE.md` (what was built, what is not proven, every follow-up with its date).
 Before it: M11, `docs/build/TASKS-M11.md` and `docs/status/M11-CLOSE.md`.
 
@@ -110,6 +99,7 @@ owner's settings.
 | Older businesses do not have `tracking.manage` yet | New businesses get it in Clinic admin and Marketing; older ones only through the operator's backfill (runbook step B11a), or nobody there can open the tracking settings or fill older leads | Operator, after the deployment |
 | Call limits per plan are not built; plan 2's higher number is used nowhere | Build it or take the number out of the plan | Owner |
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
+| Look at the M17 decision records (`05f` §48-§53, STAGE17 items 151-158; PADR-103 in §52 and amendment 2 to PADR-023 in §53 were accepted by the owner on 2026-12-27) and the items in `docs/status/M17-CLOSE.md` section 5 | They write down the owner's answers of 2026-12-26 and 2026-12-27 in full. Two warnings stand in them: a stolen founder account can read every business's customers unseen (no alert to the other owners, by the owner's choice), and one owner alone can close a business or change live payment keys. Whether contracts must mention the founder look is for the legal team | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
 | AWS accounts and the first deployment | Nothing runs on AWS yet; `prod` is only a git marker | Owner |
 | The database roles on AWS | The database user AWS gives us has fewer rights than ours here. Tried with a stand-in user on a container, not on AWS: the command that makes the roles stops half-way. To be solved before the first deployment (M12-29) | Build, with the AWS accounts |
@@ -120,13 +110,16 @@ owner's settings.
 | Live Meta lead ads and a real WhatsApp number | Built and tested on simulators only | Owner |
 | Revenue reports (Q-018) | Built but hidden until the Unite finance link is verified | Owner |
 | No move of a real clinic with partners' programs before M12-02f-F1 is merged | Nothing tells a partner of the last erasures but a step by hand in the runbook | Build, then operator |
-| Go-live settings: SMTP mail, identity keys, service token keys, operator issuers, number of proxies | Set at deployment; production refuses to start without them | Owner |
+| Go-live settings: SMTP mail, identity keys, service token keys, operator issuers or the operator console address (`CRM_OPS_HOST`), number of proxies | Set at deployment; production refuses to start without them | Owner |
 | Settings nobody checks for us: `CRM_DB_IDENTITY_REMOVER_PASSWORD` (never on the API or the workers); `CRM_DB_HOST`, `CRM_DB_NAME` and `CRM_DB_PASSWORD`, which production now requires for the API, the workers and every operator command (M12-29-F2) but cannot tell right from wrong; and the key for the list of erased people (`CRM_ERASURE_FINGERPRINT_KEY`, the same on the API, the workers and the operations host), which production now requires (M12-20-F2, built 2026-12-26) but cannot compare between the three | Without the database settings, and without the erasure key, the API and the worker now refuse to start in production. Without the erasure key no customer with an own number or e-mail can be erased: the request fails and nothing is changed. In a business that already erased somebody, new visits, leads and older messages of unknown people wait until the key is set. Set it before the first start and never change it later: with a wrong one an erased person could come back unseen. An alarm on `fingerprint_key_missing` is needed too | Owner and operator, at deployment |
 | Backups on, one finished before the first business is made, and the keys kept outside them | The keys are in no database backup. Without them a backup cannot be used in full. Who keeps them is not decided | Owner, at deployment |
 | Two privacy repairs before the first deployment: M12-06b-F1 (a visit type text from Unite stays after an erasure; built 2026-12-26, its grant in migration 000097) and M12-06b-F2 (two businesses could find shared customers in their exports; built 2026-12-26, a key per business) | The first deployment serves the first real business | Build |
 | Three choices to confirm (items 25 to 27 in the M12 task file; do not block) | Dashboards of webhooks and feed move to M15; two people can overwrite each other when they change a visitor of a booking; one line of the API text has no test. Recommended: yes to all three | Owner |
 | After a business was moved: never back to a build below schema 81 | Older code does not see the copied list of erased people | Operator |
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
+| M17: Razorpay and Stripe in their real test modes | Payments were tested on simulated provider answers only. Needs test keys and a public callback address | Owner (keys, AWS), then build, before the first deployment |
+| M17: production settings drop `CRM_OPERATOR_ISSUERS` when `CRM_OPS_HOST` is added; the console address's internet-address limit on | Production refuses both settings together; without the address limit someone can lock an operator out | Owner (infra, M15) |
+| M17 release | The browser close run, the milestone pull request with GitHub's full run, the merge into `main`, then `prod` and `release/M17` | Build, then the owner's yes |
 | Web bundle size | All pages together: limit 700 kB (raised by the owner from 600 kB on 2026-12-25 for the M16 screens, M16 decision 5). First load: about 93 of 170 kB, limit unchanged | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
@@ -136,9 +129,10 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
 2. After M16 (released 2026-12-26): the real Google and Meta approvals and accounts, and the open points in `docs/status/M16-CLOSE.md`.
-3. Before the first deployment: the dry run of the bootstrap on an empty RDS test database (M12-29-F2 is built: it works with a master user without superuser on PostgreSQL 18 here; only RDS itself is not tried), and the two privacy repairs M12-06b-F1 and -F2 (table above). No start without the erasure key (M12-20-F2) is built.
-4. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
-5. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
+3. M17: the browser close run, one pull request of `m17-operator-console` into `main` with GitHub's full run green, then `release/M17`; the follow-ups in `docs/status/M17-CLOSE.md`.
+4. Before the first deployment: the dry run of the bootstrap on an empty RDS test database (M12-29-F2 is built: it works with a master user without superuser on PostgreSQL 18 here; only RDS itself is not tried), and the two privacy repairs M12-06b-F1 and -F2 (table above). No start without the erasure key (M12-20-F2) is built.
+5. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
+6. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
 
 ## How to update this file
 

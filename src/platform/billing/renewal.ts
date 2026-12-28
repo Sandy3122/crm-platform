@@ -21,7 +21,7 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { createLogger } from '../log/index.ts';
 import type { Mailer, RenewalNoticeKind } from '../mail/index.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
-import { runnableTenantIds } from '../tenancy/index.ts';
+import { offboardingTenantIds, runnableTenantIds } from '../tenancy/index.ts';
 import { SANDBOX_TENANT, tenantKindIn } from '../tenancy/outside.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { DAY_MS, dayOf, daysBetween, type EffectiveBundle, lastBundle } from './read.ts';
@@ -140,6 +140,32 @@ export interface DecisionDue {
   endedOn: string | null;
   /** M11-08 (PADR-031): the suspension's decision day (today or earlier); null when not listed for a suspension */
   decisionDueOn: string | null;
+  /**
+   * M17-12/13 (PADR-097 amendment 1 point 8): the oldest open payment matter (a failed automatic charge, an amount that did
+   * not match, a payment twice...); null when none. It never changes the tenant's state.
+   */
+  paymentIssue: string | null;
+}
+
+/**
+ * Why one tenant is decision-due (M17-06: the operator console reads it per business; listDecisionDue below lists them):
+ * the bundle that ended with no renewal, and the suspension's decision day when it has come. Inside that tenant's own
+ * transaction; ids, a state and dates only.
+ */
+export async function decisionDueOf(
+  tx: TenantTx,
+  tenantId: string,
+  now: Date,
+): Promise<{ bundle: { bundleId: string; endedOn: string } | null; suspension: string | null }> {
+  const today = dayOf(now);
+  const bundle = await decisionDueIn(tx, now);
+  // the tenant's own row (row level security shows it only its own): ids, the state and a date
+  const own = (
+    await sql<{ state: string; due: string | null }>`
+      select state, decision_due_on::text as due from platform.tenant where id = ${tenantId}`.execute(tx.db)
+  ).rows[0];
+  const suspension = own?.state === 'suspended' && own.due !== null && own.due <= today ? own.due : null;
+  return { bundle, suspension };
 }
 
 /**
@@ -151,32 +177,33 @@ export interface DecisionDue {
  */
 export async function listDecisionDue(db: Database, clock: Clock): Promise<DecisionDue[]> {
   const now = clock.now();
-  const today = dayOf(now);
   const log = createLogger({ clock });
   const out: DecisionDue[] = [];
   let failed = 0;
+  // M17-12/13: open payment matters, read once (platform table, codes and ids only), oldest first
+  const issues = new Map<string, string>();
+  for (const r of await db.withPlatform((tx) =>
+    tx.db
+      .selectFrom('platform.payment_attention')
+      .select(['business_id', 'reason'])
+      .where('cleared_at', 'is', null)
+      .orderBy('created_at')
+      .orderBy('id')
+      .execute(),
+  ))
+    if (!issues.has(r.business_id)) issues.set(r.business_id, r.reason);
   // each tenant on its own: one that cannot be read is logged (its id and an error code) and the rest are still listed
   for (const tenantId of await runnableTenantIds(db)) {
     try {
-      const due = await db.withTenant(tenantId, async (tx) => {
-        const bundle = await decisionDueIn(tx, now);
-        // the tenant's own row (row level security shows it only its own): ids, the state and a date
-        const own = (
-          await sql<{ state: string; due: string | null }>`
-            select state, decision_due_on::text as due from platform.tenant where id = ${tenantId}`.execute(
-            tx.db,
-          )
-        ).rows[0];
-        const suspension =
-          own?.state === 'suspended' && own.due !== null && own.due <= today ? own.due : null;
-        return { bundle, suspension };
-      });
-      if (due.bundle || due.suspension)
+      const due = await db.withTenant(tenantId, (tx) => decisionDueOf(tx, tenantId, now));
+      const paymentIssue = issues.get(tenantId) ?? null;
+      if (due.bundle || due.suspension || paymentIssue)
         out.push({
           tenantId,
           bundleId: due.bundle?.bundleId ?? null,
           endedOn: due.bundle?.endedOn ?? null,
           decisionDueOn: due.suspension,
+          paymentIssue,
         });
     } catch (e) {
       failed++;
@@ -184,6 +211,13 @@ export async function listDecisionDue(db: Database, clock: Clock): Promise<Decis
         .with({ tenantId, correlationId: uuidv7() })
         .warn('billing.decision_due_tenant_failed', { error_code: errorCode(e) });
     }
+  }
+  // M17-12/13: a business being offboarded is not runnable, but money that arrived for it still needs a person
+  const listed = new Set(out.map((d) => d.tenantId));
+  for (const tenantId of await offboardingTenantIds(db)) {
+    const paymentIssue = issues.get(tenantId);
+    if (paymentIssue && !listed.has(tenantId))
+      out.push({ tenantId, bundleId: null, endedOn: null, decisionDueOn: null, paymentIssue });
   }
   if (failed > 0)
     log
@@ -316,7 +350,12 @@ function mailKind(deps: BillingDeps): WorkKind {
         // event code only; the item is retried (a recipient already mailed may get the reminder again: at least once)
         for (const to of prepared.to) {
           ctx.signal.throwIfAborted(); // timed out or given back at a stop (M15-B1): no further mail from this attempt
-          await mailer.sendAdminNotice({ to, kind: prepared.kind, facts: prepared.facts });
+          await mailer.sendAdminNotice({
+            to,
+            kind: prepared.kind,
+            facts: prepared.facts,
+            businessId: ctx.item.tenantId,
+          });
         }
       }
       return ctx.inTenant(async (tx) => {

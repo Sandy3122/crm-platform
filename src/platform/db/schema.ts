@@ -497,6 +497,8 @@ export interface IdentityTable {
   issuer: string;
   subject: string;
   created_at: Generated<Date>;
+  /** M17-15 (PADR-102): when an operator blocked this person's sign-in; null = not blocked (crm_app updates only this) */
+  sign_in_blocked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 export interface MembershipTable {
@@ -829,6 +831,250 @@ export interface IdentityEmailTable {
   email_hash: Buffer;
   email_ciphertext: Buffer;
   created_at: Generated<Date>;
+}
+
+/** M17-02 (PADR-102): one of our own operators; platform-scoped; the address sealed (operator id as AAD) and found by HMAC */
+export interface OperatorTable {
+  id: Generated<string>;
+  identity_id: ColumnType<string, string, never>;
+  issuer: ColumnType<'crm-ops', 'crm-ops' | undefined, never>;
+  email_hash: ColumnType<Buffer, Buffer, never>;
+  email_ciphertext: ColumnType<Buffer, Buffer, never>;
+  role: 'owner' | 'support' | 'billing';
+  state: Generated<'invited' | 'active' | 'disabled'>;
+  created_at: ColumnType<Date, Date | string, never>;
+  disabled_at: Timestamp | null;
+  /** M17-18: when the invite was last sent; null = created_at (an invite works for 7 days) */
+  invited_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+
+/** M17-02 (PADR-102): a server-side operator session; the HMAC of the cookie's secret, never the secret; ended stays ended */
+export interface OperatorSessionTable {
+  id: Generated<string>;
+  token_hash: ColumnType<Buffer, Buffer, never>;
+  operator_id: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+  last_seen_at: Timestamp;
+  expires_at: ColumnType<Date, Date | string, never>;
+  step_up_at: Timestamp | null;
+  ended_at: Timestamp | null;
+  end_reason: 'logout' | 'idle' | 'overall' | 'disabled' | 'revoked' | 'role_changed' | 'factor_reset' | null;
+}
+
+/** M17-02 (PADR-102): the add-only activity log of operator actions; codes, ids and times only (no update, no delete) */
+export interface OperatorActionTable {
+  id: Generated<string>;
+  at: ColumnType<Date, Date | string, never>;
+  operator_id: ColumnType<string, string, never>;
+  operator_role: ColumnType<'owner' | 'support' | 'billing', 'owner' | 'support' | 'billing', never>;
+  action: ColumnType<string, string, never>;
+  business_id: ColumnType<string | null, string | null | undefined, never>;
+  reason_code: ColumnType<string | null, string | null | undefined, never>;
+  ticket: ColumnType<string | null, string | null | undefined, never>;
+  result: ColumnType<OperatorActionResultValue, OperatorActionResultValue, never>;
+  result_code: ColumnType<string | null, string | null | undefined, never>;
+  correlation_id: ColumnType<string | null, string | null | undefined, never>;
+  /** the founder look's chosen length, 60 to 480 minutes; null for every other action */
+  duration_minutes: ColumnType<number | null, number | null | undefined, never>;
+}
+type OperatorActionResultValue = 'attempted' | 'done' | 'refused' | 'failed' | 'preview';
+
+/** M17-17 (05f section 49): one founder look (platform-scoped, hidden from the business); ended stays ended (trigger) */
+export interface FounderLookTable {
+  id: Generated<string>;
+  operator_id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  reason_code: ColumnType<string, string, never>;
+  ticket: ColumnType<string, string, never>;
+  duration_minutes: ColumnType<number, number, never>;
+  started_at: ColumnType<Date, Date | string, never>;
+  expires_at: ColumnType<Date, Date | string, never>;
+  ended_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
+  end_reason: ColumnType<
+    FounderLookEndReason | null,
+    FounderLookEndReason | null | undefined,
+    FounderLookEndReason
+  >;
+}
+export type FounderLookEndReason = 'ended' | 'expired' | 'operator_disabled';
+
+/**
+ * M17-16 (PADR-102 point 11): a one-time hand-off code (HMAC only) and the read-only CRM view session it becomes at its use.
+ * Bound to one support-access grant (`grant_id`) or one founder look (`look_id`), exactly one of the two.
+ */
+export interface OperatorHandoffTable {
+  id: Generated<string>;
+  code_hash: ColumnType<Buffer, Buffer, never>;
+  operator_id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  /** the grant's operator Membership; null for a look (a look touches no Membership) */
+  membership_id: ColumnType<string | null, string | null | undefined, never>;
+  look_id: ColumnType<string | null, string | null | undefined, never>;
+  grant_id: ColumnType<string | null, string | null | undefined, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+  code_expires_at: ColumnType<Date, Date | string, never>;
+  used_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
+  session_token_hash: ColumnType<Buffer | null, Buffer | null | undefined, Buffer>;
+  last_seen_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
+  ended_at: ColumnType<Date | null, Date | string | null | undefined, Date | string>;
+  end_reason: ColumnType<HandoffEndReason | null, HandoffEndReason | null | undefined, HandoffEndReason>;
+}
+export type HandoffEndReason = 'logout' | 'ended' | 'refused' | 'expired';
+
+/** M17-17 (05f section 49 point 6): the add-only log of each read of a view session (route template and uuids only) */
+export interface OperatorLookReadTable {
+  id: Generated<string>;
+  at: ColumnType<Date, Date | string, never>;
+  handoff_id: ColumnType<string, string, never>;
+  look_id: ColumnType<string | null, string | null | undefined, never>;
+  grant_id: ColumnType<string | null, string | null | undefined, never>;
+  operator_id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  method: ColumnType<'GET' | 'HEAD' | 'POST', 'GET' | 'HEAD' | 'POST', never>;
+  route: ColumnType<string, string, never>;
+  /** emptied only by the offboarding of the business (the trigger allows nothing else) */
+  path_ids: ColumnType<string[], string[] | undefined, string[]>;
+}
+
+/** M17-20 (PADR-102): a platform-wide number an owner sets in the operator console (no row = the deployment setting) */
+export interface PlatformSettingTable {
+  name: ColumnType<'signup_daily_cap', 'signup_daily_cap', never>;
+  value_int: number;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+/** M17-20 (PADR-102): a platform app key in the secret store: the opaque reference only, never a value */
+export interface PlatformKeyTable {
+  name: ColumnType<string, string, never>;
+  secret_ref: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+/** M17-21 (PADR-102): one system e-mail attempt; the HMAC of the address, never the address; never updated */
+export interface MailDeliveryTable {
+  id: Generated<string>;
+  at: ColumnType<Date, Date | string, never>;
+  kind: ColumnType<string, string, never>;
+  result: ColumnType<'sent' | 'failed' | 'bounced', 'sent' | 'failed' | 'bounced', never>;
+  error_code: ColumnType<string | null, string | null | undefined, never>;
+  business_id: ColumnType<string | null, string | null | undefined, never>;
+  address_hash: ColumnType<Buffer, Buffer, never>;
+}
+
+// M17-12/13 (PADR-097 amendment 1): Razorpay and Stripe. Platform-scoped tables, crm_app only (src/platform/billing/online.ts).
+type PaymentProviderValue = 'razorpay' | 'stripe';
+/** one row per provider, off by default; secret-store references only, never a key */
+export interface PaymentProviderSettingTable {
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  mode: ColumnType<'test' | 'live', 'test' | 'live' | undefined, 'test' | 'live'>;
+  api_key_ref: ColumnType<string | null, string | null | undefined, string | null>;
+  hook_key_ref: ColumnType<string | null, string | null | undefined, string | null>;
+  changed_at: ColumnType<Date, Date, Date>;
+  changed_by: ColumnType<string | null, string | null | undefined, string | null>;
+}
+/** an owner's choice of provider for one business */
+export interface BusinessPaymentProviderTable {
+  business_id: ColumnType<string, string, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, PaymentProviderValue>;
+  changed_at: ColumnType<Date, Date, Date>;
+  changed_by: ColumnType<string | null, string | null | undefined, string | null>;
+}
+export type PaymentLinkState = 'requested' | 'open' | 'paid' | 'mismatch' | 'failed' | 'cancelled';
+/** our row for each hosted payment link (a callback finds the business here) */
+export interface PaymentLinkTable {
+  id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  bundle_id: ColumnType<string, string, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  provider_link_id: ColumnType<string | null, string | null | undefined, string | null>;
+  amount_minor: ColumnType<string, number, never>;
+  currency: ColumnType<string, string, never>;
+  state: ColumnType<PaymentLinkState, PaymentLinkState | undefined, PaymentLinkState>;
+  url: ColumnType<string | null, string | null | undefined, string | null>;
+  failure_code: ColumnType<string | null, string | null | undefined, string | null>;
+  payment_id: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<Date, Date, never>;
+  created_by: ColumnType<string | null, string | null | undefined, never>;
+  updated_at: ColumnType<Date, Date, Date>;
+  paid_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+export type PaymentSubscriptionState =
+  | 'requested'
+  | 'awaiting_customer'
+  | 'active'
+  | 'past_due'
+  | 'cancel_requested'
+  | 'cancelled'
+  | 'failed';
+/** our row for each automatic renewal; one live row per business */
+export interface PaymentSubscriptionTable {
+  id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  term_months: ColumnType<number, number, never>;
+  amount_minor: ColumnType<string, number, never>;
+  currency: ColumnType<string, string, never>;
+  provider_link_id: ColumnType<string | null, string | null | undefined, string | null>;
+  provider_subscription_id: ColumnType<string | null, string | null | undefined, string | null>;
+  state: ColumnType<PaymentSubscriptionState, PaymentSubscriptionState | undefined, PaymentSubscriptionState>;
+  url: ColumnType<string | null, string | null | undefined, string | null>;
+  failure_code: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<Date, Date, never>;
+  created_by: ColumnType<string | null, string | null | undefined, never>;
+  updated_at: ColumnType<Date, Date, Date>;
+  last_charged_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  cancelled_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+export type PaymentEventKind =
+  | 'link_paid'
+  | 'charge_paid'
+  | 'charge_failed'
+  | 'subscription_bound'
+  | 'subscription_active'
+  | 'subscription_ended';
+/** each signed provider callback once per provider event id; only the outcome is written later, once */
+export interface PaymentProviderEventTable {
+  id: ColumnType<string, string, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  event_id: ColumnType<string, string, never>;
+  event_type: ColumnType<string, string, never>;
+  kind: ColumnType<PaymentEventKind, PaymentEventKind, never>;
+  received_at: ColumnType<Date, Date, never>;
+  business_id: ColumnType<string | null, string | null | undefined, never>;
+  link_id: ColumnType<string | null, string | null | undefined, never>;
+  subscription_id: ColumnType<string | null, string | null | undefined, never>;
+  payment_id: ColumnType<string | null, string | null | undefined, never>;
+  provider_subscription_id: ColumnType<string | null, string | null | undefined, never>;
+  amount_minor: ColumnType<string | null, number | null | undefined, never>;
+  currency: ColumnType<string | null, string | null | undefined, never>;
+  outcome: ColumnType<string | null, string | null | undefined, string>;
+  processed_at: ColumnType<Date | null, Date | null | undefined, Date>;
+}
+export type PaymentAttentionReason =
+  | 'charge_failed'
+  | 'amount_mismatch'
+  | 'paid_twice'
+  | 'charge_after_cancel'
+  | 'bundle_changed'
+  | 'unmatched_payment'
+  | 'mode_mismatch';
+/** a payment that needs a person's decision (the decision-due list); cleared, never deleted */
+export interface PaymentAttentionTable {
+  id: ColumnType<string, string, never>;
+  business_id: ColumnType<string, string, never>;
+  reason: ColumnType<PaymentAttentionReason, PaymentAttentionReason, never>;
+  provider: ColumnType<PaymentProviderValue, PaymentProviderValue, never>;
+  event_id: ColumnType<string | null, string | null | undefined, never>;
+  subscription_id: ColumnType<string | null, string | null | undefined, never>;
+  link_id: ColumnType<string | null, string | null | undefined, never>;
+  created_at: ColumnType<Date, Date, never>;
+  cleared_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  cleared_by: ColumnType<string | null, string | null | undefined, string | null>;
+  clear_code: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** M10-04 (PADR-091): a second-factor credential of a global identity (platform-scoped; revoked, never deleted) */
@@ -2725,6 +2971,21 @@ export interface DB {
   'platform.field_settings': FieldSettingsTable;
   'platform.tenant_sign_in_policy': TenantSignInPolicyTable;
   'platform.plan': PlanTable;
+  'platform.operator': OperatorTable;
+  'platform.operator_session': OperatorSessionTable;
+  'platform.operator_action': OperatorActionTable;
+  'platform.founder_look': FounderLookTable;
+  'platform.operator_handoff': OperatorHandoffTable;
+  'platform.operator_look_read': OperatorLookReadTable;
+  'platform.platform_setting': PlatformSettingTable;
+  'platform.platform_key': PlatformKeyTable;
+  'platform.mail_delivery': MailDeliveryTable;
+  'platform.payment_provider_setting': PaymentProviderSettingTable;
+  'platform.business_payment_provider': BusinessPaymentProviderTable;
+  'platform.payment_link': PaymentLinkTable;
+  'platform.payment_subscription': PaymentSubscriptionTable;
+  'platform.payment_provider_event': PaymentProviderEventTable;
+  'platform.payment_attention': PaymentAttentionTable;
   'platform.tenant_plan': TenantPlanTable;
   'platform.tenant_bundle': TenantBundleTable;
   'platform.tenant_invoice': TenantInvoiceTable;

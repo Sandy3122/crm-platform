@@ -377,6 +377,8 @@ describe('the role crm_identity_remover, by direct SQL', () => {
       'iam.login_challenge': 'a',
       'iam.membership': 'a',
       'iam.operator_access_request': 'a',
+      // M17-02: an operator's identity (issuer crm-ops) is never removed; the issuer guard refuses it before this key does
+      'platform.operator': 'a',
     });
   });
 

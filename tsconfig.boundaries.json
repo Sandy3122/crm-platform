@@ -2,6 +2,6 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "baseUrl": ".",
-    "paths": { "@/*": ["apps/web/src/*"] }
+    "paths": { "@/*": ["apps/web/src/*"], "@ops/*": ["apps/ops/src/*"] }
   }
 }

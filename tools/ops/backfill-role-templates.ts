@@ -26,10 +26,9 @@
 // To practise on a developer machine: NODE_ENV=development node --env-file=.env.local tools/ops/backfill-role-templates.ts ...
 import { parseArgs } from 'node:util';
 import { buildPermissionCatalogue } from '../../src/app/compose.ts';
+import { backfillRoleTemplatesRun } from '../../src/app/ops-maintenance.ts';
 import { Database } from '../../src/platform/db/index.ts';
 import { uuidv7 } from '../../src/platform/ids.ts';
-import { backfillRoleTemplates } from '../../src/platform/policy/index.ts';
-import { runnableTenantIds } from '../../src/platform/tenancy/index.ts';
 import { loadOpsConfig } from './ops-config.ts';
 
 const USAGE =
@@ -65,12 +64,10 @@ if (!CODE.test(args.operator) || !CODE.test(args.ticket))
 const db = new Database(loadOpsConfig().db);
 const correlationId = uuidv7();
 try {
-  const tenantIds = await runnableTenantIds(db);
-  const results = await backfillRoleTemplates(db, {
-    tenantIds,
+  // M17-20: the same function the operator console's Maintenance page calls
+  const results = await backfillRoleTemplatesRun(db, buildPermissionCatalogue(), {
     operator: args.operator,
     ticket: args.ticket,
-    catalogue: buildPermissionCatalogue(),
     correlationId,
     dryRun: !args.yes,
   });

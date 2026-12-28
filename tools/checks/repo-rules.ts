@@ -39,10 +39,21 @@ export const RULES: Rule[] = [
   },
   {
     id: 'no-process-env-in-client',
-    appliesTo: /^apps\/web\/src\/.*\.tsx?$/,
+    appliesTo: /^apps\/(web|ops)\/src\/.*\.tsx?$/,
     pattern: /process\.env\b/,
     message:
       'client code reads build-time settings through import.meta.env (Vite); process.env is not available',
+  },
+  {
+    // PADR-102 point 8: nothing personal in the operator console's browser storage. Its only stored values are the two
+    // display choices (theme in the shared lib/theme.ts, language in lib/i18n.ts); session storage is never used.
+    // The staff UI's shared kit (components/ui, components/patterns, lib) is in the console's bundle too, so it is
+    // scanned as well; the CRM's own lib/i18n.ts is replaced in the console (Vite alias) and tests do not ship.
+    id: 'ops-storage-only-display-choices',
+    appliesTo: /^apps\/(ops\/src|web\/src\/(components\/(ui|patterns)|lib))\/.*\.tsx?$/,
+    allowIn: /^apps\/(ops\/src\/lib\/i18n\.ts|web\/src\/lib\/(theme|i18n)\.ts|web\/src\/.*\.test\.tsx?)$/,
+    pattern: /\b(localStorage|sessionStorage|indexedDB|document\.cookie|caches\.open|serviceWorker)\b/,
+    message: 'the operator console stores only its display choices (lib/i18n.ts); no other browser storage',
   },
   {
     id: 'no-console',
@@ -87,6 +98,16 @@ export const RULES: Rule[] = [
     pattern: /\bwithConnector\s*\(/,
     message:
       'only src/platform/messaging/connection.ts and src/platform/leadads/connection.ts open a crm_connector transaction',
+  },
+  {
+    // M17-11 review round 3; PADR-103, accepted by the owner 2026-12-27: the provisioning write with a check on the app pool
+    // is the one nested transaction, so only the bundle write (and the helper itself) may open it.
+    id: 'provisioner-checked-only-in-billing',
+    appliesTo: /^src\/.*\.ts$/,
+    allowIn: /^src\/platform\/(db\/index|tenancy\/billing)\.ts$/,
+    pattern: /\bwithProvisionerChecked\s*\(/,
+    message:
+      'only src/platform/tenancy/billing.ts opens a checked provisioning write (the one nested transaction)',
   },
   {
     id: 'migrations-never-weaken-rls',
@@ -134,7 +155,7 @@ export function checkFiles(files: { path: string; text: string }[], rules: Rule[
 
 export function checkRepository(root: string): string[] {
   const files: string[] = [];
-  for (const d of ['src', 'migrations', 'apps/web/src']) walk(join(root, d), root, files);
+  for (const d of ['src', 'migrations', 'apps/web/src', 'apps/ops/src']) walk(join(root, d), root, files);
   return checkFiles(files.map((p) => ({ path: p, text: readFileSync(join(root, p), 'utf8') })));
 }
 

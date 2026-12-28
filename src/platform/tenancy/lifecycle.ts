@@ -736,7 +736,8 @@ export function lifecycleKinds(deps: LifecycleNoticeDeps): WorkKind[] {
         // after the read transaction: a slow mail server never holds a database transaction. A failure rejects with an
         // event code only; the item is retried (an administrator already mailed may get it again: at least once)
         const facts = { link: `${new URL(deps.appOrigin).origin}/` };
-        for (const to of prepared.to) await mailer.sendAdminNotice({ to, kind: prepared.kind, facts });
+        for (const to of prepared.to)
+          await mailer.sendAdminNotice({ to, kind: prepared.kind, facts, businessId: ctx.item.tenantId });
         return ctx.inTenant(async (tx) => {
           await deps.notifyAdmins(tx, { code: prepared.kind, key: `tenant_lifecycle:${prepared.noticeId}` });
           await audit(tx, {

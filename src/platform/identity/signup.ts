@@ -7,6 +7,7 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
 import type { Mailer } from '../mail/index.ts';
+import { effectiveSignupDailyCap } from '../settings/index.ts';
 import {
   attemptKeys,
   CODE_TTL_MS,
@@ -157,7 +158,9 @@ export async function beginSignupCode(
   let cap: SignupCap | null = null;
 
   const out = await db.withPlatform(async ({ db: tx }): Promise<SignupStart> => {
-    if ((await madeToday(tx, now)) >= input.dailyCap) {
+    // M17-20: an owner's value from the operator console wins over the deployment setting
+    const dailyCap = await effectiveSignupDailyCap(tx, input.dailyCap);
+    if ((await madeToday(tx, now)) >= dailyCap) {
       cap = 'daily_cap';
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
     }
@@ -222,8 +225,9 @@ export async function claimSignupCode(
   const out = await db.withPlatform(async ({ db: tx }): Promise<SignupClaim> => {
     const retryAfterSeconds = await limitedFor(tx, 'verify_failed', attempts, now);
     if (retryAfterSeconds !== null) return { status: 'rate_limited', retryAfterSeconds };
+    const dailyCap = await effectiveSignupDailyCap(tx, input.dailyCap); // M17-20, as in beginSignupCode
     // review L1: a full day answers the same 429 for a right and a wrong code (and counts no failed try)
-    if ((await madeToday(tx, now)) >= input.dailyCap) {
+    if ((await madeToday(tx, now)) >= dailyCap) {
       cap = 'daily_cap';
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
     }
@@ -237,7 +241,7 @@ export async function claimSignupCode(
     if (!challenge) return { status: 'refused' };
 
     await sql`select pg_advisory_xact_lock(${CAP_LOCK})`.execute(tx);
-    if ((await madeToday(tx, now)) >= input.dailyCap) {
+    if ((await madeToday(tx, now)) >= dailyCap) {
       cap = 'daily_cap';
       return { status: 'rate_limited', retryAfterSeconds: secondsToNextUtcDay(now) };
     }

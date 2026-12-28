@@ -6,6 +6,12 @@ import type { PermissionCatalogue, ScopeType } from './catalogue.ts';
 export interface Actor {
   kind: 'membership' | 'service_client';
   id: string;
+  /**
+   * M17-17 (05f section 49, amended by section 53): a founder look's view session. It has no Membership in the business
+   * (`id` is the look's id); it gets the fixed read-only look template below (FOUNDER_LOOK_PERMISSIONS) and nothing else.
+   * Set only by the /v1 pipeline, for a view session it has authorised from the look row.
+   */
+  operatorLook?: true;
 }
 
 /**
@@ -141,9 +147,30 @@ export const OPERATOR_SUPPORT_PERMISSIONS: readonly string[] = Object.freeze([
 ]);
 
 /**
- * Loads the caller's live grants. A permission that is no longer in the catalogue grants nothing. An operator
- * Membership gets the fixed Support template and nothing else: role assignments never widen it (no write, no health
- * data, whatever role it is given).
+ * The fixed read-only template of a founder look (05f section 53, amendment 2 to PADR-023, owner 2026-12-27: "let it also
+ * show customers, leads, messages and appointments, read-only"), tenant-wide: the support template above plus the view
+ * codes of those screens and of what the customer page shows with them (companies, tasks, the calendar's set-up). A
+ * literal list, on review like the one above. Still without every tier permission (`sensitive_data.view`,
+ * `health_data.view`, `clinical_record.view`: fields the business keeps from a role without them stay hidden, and message
+ * bodies are health data), `retention_hold.view`, `revenue.view`, deals and every `.manage` code. Only `view` codes: the
+ * one enforcement point refuses every write, export and download of a view session whatever a template holds (auth.ts
+ * `operatorMayCall`). Support access keeps the template above (the business approves it for set-up questions).
+ */
+export const FOUNDER_LOOK_PERMISSIONS: readonly string[] = Object.freeze([
+  ...OPERATOR_SUPPORT_PERMISSIONS,
+  'bookings.view',
+  'companies.view',
+  'contacts.view',
+  'conversations.view',
+  'inquiries.view',
+  'scheduling.view',
+  'tasks.view',
+]);
+
+/**
+ * Loads the caller's live grants. A permission that is no longer in the catalogue grants nothing. A founder look gets the
+ * fixed look template. An operator Membership (support access) gets the fixed Support template and nothing else: role
+ * assignments never widen it (no write, no health data, whatever role it is given).
  */
 export async function loadGrants(
   tx: TenantTx,
@@ -151,6 +178,18 @@ export async function loadGrants(
   actor: Actor,
   now: Date,
 ): Promise<Grants> {
+  const template = (permissions: readonly string[]) =>
+    new Grants(
+      permissions
+        .filter((p) => catalogue.has(p))
+        .map((permission) => ({
+          permission,
+          scope: { type: 'tenant' },
+        })),
+      actor.id,
+    );
+  const operatorTemplate = () => template(OPERATOR_SUPPORT_PERMISSIONS);
+  if (actor.kind === 'membership' && actor.operatorLook) return template(FOUNDER_LOOK_PERMISSIONS);
   if (actor.kind === 'membership') {
     const m = await tx.db
       .selectFrom('iam.membership')
@@ -166,13 +205,7 @@ export async function loadGrants(
         m.expires_at !== null &&
         new Date(m.expires_at).getTime() > now.getTime();
       if (!live) return new Grants([], actor.id);
-      return new Grants(
-        OPERATOR_SUPPORT_PERMISSIONS.filter((p) => catalogue.has(p)).map((permission) => ({
-          permission,
-          scope: { type: 'tenant' },
-        })),
-        actor.id,
-      );
+      return operatorTemplate();
     }
   }
   const col = actor.kind === 'membership' ? 'a.membership_id' : 'a.service_client_id';

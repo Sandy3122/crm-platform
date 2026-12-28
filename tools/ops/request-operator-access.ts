@@ -9,7 +9,7 @@
 // Exactly one tenant per run. The reason is a short lower-case code (support_ticket), the ticket a reference like
 // OPS-1234 (capitals, a hyphen, digits): never a name, an e-mail address or free text, as the tenant sees both in its
 // list and its audit log. More than 480 minutes is refused, and so is an identity that is not a platform operator
-// (its issuer must be in CRM_OPERATOR_ISSUERS).
+// (its issuer must be in CRM_OPERATOR_ISSUERS, or it is an active operator of the console, issuer crm-ops).
 // --location (M10-03) is a short lower-case code for where you say you are working from (for example ae or remote_apac).
 // It is SELF-DECLARED and NOT VERIFIED: nothing checks it against your real network or place. If the tenant has listed
 // allowed locations, a request without one of them is refused and nothing is stored; the tenant sees the label you gave.

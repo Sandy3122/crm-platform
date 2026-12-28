@@ -73,7 +73,11 @@ export default defineConfig({
           // Measured (M12-15, gzip, size-limit): all JavaScript 577.8 -> 557.8 kB, entry file 137.9 -> 91.4 kB. The price:
           // the start page's real first load grows by about 7 kB (242.4 -> 249.8), the team page by about 10 kB. A higher
           // number lowers the total more and makes every first load bigger; a lower one does the reverse. Table: docs/build/TASKS-M12.md (M12-15).
-          groups: [{ name: 'small', test: /apps\/web\/src\/|lucide-react/, minShareCount: 2, maxModuleSize: 1550 }],
+          // M17 (all JavaScript at 700.37 of 700 kB): 1550 -> 1750 takes in three shared modules of 1.55 to 1.75 kB (ui/table,
+          // radio-group, erasure-review) that were each a file of their own with an import line in every screen using them.
+          // Measured (gzip, size-limit): all JavaScript 700.37 -> 696.68 kB, entry file 94.18 -> 94.11 kB; the shared
+          // file loaded on the first visit grows by about 3.8 kB (125.0 -> 128.8). 1700: 698.06; 2000: 695.59 but +18 kB there.
+          groups: [{ name: 'small', test: /apps\/web\/src\/|lucide-react/, minShareCount: 2, maxModuleSize: 1750 }],
         },
       },
     },

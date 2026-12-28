@@ -296,6 +296,7 @@ File: `src/components/patterns/states.tsx`
 - **OmittedFieldGuard**: renders nothing only for `undefined`; `null` and `''` reach the child.
 - **OfflineBanner**: sticky, `navigator.onLine` plus online/offline events, says what still works.
 - **SuspendedTenantBanner** (M11-16): persistent warning bar in the app shell, `role="status"`, words from `api/errors.ts` (`suspendedWords`, also the answer to a refused change). **MaintenanceBanner** (M11-16): the same bar in the info look for maintenance. Which one shows comes from the session (`tenant_state`, `tenant_mode`) and from refusals (`api/standing.ts`). Project code on the existing `Banner`; no new package.
+- **OperatorViewBanner** (M17-16/17): see "Operator views" below.
 - **FirstRunChecklist** (`pages/first-run.tsx`, M11-16): four-step card on Today for administrators; reuses `RecordSection`, `SheetForm`, `FormField`, `SelectField`; "Hide" is in memory only. Project code, no new package.
 - **VersionConflict**: inline alert banner for 412 with reload and optional dismiss (a banner, not a modal, so edits stay visible).
 - **PendingSyncState**: "Saved, waiting for {target}" badge.
@@ -694,3 +695,192 @@ Composed layouts in `apps/web/src/components/patterns/`. Built only from `compon
 - The way back (`/ads/connections?google=connected|cancelled|failed|lists_refused`): one calm sentence in the Google card (`role="status"`, takes focus, can be dismissed), the parameter is removed from the address at once, the page is read again.
 - No Google client on this system (server warning `google_sign_in_not_available`): a sentence and no button. The folded "Before you go live with Google" list (`GoogleChecklist`, shared `Checklist` with the Meta one) holds three facts with a source: a sent value cannot be taken back, hashed phone and e-mail stay off unless wanted, a click with only gbraid or wbraid sends neither. Test: `tests/ads-google.spec.ts` (4 browser tests; part B adds at most one more).
 - "Choose from a list" (M16-14c, part B): its own lazy chunk (`google-lists.tsx`, with `google-lists-data.ts` and `google-lists-words.ts`), opened by a button that is drawn only when the platforms answer carries `Ad-Result-Lists: google`. Step 1 says in one sentence what the wider access is and goes to Google (a sign-in with no numbers); `?google=pick` brings the person back and the sheet opens at the accounts. Step 2 lists the accounts (managers and test accounts named, an account below a manager says so), step 3 the conversion actions with their notes and the account that owns them, then "Save account" (second factor, the connection's version). The daily limit (429 with a time, shown at once: the client no longer waits when the time is longer than 30 seconds), 2-step verification, no access, Google not answering, truncated and `google_lists_limit_near` each have words; none blocks typing the numbers. Lists are read live, kept under a key outside the ad-result root, dropped when the sheet closes; Cancel ends the pick (`DELETE .../google/pick`). The routes are typed by hand through one loose client until the generated types of the 14c server branch arrive. Tests: `tests/ads-google.spec.ts` (5 browser tests in all, the limit).
+
+## Operator console (M17-05): its own components, and what it reuses from here
+
+The console (`apps/ops`, PADR-102) imports this app's `components/ui`, `components/patterns` and `lib` through its `@/`
+alias and copies none of them; dependency-cruiser keeps it from reaching anything else here, even through indirect
+imports (`ops-never-reaches-web-internals`). Its own components live in `apps/ops/src/components/` and are listed here,
+so one register holds every component the two apps ship (some console entries were added in `apps/ops/COMPONENTS.md`
+by M17-08; folding them into this register is an M17 follow-up). Bundle figures are the console's (`apps/ops`,
+`size-limit`, two limits since the owner's decision of 2026-12-27, like the CRM's): first load (entry chunk) 206.7 of
+215 kB gzip, all JavaScript 251.8 of 300 kB gzip (it was one 175 kB limit for all chunks; the shared libraries alone,
+React, react-aria and the router, are about 150 kB), CSS 10.4 of 15 kB. The CRM's bundle is checked to hold no
+console code (`apps/ops/build/check-web-bundle.ts`).
+
+### uqr (library, console only)
+- Source: npm `uqr` (QR code encoder) · URL: https://www.npmjs.com/package/uqr · Version: 0.1.3, pulled 2026-12-26
+- Licence: MIT (checked 2026-12-26 in its package.json and LICENSE)
+- Dependencies added: `uqr` 0.1.3 in `apps/ops` only; it has no dependencies of its own · Bundle cost: about 3.7 kB gzip
+  (only `encode`, minified)
+- Adaptations: none to the library; `QrCode` draws its grid of squares as SVG in React. The authenticator address is
+  never sent anywhere to be drawn (no QR service, no third-party request).
+- Gallery: none (console) · Tests: `apps/ops/tests/sign-in.spec.ts` (set-up step)
+- Used in: `apps/ops/src/components/qr-code.tsx`
+
+### CodeField
+- Source: project (on `FormField` + `Input`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.3 kB gzip
+- Adaptations: one field for a 6-digit code (`inputMode="numeric"`, `autocomplete="one-time-code"`, `maxLength` 6,
+  `dir="ltr"` so the digits read left to right in Arabic too); its error comes from the form, said once
+- Gallery: none (console) · Tests: `apps/ops/tests/sign-in.spec.ts`
+- Used in: `apps/ops/src/pages/sign-in.tsx`, `apps/ops/src/components/step-up-dialog.tsx`
+
+### QrCode
+- Source: project (on `uqr`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: `uqr` 0.1.3 (above) · Bundle cost: under 0.3 kB gzip besides `uqr`
+- Adaptations: an SVG with `role="img"` and a label; dark squares on a white field in both themes (scanners need the
+  contrast), the quiet border kept; drawn from the `otpauthUri` on the device only
+- Gallery: none (console) · Tests: `apps/ops/tests/sign-in.spec.ts`
+- Used in: `apps/ops/src/pages/sign-in.tsx` (authenticator set-up)
+
+### IdleWatch
+- Source: project (on `DialogContent` with `role="alertdialog"`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.5 kB gzip
+- Adaptations: a warning 2 minutes before the 30-minute idle limit, then sign-out; activity in any open tab counts (one
+  BroadcastChannel, no personal data); while the warning is open keys and clicks do not count, so only "Stay signed in"
+  or Escape keep the session and the keyboard can reach "Sign out now"
+- Gallery: none (console) · Tests: `apps/ops/src/session/idle.test.ts`, `apps/ops/tests/screenshots.spec.ts` (local only)
+- Used in: `apps/ops/src/components/layout.tsx`
+
+### StepUpDialog
+- Source: project (on `DialogContent`, `CodeField`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.5 kB gzip
+- Adaptations: the one authenticator prompt the fetch client opens on `403 step_up_required`; requests that need it at
+  the same time share one prompt; closing it (or the session ending) cancels the waiting request
+- Gallery: none (console) · Tests: `apps/ops/src/api/client.test.ts`, `apps/ops/src/session/store.test.ts`
+- Used in: `apps/ops/src/main.tsx`
+
+## Operator views (M17-16/17)
+
+### OperatorViewBanner
+- Source: project (`src/components/patterns/states.tsx`; lucide `ScanEye`, `Headset`) · URL: n/a · Date: 2026-12-26
+- Licence: project code (lucide-react ISC) · Dependencies added: none
+- Bundle cost (first load, it is in the shell): about 1 kB gzip, estimated from the sources (the component ~0.5 kB, the
+  two icons ~0.4 kB); not measured with a production build
+- Adaptations: deliberately not a business `Banner`: a solid bar in the console's own colours from tokens (ink for a
+  founder look, accent for a support view, the other colour as a 4px edge), an "Operator console" label, its own icon,
+  and "Until 14:30 GMT+4" from the session's `expires_at` in `<bdi>`. The shell keeps its `role="status"` region mounted
+  from the first render, so the banner is announced when it appears. No personal data in it.
+- Gallery: none · Tests: `tests/operator-view.spec.ts` (milestone close: banner in light, dark, right-to-left and the
+  support view, one axe check; screenshots local only)
+- Used in: `src/components/layout/app-shell.tsx`
+
+### /handoff page
+- Source: project (`src/pages/handoff.tsx`, lazy route) · Date: 2026-12-26 · Dependencies added: none
+- Adaptations: takes the one-time code from the address fragment and clears it before anything else, posts it in the
+  body, then opens the read-only session; "link not valid" and "cannot reach the server" states
+- Tests: `tests/operator-view.spec.ts`
+- Used in: `src/router.tsx`
+
+### BusinessAccess, SupportAccessPanel, LookPanel (operator console)
+- Source: project (`apps/ops/src/pages/business-access.tsx`, on `Badge`, `Button`, `FormErrorSummary`, `WhyFields`,
+  `LabelledSelect`, `CodeField`) · Date: 2026-12-26 · Dependencies added: none
+- Bundle cost: a lazy chunk of the console's business page (`React.lazy`), not in its first load
+- Adaptations: lists have loading and "could not be loaded" + Try again states; failures of open and end are shown at the
+  panel and focused; busy buttons stay focusable (`isPending`, so `aria-disabled`) and only one hand-off code is made at
+  a time; Cancel returns focus to "Ask for access" or "Start a look"; a success note is focused and read out; dates in
+  `<bdi>`; the blocked-window link is cleared after a minute or once used; ending another owner's look asks first,
+  naming the ticket
+- Gallery: none (console) · Tests: `apps/ops/tests/access.spec.ts` (one axe check on the two panels),
+  `apps/ops/src/lib/access.test.ts`, `apps/ops/tests/access-screenshots.spec.ts` (local only)
+- Used in: `apps/ops/src/pages/business.tsx`
+### ActionDialog
+- Source: project (on `DialogContent` with `role="alertdialog"`, `FormErrorSummary`, `ReasonField`, `TicketField`,
+  `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.5 kB gzip
+- Adaptations: the confirm step of every People and Our team action: what happens, extra fields, a reason that is never
+  chosen for the operator, a ticket (required, optional or not asked); the first wrong field or the refusal summary takes
+  focus; the step-up prompt opens over it and the action repeats once; it cannot be closed while sending
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`, `apps/ops/tests/team.spec.ts`
+- Used in: `apps/ops/src/pages/people.tsx`, `apps/ops/src/pages/team.tsx`
+
+### LabeledSelect
+- Source: project (React Aria `Select` with the shared `Label`, `FieldDescription`, `FieldError`, `SelectItem` and the
+  Select look) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.3 kB gzip
+- Adaptations: a real label wired to the list, a help line in the same place as a text field's (so fields in one row
+  line up), a placeholder, an error under the list, and a ref to the trigger so a screen can focus it on an error
+- Gallery: none (console) · Tests: `apps/ops/tests/activity.spec.ts`, `apps/ops/tests/team.spec.ts`
+- Used in: `apps/ops/src/components/why-fields.tsx`, `apps/ops/src/pages/activity.tsx`, `apps/ops/src/pages/team.tsx`
+
+### ReasonField
+- Source: project (on `LabeledSelect`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.1 kB gzip
+- Adaptations: the reason list of an operator action (short codes in words, never free text); starts empty with "Choose
+  a reason" and says "Choose a reason." when sent without one
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`
+- Used in: `apps/ops/src/components/action-dialog.tsx`, `apps/ops/src/pages/people.tsx`
+
+### TicketField
+- Source: project (on `FormField`, `Input`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 0.1 kB gzip
+- Adaptations: the support ticket reference (like OPS-1234), left to right in both directions, no autocomplete or spell
+  check, sent in capitals; required or optional; an input ref so a screen can focus it on an error
+- Gallery: none (console) · Tests: `apps/ops/tests/people.spec.ts`, `apps/ops/src/lib/people-rules.test.ts`
+- Used in: `apps/ops/src/components/action-dialog.tsx`, `apps/ops/src/pages/people.tsx`
+
+### MoneyAction
+- Source: project (on `LabelledSelect`, `FormField`, `FormErrorSummary`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: in the lazy money chunks only
+- Adaptations: one console money action (record a bundle or a payment, send a link, renewal on or off, provider, keys,
+  clear a payment matter): a button opens a short form with the action's fields, a reason (never chosen in advance) and an
+  optional ticket; with a preview the first press shows the server's dry run, the second does it; focus goes to the first
+  field, the error or the result, and back to the opener on Cancel; buttons are aria-disabled while it works
+- Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/business-billing.tsx`, `apps/ops/src/pages/platform-payments.tsx`,
+  `apps/ops/src/components/payment-issues.tsx`
+
+### PaymentIssues (PaymentIssues, PaymentIssueList)
+- Source: project (on `MoneyAction`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy
+- Adaptations: the payment half of "Needs a decision" (failed charge, wrong amount, paid twice...): reason in words, the
+  business as a link by id, the provider and the time with its zone; owner and billing mark one dealt with
+- Gallery: none (console) · Tests: `apps/ops/tests/money.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/money.tsx`, `apps/ops/src/pages/business-billing.tsx`; ready for Home (M17-09)
+
+### HealthSignals (HealthSignals, OldestAge)
+- Source: project · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy (health chunks only)
+- Adaptations: what is in trouble in one business, one line per code: the count as a whole ICU plural sentence and the
+  age of the oldest as "3 hours" (Intl.NumberFormat long units) inside `<bdi>`; counts and ages only, nothing about a
+  customer, a message or a payload (the API carries nothing else)
+- Gallery: none (console) · Tests: `apps/ops/tests/health.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/health.tsx`, `apps/ops/src/components/business-health.tsx`
+
+### BusinessHealthPanel
+- Source: project (on `HealthSignals`, `Button`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: under 1 kB gzip, lazy
+- Adaptations: the System health section of a business's page, owner and support only (the page does not load it for
+  billing): loading, an error with Try again (focus goes to it) distinct from "Nothing needs a look", the check time with
+  its zone, a link to the System health page
+- Gallery: none (console) · Tests: `apps/ops/tests/health.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/business.tsx`
+
+### NoticeForm and the Notices page (console, M17-22)
+- Source: project (on `FormField`, `Textarea`, `RadioGroup`, `Checkbox`, `LabelledSelect`, `FormErrorSummary`, `Badge`,
+  `PageStates`) · URL: n/a · Date: 2026-12-26
+- Licence: project code · Dependencies added: none · Bundle cost: one lazy page chunk (`notices-*.js`)
+- Adaptations: a notice from the platform team to businesses: title and plain text (no markup, said under the field),
+  start and end in the operator's own zone (the zone is in the label), who sees it (every business, by plan, by country,
+  chosen businesses through a search picker), the optional e-mail to business admins and a reason (never chosen in
+  advance); the number of businesses it reaches is asked as the audience changes and read out through one live status
+  mounted before any number; End now in the edit form; the list is a keyboard-scrollable table with a caption, state
+  badges in words and dates in `<bdi>`; focus goes to the first wrong field, the result or the error, and back to the
+  opener on Cancel; buttons are aria-disabled while saving. Error and empty states are apart (`PageStates`).
+- Gallery: none (console) · Tests: `apps/ops/src/lib/notice-form.test.ts`, `apps/ops/tests/notices.spec.ts` (milestone close)
+- Used in: `apps/ops/src/pages/notices.tsx` (route `/notices`, owner and support)
+
+### PlatformNotices (CRM shell, M17-22)
+- Source: project (on the shared `Banner`, new tone `platform`; `Button`, `Icon`) · URL: n/a · Date: 2026-12-27
+- Licence: project code · Dependencies added: none · Bundle cost: in the shell, under 1 kB gzip
+- Adaptations: the platform team's notices for this business above every page, under the standing banners, in the Banner's
+  `platform` tone (neutral surface, accent edge, Info icon), so it is never read as the business's own warning or the
+  operator-view bar. The area stays small: one notice's text is cut to three lines with Show more; two or more fold into one
+  row ("3 notices from the platform team") whose Show all opens a list capped at 40dvh, scrollable and reachable by keyboard.
+  Title in `<bdi dir="auto">`, text `dir="auto"`, the end time from `formatDateTime` in `<bdi>`. A polite live region is
+  mounted before any notice and says how many came; a failed dismissal is an alert outside it and keeps the notice. Each
+  person dismisses a notice for themselves (POST with an Idempotency-Key; nothing in browser storage or the address); focus
+  moves to the next notice's Dismiss or to `#main`. A list that cannot be read shows nothing. Usable at 390 px.
+- Gallery: none · Tests: `apps/web/tests/platform-notices.spec.ts` (milestone close)
+- Used in: `apps/web/src/components/layout/app-shell.tsx`

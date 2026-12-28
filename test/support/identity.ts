@@ -10,7 +10,11 @@ import type {
   InviteMail,
   LoginCodeMail,
   Mailer,
+  OperatorInviteMail,
+  OperatorSignInMail,
+  OpsDecisionDueMail,
   SecondFactorChangedMail,
+  TestMail,
 } from '../../src/platform/mail/index.ts';
 import { csrfOf, grantPermissions } from './api.ts';
 
@@ -42,6 +46,35 @@ export class OutboxMailer implements Mailer {
   }
   async sendAdminNotice(mail: AdminNoticeMail): Promise<void> {
     this.adminNotices.push(mail);
+  }
+  /** M17-03: operator console codes and sign-in notices, kept apart from the staff ones */
+  readonly operatorCodes: LoginCodeMail[] = [];
+  readonly operatorSignIns: OperatorSignInMail[] = [];
+  async sendOperatorCode(mail: LoginCodeMail): Promise<void> {
+    this.operatorCodes.push(mail);
+  }
+  async sendOperatorSignIn(mail: OperatorSignInMail): Promise<void> {
+    this.operatorSignIns.push(mail);
+  }
+  readonly opsDecisionDue: OpsDecisionDueMail[] = [];
+  async sendOpsDecisionDue(mail: OpsDecisionDueMail): Promise<void> {
+    this.opsDecisionDue.push(mail);
+  }
+  /** M17-21: the operator console's test sends */
+  readonly testMessages: TestMail[] = [];
+  async sendTestMessage(mail: TestMail): Promise<void> {
+    this.testMessages.push(mail);
+  }
+  /** M17-18: invites to the operator console */
+  readonly operatorInvites: OperatorInviteMail[] = [];
+  async sendOperatorInvite(mail: OperatorInviteMail): Promise<void> {
+    this.operatorInvites.push(mail);
+  }
+  /** the newest operator console code sent to an address */
+  operatorCodeFor(to: string): string {
+    const m = [...this.operatorCodes].reverse().find((x) => x.to === to);
+    if (!m) throw new Error('no operator code was sent to that address');
+    return m.code;
   }
   /** the newest code sent to an address */
   codeFor(to: string): string {

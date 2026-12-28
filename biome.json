@@ -7,6 +7,8 @@
       "tools/**",
       "docs/api/samples/**",
       "apps/web/src/**",
+      "apps/ops/src/**",
+      "apps/ops/build/**",
       "*.ts",
       "*.json",
       "!spikes",
@@ -36,11 +38,11 @@
   },
   "overrides": [
     {
-      "includes": ["tools/**", "test/**", "docs/api/samples/**"],
+      "includes": ["tools/**", "test/**", "docs/api/samples/**", "apps/ops/build/**"],
       "linter": { "rules": { "suspicious": { "noConsole": "off", "noTemplateCurlyInString": "off" } } }
     },
     {
-      "includes": ["apps/web/src/**/*.css"],
+      "includes": ["apps/web/src/**/*.css", "apps/ops/src/**/*.css"],
       "linter": { "rules": { "complexity": { "noImportantStyles": "off" } } }
     }
   ]

@@ -3,7 +3,7 @@
 //   this folder (dependency-cruiser rule db-driver-only-in-platform-db).
 // - Tenant context is set with set_config(..., true) — SET LOCAL semantics — inside the transaction,
 //   so it ends with the transaction and never stays on a pooled connection. Plain SET is banned.
-// - Transactions do not nest. A finished transaction cannot be used again: Kysely refuses
+// - Transactions do not nest, except withProvisionerChecked (PADR-103). A finished transaction cannot be used again: Kysely refuses
 //   ("Transaction is already committed"); test/proofs/a1 keeps that pinned as a regression test.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Kysely, PostgresDialect, sql, type Transaction } from 'kysely';
@@ -60,6 +60,17 @@ export interface TxOptions {
 export class NestedTransactionError extends Error {
   constructor() {
     super('a database transaction is already open in this unit of work; pass the transaction instead');
+  }
+}
+
+/**
+ * M17-23 (PADR-103): the check of withProvisionerChecked did not finish within the statement timeout (an application-pool
+ * connection included); the write was rolled back and nothing was written. Safe to try again.
+ */
+export class ProvisionerCheckTimeout extends Error {
+  readonly code = 'provisioner_check_timeout';
+  constructor() {
+    super('the check before a provisioning write did not finish in time; nothing was written');
   }
 }
 
@@ -162,10 +173,13 @@ export class Database {
   readonly #connector: Kysely<DB>;
   readonly #deleter: Kysely<DB>;
   readonly #identityRemover: Kysely<DB> | undefined;
+  /** the longest withProvisionerChecked waits for its check (connection included): the statement timeout */
+  readonly #checkWaitMs: number;
 
   /** `identityRemover`: only the operator's tool gives it (config `identityRemoverRole`); without it that pool does not exist. */
   constructor(cfg: Config['db'], opts: { identityRemover?: DbRoleConfig | undefined } = {}) {
     this.#app = makePool(cfg, cfg.app, 'app');
+    this.#checkWaitMs = cfg.statementTimeoutMs;
     this.#dispatcher = makePool(cfg, cfg.dispatcher, 'dispatcher', DISPATCHER_OPTIONS);
     this.#provisioner = makePool(cfg, cfg.provisioner, 'provisioner');
     this.#router = makePool(cfg, cfg.router, 'router');
@@ -202,6 +216,62 @@ export class Database {
     return run(this.#provisioner, undefined, async (trx) => {
       await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
       return fn({ tenantId, db: trx });
+    });
+  }
+
+  /**
+   * A provisioning write that has to be checked first, by readers the provisioning role is not (it may insert the tenant's
+   * billing rows but never read them). In this order: the write transaction opens, `lockKey` is taken as an advisory lock
+   * until it ends (so writers with the same key, in any process, go one at a time), THEN `check` reads as the tenant on the
+   * application pool while the lock is held, read-only, and only then `write` runs and the write commits. A refusal thrown by
+   * `check` rolls the write back; nothing was written.
+   *
+   * THE ONLY NESTED TRANSACTION (PADR-103, accepted by the owner 2026-12-27): `check` runs in a second transaction while the
+   * write transaction is open. Allowed here only because that one is read-only and on a DIFFERENT pool and connection, so it
+   * cannot see or change the open write and cannot wait for it (only writers take the lock). Every other path keeps the rule:
+   * one transaction per unit of work (NestedTransactionError).
+   *
+   * The check is bounded (M17-23): it must finish within the statement timeout, waiting for an application-pool connection
+   * included. Otherwise the write is rolled back with ProvisionerCheckTimeout and nothing is written; a full application
+   * pool cannot leave the provisioning session open until the server ends it (idle_in_transaction_session_timeout). A check
+   * that gets its connection later only reads, and its outcome is dropped.
+   */
+  withProvisionerChecked<C, T>(
+    tenantId: string,
+    lockKey: string,
+    check: (tx: TenantTx) => Promise<C>,
+    write: (tx: TenantTx, checked: C) => Promise<T>,
+  ): Promise<T> {
+    if (!isUuid(tenantId)) return Promise.reject(new Error('tenant id must be a uuid'));
+    return run(this.#provisioner, undefined, async (trx) => {
+      await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(trx);
+      await sql`select pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`.execute(trx);
+      let timedOut = false;
+      let timer: NodeJS.Timeout | undefined;
+      const inner = openTransaction.exit(() =>
+        run(this.#app, undefined, async (read) => {
+          if (timedOut) throw new ProvisionerCheckTimeout();
+          await sql`select pg_catalog.set_config('app.tenant_id', ${tenantId}, true)`.execute(read);
+          await readOnlyFromHere({ db: read });
+          return check({ tenantId, db: read });
+        }),
+      );
+      const bound = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          reject(new ProvisionerCheckTimeout());
+        }, this.#checkWaitMs);
+      });
+      // the loser of the race settles later; its outcome is dropped (never an unhandled rejection)
+      inner.catch(() => undefined);
+      bound.catch(() => undefined);
+      let checked: C;
+      try {
+        checked = await Promise.race([inner, bound]);
+      } finally {
+        clearTimeout(timer);
+      }
+      return write({ tenantId, db: trx }, checked);
     });
   }
 

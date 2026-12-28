@@ -22,7 +22,8 @@ const SKIP_SCHEMAS = ['pg_catalog', 'information_schema', 'graphile_migrate', 'p
 // Tables without tenant_id, each approved with a reason.
 const NON_TENANT_TABLES: Record<string, string> = {
   'platform.tenant': 'the tenant registry itself; row-level policies below',
-  'iam.identity': 'global identity (PADR-010): issuer and subject only, no personal data',
+  'iam.identity':
+    'global identity (PADR-010): issuer and subject only, no personal data; M17-15: when an operator blocked its sign-in (a time)',
   'iam.identity_email': 'sign-in address of a global identity (PADR-071): encrypted, found by HMAC only',
   'iam.identity_tenant':
     'which tenants a global identity may try at sign-in (PADR-071); an index, Membership decides',
@@ -37,6 +38,46 @@ const NON_TENANT_TABLES: Record<string, string> = {
     'unroutable notifications stored with identifiers only (PADR-045): no tenant data',
   'platform.plan':
     'the plan catalogue (PADR-097, M11-02): plan codes, limit values and override bounds; the same for every tenant, no tenant data',
+  // M17-02 (PADR-102; the owner's standing permission for M17 of 2026-12-26): our own team, not a business's data
+  'platform.operator':
+    'our own operators (PADR-102, M17-02): role and state; the address sealed and found by HMAC only, like iam.identity_email',
+  'platform.operator_session':
+    'server-side operator sessions (PADR-102, M17-02): the HMAC of the cookie secret, times and an end reason; no tenant',
+  'platform.operator_action':
+    'the add-only activity log of operator actions (PADR-102, M17-02): codes, ids and times only, never personal data',
+  // M17-09 (PADR-102): the daily operator mail runs once a day whatever the number of worker copies
+  'platform.ops_daily_mail':
+    'one row per daily operator mail and day (PADR-102, M17-09): a code, a date, counts and times; no tenant data',
+  // M17-16/17 (PADR-102 point 11, 05f section 49; the owner's standing permission for M17): our own records of looking into
+  // a business. They name a business by id (business_id, not tenant_id) because the business must never see them
+  'platform.founder_look':
+    'founder looks (05f section 49, M17-17): owner, business id, reason code, ticket, length and times; hidden from the business by design',
+  'platform.operator_handoff':
+    'one-time hand-off codes and the read-only CRM view sessions they become (PADR-102 point 11, M17-16): HMACs, ids and times only; ended (never deleted) when unused, idle or the business is deleted',
+  'platform.operator_look_read':
+    'the add-only log of every read in a founder look or support view (05f section 49 point 6): route template and uuids only',
+  // M17-20/21 (PADR-102; the owner's standing permission for M17 of 2026-12-26): platform settings, keys, mail delivery
+  'platform.platform_setting':
+    'platform-wide numbers an owner sets in the operator console (M17-20): the sign-up daily limit; no business data',
+  'platform.platform_key':
+    'platform app keys in the secret store (M17-20): the opaque reference and change time only, never a value; no business data',
+  'platform.mail_delivery':
+    'system e-mail attempts (M17-21): kind, result, error code, business id and the HMAC of the address, never an address; 90 days',
+  'platform.payment_provider_setting':
+    'Razorpay and Stripe switches (PADR-097 amendment 1, M17-12): off by default, secret-store references only, no tenant',
+  'platform.business_payment_provider':
+    "an owner's choice of payment provider for one business (PADR-097 amendment 1, M17-12): a business id and a code",
+  'platform.payment_link':
+    'our row for each hosted payment link (PADR-097 amendment 1, M17-12): a callback finds the business here, never in the payload',
+  'platform.payment_subscription':
+    'our row for each automatic renewal (PADR-097 amendment 1, M17-13): provider ids, amount and state; no card data',
+  'platform.payment_provider_event':
+    'each signed provider callback once per provider event id (PADR-097 amendment 1, M17-12): ids and amount, never the payload',
+  'platform.payment_attention':
+    'payments that need a decision (PADR-097 point 6, M17-12/13): the decision-due list; never changes a business state',
+  // M17-22 (PADR-102; the owner's standing permission for M17 of 2026-12-26)
+  'platform.ops_notice':
+    'notices our team shows to businesses (PADR-102, M17-22): plain text, a time window and an audience of plan codes, country codes or business ids; no personal data',
 };
 
 // Policies other than the standard one, each approved (PADR-003: deviations need approval).
@@ -296,11 +337,19 @@ const APPEND_ONLY = [
   'platform.referral_close', // S17-14: a closed referral month is never rewritten
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
   'platform.tenant_offboarding_event', // M11-14: the record of each offboarding step, never rewritten
+  'platform.operator_action', // M17-02 (PADR-102): the operator activity log; a trigger also refuses every role
+  // M17-17 (05f section 49 point 6): the look read log; a trigger also refuses every role. One column grant: path_ids, which
+  // the trigger lets offboarding (step 5) empty for the business being deleted, and nothing else
+  'platform.operator_look_read',
+  // M17-12: the payment callback log; no table UPDATE or DELETE (its work item writes the outcome once through a column
+  // grant, and a trigger refuses every other change and every delete, whatever the role)
+  'platform.payment_provider_event',
 ];
 
 // Never rewritten (no UPDATE for crm_app) but deleted by a retention pruner, so DELETE is allowed (PADR-084).
 const NO_UPDATE = [
   'platform.workflow_action_log', // S17-13: what a workflow did; goes with its run at 13 months (M6-11)
+  'platform.mail_delivery', // M17-21: a system e-mail attempt, never rewritten; the recorder deletes rows after 90 days
 ];
 
 // Unique indexes that are intentionally global (no tenant_id) on tenant tables (PADR-045: global uniqueness).

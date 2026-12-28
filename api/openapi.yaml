@@ -101,6 +101,10 @@ tags:
       records purchases and payments; nothing here is written through the API, and no card data exists. Renewal
       reminders go to holders of `billing.view` 30, 7 and 1 days before a bundle ends; a bundle's end never suspends
       the tenant by itself.
+  - name: Notices
+    description: >
+      Notices the platform team writes for businesses (planned work, new features), shown to the staff of the businesses a
+      notice is for, from its start to its end. Each staff member can dismiss one for themselves. Staff sessions only.
   - name: Exports
     description: >
       The tenant export: one JSON Lines file per entity type with stable UUIDs, plus a manifest with the
@@ -5185,6 +5189,38 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/auth/handoff:
+    post:
+      operationId: acceptOperatorHandoff
+      tags: [Authentication]
+      summary: Open a read-only operator session from a one-time hand-off code
+      description: >
+        For our own operators only (PADR-102 point 11): the operator console mints a one-time code for one support access the
+        business approved, or one founder look, and opens this CRM in a new window with the code in the URL fragment; the
+        staff client sends it here, so it never appears in a URL the server sees. 201 sets the session cookie: a read-only
+        session of that business that ends when the access or the look ends. Such a session reads only: every write,
+        export and download answers 403 `operator_read_only`. A code works once, for 60 seconds. Every refusal (unknown,
+        used or expired code, an access or look that has ended) is the same 401.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HandoffRequest' }
+      responses:
+        '201':
+          description: Signed in, read only
+          headers:
+            Set-Cookie:
+              description: The session cookie.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HandoffStarted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/signup/options:
     get:
       operationId: readSignupOptions
@@ -6288,6 +6324,53 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/notices:
+    get:
+      operationId: listPlatformNotices
+      tags: [Notices]
+      summary: The platform team's notices for this business that run now
+      description: >
+        Needs a staff session (a service client is 403 `forbidden`); no permission beyond being a member. The caller's own
+        tenant only: which notices it gets is decided from the tenant of the session (its plan and country), never from
+        the request. Notices the caller dismissed are left out; at most 20, the newest start first. Plain text: show the
+        title and text as text, never as markup. Never cached.
+      responses:
+        '200':
+          description: The notices.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformNoticeList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/notices/{id}/dismiss:
+    post:
+      operationId: dismissPlatformNotice
+      tags: [Notices]
+      summary: Dismiss a notice for yourself
+      description: >
+        Needs a staff session (a service client is 403 `forbidden`). Hides the notice for the signed-in person in this
+        tenant only; everyone else still sees it. Only a notice the caller is shown now can be dismissed: another tenant's
+        notice, a scheduled or ended one, an unknown and a malformed id all answer the same 404. Dismissing it again is 204
+        too. A repeat with the same `Idempotency-Key` returns the first answer.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Dismissed.
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/billing:
     get:
       operationId: getBilling
@@ -6310,6 +6393,126 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/billing/online:
+    get:
+      operationId: getBillingOnline
+      tags: [Billing]
+      summary: Read online payment for the tenant (provider, payment links, automatic renewal)
+      description: >
+        Needs a staff session holding `billing.pay` tenant-wide (a service client is 403 `forbidden`). The caller's own
+        tenant only. `provider` is the payment provider for the tenant's billing currency (null before any invoice is
+        recorded) and whether the platform has switched it on. `links` are the payment links being made (`requested`) or
+        open (`open`, with the provider's hosted page in `url`), the newest first. `renewal` is the automatic renewal (the
+        live one, else the last one; null when it was never switched on). No card data is ever held or shown. Never cached.
+      responses:
+        '200':
+          description: Online payment for the tenant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOnline' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/billing/bundles/{bundle_id}/pay:
+    post:
+      operationId: payBillingBundle
+      tags: [Billing]
+      summary: Ask for a hosted payment link for a bundle recorded unpaid
+      description: >
+        Needs a staff session holding `billing.pay` tenant-wide (a service client is 403 `forbidden`). The bundle must be
+        one of the caller's own tenant: another tenant's bundle, an unknown and a malformed id all answer the same 404. 202:
+        the link is being made at the provider; read `GET /v1/billing/online` until it is `open` with a `url`, then open
+        that page (the provider's own page takes the payment; no card data enters the CRM). 200: the bundle already had a
+        link being made or open, and that one is the answer. 409 `payment_refused` with errors[0].code: `provider_off`
+        (the platform has not switched the provider on), `already_paid`, `already_replaced`, `nothing_to_pay`. Allowed for
+        a tenant admin while the tenant is suspended (paying never changes the tenant's state). A repeat with the same
+        `Idempotency-Key` returns the first answer. Audited (`billing.payment_link_requested`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: bundle_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The link already being made or open for this bundle.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingPaymentLinkAnswer' }
+        '202':
+          description: The link is being made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingPaymentLinkAnswer' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/billing/renewal:
+    post:
+      operationId: startBillingRenewal
+      tags: [Billing]
+      summary: Switch automatic renewal on
+      description: >
+        Needs a staff session holding `billing.pay` tenant-wide (a service client is 403 `forbidden`). Renewal repeats the
+        current bundle: its term, and the amount and currency of its invoice. 202: the provider's page where the tenant
+        agrees is being made; it appears as `renewal.url` in `GET /v1/billing/online` while the state is
+        `awaiting_customer`. Each successful charge then records the next bundle and its invoice; a failed charge never
+        changes the tenant's state. 409 `payment_refused` with errors[0].code: `no_bundle` (no current bundle with an
+        invoice), `provider_off`, `renewal_on`. A repeat with the same `Idempotency-Key` returns the first answer. Audited
+        (`billing.renewal_started`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Renewal is being set up.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingRenewalAnswer' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/billing/renewal/cancel:
+    post:
+      operationId: cancelBillingRenewal
+      tags: [Billing]
+      summary: Switch automatic renewal off
+      description: >
+        Needs a staff session holding `billing.pay` tenant-wide (a service client is 403 `forbidden`). The renewal reads
+        `cancel_requested` at once and is cancelled at the provider, so no further charge is made. 409 `payment_refused`
+        with errors[0].code `renewal_off` when no renewal is on. Works with the provider switched off, and for a tenant
+        admin while the tenant is suspended. A repeat with the same `Idempotency-Key` returns the first answer. Audited
+        (`billing.renewal_cancelled`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Renewal is being stopped.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingRenewalAnswer' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/exports:
     post:
       operationId: requestTenantExport
@@ -15294,6 +15497,88 @@ components:
         currency: { type: string, pattern: '^[A-Z]{3}$', description: 'ISO 4217.' }
         state: { type: string, enum: [issued, void] }
         issued_at: { type: string, format: date-time }
+    BillingOnline:
+      type: object
+      required: [provider, links, renewal]
+      additionalProperties: false
+      properties:
+        provider:
+          oneOf:
+            - type: object
+              required: [name, enabled]
+              additionalProperties: false
+              properties:
+                name: { type: string, enum: [razorpay, stripe] }
+                enabled: { type: boolean, description: 'Switched on by the platform; while off no link or renewal can be made.' }
+            - type: 'null'
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/BillingPaymentLink' }
+        renewal:
+          oneOf:
+            - $ref: '#/components/schemas/BillingRenewal'
+            - type: 'null'
+    BillingPaymentLink:
+      type: object
+      required: [id, bundle_id, state, url, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        bundle_id: { type: string, format: uuid }
+        state: { type: string, enum: [requested, open] }
+        url:
+          type: [string, 'null']
+          description: "The provider's hosted payment page, once the link is `open`; null while it is being made."
+        created_at: { type: string, format: date-time }
+    BillingPaymentLinkAnswer:
+      type: object
+      required: [link]
+      additionalProperties: false
+      properties:
+        link: { $ref: '#/components/schemas/BillingPaymentLink' }
+    BillingRenewal:
+      type: object
+      required: [state, term_months, amount_minor, currency, url, last_charged_at, cancelled_at]
+      additionalProperties: false
+      properties:
+        state:
+          type: string
+          enum: [requested, awaiting_customer, active, past_due, cancel_requested, cancelled, failed]
+        term_months: { type: integer, enum: [3, 6, 12] }
+        amount_minor: { type: integer, minimum: 1, description: 'Integer minor units charged each term.' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        url:
+          type: [string, 'null']
+          description: "The provider's page where the tenant agrees, while the state is `awaiting_customer`."
+        last_charged_at: { type: [string, 'null'], format: date-time }
+        cancelled_at: { type: [string, 'null'], format: date-time }
+    BillingRenewalAnswer:
+      type: object
+      required: [renewal]
+      additionalProperties: false
+      properties:
+        renewal:
+          oneOf:
+            - $ref: '#/components/schemas/BillingRenewal'
+            - type: 'null'
+    PlatformNoticeList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [id, title, text, starts_at, ends_at]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              title: { type: string, description: 'Plain text, one line.' }
+              text: { type: string, description: Plain text; new lines are kept. }
+              starts_at: { type: string, format: date-time }
+              ends_at: { type: string, format: date-time }
     Usage:
       type: object
       required: [plan, period, limits, whatsapp]
@@ -15410,6 +15695,29 @@ components:
           type: string
           format: uuid
           description: The signed-in person's own Membership id (an id only), for actions on oneself such as assigning a conversation to me.
+        operator_view:
+          type: string
+          enum: [support, look]
+          description: >
+            Present only for a read-only session of one of our operators (opened by `POST /v1/auth/handoff`): `support` for a
+            support access the business approved, `look` for a founder look. The staff client shows a banner; every write
+            answers 403 `operator_read_only`.
+    HandoffRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, minLength: 1, maxLength: 100 }
+    HandoffStarted:
+      type: object
+      required: [status, tenant_id, expires_at, csrf_token, operator_view]
+      additionalProperties: false
+      properties:
+        status: { type: string, const: signed_in }
+        tenant_id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time, description: When the access or the look ends (the session ends then). }
+        csrf_token: { type: string, description: Echo in X-CSRF-Token on state changes. }
+        operator_view: { type: string, enum: [support, look] }
     TenantStanding:
       type: object
       required: [tenant_state, tenant_mode]
@@ -15454,6 +15762,7 @@ components:
             - csrf_token_invalid
             - ip_not_allowed
             - second_factor_required
+            - operator_read_only
             - ip_lockout
             - field_owned_by_external_system
             - plan_limit_reached
@@ -15509,6 +15818,7 @@ components:
             - schema_out_of_range
             - shutting_down
             - tenant_maintenance
+            - payment_refused
         detail: { type: string }
         merged_into: { type: string, format: uuid, description: 'record_merged only: the surviving record.' }
         errors:

@@ -126,6 +126,9 @@ const PAGE_CONNECT = 'integration.lead_ads.page_connect_requested';
  * One row naming a fresh reference in each listed column (as root, triggers off for the two that need a route). A column added to
  * SECRET_REFERENCE_COLUMNS gets its line here; the test above fails until it has one.
  */
+/** the operator a platform key row names (session_replication_role = replica skips the foreign key; any uuid will do) */
+const PLATFORM_KEY_OPERATOR = '0193f1a0-0000-7000-8000-00000000f17a';
+
 async function oneRowInEachColumn(tenantId: string): Promise<Record<string, string>> {
   const ref = () => newSecretRef('test');
   const r: Record<string, string> = {};
@@ -156,6 +159,12 @@ async function oneRowInEachColumn(tenantId: string): Promise<Record<string, stri
          provider_account_id, provider_channel_id, webhook_token_digest)
        values ($1, $2, $3, $4, '+12025550100', 'waba', 'gallabox', $5, 'acc', $6, $7)`,
       [tenantId, randomUUID(), randomUUID(), `pn${n}`, x, `chan${n}`, '0'.repeat(56) + n],
+    ],
+    // M17-20: no business column (the platform's own keys); the operator row it names is made first
+    'platform.platform_key.secret_ref': (x) => [
+      `insert into platform.platform_key (name, secret_ref, created_at, changed_at, changed_by)
+       values ($1, $2, now(), now(), $3)`,
+      [`key_${n.replace(/[^a-z0-9]/g, 'a')}`, x, PLATFORM_KEY_OPERATOR],
     ],
     'platform.unite_connection.credential_ref': (x) => [
       `insert into platform.unite_connection (tenant_id, name, credential_ref) values ($1, $2, $3)`,

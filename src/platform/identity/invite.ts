@@ -12,6 +12,7 @@ import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import type { Mailer } from '../mail/index.ts';
+import { TENANT_ADMIN_ROLE } from '../policy/admin-role.ts';
 import {
   ensureIdentity,
   type IdentityKeys,
@@ -46,7 +47,10 @@ export interface InviteService {
   invite(input: {
     tenantId: string;
     email: string;
-    invitedBy: string;
+    /** the inviting staff Membership; null when our team sends it from the operator console (M17-07): see `operator` */
+    invitedBy: string | null;
+    /** M17-07: the operator console's sender (operator id and ticket, short codes) for the audit row of an invite with no Membership */
+    operator?: { operator: string; ticket: string };
     correlationId: string;
   }): Promise<{ membershipId: string }>;
   /**
@@ -61,7 +65,7 @@ export function createInviteService(deps: InviteDeps): InviteService {
   const origin = new URL(deps.appOrigin).origin;
   return {
     signInEmails: (tenantId, membershipIds) => staffSignInEmails(db, keys, tenantId, membershipIds),
-    async invite({ tenantId, email: raw, invitedBy, correlationId }) {
+    async invite({ tenantId, email: raw, invitedBy, operator, correlationId }) {
       const email = normalizeEmail(raw);
       const identityId = await ensureIdentity(db, keys, { tenantId, email });
       const secret = randomBytes(32).toString('base64url');
@@ -91,13 +95,17 @@ export function createInviteService(deps: InviteDeps): InviteService {
           .returning('id')
           .executeTakeFirstOrThrow();
         await audit(tx, {
-          actorType: 'membership',
-          actorId: invitedBy,
+          actorType: invitedBy ? 'membership' : 'operator',
+          actorId: invitedBy ?? operator?.operator ?? null,
           action: 'membership.invited',
           entityType: 'membership',
           entityId: membershipId,
           correlationId,
-          data: { invite_id: row.id, outcome },
+          data: {
+            invite_id: row.id,
+            outcome,
+            ...(invitedBy ? {} : { operator: operator?.operator ?? null, ticket: operator?.ticket ?? null }),
+          },
         });
         return membershipId;
       });
@@ -105,11 +113,45 @@ export function createInviteService(deps: InviteDeps): InviteService {
       const link = `${origin}/invite#i1.${tenantId}.${secret}`;
       // Promise.resolve().then: a mailer that throws at once is caught the same as one that rejects.
       void Promise.resolve()
-        .then(() => mailer.sendInvite({ to: email, link }))
+        .then(() => mailer.sendInvite({ to: email, link, businessId: tenantId }))
         .catch(() => deps.onMailFailure?.());
       return { membershipId };
     },
   };
+}
+
+/**
+ * The business's first admin, for the operator console's "send a new invite" (M17-07): the oldest active staff Membership
+ * holding the system "Tenant admin" role, and whether an invite of theirs was ever used (then their own team invites from
+ * here on). Read in the business's own tenant transaction. Ids only.
+ */
+export async function firstTenantAdmin(
+  db: Database,
+  tenantId: string,
+): Promise<{ membershipId: string; accepted: boolean } | null> {
+  return db.withTenant(tenantId, async (tx) => {
+    const row = await tx.db
+      .selectFrom('iam.role_assignment as a')
+      .innerJoin('iam.role as r', 'r.id', 'a.role_id')
+      .innerJoin('iam.membership as m', 'm.id', 'a.membership_id')
+      .select(['m.id'])
+      .where('r.name', '=', TENANT_ADMIN_ROLE)
+      .where('r.is_system', '=', true)
+      .where('m.status', '=', 'active')
+      .where('m.kind', '=', 'staff')
+      .orderBy('m.created_at')
+      .orderBy('m.id')
+      .limit(1)
+      .executeTakeFirst();
+    if (!row) return null;
+    const used = await tx.db
+      .selectFrom('iam.membership_invite')
+      .select('id')
+      .where('membership_id', '=', row.id)
+      .where('used_at', 'is not', null)
+      .executeTakeFirst();
+    return { membershipId: row.id, accepted: used !== undefined };
+  });
 }
 
 /** The tenant a link points at, or null for anything that is not an invite link (checked before any query). */

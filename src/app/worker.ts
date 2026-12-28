@@ -90,6 +90,9 @@ import {
   ensureMessagingChecks,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
+import { armNoticeMails, registerNoticeMail } from '../platform/notices/index.ts';
+import { type DecisionDueMailDeps, sendDecisionDueMail } from '../platform/ops/decision-due-mail.ts';
+import { sweepOperatorViews } from '../platform/ops/index.ts';
 import { createAccess, type PermissionCatalogue, topUpTenantAdminRoles } from '../platform/policy/index.ts';
 import { type FingerprintKeys, fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
@@ -119,7 +122,7 @@ import { inactivity } from './inquiry-config.ts';
 import { createLeadIntake } from './lead-intake.ts';
 import { registerLeadAdsPagePorts } from './leadads-ports.ts';
 import { registerLifecycleNotices } from './lifecycle-notices.ts';
-import { configuredMailer } from './mailer.ts';
+import { configuredRecordedMailer } from './mailer.ts';
 import { senderErasedAt } from './message-erasure.ts';
 import { remindNew } from './restore-reminders.ts';
 import { secretReferenceCensus } from './secret-references.ts';
@@ -188,6 +191,15 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   });
   // M11-06: the renewal reminders: the daily sweep and the e-mail items, sent here (addresses read at send time)
   registerBillingNotices(runtime, {
+    clock,
+    mailer: d.mailer,
+    keys: config.identity,
+    appOrigin: passkeySite(config.webauthn, config.production).origin,
+    // M17-12/13: the provider calls, the callbacks' recording and the failed-charge mail run here
+    online: { db, secrets },
+  });
+  // M17-22: the e-mail of a platform notice to a business's admins, sent here (addresses read at send time)
+  registerNoticeMail(runtime.registry, {
     clock,
     mailer: d.mailer,
     keys: config.identity,
@@ -554,6 +566,11 @@ export interface HourlySweeps {
   files?: Files | undefined;
   /** M12-20-F2 (review M3): the erasure keys, checked against each business's erasures (absent: development, not checked) */
   erasureKeys?: FingerprintKeys | undefined;
+  /**
+   * M17-09: the daily "Needs a decision" mail to our active owners (src/platform/ops/decision-due-mail.ts). Absent (no mailer,
+   * no identity keys or no operator console address): not sent; the daily log line stays.
+   */
+  opsMail?: Omit<DecisionDueMailDeps, 'db' | 'clock'> | undefined;
 }
 
 /** The checks the worker makes at its start and every hour. Answers the timer, for the stop of the process. */
@@ -561,7 +578,7 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
   // Every tenant gets its daily inactivity sweep: armed due-now once a day (never parked in the future, where it would
   // hold a backlog close of the same ordering key back). Checked every hour. Each tenant on its own: one that fails is
   // logged (event code, tenant id and an error code only) and the others still get theirs; it is retried next hour.
-  const { db, registry, catalogue, clock, log, baseLog, secrets, files, erasureKeys } = o;
+  const { db, registry, catalogue, clock, log, baseLog, secrets, files, erasureKeys, opsMail } = o;
   const uniteAlerts = createUniteAlerts({ logger: baseLog, metrics: new MetricsRegistry() });
   const errorCode = (e: unknown): string => {
     const c = (e as { code?: unknown }).code;
@@ -592,6 +609,14 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         baseLog
           .with({ tenantId: t.id, correlationId })
           .warn('task.overdue_arm_failed', { error_code: errorCode(e) });
+      }
+      // M17-22: a running platform notice that asks for the admins' e-mail is queued once per business (claimed first)
+      try {
+        await db.withTenant(t.id, (tx) => armNoticeMails(tx, registry, clock, correlationId));
+      } catch (e) {
+        baseLog
+          .with({ tenantId: t.id, correlationId })
+          .warn('notice.mail_arm_failed', { error_code: errorCode(e) });
       }
       // M11-04: a tenant with an allowance at 100 % gets its notice of the day (armed only when one is due)
       try {
@@ -800,6 +825,20 @@ export function startHourlySweeps(o: HourlySweeps): NodeJS.Timeout {
         log.warn('billing.decision_due_failed', { error_code: errorCode(e) });
       }
     }
+    // M17-09: the same list to our active owners by e-mail, once a day whatever the number of worker copies (counts only)
+    if (opsMail)
+      try {
+        const sent = await sendDecisionDueMail({ db, clock, ...opsMail });
+        if (sent.status === 'sent') log.info('ops.decision_due_mailed', { count: sent.recipients });
+      } catch (e) {
+        log.warn('ops.decision_due_mail_failed', { error_code: errorCode(e) });
+      }
+    // M17-16/17: founder looks whose time is over get their end row in our log; unused codes and idle view sessions end
+    try {
+      await sweepOperatorViews(db, clock);
+    } catch (e) {
+      log.warn('ops.view_sweep_failed', { error_code: errorCode(e) });
+    }
     // every live messaging connection has its three check chains (a new one, or one whose item died, is armed again)
     await ensureMessagingChecks(db, registry, clock, (tenantId, e) =>
       baseLog
@@ -828,13 +867,18 @@ if (import.meta.main) {
   const db = new Database(config.db);
   // the credential store is the same one the API uses (src/app/stores.ts)
   const secrets = secretStoreFromConfig(config);
+  // M17-21: every send noted for the operator console's delivery counts (never the address); flushed on shutdown
+  const recorded = configuredRecordedMailer(config, db, systemClock, (code) =>
+    log.error('mail.delivery_record_failed', { error_code: code }),
+  );
   const runtime = composeWorkerRuntime({
     config,
     db,
     clock: systemClock,
     logger: rootLogger,
     ...(secrets ? { secrets } : {}),
-    mailer: configuredMailer(config),
+    // M17-21: every send noted for the operator console's delivery counts (never the address)
+    mailer: recorded.mailer,
   });
   // PADR-074 Decision 3, the permission half: the delivery fence asks the ONE enforcement point whether the person
   // who started a work item still holds the permission its kind declares. Built here, at the composition root,
@@ -901,6 +945,15 @@ if (import.meta.main) {
         baseLog: createLogger({ clock: systemClock }),
         secrets,
         files: filesFromConfig(config),
+        ...(config.identity && config.http.opsHost
+          ? {
+              opsMail: {
+                mailer: recorded.mailer,
+                keys: config.identity,
+                consoleOrigin: `https://${config.http.opsHost}`,
+              },
+            }
+          : {}),
         ...(config.retention.fingerprintRootKey
           ? { erasureKeys: fingerprintKeys(config.retention.fingerprintRootKey) }
           : {}),
@@ -911,7 +964,13 @@ if (import.meta.main) {
     process.once(signal, () => {
       clearInterval(sweepTimer);
       workers.stop().then(
-        () => db.close().then(() => process.exit(0)),
+        // the mail delivery notes still held are written before the database closes; never rejects
+        () =>
+          recorded
+            .flush()
+            .catch(() => undefined)
+            .then(() => db.close())
+            .then(() => process.exit(0)),
         () => process.exit(1),
       );
     });
