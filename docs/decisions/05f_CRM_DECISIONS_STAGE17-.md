@@ -4659,6 +4659,7 @@ nothing can be changed."). It came from the M17-01 own-words check, where the ow
 3. **Field rules of a role without a tier right.** The list holds no `sensitive_data.view`, `health_data.view` or `clinical_record.view`: every field the business classifies sensitive or health is
    left out of the answer, as for a staff role without those rights (`src/platform/policy/fields.ts` 27-43). Message bodies are health data (`src/modules/conversation/routes.ts` 87-93): a look sees
    the conversations and each message's direction, time and delivery state, never its text. A held customer stays unknown (no `retention_hold.view`). No `revenue.view` (Q-018), no deals.
+   Confirmed by the owner on 2026-12-28 (multiple choice, "Keep message text hidden", the recommended option): message text stays hidden in a look.
 4. **Still read only, still hidden, still logged first.** Nothing else changes: the one-time hand-off; the read-only database transaction (`auth.ts` 686); every write, export and download refused
    before and after authentication whatever a template holds (`operatorMayCall` 213, the onRequest guard 226, the onSend guard 246, export reads 199); each read written FIRST to
    `platform.operator_look_read` with its route and record ids, and refused when that row cannot be written; the look ends by itself or when an owner ends it, and at the next request when its
@@ -4705,7 +4706,7 @@ stolen owner account is unchanged (disable, end its sessions, read its look entr
 ### Security/Scalability Impact
 Tenant isolation unchanged: the look reads through `withTenant` of the one business under row level security; another business's record answers 404 like an unknown one
 (`test/proofs/m17-ops-no-tenant-data.test.ts` 217). Tests: a look reads the contacts, leads, conversations, messages (without text) and bookings of that business, each with its read-log row
-first; it is refused every write and export (403 `operator_read_only`); the console cookie still gets on `/v1` exactly what no cookie gets; a demoted owner's look is refused at its next request
+first; a support view is still refused customers and messages (403 `forbidden`, `test/proofs/m17-operator-view-read-only.test.ts`); it is refused every write and export (403 `operator_read_only`); the console cookie still gets on `/v1` exactly what no cookie gets; a demoted owner's look is refused at its next request
 (`test/ops-view-ends-with-role.test.ts` 93). No new table, grant, route or migration. No scaling effect.
 
 ### Future Migration Path
