@@ -560,7 +560,8 @@ the business's log.
   no customer rights). Evidence: `test/proofs/m17-ops-no-tenant-data.test.ts:217` (a look reads A's contacts, leads,
   conversations, messages without text and bookings, one read-log row each, first; B's records 404; writes and exports
   403 `operator_read_only`); `test/proofs/m17-operator-view-read-only.test.ts:253` (the sweep of every read with real
-  records meets no read that writes). The CRM screens are not changed: the banner and the `operator_read_only` message
+  records meets no read that writes; a support view still gets 403 on customers and messages). Owner 2026-12-28: message
+  text stays hidden in the look ("Keep message text hidden"). The CRM screens are not changed: the banner and the `operator_read_only` message
   stand for read-only (edit buttons stay visible until the browser has a permission source, owner decision 2026-11-10).
 Reviewers: isolation-auditor, independent-reviewer.
 
