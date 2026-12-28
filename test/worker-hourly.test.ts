@@ -36,6 +36,7 @@ const CHECKS = [
   'inquiry.tracking_setup_arm_failed', // M16-03a
   'inquiry.working_source_arm_failed', // M16-08c
   'task.overdue_arm_failed',
+  'notice.mail_arm_failed', // M17-22
   'usage.daily_notice_arm_failed',
   'billing.renewal_arm_failed',
   RAW_PURGE,
@@ -88,6 +89,8 @@ it('each check runs at the start and an hour later, and goes on after an error: 
   let asked = 0; // transactions opened for the broken clinic
   const db = {
     withDispatcher: (fn: never) => t.db.withDispatcher(fn),
+    // M17-12/13: the daily decision-due list reads the open payment matters first; M17-16/17: the founder-look sweep
+    withPlatform: (fn: never) => t.db.withPlatform(fn),
     withTenant: (id: string, fn: (tx: TenantTx) => Promise<unknown>) => {
       if (id === fine) return t.db.withTenant(id, fn);
       if (id === broken) asked++;

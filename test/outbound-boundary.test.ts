@@ -14,6 +14,7 @@ const ALLOWED = [
   'src/platform/adresults/google-oauth.ts', // Google sign-in (accounts.google.com, oauth2.googleapis.com)
   'src/platform/adresults/google.ts', // Google Data Manager (M16-14b): one fixed host, the test address only through test seams
   'src/platform/adresults/meta.ts', // Meta Conversions API (M16-13a): one fixed host, the test address only through test seams
+  'src/platform/billing/provider-http.ts', // Razorpay and Stripe (M17-12): their fixed API hosts, a local stub only through test seams
   'src/platform/leadads/graph.ts', // Meta
   'src/platform/messaging/gallabox.ts', // Gallabox
 ];

@@ -126,11 +126,12 @@ export async function recordOperatorAction(
     !(Number.isInteger(entry.durationMinutes) && entry.durationMinutes >= 60 && entry.durationMinutes <= 480)
   )
     throw new OperatorActionInputError('duration must be a whole number of minutes from 60 to 480');
-  const id = uuidv7();
-  await tx.db
+  // The id comes from PostgreSQL's uuidv7(), not ours: ours is random below the millisecond, so an 'attempted' entry and
+  // its outcome written in the same millisecond (and under a fixed clock, the same `at`) could list in either order.
+  // The database's is sub-millisecond and rises within a session, so (at, id) keeps the order the entries were written.
+  const { id } = await tx.db
     .insertInto('platform.operator_action')
     .values({
-      id,
       at: clock.now(),
       operator_id: entry.operatorId,
       operator_role: entry.operatorRole,
@@ -143,7 +144,8 @@ export async function recordOperatorAction(
       correlation_id: entry.correlationId ?? null,
       duration_minutes: entry.durationMinutes ?? null,
     })
-    .execute();
+    .returning('id')
+    .executeTakeFirstOrThrow();
   return id;
 }
 
