@@ -1,11 +1,11 @@
-# M17 Operator console: close note (built, not yet released)
+# M17 Operator console: close note (released 2026-12-28)
 
 Written 2026-12-27. **Every task M17-01 to M17-23 is done and merged into the milestone branch `m17-operator-console`
-(head `01d97ff7` before this close; 430 commits on top of `main` `876f40b7`). M17 is not yet in `main`, not released and
-nothing is deployed.** Task file with every box: `docs/build/TASKS-M17.md`.
+(head `01d97ff7` before this close; 430 commits on top of `main` `876f40b7`).** Task file with every box: `docs/build/TASKS-M17.md`.
 
-Still to do for the release (M17-24): the browser close run, the milestone pull request with GitHub's full run green on its
-last commit, the merge into `main`, then `prod` and the tag `release/M17`.
+**Released 2026-12-28:** GitHub's full run 52225326116 on `c26e24ca` passed every job, the 4 browser shards included;
+pull request #364 merged into `main` (merge `7012d8f9`); `prod` and tag `release/M17` at `7012d8f9`. Nothing is deployed.
+Still open before the first deployment: the real Razorpay and Stripe test modes and the Terraform change (section 6).
 
 ## 1. What was built
 
@@ -42,7 +42,7 @@ The code needs schema 106 (`SUPPORTED_SCHEMA` {106, 106}, `src/platform/db/schem
 | A look and support access are read-only | 3 of 3 | `test/proofs/m17-operator-view-read-only.test.ts`: every write route of `/v1` (over 150) refused |
 | Whole-milestone isolation re-check | SAFE TO MERGE, 2026-12-27 | 67 of 67 on the 8 fix and proof files; catalog check clean on a fresh template from `01d97ff7` |
 | Payments | Green against **simulated** provider answers | `test/payments-online.test.ts`, `test/ops-billing.test.ts`, `test/billing-pay.test.ts`; never run against the real Razorpay or Stripe test modes (section 6) |
-| Browser specs of the new screens | Run once each with a mocked API during the tasks; the milestone close run is still open | `apps/ops/tests/*.spec.ts`, `apps/web/tests/settings-billing-pay.spec.ts`, `apps/web/tests/platform-notices.spec.ts` |
+| Browser specs of the new screens | Run once each with a mocked API during the tasks; the milestone close run passed 2026-12-28 (run 52225326116, 4 of 4 shards) | `apps/ops/tests/*.spec.ts`, `apps/web/tests/settings-billing-pay.spec.ts`, `apps/web/tests/platform-notices.spec.ts` |
 
 A1 stays PARTIAL as a whole (its gaps close milestone by milestone); M17's part of its coverage is complete. Details:
 `docs/status/PROOFS.md`, section "M17 exit".
@@ -123,6 +123,9 @@ Asked as multiple choice with a one-line reason; scored 0-4 from the owner's own
 > - **D.** It works on `/v1` for owners; only support and billing sessions are refused.
 >
 > Ask for one line: why is this safer than letting the ops session reach `/v1` directly?
+
+Answered 2026-12-27: "I think it has to allow" (score 1/4); the owner then chose that the look shows customers,
+read-only (`05f` §53, STAGE17 item 158).
 
 Recommended answer: B. A good reason names one of: a stolen or forgotten console session reaches no customer data by
 itself; each look is a separate, short, read-only session for one business; every read is recorded first (no log, no

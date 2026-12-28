@@ -1,7 +1,8 @@
 # Tasks — M17 Operator console (our own admin panel)
 
 Status: **APPROVED 2026-12-26 by the owner ("Approved, start M17").** M17-01 to M17-23 done and merged into the milestone
-branch `m17-operator-console` (2026-12-27); M17-24 (exit) open: the browser close run, GitHub's full run and the release.
+branch `m17-operator-console` (2026-12-27); merged into `main` by pull request #364 and **released 2026-12-28 (`prod` and
+tag `release/M17` at `7012d8f9`)**. Nothing is deployed.
 Close note: `docs/status/M17-CLOSE.md`. Planned from the owner's
 answers of 2026-12-26 (recorded below). One task = one branch from the latest `main` = one pull request.
 Format follows `docs/build/TASKS-M12.md`. M17 is a new milestone, not in `docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md`.
@@ -726,12 +727,13 @@ Tests run 2026-12-27 (docker lane): the A1 proofs a1-m17-* (41) and a1-pending-t
 Reviewers: isolation-auditor, independent-reviewer (the whole milestone).
 
 ## M17-24 Exit
-Status: in progress 2026-12-27 (Claude Code), branch `m17-24-close` (documents part done; the browser close run, GitHub's
-full run and the release are open) · Depends on: M17-23
+Status: done 2026-12-28 (Claude Code): GitHub's full run green on `c26e24ca`, merged by #364, released (`release/M17` =
+`7012d8f9`). Open after the release: criterion 4 against the real provider test modes (below) · Depends on: M17-23
 Steps: browser tests for the new screens (at most 10 per screen) in the milestone-close run; close note
 `docs/status/M17-CLOSE.md`; `docs/status/PROJECT_STATUS.md`, `STAGE17.md`, `PROOFS.md` updated; release to `prod`
 after the owner's yes; ask the deferred M17-01 own-words check (sessions and the founder look) and score it.
-- [ ] Exit criteria 1 to 6 met, each with evidence (open until the browser close run and GitHub's full run are green):
+- [ ] Exit criteria 1 to 6 met, each with evidence: 1, 2, 3, 5 and 6 met and green in GitHub's full run of 2026-12-28;
+  4 stays open (real Razorpay and Stripe test modes):
   - [x] 1. Every normal-work command has a panel action with the same checks, preview, reason and log entry: M17-07 (create,
     test business), M17-08 (set-plan), M17-09 (tenant-lifecycle, decision-due), M17-10 (offboard, export-for-move,
     cancel-move), M17-11 (record-bundle), M17-15 (reset-second-factor), M17-16 (request-operator-access), M17-18
@@ -758,7 +760,15 @@ after the owner's yes; ask the deferred M17-01 own-words check (sessions and the
 - [x] Close note `docs/status/M17-CLOSE.md`; `PROJECT_STATUS.md`, `STAGE17.md`, `PROOFS.md` updated (2026-12-27).
 - [x] PADR-103 recorded (`05f` §52), on the owner-decision list (item 155); the size budget and the ops scope decisions
   recorded (items 156, 157); `AGENTS.md` next number PADR-104.
-- [ ] Browser close run (`npm run ci -- --browser` or `gh workflow run ci.yml`), the new screens at most 10 tests each.
-- [ ] GitHub's full run green on the milestone pull request's last commit.
-- [ ] Own-words check of M17-01 (sessions and the founder look) asked and scored: the question is in `docs/status/M17-CLOSE.md`.
-- [ ] Released: `prod` fast-forwarded from `main` and tag `release/M17`, after the merge into `main`.
+- [x] Browser close run: the dispatched full run 52225326116 on `c26e24ca` (2026-12-28) passed all 4 browser shards and
+  the browser gate report.
+- [x] GitHub's full run green on the milestone pull request's last commit: #364 checks on `c26e24ca` (run 52225325172) and
+  the dispatched run 52225326116 passed every job (lint, types, repo rules, migrations, isolation suite and proofs 4 of 4,
+  OpenAPI check, secret scan, web and console bundle limits, privacy test, release gates).
+- [x] Own-words check of M17-01 asked and scored: answer "I think it has to allow", 1/4; it led to amendment 2 of PADR-023
+  (`05f` §53, STAGE17 item 158; `docs/status/M17-CLOSE.md` section 7).
+- [x] Released 2026-12-28: #364 merged into `main` (merge `7012d8f9`), `prod` fast-forwarded to it, annotated tag
+  `release/M17`. Nothing is deployed; that stays the owner's action.
+- Open after the release (before the first deployment): criterion 4 against the real Razorpay and Stripe test modes (test
+  keys and a public callback address); remove `CRM_OPERATOR_ISSUERS` from production's settings in `infra/` when
+  `CRM_OPS_HOST` is added (production refuses both together). Full list: `docs/status/M17-CLOSE.md` section 6.

@@ -1,6 +1,6 @@
 # Project status — CRM platform
 
-Last updated: 2026-12-27 (M17 operator console: every task M17-01 to M17-23 done and merged into the milestone branch `m17-operator-console`, migrations 000100-000106; close note `docs/status/M17-CLOSE.md`; owner decisions of 2026-12-27: PADR-103 accepted, two size limits for the console, restore, move and Unite connect stay commands; open: the browser close run, GitHub's full run, the merge into `main` and `release/M17`. M16 released: `prod` and tag `release/M16`; M15 has #353, #354, #357 and #355 in `main`, nothing on AWS).
+Last updated: 2026-12-28 (M17 operator console released: #364 merged into `main`, `prod` and tag `release/M17` at `7012d8f9`, GitHub's full run 52225326116 green with the browser tests; not deployed. M16 released: `prod` and tag `release/M16`; M15 has #353, #354, #357 and #355 in `main`, nothing on AWS).
 
 This is the one-page, plain-words view of where the whole project stands: which milestones exist, what each one does,
 what is done and what is pending. **Every agent updates this file whenever a task, a follow-up or a milestone is
@@ -11,7 +11,7 @@ completed, in the same change as the work** (rule in `AGENTS.md`, "Working rules
 ## Summary
 
 **12 of 15 milestones are built (M1 to M12, plus the M10.1 follow-ups).** M1 to M11 are released to `prod`; M12 is closed and is released with the tag `release/M12`, after one last green full run.
-M16 (ads) is released; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26 and its first part is in `main` (#353). M17 (the operator console) is built on its milestone branch and waits for its last runs and the release; then M13; M14 when wanted.
+M16 (ads) is released; part 1 of M15 (the first empty environment on AWS) started beside it on 2026-12-26 and its first part is in `main` (#353). M17 (the operator console) is released (2026-12-28); next M13 (import tooling, no task file yet); M14 when wanted.
 
 "Released to `prod`" means the code is marked as finished in git (tag `release/Mx`). Nothing runs on AWS yet:
 deploying is still the owner's step. All 11 local proofs (A1 to A11) are PARTIAL: their open gaps are tied to a later
@@ -40,21 +40,22 @@ review passes, `prod` is fast-forwarded from `main` and tagged `release/Mx`.
 | M14 AI features | Staff assist and patient assistant, built and switched off by default | Not started | — |
 | M15 Operations readiness | AWS monitoring, alarms, runbooks, Terraform, the AWS proofs B1 to B13 | Part 1 (first empty, safe environment) started 2026-12-26: `docs/build/TASKS-M15.md`; merged into `main`: #353, #354 and #357 (2026-12-26). The three container images (B1) are built and tried on a Mac, open: the RDS certificate checksum (owner) and the image scan; A1 (database roles, erasure key check) and C4 (worker pools) are built; C1 to C3 (secrets and files on AWS, an end date for export files) are built, not switched on; the table owner's database login now has its own password; the setup files for AWS (`infra/`) are written, reviewed and in `main` (#355, the owner's yes on 2026-12-26), not applied. Nothing on AWS yet | — |
 | M16 Ads | UTM values and click ids saved with each lead, one incoming webhook for any website, a side menu that shows Automations, Ads, Products, Team and Developers instead of hiding them in Settings, a flexible automation builder with Setups, campaign reports; then lead results back to Meta, WhatsApp ads and Google | All tasks done, in `main` (`docs/status/M16-CLOSE.md`): #348, #350, #351, #356, #359; two independent reviews. Released 2026-12-26 (`release/M16`, `0833b2d6`, full run 51949957256 green, browser tests included). Nothing was sent to a real Google or Meta | — |
-| M17 Operator console | Our own admin panel: e-mail code + app code sign-in with owner, support and billing roles; all businesses in one list; create, plan, bill, suspend, reactivate, put in maintenance and close businesses; Razorpay and Stripe (off until switched on); staff user help; support access and the founder look; system health; platform and e-mail settings; notices; our team's activity log. Every `tools/ops` command used in normal work has a panel action; the restore and move loads and connecting Unite stay terminal commands (owner, 2026-12-27) | All 23 build tasks done 2026-12-27 and merged into the milestone branch `m17-operator-console` (not yet in `main`); migrations 000100-000106, schema 106; the whole-milestone isolation re-check passed; close note `docs/status/M17-CLOSE.md`. Open: the browser close run, the milestone pull request with GitHub's full run, the merge into `main`, `release/M17`. Payments tested on simulated Razorpay and Stripe answers only | — |
+| M17 Operator console | Our own admin panel: e-mail code + app code sign-in with owner, support and billing roles; all businesses in one list; create, plan, bill, suspend, reactivate, put in maintenance and close businesses; Razorpay and Stripe (off until switched on); staff user help; support access and the founder look; system health; platform and e-mail settings; notices; our team's activity log. Every `tools/ops` command used in normal work has a panel action; the restore and move loads and connecting Unite stay terminal commands (owner, 2026-12-27) | All 24 tasks done; in `main` by #364; migrations 000100-000106, schema 106; the whole-milestone isolation re-check passed; close note `docs/status/M17-CLOSE.md`. Released 2026-12-28 (`release/M17`, `7012d8f9`, full run 52225326116 green, browser tests included). Payments tested on simulated Razorpay and Stripe answers only. Not deployed | 2026-12-28 |
 
 Numbering: the owner reused the name M9 on 2026-12-07, so every milestone after it in the original plan
 (`docs/knowledge/claude/14_CRM_LAUNCH_BUILD_PLAN.md` §4) moved down by one: the plan's M10 is now M11, and so on.
 Two UI tracks (UI0, UI1) and the Stage 17 foundation ran beside these and are merged.
 
-## Current milestone: M17 Operator console (plan approved 2026-12-26)
+## Last milestone: M17 Operator console (released 2026-12-28)
 
 A separate, locked panel for our own team, on its own address. Task file: `docs/build/TASKS-M17.md`; close note
 `docs/status/M17-CLOSE.md`. All tasks are built on one milestone branch, `m17-operator-console` (owner, 2026-12-26), merged
-into `main` once, with one pull request and GitHub's full run at the end. The first free migration number is 000107.
+into `main` once by #364 and released 2026-12-28 (`prod` and `release/M17` at `7012d8f9`). The first free migration number
+is 000107. Next milestone: M13 Import tooling (no task file yet: `/plan-milestone M13`); M15 part 1 goes on beside it.
 
 | Task | What it does | Status |
 |---|---|---|
-| M17-01 | Own-words check and the decision records (PADR-102, amendments to PADR-023, 091, 097) | Done 2026-12-26; the own-words check is asked at the close |
+| M17-01 | Own-words check and the decision records (PADR-102, amendments to PADR-023, 091, 097) | Done 2026-12-26; the own-words check was asked at the close and scored 1/4 |
 | M17-02 | Operator accounts, sessions and the add-only activity log | Done 2026-12-26 (migration 000100) |
 | M17-03, 04 | Sign-in with the e-mail code and the app code; the `/ops/v1` base with one role check and one log helper | Done 2026-12-26 |
 | M17-05 | The console web app `apps/ops` | Done 2026-12-26; size limits by the owner 2026-12-27: first load 206.7 of 215 kB, all JavaScript 251.8 of 300 kB |
@@ -67,7 +68,7 @@ into `main` once, with one pull request and GitHub's full run at the end. The fi
 | M17-20, 21 | Platform settings, Maintenance, E-mail | Done 2026-12-26 (migration 000103) |
 | M17-22 | Notices to businesses | Done 2026-12-27 (migration 000106) |
 | M17-23 | Security and isolation review | Done 2026-12-27; the re-check passed, no open high or medium finding |
-| M17-24 | Exit | Documents done 2026-12-27; open: the browser close run, GitHub's full run, the merge into `main`, `release/M17`, the own-words check |
+| M17-24 | Exit | Done 2026-12-28: full run 52225326116 green (4 browser shards), #364 merged, `release/M17`; own-words check 1/4 |
 
 M16, released 2026-12-26: task file `docs/build/TASKS-M16.md`, close note `docs/status/M16-CLOSE.md`.
 M12, the last closed milestone: task file `docs/build/TASKS-M12.md`, close note `docs/status/M12-CLOSE.md` (what was built, what is not proven, every follow-up with its date).
@@ -119,7 +120,6 @@ owner's settings.
 | Network rules for the webhook worker | It must not reach our own network, and needs its own outgoing IP address (STAGE17 item 93); before webhooks run on AWS | Owner (AWS) |
 | M17: Razorpay and Stripe in their real test modes | Payments were tested on simulated provider answers only. Needs test keys and a public callback address | Owner (keys, AWS), then build, before the first deployment |
 | M17: production settings drop `CRM_OPERATOR_ISSUERS` when `CRM_OPS_HOST` is added; the console address's internet-address limit on | Production refuses both settings together; without the address limit someone can lock an operator out | Owner (infra, M15) |
-| M17 release | The browser close run, the milestone pull request with GitHub's full run, the merge into `main`, then `prod` and `release/M17` | Build, then the owner's yes |
 | Web bundle size | All pages together: limit 700 kB (raised by the owner from 600 kB on 2026-12-25 for the M16 screens, M16 decision 5). First load: about 93 of 170 kB, limit unchanged | Build |
 
 All 11 local proofs (A1 to A11) are PARTIAL. Each open gap is tied to a later milestone or to AWS; none is an
@@ -129,7 +129,7 @@ unowned failure. Details: `docs/status/PROOFS.md`.
 
 1. The release of M12: the last full run (all checks, browser tests, secret scan of every branch) is made by hand on this close commit; its number stands in the text of the tag `release/M12`. Without a green one there is no tag.
 2. After M16 (released 2026-12-26): the real Google and Meta approvals and accounts, and the open points in `docs/status/M16-CLOSE.md`.
-3. M17: the browser close run, one pull request of `m17-operator-console` into `main` with GitHub's full run green, then `release/M17`; the follow-ups in `docs/status/M17-CLOSE.md`.
+3. After M17 (released 2026-12-28): the real Razorpay and Stripe test modes, the Terraform change for `CRM_OPS_HOST`, and the other follow-ups in `docs/status/M17-CLOSE.md`. Next milestone: M13 Import tooling (plan it first).
 4. Before the first deployment: the dry run of the bootstrap on an empty RDS test database (M12-29-F2 is built: it works with a master user without superuser on PostgreSQL 18 here; only RDS itself is not tried), and the two privacy repairs M12-06b-F1 and -F2 (table above). No start without the erasure key (M12-20-F2) is built.
 5. Owner: still open: how long to keep raw Meta lead and website form entries, and the owner items in the table above.
 6. Owner, in parallel: AWS accounts, live Unite and Meta access, and the go-live settings, so M15 and go-live are not held up.
