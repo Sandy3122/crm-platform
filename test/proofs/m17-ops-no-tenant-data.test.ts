@@ -6,8 +6,10 @@
 //     customer's name, a contact point (phone, e-mail), a message, a company or task text, or a staff user's address. What
 //     the design allows is there: business names and ids, counts, codes, staff role names (People);
 //   - the operator cookie on the CRM address gets exactly what no cookie gets on every /v1 route (nothing more);
-//   - a look's hand-off session reads with the shared read-only template (no customer records permission), writes nothing
-//     (403 operator_read_only) and is no session on /ops/v1.
+//   - a founder look's hand-off session reads the customers, leads, messages and appointments of THAT business with the
+//     read-only look template (05f section 53; message bodies stay hidden, health tier), each read logged first in our read
+//     log; another business's record answers 404 like an unknown one; it writes nothing and takes nothing out (403
+//     operator_read_only) and is no session on /ops/v1.
 // The pinned public sign-in routes are not walked: they carry no business data and walking them would end the session.
 // Synthetic data only (the demo clinics of the contract world).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -24,7 +26,7 @@ import {
   SEED_STAFF_EMAIL,
   SEED_STAFF_EMAIL_IN,
 } from '../../tools/dev/seed.ts';
-import { asAdmin, startWorld, type World } from '../support/contract-world.ts';
+import { asAdmin, paramsOf, startWorld, type World } from '../support/contract-world.ts';
 import { OutboxMailer } from '../support/identity.ts';
 import { firstSignIn, makeOperator, OPS_HOST, OpsBrowser } from '../support/ops.ts';
 
@@ -212,7 +214,7 @@ describe('an operator session and the business records', () => {
     expect(refused).toBeGreaterThan(150);
   });
 
-  it('only a look reaches the records: its hand-off session reads, never writes, and is no session on /ops/v1', async () => {
+  it('only a look reaches the records: it reads the customers, leads, messages and appointments of that business, never writes', async () => {
     const where = await w.root.query(
       'select label from platform.tenant_operator_access_location where tenant_id = $1 order by label limit 1',
       [w.A.tenantId],
@@ -245,17 +247,97 @@ describe('an operator session and the business records', () => {
       cookie: `__Host-crm_session=${session}`,
       'x-csrf-token': csrfToken(session.split('.')[2] as string),
       'content-type': 'application/json',
+      'idempotency-key': uuidv7(),
+      'if-match': '"1"',
     };
-    // the shared read-only template (PADR-023, 05f section 49 point 4) reads the business's set-up and reports ...
-    const read = await fetch(`${w.base}/v1/locations`, { headers });
-    expect(read.status).toBe(200);
-    // ... and holds no customer records permission: a customer list is refused even inside the look
-    const customers = await fetch(`${w.base}/v1/contacts`, { headers });
-    expect(customers.status).toBe(403);
-    expect(leaks(await customers.text())).toEqual([]);
-    const write = await fetch(`${w.base}/v1/contacts`, { method: 'POST', headers, body: '{}' });
-    expect(write.status).toBe(403);
-    expect(((await write.json()) as { code: string }).code).toBe('operator_read_only');
+    const idOf = (clinic: typeof w.A, path: string) => paramsOf(clinic, path).id as string;
+    const mine = {
+      contact: idOf(w.A, '/v1/contacts/{id}'),
+      inquiry: idOf(w.A, '/v1/inquiries/{id}'),
+      conversation: idOf(w.A, '/v1/conversations/{id}'),
+      booking: idOf(w.A, '/v1/bookings/{id}'),
+    };
+    const reads = async () =>
+      Number(
+        (
+          await w.root.query('select count(*)::int n from platform.operator_look_read where look_id = $1', [
+            look.id,
+          ])
+        ).rows[0].n,
+      );
+    const before = await reads();
+
+    // 05f section 53: the look template reads the business's customers, leads, messages and appointments ...
+    const week = (d: number) => new Date(w.clock.now().getTime() + d * 7 * 86_400_000).toISOString();
+    const lists = [
+      '/v1/contacts',
+      '/v1/inquiries',
+      '/v1/conversations',
+      `/v1/bookings?from=${encodeURIComponent(week(-4))}&to=${encodeURIComponent(week(4))}`,
+    ];
+    const records = [
+      `/v1/contacts/${mine.contact}`,
+      `/v1/inquiries/${mine.inquiry}`,
+      `/v1/conversations/${mine.conversation}`,
+      `/v1/conversations/${mine.conversation}/messages`,
+      `/v1/bookings/${mine.booking}`,
+    ];
+    const answers: Record<string, string> = {};
+    for (const path of [...lists, ...records]) {
+      const res = await fetch(`${w.base}${path}`, { headers });
+      const text = await res.text();
+      expect(res.status, `${path} ${text}`).toBe(200);
+      answers[path] = text;
+    }
+    expect(answers['/v1/contacts']).toContain(mine.contact);
+    expect(answers['/v1/inquiries']).toContain(mine.inquiry);
+    // ... with the field rules of a role without a tier permission: a message body is health data and stays hidden
+    const messages = JSON.parse(answers[`/v1/conversations/${mine.conversation}/messages`] as string) as {
+      data: Record<string, unknown>[];
+    };
+    expect(messages.data.length).toBeGreaterThan(0);
+    for (const m of messages.data) expect(m).not.toHaveProperty('body');
+    // each read is in our read log FIRST, with its route and the record ids (never contents)
+    expect((await reads()) - before).toBe(lists.length + records.length);
+    const logged = await w.root.query(
+      `select path_ids from platform.operator_look_read where look_id = $1 and route = '/v1/contacts/:id'`,
+      [look.id],
+    );
+    expect(JSON.stringify(logged.rows)).toContain(mine.contact);
+
+    // another business's records answer like unknown ones (404), never with their contents
+    for (const path of [
+      `/v1/contacts/${idOf(w.B, '/v1/contacts/{id}')}`,
+      `/v1/inquiries/${idOf(w.B, '/v1/inquiries/{id}')}`,
+      `/v1/conversations/${idOf(w.B, '/v1/conversations/{id}')}`,
+      `/v1/bookings/${idOf(w.B, '/v1/bookings/{id}')}`,
+    ]) {
+      const res = await fetch(`${w.base}${path}`, { headers });
+      expect(res.status, path).toBe(404);
+      await res.arrayBuffer();
+    }
+    const fromB = (await fetch(`${w.base}/v1/contacts`, { headers }).then((r) => r.text())).toLowerCase();
+    expect(fromB).not.toContain(idOf(w.B, '/v1/contacts/{id}'));
+
+    // it writes nothing and takes nothing out, whatever it may read
+    for (const [method, path] of [
+      ['POST', '/v1/contacts'],
+      ['PATCH', `/v1/contacts/${mine.contact}`],
+      ['POST', '/v1/inquiries'],
+      ['PATCH', `/v1/inquiries/${mine.inquiry}`],
+      ['POST', `/v1/conversations/${mine.conversation}/reply`],
+      ['POST', `/v1/bookings/${mine.booking}/cancel`],
+      ['POST', '/v1/exports'],
+      ['GET', `/v1/exports/${paramsOf(w.A, '/v1/exports/{id}').id}`],
+    ] as const) {
+      const res = await fetch(`${w.base}${path}`, {
+        method,
+        headers,
+        ...(method === 'GET' ? {} : { body: '{}' }),
+      });
+      expect(res.status, `${method} ${path}`).toBe(403);
+      expect(((await res.json()) as { code: string }).code, path).toBe('operator_read_only');
+    }
     // the CRM session is nothing on the ops address
     const onOps = await w.server.app.inject({
       method: 'GET',

@@ -62,7 +62,7 @@ into `main` once, with one pull request and GitHub's full run at the end. The fi
 | M17-08, 09, 10 | Plans and limits; suspend, reactivate, extend, maintenance, "Needs a decision"; close an account, the light move steps | Done 2026-12-26 (migration 000105) |
 | M17-11 to 14 | Billing in the panel; Razorpay and Stripe links and renewal; Pay now in the CRM | Done 2026-12-26 (migration 000101); tested on simulated provider answers |
 | M17-15, 18 | People; our team and the activity log | Done 2026-12-26 (migration 000102) |
-| M17-16, 17 | Support access the business approves; the founder look | Done 2026-12-26 (migration 000104) |
+| M17-16, 17 | Support access the business approves; the founder look (since 2026-12-27 it also shows customers, leads, messages and appointments, read-only; `05f` §53) | Done 2026-12-26 (migration 000104); look template widened 2026-12-27 |
 | M17-19 | System health | Done 2026-12-26 |
 | M17-20, 21 | Platform settings, Maintenance, E-mail | Done 2026-12-26 (migration 000103) |
 | M17-22 | Notices to businesses | Done 2026-12-27 (migration 000106) |
@@ -99,7 +99,7 @@ owner's settings.
 | Older businesses do not have `tracking.manage` yet | New businesses get it in Clinic admin and Marketing; older ones only through the operator's backfill (runbook step B11a), or nobody there can open the tracking settings or fill older leads | Operator, after the deployment |
 | Call limits per plan are not built; plan 2's higher number is used nowhere | Build it or take the number out of the plan | Owner |
 | Confirm the limit of 10 new clinics per internet address a day | The builder chose the number | Owner |
-| Look at the M17 decision records (`05f` §48-§52, STAGE17 items 151-157; PADR-103 in §52 was accepted by the owner on 2026-12-27) and the items in `docs/status/M17-CLOSE.md` section 5 | They write down the owner's answers of 2026-12-26 and 2026-12-27 in full. Two warnings stand in them: a stolen founder account can read every business unseen (no alert to the other owners, by the owner's choice), and one owner alone can close a business or change live payment keys. Whether contracts must mention the founder look is for the legal team | Owner |
+| Look at the M17 decision records (`05f` §48-§53, STAGE17 items 151-158; PADR-103 in §52 and amendment 2 to PADR-023 in §53 were accepted by the owner on 2026-12-27) and the items in `docs/status/M17-CLOSE.md` section 5 | They write down the owner's answers of 2026-12-26 and 2026-12-27 in full. Two warnings stand in them: a stolen founder account can read every business's customers unseen (no alert to the other owners, by the owner's choice), and one owner alone can close a business or change live payment keys. Whether contracts must mention the founder look is for the legal team | Owner |
 | S3 files adapter | Export, restore and offboarding work only in development until it exists | Owner (AWS) |
 | AWS accounts and the first deployment | Nothing runs on AWS yet; `prod` is only a git marker | Owner |
 | The database roles on AWS | The database user AWS gives us has fewer rights than ours here. Tried with a stand-in user on a container, not on AWS: the command that makes the roles stops half-way. To be solved before the first deployment (M12-29) | Build, with the AWS accounts |

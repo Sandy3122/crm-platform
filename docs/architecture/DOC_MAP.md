@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (464 KB, 4635 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (474 KB, 4724 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1590,6 +1590,19 @@
     - 4622: Future Migration Path
     - 4626: Sources (read 2026-12-27, line numbers refreshed after the M17-23 merge, `01d97ff7`)
     - 4633: Classification
+  - 4636: 53. Amendment 2 to PADR-023: the founder look also shows customers, leads, messages and appointments, read-only (AMENDMENT of `05f` §49 poin
+    - 4643: Exact text that changes
+    - 4652: Decision
+    - 4670: Problem/Context
+    - 4675: Alternatives
+    - 4684: Reason
+    - 4688: Trade-offs
+    - 4695: Risks
+    - 4702: Operational Impact
+    - 4706: Security/Scalability Impact
+    - 4712: Future Migration Path
+    - 4716: Sources (read 2026-12-27)
+    - 4722: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

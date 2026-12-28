@@ -730,7 +730,8 @@ export function createPipeline(deps: {
         const access = createAccess({
           tx,
           catalogue,
-          // M17-17: a founder look has no Membership; the one permission point gives it the fixed read-only template
+          // M17-17: a founder look has no Membership; the one permission point gives it the fixed read-only look template
+          // (05f section 53: customers, leads, messages and appointments, read only)
           actor:
             principal.kind === 'membership' && principal.view?.kind === 'look'
               ? { kind: 'membership', id: principal.id, operatorLook: true }
