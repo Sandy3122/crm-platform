@@ -144,6 +144,36 @@ describe('the WhatsApp settings of a website', () => {
   });
 });
 
+describe('the audit of a website change', () => {
+  it('names the mode only: never the pattern, the storage name or the numbers', async () => {
+    const { body: w } = await website(admin, 'Audited site', {
+      whatsapp: { mode: 'site_id', numbers: ['971500000077'], site_id: PLACE },
+    });
+    expect(w).toBeDefined();
+    const changed = await call(
+      admin,
+      'PATCH',
+      `/v1/tracking/websites/${w?.id}`,
+      { whatsapp: { numbers: ['971500000078'], site_id: { ...PLACE, name: '_synthetic_vid_two' } } },
+      ifm(w?.version as number),
+    );
+    expect(changed.status).toBe(200);
+    const root = await rig.t.raw('postgres');
+    const rows = (
+      await root.query<{ action: string; data: unknown }>(
+        `select action, data from platform.audit_log where tenant_id = $1 and entity_id = $2 order by 1`,
+        [A.tenantId, w?.id],
+      )
+    ).rows;
+    // the rows are there (so the check below is not passed by finding nothing) and carry the mode
+    expect(rows.map((r) => r.action)).toEqual(['tracking.website_created', 'tracking.website_updated']);
+    for (const r of rows) expect((r.data as { whatsapp_mode?: string }).whatsapp_mode).toBe('site_id');
+    const text = JSON.stringify(rows);
+    for (const needle of ['_synthetic_vid', '[0-9a-z]', '971500000077', '971500000078', 'local_storage'])
+      expect(text, needle).not.toContain(needle);
+  });
+});
+
 describe('the pattern test box', () => {
   it('needs tracking.manage; refuses an unsafe pattern with its reason; finds the ids of a sample, start first; logs and stores nothing', async () => {
     const path = '/v1/tracking/websites/pattern-check';
@@ -152,6 +182,12 @@ describe('the pattern test box', () => {
     const bad = await call(admin, 'POST', path, { pattern: '[a-z]{1,64}[a-z]{1,64}' });
     expect(bad.status).toBe(200);
     expect(await bad.json()).toEqual({ valid: false, problem: 'parts_not_apart', found: [] });
+
+    // a sign a stored id cannot hold is refused, so the box never shows an id the inbox would drop
+    expect(await (await call(admin, 'POST', path, { pattern: 'ab=cdefgh' })).json()).toMatchObject({
+      valid: false,
+      problem: 'not_allowed',
+    });
 
     const sample = `Hi, I would like to book ${ID_TWO} an appointment. ${ID_ONE}`;
     const good = await call(admin, 'POST', path, { pattern: PLACE.pattern, sample: `${ID_ONE} ${sample}` });
