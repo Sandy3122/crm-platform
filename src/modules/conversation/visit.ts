@@ -194,20 +194,19 @@ export async function chatFillOf(tx: TenantTx, conversationId: string): Promise<
         clickedAt: v.clicked_at === null ? null : new Date(v.clicked_at),
       }
     : undefined;
-  if (!ad && !visit) return undefined;
-  // M15-S7: what matched the visit goes with it (schema 108 only)
-  const m =
-    visit && (await websiteWhatsappReady(tx))
-      ? await tx.db
-          .selectFrom('conversation.conversation_identifier')
-          .select(['site_visitor_id', 'whatsapp_ref'])
-          .where('conversation_id', '=', conversationId)
-          .executeTakeFirst()
-      : undefined;
+  // M15-S7: what matched the visit goes with it, and the site's own id alone when no click was recorded (amendment B; schema 108)
+  const m = (await websiteWhatsappReady(tx))
+    ? await tx.db
+        .selectFrom('conversation.conversation_identifier')
+        .select(['site_visitor_id', 'whatsapp_ref'])
+        .where('conversation_id', '=', conversationId)
+        .executeTakeFirst()
+    : undefined;
   const marks =
     m && (m.site_visitor_id !== null || m.whatsapp_ref !== null)
       ? { siteVisitorId: m.site_visitor_id, whatsappRef: m.whatsapp_ref }
       : undefined;
+  if (!ad && !visit && !marks) return undefined;
   return { ...(ad ? { ad } : {}), ...(visit ? { visit } : {}), ...(marks ? { marks } : {}) };
 }
 
@@ -220,7 +219,7 @@ export async function chatFillOf(tx: TenantTx, conversationId: string): Promise<
 export async function earlierChatOfVisitor(
   tx: TenantTx,
   ids: { readonly siteVisitorId?: string | undefined; readonly visitorId?: string | undefined },
-  except: string,
+  except?: string,
 ): Promise<{ conversationId: string; inquiryId: string | null } | undefined> {
   if (!(await websiteWhatsappReady(tx))) return undefined;
   if (typeof ids.siteVisitorId === 'string' && SITE_ID_KEPT.test(ids.siteVisitorId)) {
@@ -229,7 +228,7 @@ export async function earlierChatOfVisitor(
       .innerJoin('conversation.conversation as c', 'c.id', 'i.conversation_id')
       .select(['c.id', 'c.inquiry_id'])
       .where('i.site_visitor_id', '=', ids.siteVisitorId)
-      .where('c.id', '<>', except)
+      .$if(except !== undefined, (q) => q.where('c.id', '<>', except as string))
       .orderBy('c.created_at', 'desc')
       .orderBy('c.id', 'desc')
       .limit(1)
@@ -242,7 +241,7 @@ export async function earlierChatOfVisitor(
       .innerJoin('conversation.conversation as c', 'c.id', 'v.conversation_id')
       .select(['c.id', 'c.inquiry_id'])
       .where('v.visitor_id', '=', ids.visitorId)
-      .where('c.id', '<>', except)
+      .$if(except !== undefined, (q) => q.where('c.id', '<>', except as string))
       .orderBy('c.created_at', 'desc')
       .orderBy('c.id', 'desc')
       .limit(1)

@@ -36,6 +36,7 @@ export {
   listMessages,
   type MessageQuery,
   type MessageStubRecord,
+  markConversationSiteVisitor,
   type RecordedMessage,
   type RecordMessageInput,
   recordInboundMessage,

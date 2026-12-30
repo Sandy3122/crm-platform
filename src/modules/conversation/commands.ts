@@ -604,6 +604,33 @@ export async function joinConversationVisit(
   return true;
 }
 
+/**
+ * M15-S7 (owner, 2026-12-31, PADR-105 amendment B): the website's own visitor id a message carried with no visit recorded for it,
+ * on the thread's empty identifier place; when the thread names an open Lead, the Lead's empty place too (fillFromChat). Locks as
+ * every change of a thread; a detached thread takes nothing. Ids only in the audit row. Answers whether the thread's id was written.
+ */
+export async function markConversationSiteVisitor(
+  c: ConversationCtx,
+  id: string,
+  siteVisitorId: string,
+): Promise<boolean> {
+  const cur = await lockWithContact(c, id);
+  if (cur.identity_state === 'detached') return false;
+  if (!(await writeVisitMarks(c.tx, cur.id, { siteVisitorId }))) return false;
+  await audit(c.tx, {
+    ...c.actor,
+    action: 'conversation.site_visitor_marked',
+    entityType: 'conversation',
+    entityId: cur.id,
+    data: { version: cur.version },
+  });
+  if (cur.inquiry_id !== null) {
+    const chat = await chatFillOf(c.tx, cur.id);
+    if (chat?.marks) await fillFromChat(c, cur.inquiry_id, { marks: chat.marks });
+  }
+  return true;
+}
+
 /** A later ad click: the ad of a message from a known sender. Codes as in the first touch; texts as the identifiers. */
 export interface LaterAdClick {
   ctwaClid?: string;
