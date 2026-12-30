@@ -11,8 +11,9 @@
  * - auto: the same, also for every other WhatsApp link with a phone number (only the business's numbers when it lists them)
  *   and for window.open of one; a link without a phone number (a share link) is never touched.
  * - site_id: no link and no text is ever changed; at a click on a WhatsApp link (or window.open of one) the website's own
- *   visitor id is read from its place and, when it matches the pattern, sent with the visit. At page hide it is only kept in
- *   this browser's record, never sent.
+ *   visitor id is read from its place and, when it matches the pattern, sent with the visit. A page that wraps window.open
+ *   itself, or writes the link's address in its own click code, is still seen, whichever wrapper came first. At page hide it
+ *   is only kept in this browser's record, never sent.
  */
 (function (win, doc) {
   'use strict';
@@ -441,6 +442,10 @@
       if (!t || !t.closest) return;
       var m = t.closest('a[data-crm-whatsapp]');
       if (waMode === 'site_id') {
+        // a page that set its own window.open after this script did (from an earlier copy of the browser's one) is wrapped
+        // again here, before the page's click code runs: in this mode the wrapper never changes the arguments, so the order of
+        // the wrappers does not matter, and one click sends at most once
+        wrapOpen();
         // no link and no text changes, marked links included: only the id is read and sent
         var l = m || t.closest('a[href]');
         if (l && (m ? isWa(l.href) : ours(l.href))) siteStart();
@@ -552,9 +557,18 @@
     }, 0);
   }
 
-  /** the end of the same click (a bubble listener on window) */
-  function siteEnd() {
-    if (siteClick) siteTry(siteClick, false);
+  /** the end of the same click (a bubble listener on window): the id read again, after the page's own click code; and a link
+   *  the page's click code made a WhatsApp one (some sites write the address at the click) still counts, once per click */
+  function siteEnd(e) {
+    if (siteClick) {
+      siteTry(siteClick, false);
+      return;
+    }
+    try {
+      if (waMode !== 'site_id' || !e || e.button > 1 || !e.target || !e.target.closest) return;
+      var l = e.target.closest('a[href]');
+      if (l && ours(l.href)) siteStart();
+    } catch (x) {}
   }
 
   /** page hide: the id is read into this browser's record only, so the next click has it; nothing is sent */
@@ -579,7 +593,7 @@
     return waMode === 'auto' ? tap(href, false) : '';
   }
 
-  /** wraps window.open once; any fault calls the original with the original arguments */
+  /** wraps window.open (again when the page replaced it); any fault calls the original with the original arguments */
   function wrapOpen() {
     var real = win.open;
     if (typeof real !== 'function' || real.crmTracking === 1) return;

@@ -531,6 +531,64 @@ describe('mode site_id: the website’s own visitor id, no link ever changed', (
   });
 });
 
+// Review 2026-12-31: the first customer's site keeps its id in localStorage, puts it at the start of the WhatsApp text, wraps
+// window.open itself AND writes the link's address in its own click code. In mode site_id the script must see the click
+// whichever wrapper came first, never change the arguments, and send once per click. Made-up number and id.
+describe('mode site_id on a page that wraps window.open and writes its links at the click', () => {
+  const SEND = `https://api.whatsapp.com/send?phone=${OURS}&text=${encodeURIComponent(`${SITE_VID} Hello`)}`;
+  const page = async () => {
+    const site = new Site();
+    site.data.set('_site_vid', SITE_VID);
+    return open(site, PAGE, { answer: siteIdIn('local_storage', '_site_vid') });
+  };
+
+  it('a page wrapper set after the script (calling it) and one set from the browser’s own open (not calling it)', async () => {
+    // after: the page's wrapper calls the script's one
+    const p1 = await page();
+    const before = p1.win.open as (...a: unknown[]) => unknown;
+    p1.win.open = function (this: unknown, ...a: unknown[]) {
+      return before.apply(this, a);
+    };
+    p1.openWindow(SEND, '_blank', 'noopener');
+    await settle();
+    expect(p1.opened[0]).toEqual([SEND, '_blank', 'noopener']);
+    expect(p1.taps()).toHaveLength(1);
+    expect(bodyOf(p1).site_id).toBe(SITE_VID);
+    // from the browser's own: the page's wrapper never calls the script's; the next click wraps it again, before the page's code
+    const p2 = await page();
+    p2.win.open = (...a: unknown[]) => {
+      p2.opened.push(a);
+      return null;
+    };
+    const a = p2.link('#', { marked: false });
+    p2.press(a, { during: () => (p2.win.open as (...x: unknown[]) => unknown)(SEND, '_blank') });
+    await settle();
+    expect(p2.opened).toEqual([[SEND, '_blank']]);
+    expect(a.writes).toEqual([]);
+    expect(p2.taps()).toHaveLength(1);
+    expect(bodyOf(p2).site_id).toBe(SITE_VID);
+  });
+
+  it('a link the page writes in its own click code counts; a link and window.open in one click send once', async () => {
+    const p = await page();
+    const a = p.link('#', { marked: false });
+    expect(p.press(a, { during: () => a.setAttribute('href', SEND) })).toBe(SEND);
+    await settle();
+    expect(p.taps()).toHaveLength(1);
+    // the same click both follows a WhatsApp link and calls window.open: one request
+    p.press(SEND, { marked: false, during: () => p.openWindow(SEND, '_blank') });
+    await settle();
+    expect(p.taps()).toHaveLength(2);
+    expect(p.opened.at(-1)).toEqual([SEND, '_blank']);
+    // a link the page writes to another place is no WhatsApp click
+    const other = p.link('#', { marked: false });
+    p.press(other, { during: () => other.setAttribute('href', 'https://shop.example/contact') });
+    await settle();
+    expect(p.taps()).toHaveLength(2);
+    expect(p.stopped()).toBe(0);
+  });
+});
+
 describe('without the settings’ WhatsApp part, all is exactly as before', () => {
   it('only marked links, window.open untouched, getVisit() without the new keys', async () => {
     for (const answer of [
