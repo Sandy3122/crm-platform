@@ -40,7 +40,7 @@ export const modeHelp = (mode: WaMode): string =>
         )
       : t(
           'whatsapp.tracking.mode.marked.help',
-          'Only buttons your developer marks are tracked. This is the setting every website starts with. For developers.',
+          'Only buttons your developer marks are tracked. This is the setting every website starts with. Your developer adds a mark to each button.',
         );
 
 /* ---- numbers ---- */
@@ -49,7 +49,7 @@ export const numbersLabel = (): string => t('whatsapp.tracking.numbers', 'Your W
 export const numbersHelp = (): string =>
   t(
     'whatsapp.tracking.numbers.help',
-    'One number to a line, with the country code, for example 971501234567. Only links to these numbers are tracked. Leave it empty to track every WhatsApp number on your website. A “share on WhatsApp” link with no number is never touched.',
+    'One number to a line, with the country code, for example 15551234567. Only links to these numbers are tracked. Leave it empty to track every WhatsApp number on your website. A “share on WhatsApp” link with no number is never touched.',
   );
 
 /* ---- where the website's own ID lives ---- */
@@ -201,14 +201,14 @@ export function problemWords(p: WaProblem): string {
       ? t('whatsapp.tracking.field.numbersMany', 'Use 10 numbers or fewer.')
       : t(
           'whatsapp.tracking.field.numbersBad',
-          '“{value}” is not a number. Write the country code and the number, like 971501234567.',
+          '“{value}” is not a number. Write the country code and the number, like 15551234567.',
           { value: isolate(p.value) },
         );
   }
   if (p.field === 'name') return nameProblemWords(p.kind);
   return p.kind === 'required'
     ? t('whatsapp.tracking.field.patternRequired', 'Write or pick a pattern.')
-    : t('whatsapp.tracking.field.patternLong', 'The pattern is too long. Use 200 characters or fewer.');
+    : patternProblemWords('too_long');
 }
 
 export function nameProblemWords(kind: Exclude<NameCheck, 'ok'>): string {
@@ -242,7 +242,7 @@ export function fieldWords(field: string, code: string): string | null {
 
 /* ---- live check ---- */
 
-export const liveTitle = (): string => t('whatsapp.tracking.live.title', 'Check that it works');
+export const liveTitle = (): string => t('whatsapp.tracking.live.title', '4. Check that it works');
 export const liveHelp = (): string =>
   t(
     'whatsapp.tracking.live.help',
@@ -278,17 +278,24 @@ export const testLinkNote = (): string =>
     'The chat will arrive marked “crm_test”, so you can tell it from a real customer.',
   );
 
-/* ---- the switch ---- */
+/** The place of the Websites page in the menu, said once and used wherever a sentence points to it. */
+export const adsWebsitesName = (): string => t('whatsapp.tracking.adsWebsites', 'Ads, then Websites');
 
-export const chatLeadsLabel = (): string =>
-  t('whatsapp.tracking.chatLeads.label', 'Make a {lead} from new chats', { lead: leadWord() });
-export const chatLeadsHelp = (): string =>
+export const markedNoClickWords = (): string =>
   t(
-    'whatsapp.tracking.chatLeads.help',
-    'A new chat from a number with no open {lead} makes one, with the source of the click it matched. If that number already has an open {lead}, the chat is linked to it instead, so there are no duplicates. Turning this off never removes a {lead}.',
+    'whatsapp.tracking.live.markedNoClick',
+    'The script is on your website, but no WhatsApp click has been saved. With “{marked}” only buttons that carry the mark are tracked. Mark your buttons as in the example above, or choose “{auto}”.',
+    { marked: modeName('marked'), auto: modeName('auto') },
+  );
+
+export const recommended = (): string => t('whatsapp.tracking.recommended', 'Recommended');
+
+/** The one line on this page that points to the switch for leads from new chats, which lives on the WhatsApp page. */
+export const chatLeadsPointer = (): string =>
+  t(
+    'whatsapp.tracking.chatLeads.pointer',
+    'Whether a new chat makes a {lead} is set for the whole business, on the WhatsApp page.',
     { lead: leadWord() },
   );
-export const chatLeadsSaved = (on: boolean): string =>
-  on
-    ? t('whatsapp.tracking.chatLeads.on', 'New chats now make a {lead}.', { lead: leadWord() })
-    : t('whatsapp.tracking.chatLeads.off', 'New chats no longer make a {lead}.', { lead: leadWord() });
+export const chatLeadsPointerLink = (): string =>
+  t('whatsapp.tracking.chatLeads.pointerLink', 'Open the WhatsApp page');
