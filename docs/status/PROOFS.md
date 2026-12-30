@@ -279,7 +279,7 @@ Earlier rows above stay as history; their labels are unchanged (no proof moves t
 
 ## List (b) — needs the AWS accounts
 
-B1–B13: NOT RUN (no AWS accounts yet).
+B1–B13: NOT RUN. Since 2026-12-30 one AWS account runs the starter (PADR-104, one region, one zone); none of these proofs was run there yet, and the ones that need the backup account or Hyderabad cannot run in it.
 
 
 ### M3-18 addendum (2026-11-15): the two lists and the first load on product code
