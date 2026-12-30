@@ -211,6 +211,24 @@ describe('leads from new WhatsApp chats', () => {
     const viewerB = await rig.member(B.tenantId, ['locations.view', 'integrations.view']);
     expect(await (await call(viewerB, 'GET', path)).json()).toEqual({ make_leads: true });
   });
+
+  it('isolation: another business keeps its own setting, both ways; Allow says what the caller may do', async () => {
+    const path = '/v1/integrations/whatsapp/chat-leads';
+    const managerB = await rig.member(B.tenantId, ['locations.view', 'integrations.manage']);
+    const viewerB = await rig.member(B.tenantId, ['locations.view', 'integrations.view']);
+    // A is off (the case above); B turns its own off and on again: A's stays off, and B's read is B's alone
+    expect((await call(managerB, 'PUT', path, { make_leads: false })).status).toBe(200);
+    expect(await (await call(viewerB, 'GET', path)).json()).toEqual({ make_leads: false });
+    expect((await call(admin, 'PUT', path, { make_leads: true })).status).toBe(200);
+    expect(await (await call(viewerB, 'GET', path)).json()).toEqual({ make_leads: false });
+    expect((await call(managerB, 'PUT', path, { make_leads: true })).status).toBe(200);
+    expect((await call(admin, 'PUT', path, { make_leads: false })).status).toBe(200);
+    expect(await (await call(viewerB, 'GET', path)).json()).toEqual({ make_leads: true });
+    expect(await (await call(viewer, 'GET', path)).json()).toEqual({ make_leads: false });
+    // the header names what the caller may do
+    expect((await call(viewer, 'GET', path)).headers.get('allow')).toBe('GET');
+    expect((await call(managerB, 'GET', path)).headers.get('allow')).toBe('GET, PUT');
+  });
 });
 
 describe("the script's settings answer", () => {

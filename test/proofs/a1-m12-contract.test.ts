@@ -255,6 +255,11 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
       'test/notices.test.ts',
       'by plan, by country and for chosen businesses; the audience count agrees',
     ],
+    // M15-S7: the business's switch "make leads from new WhatsApp chats" has no id; the case compares two businesses
+    '/v1/integrations/whatsapp/chat-leads': [
+      'test/whatsapp-tracking-settings.test.ts',
+      'isolation: another business keeps its own setting, both ways',
+    ],
     // no case elsewhere: compared below, in this file
     '/v1/notification-types/{code}/backfill': [import.meta.filename, 'has no id and no other test'],
     '/v1/inquiry-settings/inactivity': [import.meta.filename, 'has no id and no other test'],
