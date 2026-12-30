@@ -75,7 +75,7 @@ const adCode = (v: string | null): string | null => (v !== null && AD_CODE.test(
 
 /** Whether a chat has anything this command could copy (so the caller takes the Lead's lock FOR UPDATE, never SHARE then UPDATE). */
 export const chatHasFill = (chat: ChatFill | undefined): boolean =>
-  chat?.ad !== undefined || chat?.visit !== undefined;
+  chat?.ad !== undefined || chat?.visit !== undefined || chat?.marks !== undefined;
 
 /**
  * Fills the Lead's empty places from the chat. An unknown Lead, another tenant's, a merged or erased one: the refusals of
@@ -193,7 +193,19 @@ export async function fillFromChat(c: InquiryCtx, inquiryId: string, chat: ChatF
     }
   }
 
-  if (!adFilled && !visitFilled) return false;
+  // M15-S7 amendment B (owner, 2026-12-31): a chat with no visit, only the website's own id its message carried: the id alone goes
+  // to the Lead's empty place (a chat with a visit gives it only with that visit, above, so two visits' marks never mix)
+  let marksFilled = false;
+  if (!chat.visit && chat.marks?.siteVisitorId && ids.site_visitor_id === null) {
+    await c.tx.db
+      .updateTable('inquiry.first_touch_identifier')
+      .set({ site_visitor_id: chat.marks.siteVisitorId })
+      .where('inquiry_id', '=', lead.id)
+      .execute();
+    marksFilled = true;
+  }
+
+  if (!adFilled && !visitFilled && !marksFilled) return false;
   const version = lead.version + 1;
   await c.tx.db
     .updateTable('inquiry.inquiry')
@@ -213,7 +225,7 @@ export async function fillFromChat(c: InquiryCtx, inquiryId: string, chat: ChatF
     action: 'inquiry.filled_from_chat',
     entityType: 'inquiry',
     entityId: lead.id,
-    data: { version, ad: adFilled ? 1 : 0, visit: visitFilled ? 1 : 0 },
+    data: { version, ad: adFilled ? 1 : 0, visit: visitFilled ? 1 : 0, ...(marksFilled ? { marks: 1 } : {}) },
   });
   await c.reporting?.markDirtyFor(c.tx, {
     type: 'inquiry.filled_from_chat',
