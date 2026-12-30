@@ -3,7 +3,7 @@ account_id            = "111111111111"
 domain_name           = "crm.example.com"
 alarm_email_addresses = ["owner@example.com"]
 service_token_key_id  = "key-1"
-# instance_type           = "t4g.small"
+# instance_type           = "m6g.medium"
 # database_instance_class = "db.t4g.micro"
 # after the images are pushed and the database is set up (infra/README.md, The starter):
 # services_enabled = true

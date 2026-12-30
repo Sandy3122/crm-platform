@@ -19,6 +19,8 @@ locals {
     log_parameter_max_length_on_error = "0"
   }
 
+  restart_parameters = ["rds.force_ssl"]
+
   parameters = merge(local.private_log_settings, {
     "rds.force_ssl"            = "1"
     "rds.log_retention_period" = "10080" # minutes: 7 days, the longest RDS allows
@@ -46,9 +48,10 @@ resource "aws_db_parameter_group" "this" {
     for_each = local.parameters
 
     content {
-      name         = parameter.key
-      value        = parameter.value
-      apply_method = "immediate"
+      name  = parameter.key
+      value = parameter.value
+      # RDS keeps rds.force_ssl as taking effect at the next restart; "immediate" for it would show as a change in every plan
+      apply_method = contains(local.restart_parameters, parameter.key) ? "pending-reboot" : "immediate"
     }
   }
 

@@ -132,7 +132,7 @@ locals {
     systemControls         = []
     linuxParameters = {
       initProcessEnabled = false
-      capabilities       = { drop = ["ALL"] }
+      capabilities       = { add = [], drop = ["ALL"] } # "add" as AWS stores it, else every plan replaces the definitions
       tmpfs              = [{ containerPath = "/tmp", size = 64, mountOptions = ["noexec", "nosuid", "nodev"] }]
     }
     logConfiguration = {
