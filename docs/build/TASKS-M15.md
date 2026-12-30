@@ -491,7 +491,7 @@ so a change applies without a restart (the API at once, the workers within the w
   `recordOperatorAction` (a migration: owner's yes). Until then the log line above is the record.
 
 ## M15-S7: WhatsApp tracking for websites (PADR-105, draft)
-Status: **PLAN APPROVED by the owner 2026-12-30** ("Yes, build it"); **S7-1 built 2026-12-30** (tests written, not run; migration not committed); **S7-2 built 2026-12-30** (script, tests written, not run); S7-3, S7-5 next, in parallel · Branch `m15-whatsapp-visitor-id` (from `m15-unite-live-hosts`) · Migration: yes, one, expand only (schema 108) · Contract: yes
+Status: **PLAN APPROVED by the owner 2026-12-30** ("Yes, build it"); **S7-1 built 2026-12-30** (tests written, not run; migration not committed); **S7-2 built 2026-12-30** (script, tests written, not run); **S7-3, S7-5 and S7-4 built 2026-12-30** (tests written, not run) · Branch `m15-whatsapp-visitor-id` (from `m15-unite-live-hosts`) · Migration: yes, one, expand only (schema 108) · Contract: yes
 · Owner's scope of 2026-12-30: a product feature under Integrations → WhatsApp, for any business on any website (kinds A, B and C below). No code is written before the owner says yes.
 
 ### Step 1: what is there today (read in the code, 2026-12-30)
@@ -618,7 +618,7 @@ The label and its reason are shown on the lead and on its conversation (the conv
 - [x] Purge: the same kind (`inbound.purge_whatsapp_taps`) also deletes expired `inbound.whatsapp_site_visit` rows.
 - [x] Erasure: the identifier rows already go with the person; a new first hook (`siteVisitErasureHook`, compose.ts) also deletes the person's unused site visits (their chats' and leads' ids, hashed for every website of the business).
 - [x] Tests written, NOT run (owner's rule): `npx vitest run test/whatsapp-site-visit.test.ts test/whatsapp-tap-join.test.ts test/whatsapp-tap-route.test.ts test/whatsapp-tap-erasure.test.ts test/whatsapp-tap-lead.test.ts`.
-- [ ] Known test conflict: `test/whatsapp-tap-join.test.ts` `fingerprint().identifiers` expects a code join to add no identifier row; decision 13 now writes `whatsapp_ref` there. Needs test-writer.
+- [x] Known test conflict fixed in S7-4: `test/whatsapp-tap-join.test.ts` now expects the code join's identifier row (`whatsapp_ref`).
 - [ ] Not in S7-3: the visit reader keys of forms (decision 14) and the `website_match` read on lead and chat answers (S7-5 or a follow-up).
 - [ ] Reviews before merge: isolation-auditor (again, for the HMAC and the erasure hook).
 
@@ -628,6 +628,20 @@ The label and its reason are shown on the lead and on its conversation (the conv
 - [x] Lead page and conversation header show "Website visitor ID", "WhatsApp ref" and "New / Returning (reason)" only when `website_match` / `returning` are in the answer (`apps/web/src/records/website-match.tsx`). The conversation answer has no `returning` yet: the header reads it if S7-4 adds it.
 - [x] Tests written, not run: `apps/web/src/screens/settings/website-tracking.test.ts` (2 tests: the words for every pattern problem; the form rules and the presets kept equal to the server's) and `apps/web/tests/website-tracking.spec.ts` (6 browser tests, milestone close). Commands: `npx vitest run apps/web/src/screens/settings/website-tracking.test.ts`; `cd apps/web && npx playwright test tests/website-tracking.spec.ts`.
 - [x] `apps/web/build/message-codes.json` got the 168 new message ids (`node apps/web/build/update-message-codes.ts`); `tests/support/ads.ts` `website()` carries the new fields.
-- [ ] Open: all-JavaScript-chunks budget is 709.43 kB gzip against 700 kB (696.68 kB before this task; the page chunk is 9.7 kB, the rest the match display and rules). The page is already lazy. Owner decision: raise the budget or cut text.
+- [x] All-JavaScript-chunks budget raised from 700 kB to 730 kB gzip (`apps/web/package.json`): **owner's decision 2026-12-30**, for the lazy Website tracking page (709.43 kB measured) and the coming Lead log.
 - [ ] Open: ui-reviewer; the Arabic catalogue has no translation of the new strings yet (English fallback shows).
 
+### S7-4, as built (2026-12-30, on `m15-whatsapp-visitor-id`)
+- [x] The first message of a NEW thread (the sender's first, or a thread made again after an erasure) from a phone, attached to one Contact, when `chatLeadsOn` (default on): the person's newest OPEN lead gets the chat linked (`updateConversation` with the fill), else a lead is made through THE lead intake (`createLead`, channel `whatsapp`; `src/app/chat-lead.ts`), then the thread is linked (the chat's WhatsApp ad goes by `fillFromChat`). Not for a redelivered message, a STOP, a thread held for staff or detached.
+- [x] Source: `whatsapp_ad` for a click-to-WhatsApp ad, `website` with the joined visit (the business's source rules may change it, as for a form), else `unknown`. The joined visit (`JoinedVisit.visit`, in memory) goes with the lead; `site_visitor_id` / `whatsapp_ref` are written with it.
+- [x] Erasure and holds as the intake: an erased number makes nothing (`lead_outcome` `erased`); a missing erasure key holds the entry. `inbound.inbox.lead_outcome` = `created` for a made lead; a linked chat leaves it empty (the column has no "linked" value; adding one needs a migration).
+- [x] No duplicates: the entry is locked and processed once, the sender is locked (two messages of a new sender run one after the other; the second finds the thread and its lead), a retry starts from nothing. A fault: thrown on attempts 1-2 (the whole entry retries), from the 3rd said by a code (`inbound.chat_lead_failed`) and the message goes on without a lead.
+- [x] Label, written with the lead (schema 108 only): `known_number` (the Contact existed before this message: `ThreadAnswer.newContact`), else `same_visitor` (the site's own id or the script's visitor id on an earlier lead, else on another chat; `same_visitor_lead_id` that lead or the chat's lead, may be null), else `new`. Inside the tenant only (RLS); erased leads and chats have no rows left to match.
+- [x] Answers: `Inquiry` gets `website_match` and `returning`; `Conversation` gets `website_match` and `returning` (contract: `returning` added, additive). `same_visitor_lead_id` only when the reader may see that lead, its person is active and not held from them (review L-C); else null, the kind stays. Left out on schema 107. Not in logs, the feed, webhooks or audit rows.
+- [x] Also: the visit join of a thread already linked to an open lead now copies the marks with the visit (`joinConversationVisit`); `GET /v1/integrations/whatsapp/chat-leads` sends `Allow: GET, PUT` with `integrations.manage`, else `GET` (contract and changelog).
+- [x] Migration re-review lows (comments and order only): the size guard and the `inquiry.touch` index first, the lock wording, the label header, "keyed HMAC-SHA-256".
+- [x] Static checks green: lint (no errors), typecheck (root and `apps/web`), boundaries, check:repo.
+- [x] Tests written, NOT run (owner's rule): `npx vitest run test/whatsapp-chat-lead.test.ts test/whatsapp-tap-join.test.ts`.
+- [ ] Likely to need updating when run: tests that send a first WhatsApp message and expect no lead or count a Contact's leads or a thread's version (chats now make leads by default), e.g. `test/whatsapp-tap-lead.test.ts`, `test/whatsapp-tap-lead-rights.test.ts`, `test/workflow-contact-message.test.ts`, `test/m16-part-a-end-to-end.test.ts`, `test/ad-meta-paths-end-to-end.test.ts`. Run them with the S7 suite.
+- [ ] Not in S7-4: the label of form leads (decision 14's form keys are not built yet); a request channel `whatsapp` (needs a migration).
+- [ ] Re-apply `current.sql` (`npm run db:watch`); reviews: isolation-auditor (chat lead, label look-up, presenters), migration-reviewer re-check.
