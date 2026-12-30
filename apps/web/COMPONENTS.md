@@ -45,9 +45,9 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - URL: n/a · Version / date pulled: 2026-10-25
 - Licence: Apache-2.0 (react-aria-components, checked 2026-10-25; corrected 2026-11-14: the package.json says Apache-2.0)
 - Dependencies added: none (shared) · Bundle cost: ~0.4 KB gzip
-- Adaptations: design tokens, logical properties, shares styling with Select
+- Adaptations: design tokens, logical properties, shares styling with Select; `emptyText` (a line in the list when nothing matches) and `inputProps` (spell-check off) added 2026-12-30 for the time zone picker
 - Gallery: `/_gallery` · Tests: pending
-- Used in: —
+- Used in: `src/components/patterns/time-zone-picker.tsx`
 
 ### Checkbox
 - Source: project (React Aria base)
@@ -884,3 +884,11 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   moves to the next notice's Dismiss or to `#main`. A list that cannot be read shows nothing. Usable at 390 px.
 - Gallery: none · Tests: `apps/web/tests/platform-notices.spec.ts` (milestone close)
 - Used in: `apps/web/src/components/layout/app-shell.tsx`
+
+### TimeZonePicker (M15-S3)
+- Source: project code on the existing `ComboBox` (React Aria base); no new package, no 21st.dev component. Licence: project code (Apache-2.0 for react-aria-components, as above)
+- Files: `src/components/patterns/time-zone-picker.tsx` (the field: label, help, error, the combobox), `src/lib/time-zones.ts` (validation, the choices, the search; no React, no words). Tests: `src/lib/time-zones.test.ts` (matching and validation only)
+- What it does: one field for every form that asks for a time zone. Options read "Kolkata, India · GMT+5:30" (city from the zone name, country from `Intl.Locale#getTimeZones` and `Intl.DisplayNames`, offset from `Intl.DateTimeFormat` `shortOffset`). Search matches city, country (also in English), zone id, old names and the offset ("india", "kolkata", "calcutta", "GMT+5", "dubai"). The chosen country's zones come first. A zone is valid when the browser can format with it (the server's check), so the country pack's `Asia/Kolkata` is accepted as it is and is one choice with the browser's `Asia/Calcutta`; the held value is never rewritten. Where the browser has no `getTimeZones` the country is left out of the text and nothing is listed first; nothing else changes.
+- Dependencies added: none. Bundle cost: the combobox code (about 11 kB gzip) is in the CRM's own lazy chunk (first-run's Location form loads it with `lazy`); in the console it is part of the New business page.
+- Accessibility and direction: label, help, required and error tied to the box; arrow keys, Enter, Escape (React Aria); leaving the box without picking puts the chosen zone's text back; the offset is isolated so it keeps its order in right-to-left text; logical properties and tokens only.
+- Used in: `apps/ops/src/pages/new-business.tsx`, `src/pages/first-run.tsx`

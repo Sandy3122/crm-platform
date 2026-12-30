@@ -8,7 +8,7 @@
 // "Hide" is remembered in memory only: no browser storage, and it is forgotten on sign-out and tenant switch.
 import { useQuery } from '@tanstack/react-query';
 import { Check, Circle } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router';
 import { registerClearable } from '@/api/clear';
 import { api, unwrap } from '@/api/client';
@@ -22,7 +22,6 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
-import { SelectField } from '@/records/form-fields';
 import { SheetForm } from '@/records/form-sheet';
 import type { LocationInfo } from '@/records/location-lookup';
 import { useLocationsQuery } from '@/records/lookups';
@@ -30,6 +29,11 @@ import { num, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { useConnections } from '@/screens/settings/whatsapp-data';
 import { checklistView, doneCount, type Reads, STEPS, type StepId, stepsDone } from './first-run-rules';
+
+// the picker (a combobox, ~11 kB gzip) loads when the Location form opens, not with Today
+const TimeZonePicker = lazy(() =>
+  import('@/components/patterns/time-zone-picker').then((m) => ({ default: m.TimeZonePicker })),
+);
 
 // in memory only, like every other client state: gone on reload, sign-out and tenant switch
 const local = { dismissed: false, inboxOpened: false };
@@ -67,19 +71,12 @@ function useStaffProbe() {
   });
 }
 
-/** The browser's list of IANA zones (no list of our own), with the existing Location's zone always among them. */
-function zoneOptions(current: string): { id: string; label: string }[] {
-  const all = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
-  return (all.includes(current) ? all : [current, ...all]).map((id) => ({ id, label: id }));
-}
-
 // The country comes from the workspace's existing Location (the client holds no country list); the form asks only for
 // a name and a time zone, which starts as the existing Location's.
 function LocationForm({ like, onClose }: { like: LocationInfo; onClose: (added: boolean) => void }) {
   const [name, setName] = useState('');
   const [zone, setZone] = useState(like.time_zone);
   const [missing, setMissing] = useState<{ name?: string }>({});
-  const zones = zoneOptions(like.time_zone);
   const write = useWrite<{ name: string; country_code: string; time_zone: string }, unknown>({
     resource: 'locations',
     place: (field) => (['name', 'time_zone'].includes(field) ? field : null),
@@ -129,17 +126,20 @@ function LocationForm({ like, onClose }: { like: LocationInfo; onClose: (added: 
       >
         <Input />
       </FormField>
-      <SelectField
-        name="time_zone"
-        label={t('firstRun.location.zone', 'Time zone')}
-        description={t(
-          'firstRun.location.zone.help',
-          'Starts as your first Location’s. Change it if this one is elsewhere.',
-        )}
-        value={zone}
-        options={zones}
-        onChange={setZone}
-      />
+      <Suspense fallback={<Skeleton className="h-[var(--row-height)] w-full" />}>
+        <TimeZonePicker
+          name="time_zone"
+          label={t('firstRun.location.zone', 'Time zone')}
+          description={t(
+            'firstRun.location.zone.help',
+            'Starts as your first Location’s. Search a city or a country to change it.',
+          )}
+          value={zone}
+          countryCode={like.country_code}
+          onChange={setZone}
+          isRequired
+        />
+      </Suspense>
     </SheetForm>
   );
 }

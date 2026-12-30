@@ -459,3 +459,12 @@ the `edge` image (Caddy).
   task after the first owner exists); the Bash guard can be gone round by rebuilding a database address in the shell (true before the exception too: the guard is best effort); a swap metric in the
   heartbeat (PADR-104 trigger 2).
 
+## M15-S3 Simple time zone picker
+Status: built on branch `m15-timezone-picker`, waiting for review and the owner's checks · Depends on: M15-S1 · Migration: no · Changes `infra/`: no
+
+The owner could not use the New business form: choosing India filled `Asia/Kolkata`, then the form said "Pick a time zone from the list", because the form checked the zone against `Intl.supportedValuesOf('timeZone')` (Chrome lists `Asia/Calcutta`), and the field was a plain list of 420 raw ids.
+
+- [x] One shared `TimeZonePicker` (`apps/web/src/components/patterns/time-zone-picker.tsx`, logic in `apps/web/src/lib/time-zones.ts`): options "Kolkata, India · GMT+5:30"; search by city, country, zone id, old name and offset; the country's zones first; renamed zones are one choice; a zone is valid when the browser can format with it (the server's check). No new package, no data file.
+- [x] Used in the operator console's New business (`apps/ops`) and the CRM's first-run Location form (`apps/web`, lazy). The `supportedValuesOf` check is gone from `apps/ops/src/lib/business-form.ts`.
+- [x] Static checks: lint, typecheck (root, web, ops), boundaries, check:repo. One small unit test file for the matching and validation (`apps/web/src/lib/time-zones.test.ts`); no browser test (owner, 2026-12-30: no test runs unless asked).
+- [ ] Owner: try New business with India, UAE and a typed search ("india", "calcutta", "GMT+5"), and the first-run Add Location form.
