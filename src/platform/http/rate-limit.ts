@@ -43,6 +43,12 @@ interface Bucket {
  */
 export const WORKFLOW_TRIES_PER_USER_PER_MINUTE = 20;
 
+/**
+ * The pattern test box of the WhatsApp tracking page (M15-S7): each try compiles a pattern and runs it over a sample, so a
+ * person gets thirty a minute, far above what anyone types.
+ */
+export const PATTERN_CHECKS_PER_USER_PER_MINUTE = 30;
+
 /** Default invite limits (M10-20): enough to bring a clinic's whole team on in an afternoon, not to spam. */
 export const DEFAULT_INVITES_PER_INVITER_PER_HOUR = 30;
 export const DEFAULT_INVITES_PER_TENANT_PER_HOUR = 100;
@@ -242,6 +248,11 @@ export class RateLimiter {
         this.#cfg.workflowTriesPerUserPerMinute ?? WORKFLOW_TRIES_PER_USER_PER_MINUTE,
       ],
     ]);
+  }
+
+  /** One try of the pattern test box by one person (M15-S7): keyed by the tenant and the person's own id. */
+  patternCheck(tenantId: string, principalId: string): void {
+    this.#take([[`pattern:${tenantId}:${principalId}`, PATTERN_CHECKS_PER_USER_PER_MINUTE]]);
   }
 
   /**

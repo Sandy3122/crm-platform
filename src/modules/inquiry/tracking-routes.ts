@@ -23,6 +23,7 @@ import {
 } from '../../platform/fields/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
+import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import {
   compileSiteIdPattern,
   SITE_ID_PATTERN_MAX,
@@ -311,6 +312,8 @@ export interface TrackingRouteDeps {
   clock: Clock;
   /** M16-03b part 2: where the fill of older leads is enqueued */
   registry: WorkRegistry;
+  /** M15-S7: the server's one rate limiter, for the pattern test box (thirty a minute per person) */
+  limiter?: RateLimiter;
 }
 
 type WhatsappBody = {
@@ -543,6 +546,7 @@ export function registerTrackingRoutes(
     async (req, reply) =>
       read(req, reply, async (p) => {
         await manager(req, p);
+        deps.limiter?.patternCheck(p.principal.tenantId, p.principal.id);
         const c = compileSiteIdPattern(req.body.pattern ?? '');
         if (!c.ok) return { valid: false, problem: c.problem, found: [] };
         return {

@@ -720,7 +720,7 @@ export function composeApi(deps: {
     inactivity,
   });
   // The tracking settings (M16-03b): websites, URL values, names seen, mappings and source rules, under tracking.manage
-  registerTrackingRoutes(server.app, server.pipeline, { clock, registry });
+  registerTrackingRoutes(server.app, server.pipeline, { clock, registry, limiter: server.limiter });
   // The campaign costs a business types (M16-16): read under reports.view at every Location, typed under tracking.manage
   registerCampaignCostRoutes(server.app, server.pipeline, { clock });
   registerTaskRoutes(server.app, server.pipeline, { clock, registry, permissions, bus });
