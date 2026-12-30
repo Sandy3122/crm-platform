@@ -41,6 +41,34 @@ function outcomeOf(e: unknown): { result: OperatorActionResult; code: string } {
     : { result: 'failed', code: 'error' };
 }
 
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+const SYSTEM_CODE = /^E[A-Z0-9_]{2,30}$/;
+const CLASS_NAME = /^[A-Z][A-Za-z0-9]{1,47}$/;
+
+/**
+ * M15-S4: a safe code for WHY an ops step failed, for the log line (`cause_code`). It walks the error's `cause` chain
+ * (deepest first: the wrapper says only that a step failed) and gives the first of: an ops refusal code (OpsProblem), a
+ * PostgreSQL SQLSTATE as `pg_<code>`, a system code (ECONNREFUSED, ETIMEDOUT, ...) or the error's class name. Never the
+ * message text: it can hold an address or a name. 'error' when nothing safe is found.
+ */
+export function causeCodeOf(e: unknown): string {
+  const chain: object[] = [];
+  let cur: unknown = e;
+  while (chain.length < 6 && cur !== null && typeof cur === 'object') {
+    chain.push(cur);
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  for (const err of chain.reverse()) {
+    const f = err as { refusalCode?: unknown; code?: unknown; severity?: unknown; name?: unknown };
+    if (typeof f.refusalCode === 'string' && CODE.test(f.refusalCode)) return f.refusalCode;
+    if (typeof f.code === 'string' && typeof f.severity === 'string' && SQLSTATE.test(f.code))
+      return `pg_${f.code}`;
+    if (typeof f.code === 'string' && SYSTEM_CODE.test(f.code)) return f.code;
+    if (typeof f.name === 'string' && f.name !== 'Error' && CLASS_NAME.test(f.name)) return f.name;
+  }
+  return 'error';
+}
+
 async function write(
   tx: PlatformTx,
   clock: Clock,
