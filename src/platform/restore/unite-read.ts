@@ -140,7 +140,7 @@ export interface UniteReadDeps {
   db: Database;
   clock: Clock;
   registry: WorkRegistry;
-  readerFor(conn: UniteConnectionRef, tenantId?: string): UniteReader;
+  readerFor(conn: UniteConnectionRef, tenantId?: string): UniteReader | Promise<UniteReader>;
   applier: SyncApplier;
   /** the erasure fingerprint keys; without them an erased person cannot be recognised, so nothing is read */
   keys: FingerprintKeys | undefined;
@@ -417,10 +417,12 @@ async function readLocation(
   const startedAt = clock.now();
   let snapshot: UniteAppointment[];
   try {
+    const got = deps.readerFor(conn, tenantId);
     snapshot = await readComplete(
       { inTenant: (fn) => db.withTenant(tenantId, fn), signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
       deps,
-      deps.readerFor(conn, tenantId),
+      // never `await` a reader itself: a proxied one would be taken for a promise
+      got instanceof Promise ? await got : got,
       conn.id,
       b.clinic_id,
       run.range.from,

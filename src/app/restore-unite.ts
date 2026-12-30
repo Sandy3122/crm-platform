@@ -8,6 +8,7 @@ import type { UniteReadDeps } from '../platform/restore/index.ts';
 import { fingerprintKeys } from '../platform/retention/index.ts';
 import type { Runtime } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
+import { uniteHostResolver } from '../platform/settings/index.ts';
 
 export function uniteReadDeps(o: {
   db: Database;
@@ -28,7 +29,8 @@ export function uniteReadDeps(o: {
   const clientFor = uniteClients({
     clock,
     secrets,
-    hosts: config.unite,
+    // M15-S2: the same live hosts as the worker (console -> server -> built in)
+    hosts: uniteHostResolver({ db, clock, server: config.unite }),
     ...pace,
     ...(o.fetch ? { fetch: o.fetch } : {}),
   });
@@ -36,8 +38,8 @@ export function uniteReadDeps(o: {
     db,
     clock,
     registry,
-    readerFor: (conn, tenantId) => {
-      const api = clientFor(conn, tenantId);
+    readerFor: async (conn, tenantId) => {
+      const api = await clientFor(conn, tenantId);
       return { getAllAppointments: (...a) => api.getAllAppointments(...a) };
     },
     applier: createUniteSyncApplier({

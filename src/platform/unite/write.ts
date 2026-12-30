@@ -81,7 +81,7 @@ export interface WriteAttention {
 
 export interface WriteDeps {
   clock: Clock;
-  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi;
+  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi | Promise<UniteApi>;
   /** the PIN, name and mobile for a Contact at a clinic; null when the person cannot be found (the write then needs a person) */
   patientOf(
     tx: TenantTx,
@@ -397,7 +397,9 @@ export function uniteWriteKind(deps: WriteDeps): WorkKind {
         return { status: 'reschedule', notBefore: new Date(now.getTime() + HOLD_RETRY_MS) };
       let api: UniteApi;
       try {
-        api = deps.apiFor(c.conn, ctx.item.tenantId);
+        const got = deps.apiFor(c.conn, ctx.item.tenantId);
+        // never `await` a client itself: a proxied one would be taken for a promise
+        api = got instanceof Promise ? await got : got;
       } catch (e) {
         if (e instanceof UniteNotConfigured)
           return { status: 'reschedule', notBefore: new Date(now.getTime() + HOLD_RETRY_MS) };
