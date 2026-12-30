@@ -47,6 +47,7 @@ import {
 } from './inactivity.ts';
 import { mapWritable } from './map-writable.ts';
 import { INQUIRY_ENTITY, indexInquiry } from './search-index.ts';
+import { type LeadSiteMarks, siteMarkColumns } from './site-marks.ts';
 import {
   newResultSeed,
   type ParsedVisit,
@@ -532,6 +533,11 @@ export interface CreateInquiryInput {
   requestChannel?: RequestChannel;
   /** M16-02: the website visit that made the Lead; what breaks a limit is dropped and counted, never refused */
   visit?: VisitInput;
+  /**
+   * M15-S7 (PADR-105): a lead made from a chat: the website's own visitor id and the code the chat matched, and the New / Returning
+   * label. Written with the Lead only (the label may afterwards only be emptied); nothing on schema 107. Set by lead intake only.
+   */
+  siteMarks?: LeadSiteMarks;
 }
 
 async function assertLocation(c: InquiryCtx, locationId: string): Promise<void> {
@@ -672,7 +678,7 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
     })
     .execute();
   const visit = parseVisit(input.visit, now);
-  await writeIdentifiers(c, id, input.identifiers ?? {}, visit);
+  await writeIdentifiers(c, id, input.identifiers ?? {}, visit, await siteMarkColumns(c.tx, input.siteMarks));
   await storeTouches(c.tx, id, visit, now);
   await storeOtherClickIds(c.tx, id, visit, now);
   await indexInquiry(c.tx, c.clock, id);
@@ -694,6 +700,8 @@ async function writeIdentifiers(
   id: string,
   ids: NonNullable<CreateInquiryInput['identifiers']>,
   visit: ParsedVisit,
+  /** M15-S7: the checked marks and label of a lead made from a chat (siteMarkColumns); empty otherwise */
+  marks: Awaited<ReturnType<typeof siteMarkColumns>> = {},
 ): Promise<void> {
   const anyClick = Object.values(visit.clickIds).some((v) => v !== null) || !!ids.ctwaClid;
   await c.tx.db
@@ -710,6 +718,7 @@ async function writeIdentifiers(
       // with a click id there is always a click time, so its deletion finds it by the index (migration 000083)
       clicked_at: anyClick ? (visit.clickedAt ?? c.clock.now()) : null,
       result_seed: newResultSeed(),
+      ...marks,
     })
     .execute();
 }
