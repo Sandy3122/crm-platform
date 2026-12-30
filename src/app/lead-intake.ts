@@ -39,6 +39,7 @@ import {
 import {
   createInquiry,
   hasLeadOfMetaLead,
+  type LeadSiteMarks,
   mapWritable,
   noteUnknownUrlNames,
   type ResolvedVisit,
@@ -51,8 +52,10 @@ import { catalogueFor, listFieldDefinitions, typed } from '../platform/fields/in
 import type { UnmappedAnswer } from '../platform/inbound/form-mapping.ts';
 import { isIdentified, leadIdentity } from '../platform/inbound/lead-identity.ts';
 import type { LeadIntakePort, LeadIntakeRequest, LeadIntakeResult } from '../platform/inbound/port.ts';
+import { whatsappTrackingReady } from '../platform/inbound/websites.ts';
 import { Grants, type PermissionCatalogue } from '../platform/policy/index.ts';
 import { type FingerprintKeys, isErasedValue } from '../platform/retention/index.ts';
+import { decideReturning } from './returning-label.ts';
 
 export const NEW_LEAD_NAME = 'Lead';
 const REF = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -135,6 +138,26 @@ async function customValuesOf(
     }
   }
   return { changes, unmapped };
+}
+
+/** M15-S7: the marks and the label of a form's or webhook's lead (the visit's checked marks; schema 108 only). */
+async function formMarks(
+  tx: TenantTx,
+  visit: LeadIntakeRequest['visit'],
+  knownNumber: boolean,
+): Promise<LeadSiteMarks | undefined> {
+  if (!(await whatsappTrackingReady(tx))) return undefined;
+  const label = await decideReturning(tx, {
+    knownNumber,
+    siteVisitorId: visit?.siteVisitorId,
+    visitorId: visit?.visitorId,
+  });
+  return {
+    siteVisitorId: visit?.siteVisitorId,
+    whatsappRef: visit?.whatsappRef,
+    returningKind: label.kind,
+    sameVisitorLeadId: label.sameVisitorLeadId,
+  };
 }
 
 /** A visit that could not be used (M16-03a): ids, a step and a database error code; never a value or a name. */
@@ -241,6 +264,20 @@ export function createLeadIntake(deps: {
           await addContactPoint(c, contactId, { kind: 'email', value: email });
       }
 
+      // M15-S7 (PADR-105 decisions 11 and 14; review M6): a lead from a chat brings its label; a website form or an incoming webhook
+      // gets the website marks of its visit and its label here, decided as for a chat (known before = `known_number`). Decided before
+      // the lead exists, so it never finds itself; nothing on schema 107 (createInquiry writes the marks only on 108).
+      const siteMarks = req.chat
+        ? {
+            siteVisitorId: req.chat.siteVisitorId,
+            whatsappRef: req.chat.whatsappRef,
+            returningKind: req.chat.returningKind,
+            sameVisitorLeadId: req.chat.sameVisitorLeadId,
+          }
+        : req.channel === 'website' || req.channel === 'webhook'
+          ? await formMarks(tx, req.visit, !newContact)
+          : undefined;
+
       const custom = deps.permissions
         ? await customValuesOf(tx, intake.inquiryFields, resolved?.fields)
         : {
@@ -285,17 +322,8 @@ export function createLeadIntake(deps: {
         ...(req.channel === 'meta_form' && REF.test(req.leadRef)
           ? { identifiers: { metaLeadId: req.leadRef } }
           : {}),
-        // M15-S7: the website marks and the New / Returning label of a lead from a chat, written with the lead
-        ...(req.chat
-          ? {
-              siteMarks: {
-                siteVisitorId: req.chat.siteVisitorId,
-                whatsappRef: req.chat.whatsappRef,
-                returningKind: req.chat.returningKind,
-                sameVisitorLeadId: req.chat.sameVisitorLeadId,
-              },
-            }
-          : {}),
+        // M15-S7: the website marks and the New / Returning label of a lead from a chat or a form, written with the lead
+        ...(siteMarks ? { siteMarks } : {}),
       });
 
       // names the business has not chosen: listed by name only, never waiting for another lead

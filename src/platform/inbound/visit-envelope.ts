@@ -7,7 +7,8 @@
 // So everything here is pure and never throws: what breaks a rule is left out and counted (a code and a number only).
 //
 // What is kept, at most (the inquiry module's parseVisit and the business's kept names decide later what is STORED):
-//   * known keys only: visitor_id, first, latest (at, page, referrer, values), click_ids, clicked_at;
+//   * known keys only: visitor_id, site_visitor_id, whatsapp_ref (M15-S7), first, latest (at, page, referrer, values), click_ids,
+//     clicked_at;
 //   * addresses without query, fragment, user and password (`scheme://host/path`), http and https only;
 //   * names `^[a-z][a-z0-9_]{0,63}$` (lower-cased; `__proto__` and the like cannot match), 50 values a touch, 20 click ids;
 //   * texts of 1 to 500 characters with no control character, no `\u0000` and no half surrogate pair (well-formed.ts): an
@@ -33,6 +34,9 @@ const ADDRESS_MAX = 2000;
 const RAW_ADDRESS_MAX = 8192;
 const DATE_TEXT_MAX = 64;
 const VISITOR = /^[A-Za-z0-9_-]{1,64}$/;
+/** M15-S7: as the identifier rows' checks (current.sql, schema 108) */
+const SITE_VISITOR = /^[A-Za-z0-9._:-]{6,100}$/;
+const WHATSAPP_REF = /^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/;
 const NAME = /^[a-z][a-z0-9_]{0,63}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -80,6 +84,10 @@ export interface StoredTouch {
 /** The visit as it is stored beside the answers: the wire shape, cleaned. */
 export interface StoredVisit {
   readonly visitor_id?: string;
+  /** M15-S7 decision 14: the website's own visitor id (getVisit(), mode `site_id`); 6-100 of `A-Za-z0-9._:-` */
+  readonly site_visitor_id?: string;
+  /** M15-S7 decision 14: this page's WhatsApp code after a tap (mode `auto`), in its normal form */
+  readonly whatsapp_ref?: string;
   readonly first?: StoredTouch;
   readonly latest?: StoredTouch;
   readonly click_ids?: Readonly<Record<string, string>>;
@@ -199,6 +207,8 @@ export function readVisitEnvelope(input: unknown): VisitEnvelope {
     let dropped = 0;
     const v: {
       visitor_id?: string;
+      site_visitor_id?: string;
+      whatsapp_ref?: string;
       first?: StoredTouch;
       latest?: StoredTouch;
       click_ids?: Record<string, string>;
@@ -207,6 +217,17 @@ export function readVisitEnvelope(input: unknown): VisitEnvelope {
     if (input.visitor_id !== undefined && input.visitor_id !== null) {
       if (typeof input.visitor_id === 'string' && VISITOR.test(input.visitor_id))
         v.visitor_id = input.visitor_id;
+      else dropped++;
+    }
+    // M15-S7 decision 14 (review M6): the checked marks only, as the identifier rows' own checks; anything else is dropped
+    if (input.site_visitor_id !== undefined && input.site_visitor_id !== null) {
+      if (typeof input.site_visitor_id === 'string' && SITE_VISITOR.test(input.site_visitor_id))
+        v.site_visitor_id = input.site_visitor_id;
+      else dropped++;
+    }
+    if (input.whatsapp_ref !== undefined && input.whatsapp_ref !== null) {
+      const ref = typeof input.whatsapp_ref === 'string' ? input.whatsapp_ref.trim().toUpperCase() : '';
+      if (WHATSAPP_REF.test(ref)) v.whatsapp_ref = ref;
       else dropped++;
     }
     for (const kind of ['first', 'latest'] as const) {
@@ -293,6 +314,8 @@ export function toLeadVisit(stored: unknown): LeadVisit | undefined {
   const latest = leadTouch(v.latest);
   return {
     ...(v.visitor_id !== undefined ? { visitorId: v.visitor_id } : {}),
+    ...(v.site_visitor_id !== undefined ? { siteVisitorId: v.site_visitor_id } : {}),
+    ...(v.whatsapp_ref !== undefined ? { whatsappRef: v.whatsapp_ref } : {}),
     ...(first ? { first } : {}),
     ...(latest ? { latest } : {}),
     ...(v.click_ids !== undefined ? { clickIds: { ...v.click_ids } } : {}),
