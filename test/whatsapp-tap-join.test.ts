@@ -52,8 +52,9 @@ let siteB: Awaited<ReturnType<JoinRig['site']>>;
 beforeAll(async () => {
   rig = await startJoinRig();
   pg = rig.pg;
-  A = await rig.tenant('Tap Join A', 'AE');
-  B = await rig.tenant('Tap Join B', 'IN');
+  // "make leads from new WhatsApp chats" off (on by default since M15-S7-4): this file is about the join and the fill
+  A = await rig.tenant('Tap Join A', 'AE', { chatLeads: false });
+  B = await rig.tenant('Tap Join B', 'IN', { chatLeads: false });
   // the same website domain in both businesses
   siteA = await rig.site(A, { origins: [ORIGIN_SHOP], name: 'Join Site A' });
   siteB = await rig.site(B, { origins: [ORIGIN_SHOP], name: 'Join Site B' });

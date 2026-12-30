@@ -30,7 +30,8 @@ let siteA: Awaited<ReturnType<JoinRig['site']>>;
 beforeAll(async () => {
   rig = await startJoinRig();
   pg = rig.pg;
-  A = await rig.tenant('Tap Repairs A', 'AE');
+  // "make leads from new WhatsApp chats" off (on by default since M15-S7-4): this file is about the join and the fill
+  A = await rig.tenant('Tap Repairs A', 'AE', { chatLeads: false });
   siteA = await rig.site(A, { origins: [ORIGIN_SHOP] });
 }, 120_000);
 afterAll(async () => rig?.stop());
