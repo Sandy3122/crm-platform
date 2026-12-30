@@ -7,6 +7,7 @@
 import type { FastifyReply } from 'fastify';
 import type { PlatformTx } from '../../db/index.ts';
 import { InvalidEmail, normalizeEmail } from '../../identity/index.ts';
+import { mailErrorCode } from '../../mail/index.ts';
 import {
   ActivityFilterError,
   type ActivityFilters,
@@ -130,8 +131,12 @@ export function opsTeamRoutes(router: OpsRouter): void {
       // after the commit; a failed send is an event code only (never the address), and the owner can invite again
       void deps.mailer
         .sendOperatorInvite({ to: normalizeEmail(req.body.email), consoleUrl: `https://${deps.host}` })
-        .catch(() =>
-          deps.log.error('ops.mail_failed', { error_code: 'mail_failed', reason_code: 'operator_invite' }),
+        .catch((e) =>
+          deps.log.error('ops.mail_failed', {
+            error_code: 'mail_failed',
+            reason_code: 'operator_invite',
+            cause_code: mailErrorCode(e),
+          }),
         );
       // a person still invited gets the invite again (200); a new operator is 201
       return reply.code(resent ? 200 : 201).send(made);
