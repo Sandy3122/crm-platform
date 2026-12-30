@@ -425,8 +425,9 @@ export function registerInquiryRoutes(
         : {}),
     }));
   }
+  /** the read of one Lead (`GET /v1/inquiries/{id}`): the only answer with the website marks and the label */
   const presentOne = async (p: PipelineContext, rec: InquiryRecord) =>
-    (await present(p, await listFieldDefinitions(p.tx, 'inquiry'), [rec]))[0];
+    (await present(p, await listFieldDefinitions(p.tx, 'inquiry'), [rec], true))[0];
 
   /** The caller's custom values by field key -> by definition id; an unknown key is refused without echoing it. */
   function customByDefinition(defs: FieldDefinition[], given: Record<string, unknown> | undefined) {
@@ -1018,7 +1019,7 @@ export function registerInquiryRoutes(
       pipeline.run(req, async (p) => {
         const rec = await visible(p, req, req.params.id);
         reply.header('etag', `"${rec.version}"`);
-        return (await present(p, await listFieldDefinitions(p.tx, 'inquiry'), [rec], true))[0];
+        return presentOne(p, rec);
       }),
   );
 
