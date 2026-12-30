@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils';
 import { entityLabel, msg } from '@/nav/labels';
 import { useLocations } from '@/records/lookups';
 import { lower, t } from '@/records/t';
+import { returningOf, WebsiteMatchLine } from '@/records/website-match';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
 import { nowMs, useNow } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
@@ -547,6 +548,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
         >
           {assignedWord}
         </p>
+        <WebsiteMatchLine match={thread.website_match} returning={returningOf(thread)} />
         <div className="flex flex-wrap items-center gap-2">
           {me !== null && !assignedToMe ? (
             <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('assign', me)}>

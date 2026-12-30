@@ -17,6 +17,7 @@ import { RowLink } from '@/records/load-more-table';
 import { unknownStage, useLocations, useStages } from '@/records/lookups';
 import { RecordDetail } from '@/records/record-states';
 import { lower, t } from '@/records/t';
+import { returningOf, WebsiteMatchSection } from '@/records/website-match';
 import { LeadActions } from './actions';
 import { type Lead, LeadHeader, sourceLabel, unknownReason, useLeadRecord, useLostReasons } from './shared';
 import { LeadVisit } from './visit';
@@ -97,6 +98,7 @@ function Overview({ lead }: { lead: Lead }) {
             ]}
           />
         </RecordSection>
+        <WebsiteMatchSection match={lead.website_match} returning={returningOf(lead)} />
         <LeadVisit id={lead.id} locationId={lead.location_id} />
       </RecordBody>
     </RecordPage>
