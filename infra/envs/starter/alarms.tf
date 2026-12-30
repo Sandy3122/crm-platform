@@ -119,7 +119,7 @@ resource "aws_cloudwatch_metric_alarm" "heartbeat" {
 resource "aws_cloudwatch_log_metric_filter" "master_login" {
   name           = "${local.name_prefix}-master-login"
   log_group_name = module.database.log_group_name
-  pattern        = "\"connection authorized: user=crm_master\""
+  pattern        = "\"connection authorized: user=crm_master \""
   metric_transformation {
     name      = "MasterUserLogins"
     namespace = "CRM/Starter"

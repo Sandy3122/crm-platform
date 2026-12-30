@@ -22,7 +22,10 @@ locals {
   parameters = merge(local.private_log_settings, {
     "rds.force_ssl"            = "1"
     "rds.log_retention_period" = "10080" # minutes: 7 days, the longest RDS allows
-    log_connections            = "1"     # for the alarm on a login of the master user (modules/observability)
+    # for the alarm on a login of the master user (modules/observability). PostgreSQL 18 takes a list of stages, no longer 1:
+    # RDS refused "1" on 2026-12-30 (allowed: receipt, authentication, authorization, setup_durations, all). "authorization"
+    # writes the line the alarm reads, "connection authorized: user=... database=..."
+    log_connections = "authorization"
   })
 }
 
