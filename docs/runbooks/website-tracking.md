@@ -15,7 +15,9 @@
 A fifth thing, if the business has a WhatsApp button: when a customer taps it, the message the customer is about to send gets a
 short reference code on its last line (for example `Ref: K7M2Q-9XWRT`). The customer can delete the code before sending; then the
 message still arrives, but without the campaign it came from. The code only joins the message to the visit and is worthless after
-that.
+that. Under Integrations, WhatsApp, Website tracking, each website picks one of three setups (section 5): only the buttons your
+developer marked (the default), every WhatsApp button the script finds by itself, or no code at all because your website already
+puts its own visitor ID in the message.
 
 Everything below is **for your web developer**.
 
@@ -102,7 +104,10 @@ waits for consent and the page has not given it, the page called `consent(false)
 form to `POST /v1/public/forms/{form_key}/submissions` (browser) or `POST /v1/form-submissions` (your server, pass on what the browser
 gave you). A missing or broken visit never stops the form.
 
-Shape: `{ visitor_id, first, latest, click_ids, clicked_at }`; `first` and `latest` are `{ at, page, referrer, values }`.
+Shape: `{ visitor_id, first, latest, click_ids, clicked_at, site_visitor_id, whatsapp_ref }`; `first` and `latest` are
+`{ at, page, referrer, values }`. The last two are there only when known (section 5): `site_visitor_id` is your website's own
+visitor ID (setup "my site has its own ID"), read again at every call; `whatsapp_ref` is this page's WhatsApp code after a tap
+(setup "find my buttons"). A server from before M15-S7 drops both.
 
 Before the settings arrive (slow, blocked, 429 or an error) the mode is not known. Then `getVisit()` gives only the `utm_` values of
 this page from memory, also when the business waits for consent: no click id, no visitor id, no cookie, and nothing is read or kept in
@@ -112,6 +117,19 @@ A hidden form field named like a click id (for example `gclid`) is moved into th
 answers unless your form map uses it.
 
 ## 5. The WhatsApp button
+
+Each website has one WhatsApp setup (Integrations, WhatsApp, Website tracking). The script line is the same for all three.
+
+| Setup | Mode | What the script does |
+|---|---|---|
+| Only marked buttons (default) | `marked` | Links marked `data-crm-whatsapp` get the code (5.1). Nothing else. |
+| Find my WhatsApp buttons by itself | `auto` | As `marked`, and also every other WhatsApp link with a phone number, and `window.open` of one (5.2). |
+| My site already adds its own visitor ID | `site_id` | No link and no text ever changes. At a WhatsApp click the script reads your ID and sends it with the visit (5.3). |
+| My developer will connect it | any | The JavaScript calls of 5.4, in every mode. |
+
+A copy of the script from before this change behaves as `marked` in every setup; it is replaced within about an hour.
+
+### 5.1 Marked links (every mode but `site_id`)
 
 Mark the business's own WhatsApp link with `data-crm-whatsapp`. Only marked links are changed, so a share button or somebody else's
 number is never touched:
@@ -141,6 +159,64 @@ What happens when a visitor clicks it (also with the keyboard or a middle click;
 - Accepted addresses: `https://wa.me/...`, `https://api.whatsapp.com/...`, `https://web.whatsapp.com/...` and `whatsapp://...`.
   Anything else opens unchanged.
 
+### 5.2 `auto`: the script finds the WhatsApp buttons
+
+Nothing to mark. At every click (and middle click) the script looks at the link that was pressed, also links your page adds later
+and links in a single-page app, because it listens once on the whole document:
+
+- A link to `https://wa.me/<number>`, `https://api.whatsapp.com/send?phone=<number>`, `https://web.whatsapp.com/send?phone=<number>`
+  or `whatsapp://send?phone=<number>` gets the code exactly as a marked link (5.1), and the link gets its own address back right
+  after the click. The number is read as digits (a `+`, spaces, brackets or dashes in `phone=` are ignored), 7 to 15 of them.
+- If the business listed its WhatsApp numbers, only links to those numbers get the code. With no number listed, any number does.
+- A link **without a phone number** is never touched: "share on WhatsApp" links (`wa.me/?text=...`, `send?text=...`), group invites
+  (`chat.whatsapp.com`) and anything that is not WhatsApp.
+- A link marked `data-crm-whatsapp` still gets the code, whatever its number: you marked it.
+- `window.open` of such an address (most chat widgets) gets the same code: the script wraps `window.open` once and calls the original
+  with the same arguments, only the address changed. Any fault inside the script calls the original with the original arguments.
+- A page that sets `location.href` to WhatsApp cannot be seen. Use `crmTracking.whatsapp(url)` there (5.4).
+
+### 5.3 `site_id`: your site already adds its own visitor ID
+
+For a website whose own tracker already writes a visitor ID into the WhatsApp message. The script **never changes any link or
+text**, marked links included: no `Ref:` line ever.
+
+Set in the CRM, per website: where the ID is, and its pattern.
+
+- Where: a `localStorage` key, a `sessionStorage` key, a cookie name, or a page variable (`global`): a dotted path of at most 5
+  names, such as `myTracker.visitorId`, from `window`. If the path ends at a function, the script calls it once with no arguments,
+  inside try/catch, and uses a string answer only. A path may not start at the browser's own objects (`window`, `document`,
+  `location`, `navigator`, the storages and the like), and a built-in function is never called. A variable made with `let` or
+  `const` at the top of a script is not on `window` and cannot be read; put it on an object, or use a storage key.
+- The pattern: the server checks it and gives the script the checked form. The ID is used only when the **whole** value matches it
+  and has 6 to 100 signs of `A-Z a-z 0-9 . _ : -`.
+
+What happens at a click on a WhatsApp link of the business (the same links as 5.2, a marked WhatsApp link, `window.open` of one, or
+`crmTracking.whatsapp(url)`):
+
+- The script reads the ID at once, again at the end of the same click (after your tracker's own click code, which may make the ID
+  only then) and once more a moment later. When one of them finds it, the ID and the visit go to the CRM in the background
+  (`{"site_id": "...", "visit": {...}}`, `keepalive`, no cookie, no `Referer`), once per click. The link is never waited for or
+  stopped.
+- When the page is hidden or closed, the script only reads the ID into this browser's own record, so the next click has it even if
+  your tracker is slow then. **Nothing is sent when the page is hidden or closed**, and nothing is sent for a visitor who never
+  clicks WhatsApp or sends a form.
+- The CRM keeps only a fingerprint of (website, ID) with the visit, for at most 7 days. When the customer's message carrying that
+  ID arrives, it joins the newest visit recorded before the message, once.
+- `getVisit()` carries the ID as `site_visitor_id` (read again at every call), so a form lead has it too.
+- Consent is the same as for codes: with "wait for cookie consent" and no consent yet, the ID is not read, kept or sent.
+
+### 5.4 For your developer: the JavaScript calls
+
+Guard every call with `window.crmTracking ?` (the script may be blocked). None of them ever throws.
+
+`crmTracking.ready(callback)` calls `callback({ loaded, whatsapp })` once the settings request is over (at once if it already is):
+`loaded` is `false` when the settings did not load (then nothing is tracked), `whatsapp` is `marked`, `auto` or `site_id`. A
+callback that throws does not stop the others. If the settings request never ends, the callback is not called.
+
+```js
+if (window.crmTracking) window.crmTracking.ready(function (info) { /* info.whatsapp: 'marked' | 'auto' | 'site_id' */ });
+```
+
 For a button the script cannot reach (a button that opens WhatsApp from your own code), ask for the address instead:
 
 ```js
@@ -148,7 +224,8 @@ var url = window.crmTracking ? window.crmTracking.whatsapp('https://wa.me/971500
 window.open(url, '_blank', 'noopener');
 ```
 
-`whatsapp(url)` gives the address with the code at once, or the same address when anything is missing. Use it also when your page stops
+`whatsapp(url)` gives the address with the code at once, or the same address when anything is missing. In `site_id` it gives the
+same address and records the visit with your ID, as a click does. Use it also when your page stops
 the click and opens the link itself a moment later ("count the click, then go"): by then the link has its clean address again.
 
 When there is **no code**, the link opens exactly as before: the script is blocked or broken, the settings did not load, the business
@@ -169,7 +246,8 @@ unproven until a real ad click.
 
 ## 6. Limits to know
 
-- A page that changes its address without loading (a single-page app) is read once, at load.
+- A page that changes its address without loading (a single-page app) is read once, at load. Its WhatsApp clicks are still seen.
+- The script writes nothing to the browser console, ever; check a setup with the live check on the Website tracking page.
 - The settings request carries an `Origin` header only when the page is on another origin than the CRM. Host your pages on your own
   website (the normal case) and list that origin in the website's allowed origins.
 - The server host should not keep the visitor's IP address or `Referer` for `/t/` requests in its access logs.
