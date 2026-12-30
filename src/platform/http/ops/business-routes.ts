@@ -21,7 +21,7 @@ import {
   MAX_PAGE_SIZE,
   recentBusinessActions,
 } from '../../ops/businesses.ts';
-import { decideOps, recordOpsRefusal, runBusinessSteps } from '../../ops/index.ts';
+import { causeCodeOf, decideOps, recordOpsRefusal, runBusinessSteps } from '../../ops/index.ts';
 import { tenantStateOf } from '../../tenancy/index.ts';
 import { isPartnerCode, sandboxTenantId } from '../../tenancy/sandbox-id.ts';
 import { type OpsContext, OpsProblem, type OpsRouter, type OpsRoutes } from './router.ts';
@@ -124,6 +124,17 @@ const byOf = (ctx: OpsContext) => ({
 export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoutes {
   return (router: OpsRouter) => {
     const { db, clock, log } = router.deps;
+
+    /**
+     * M15-S4: a business that could not be made, logged with the step that failed (the route's own step, or the
+     * provisioning step inside it) and a safe cause code (causeCodeOf: an SQLSTATE, a class name or a refusal code).
+     */
+    const createFailed = (e: unknown, step: string) =>
+      log.error('ops.business_create_failed', {
+        error_code: 'business_incomplete',
+        step: e instanceof BusinessIncomplete ? `${step}.${e.step}` : step,
+        cause_code: causeCodeOf(e),
+      });
 
     /** The list answer, with each business that could not be read logged by id and error code (never failing the list). */
     const listAnswer = async (filter: BusinessFilter) => {
@@ -265,6 +276,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
         }
         const businessId = uuidv7();
         const by = byOf(ctx);
+        let step = 'activity_log';
         try {
           await runBusinessSteps(
             db,
@@ -272,6 +284,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
             ctx.actor,
             { action: 'business.create', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
             async () => {
+              step = 'provision';
               try {
                 await ports.create({
                   businessId,
@@ -287,6 +300,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
               } catch (e) {
                 refusalAnswer(e);
               }
+              step = 'invite';
               await ports.invites.invite({
                 tenantId: businessId,
                 email: adminEmail,
@@ -298,7 +312,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
           );
         } catch (e) {
           if (e instanceof BusinessIncomplete || !(e instanceof OpsProblem)) {
-            log.error('ops.business_create_failed', { error_code: 'business_incomplete' });
+            createFailed(e, step);
             throw new OpsProblem('internal_error');
           }
           throw e;
@@ -337,6 +351,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
         const businessId = sandboxTenantId(b.partner, number);
         const by = byOf(ctx);
         let made = false;
+        let step = 'activity_log';
         try {
           await runBusinessSteps(
             db,
@@ -344,6 +359,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
             ctx.actor,
             { action: 'business.create_sandbox', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
             async () => {
+              step = 'provision';
               try {
                 made = (
                   await ports.createTest({
@@ -357,6 +373,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
               } catch (e) {
                 refusalAnswer(e);
               }
+              step = 'invite';
               if (made)
                 await ports.invites.invite({
                   tenantId: businessId,
@@ -369,7 +386,7 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
           );
         } catch (e) {
           if (e instanceof BusinessIncomplete || !(e instanceof OpsProblem)) {
-            log.error('ops.business_create_failed', { error_code: 'business_incomplete' });
+            createFailed(e, step);
             throw new OpsProblem('internal_error');
           }
           throw e;
