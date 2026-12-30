@@ -265,16 +265,23 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
 
   // --- whitelist parsers: each returns new objects made only of named fields; the raw value is not kept ---------------
 
+  /**
+   * One template entry, or undefined for a malformed one (no id, name or language). M15-S5: Gallabox's documented template
+   * objects (`_id, name, language, category, status, components`) may carry no `channelId` or `accountId`; such a template
+   * belongs to the account (and channel) that was asked, so the field is undefined here and the caller counts it as ours.
+   */
   function parseTemplate(
     raw: unknown,
-  ): { template: ProviderTemplate; channelId: string; accountId: string } | undefined {
+  ):
+    | { template: ProviderTemplate; channelId: string | undefined; accountId: string | undefined }
+    | undefined {
     if (!isObj(raw)) return undefined;
     const id = str(raw.id) ?? str(raw._id);
     const name = str(raw.name);
     const language = str(raw.language);
     const channelId = str(raw.channelId);
     const accountId = str(raw.accountId);
-    if (!id || !name || !language || !channelId || !accountId) return undefined;
+    if (!id || !name || !language) return undefined;
     return {
       channelId,
       accountId,
@@ -288,10 +295,16 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     };
   }
 
-  /** The template list for the account: only OUR channel's templates, and the four health fields of our channel's record. */
+  /**
+   * The template list for the account: only OUR channel's templates, and the four health fields of our channel's record.
+   * `others` counts the well-formed templates that name ANOTHER channel or account (so the keys see an account whose
+   * templates are not ours); `malformed` counts the entries skipped as unreadable. Neither is ever an error.
+   */
   async function readTemplates(): Promise<{
     templates: ProviderTemplate[];
     health: ChannelHealth | undefined;
+    others: number;
+    malformed: number;
   }> {
     const body = await call('GET', `/devapi/accounts/${enc(opts.accountId)}/whatsappTemplates`);
     // an answer that is not a list is not an empty list: reading it as empty would shrink the templates silently
@@ -299,9 +312,22 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     const items = body;
     const templates: ProviderTemplate[] = [];
     let health: ChannelHealth | undefined;
+    let others = 0;
+    let malformed = 0;
     for (const raw of items) {
       const t = parseTemplate(raw);
-      if (!t || t.channelId !== opts.channelId || t.accountId !== opts.accountId) continue;
+      if (!t) {
+        malformed++;
+        continue;
+      }
+      // a template that names no channel or account belongs to the one asked; one that names another is not ours
+      if (
+        (t.channelId !== undefined && t.channelId !== opts.channelId) ||
+        (t.accountId !== undefined && t.accountId !== opts.accountId)
+      ) {
+        others++;
+        continue;
+      }
       templates.push(t.template);
       const recordId =
         isObj(raw) && isObj(raw.channel) ? (str(raw.channel.id) ?? str(raw.channel._id)) : undefined;
@@ -331,7 +357,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         accountStatus: undefined,
         broadcastLimit: undefined,
       };
-    return { templates, health };
+    return { templates, health, others, malformed };
   }
 
   function checkPhone(c: ContactRef): string {
@@ -498,12 +524,23 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         broadcastLimit: undefined,
       };
       try {
-        // The check is scoped to OUR channel and account: keys that work but belong to another account, or a channel
-        // id the account does not own, find none of their templates here and are not ok (M4-03 audit, item 1).
-        return (await readTemplates()).health ?? down;
+        const read = await readTemplates();
+        if (read.health) return read.health;
+        // The check is scoped to OUR channel and account: keys that work but see only templates that name another channel
+        // or account do not own this channel, and are not ok (M4-03 audit, item 1): connecting would claim a channel id
+        // that may be another business's.
+        if (read.others > 0) return { ...down, problem: 'not_found' };
+        // M15-S5: the keys work and the account lists no template of anyone (or none we can read): not a failure. The
+        // business may connect; its template list then shows no approved template, and the screen warns about that.
+        return { ...down, ok: true };
       } catch (e) {
-        if (e instanceof MessagingError) return down;
-        throw e;
+        if (!(e instanceof MessagingError)) throw e;
+        // M15-S5: three causes told apart (never a body, a URL or a text): wrong keys, an account or channel Gallabox
+        // does not know, and Gallabox not reachable. Anything else stays without a cause (the caller's fixed code).
+        if (e.code === 'auth_failed') return { ...down, problem: 'auth_failed' };
+        if (e.code === 'not_found') return { ...down, problem: 'not_found' };
+        if (e.code === 'unavailable' || e.code === 'rate_limited') return { ...down, problem: 'unavailable' };
+        return down;
       }
     },
   };

@@ -162,6 +162,7 @@ export {
 export type {
   ChannelCapabilities,
   ChannelHealth,
+  ChannelHealthProblem,
   ConsentMirror,
   ContactRef,
   MessageStatus,
