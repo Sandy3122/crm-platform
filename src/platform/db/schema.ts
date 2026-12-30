@@ -2461,15 +2461,15 @@ export interface InquiryFirstTouchIdentifierTable {
   // names only added; null: a row from before 000097 or an older export (the age rule applies). Erased with the row.
   had_click_ids: ColumnType<string[] | null, string[] | null | undefined, string[] | null>;
   // M15-S7 (schema 108): the site's own visitor id and the WhatsApp code that brought the Lead (filled or emptied, never
-  // changed), and its New / Returning label, written with the Lead (no update right)
+  // changed), and its New / Returning label, written with the Lead and afterwards only emptied (a trigger)
   site_visitor_id: ColumnType<string | null, string | null | undefined, string | null>;
   whatsapp_ref: ColumnType<string | null, string | null | undefined, string | null>;
   returning_kind: ColumnType<
     'new' | 'known_number' | 'same_visitor' | null,
     'new' | 'known_number' | 'same_visitor' | null | undefined,
-    never
+    null
   >;
-  same_visitor_lead_id: ColumnType<string | null, string | null | undefined, never>;
+  same_visitor_lead_id: ColumnType<string | null, string | null | undefined, null>;
 }
 
 /** M16-02: the first or the latest touch of the visit that made a Lead; insert only */

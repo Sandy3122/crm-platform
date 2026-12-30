@@ -17,52 +17,21 @@
 --  * conversation.conversation_visit: `visitor_id`, the tracking script's visitor id of the joined visit, so an earlier chat of
 --    the same visitor can be found (inquiry.touch already has it for leads).
 --  * Four partial indexes for "seen before": the site id on both identifier tables and the visitor id on conversation_visit and
---    inquiry.touch.
+--    inquiry.touch; and one on same_visitor_lead_id, for the erasure that empties a label naming the erased lead.
 -- Expand only and re-runnable. Code of schema 107 never reads the new table or columns; its inserts leave the new columns empty
--- and its updates of the identifier rows never name them. The new build reads the website's new columns through one function
--- that falls back to `marked` on schema 107 (42703), so SUPPORTED_SCHEMA.min may stay 107.
+-- and its updates of the identifier rows never name them. The new build asks `platform.schema_version() >= 108` once
+-- (websiteWhatsappReady) before it names any new column: below that, a website reads as `marked`, a WhatsApp change is refused
+-- and the erasure leaves the label alone, so SUPPORTED_SCHEMA.min may stay 107.
 -- No backfill: conversation_visit.visitor_id of older rows stays empty (no WhatsApp number is connected yet anywhere, so the
 -- table is empty in every deployment).
 -- Locks: ADD COLUMN with a constant default or none changes the catalogue only (a brief ACCESS EXCLUSIVE, bounded by
 -- lock_timeout); each CHECK is added NOT VALID and validated afterwards. The indexes on the new columns are partial over values
--- that are all still null (nothing to index); inquiry.touch holds two rows per lead with a visit, and a guard stops the
--- migration when it is over 256 MB (build that index concurrently in a file of its own then). Give up loudly rather than queue.
+-- that are all still null (nothing to index), but each build still reads its whole table under a SHARE lock: a guard stops
+-- the migration when inquiry.touch, inquiry.first_touch_identifier or conversation.conversation_identifier is over 256 MB
+-- (build that index concurrently in a file of its own then), or when an earlier concurrent build left the index invalid.
+-- The website's settings come last, just before the version, so the tables of the inbox are done first.
+-- Give up loudly rather than queue.
 set local lock_timeout = '5s';
-
--- ---- inbound.website: the WhatsApp settings ----------------------------------------------------------------------------
-alter table inbound.website
-  add column if not exists whatsapp_mode text not null default 'marked',
-  add column if not exists whatsapp_numbers text[] not null default '{}',
-  add column if not exists site_id_source text,
-  add column if not exists site_id_name text,
-  add column if not exists site_id_pattern text,
-  add column if not exists last_whatsapp_click_at timestamptz,
-  add column if not exists last_whatsapp_match_at timestamptz;
-
-do $m15_s7_website$
-begin
-  if not exists (select 1 from pg_constraint where conname = 'website_whatsapp_check'
-                  and conrelid = 'inbound.website'::regclass) then
-    alter table inbound.website add constraint website_whatsapp_check check (
-      whatsapp_mode in ('marked', 'auto', 'site_id')
-      and cardinality(whatsapp_numbers) <= 10
-      and array_position(whatsapp_numbers, null) is null
-      and array_to_string(whatsapp_numbers, ',') ~ '^([1-9][0-9]{6,14}(,[1-9][0-9]{6,14})*)?$'
-      and (site_id_source is null or site_id_source in ('local_storage', 'session_storage', 'cookie', 'global'))
-      and (site_id_name is null or (char_length(site_id_name) between 1 and 100 and site_id_name !~ '[\x01-\x1f\x7f-\x9f]'))
-      and (site_id_pattern is null
-           or (char_length(site_id_pattern) between 1 and 200 and site_id_pattern !~ '[\x01-\x20\x7f-\x9f]'))
-      -- the three come together, and `site_id` needs them
-      and ((site_id_source is null) = (site_id_name is null) and (site_id_name is null) = (site_id_pattern is null))
-      and (whatsapp_mode <> 'site_id' or site_id_source is not null)
-    ) not valid;
-  end if;
-end
-$m15_s7_website$;
-alter table inbound.website validate constraint website_whatsapp_check;
-
-grant update (whatsapp_mode, whatsapp_numbers, site_id_source, site_id_name, site_id_pattern,
-              last_whatsapp_click_at, last_whatsapp_match_at) on inbound.website to crm_app;
 
 -- ---- inbound.whatsapp_site_visit: the visit of a click, under the fingerprint of the site's own id -----------------------
 do $m15_s7_visit$
@@ -182,32 +151,108 @@ create trigger first_touch_identifier_site_marks_fill_only
   before update of site_visitor_id, whatsapp_ref on inquiry.first_touch_identifier
   for each row execute function inquiry.site_marks_fill_only();
 
--- the label is written with the lead (insert); only the two marks may be filled later (a chat linked to the lead)
+-- The label is written with the lead (insert). Afterwards it may only be emptied: the erasure of the earlier lead it names
+-- empties `same_visitor_lead_id` wherever it points there (inquiry/commands.ts), for every role.
+create or replace function inquiry.returning_empty_only() returns trigger
+  language plpgsql
+  set search_path = pg_catalog
+  as $$
+begin
+  if (new.returning_kind is not null and new.returning_kind is distinct from old.returning_kind)
+     or (new.same_visitor_lead_id is not null and new.same_visitor_lead_id is distinct from old.same_visitor_lead_id) then
+    raise exception 'a lead''s new or returning label may only be emptied' using errcode = 'check_violation';
+  end if;
+  return new;
+end
+$$;
+revoke all on function inquiry.returning_empty_only() from public;
+drop trigger if exists first_touch_identifier_returning_empty_only on inquiry.first_touch_identifier;
+create trigger first_touch_identifier_returning_empty_only
+  before update of returning_kind, same_visitor_lead_id on inquiry.first_touch_identifier
+  for each row execute function inquiry.returning_empty_only();
+
+-- the two marks may be filled later (a chat linked to the lead); the label only emptied (above)
 grant update (site_visitor_id, whatsapp_ref) on conversation.conversation_identifier to crm_app;
-grant update (site_visitor_id, whatsapp_ref) on inquiry.first_touch_identifier to crm_app;
+grant update (site_visitor_id, whatsapp_ref, returning_kind, same_visitor_lead_id) on inquiry.first_touch_identifier to crm_app;
 grant update (visitor_id) on conversation.conversation_visit to crm_app;
 
 -- ---- "seen before": the look-ups of the New / Returning label --------------------------------------------------------------
 -- Partial indexes on plain columns (an expression index is not searched under row level security). Every value of the three new
--- columns is null now, so those build at once.
+-- columns is null now, so nothing is indexed, but each build reads its table. The guard, for each index on a table that may be
+-- large: an index that is there must be valid (a failed concurrent build leaves an invalid one that `if not exists` skips, as
+-- 000088 checks), and a missing one is built here only while its table is at most 256 MB.
+do $m15_s7_size$
+declare
+  t record;
+begin
+  for t in select * from (values
+             ('inquiry.touch', 'inquiry.touch_visitor'),
+             ('inquiry.first_touch_identifier', 'inquiry.first_touch_identifier_site_visitor'),
+             ('inquiry.first_touch_identifier', 'inquiry.first_touch_identifier_same_visitor'),
+             ('conversation.conversation_identifier', 'conversation.conversation_identifier_site_visitor')
+           ) as v (tbl, idx)
+  loop
+    if to_regclass(t.idx) is not null then
+      if not exists (select 1 from pg_index x where x.indexrelid = to_regclass(t.idx) and x.indisvalid) then
+        raise exception 'm15-s7: % is invalid: run "drop index concurrently if exists %" outside a transaction, then again',
+          t.idx, t.idx;
+      end if;
+    elsif pg_relation_size(t.tbl::regclass) > 256 * 1024 * 1024 then
+      raise exception 'm15-s7: % is over 256 MB: build % concurrently in a file of its own', t.tbl, t.idx;
+    end if;
+  end loop;
+end
+$m15_s7_size$;
 create index if not exists first_touch_identifier_site_visitor
   on inquiry.first_touch_identifier (tenant_id, site_visitor_id) where site_visitor_id is not null;
+-- the erasure of a lead empties the label of the leads that name it
+create index if not exists first_touch_identifier_same_visitor
+  on inquiry.first_touch_identifier (tenant_id, same_visitor_lead_id) where same_visitor_lead_id is not null;
 create index if not exists conversation_identifier_site_visitor
   on conversation.conversation_identifier (tenant_id, site_visitor_id) where site_visitor_id is not null;
 create index if not exists conversation_visit_visitor
   on conversation.conversation_visit (tenant_id, visitor_id) where visitor_id is not null;
-do $m15_s7_size$
-begin
-  if pg_relation_size('inquiry.touch') > 256 * 1024 * 1024 and to_regclass('inquiry.touch_visitor') is null then
-    raise exception 'm15-s7: inquiry.touch is over 256 MB: build inquiry.touch_visitor concurrently in a file of its own';
-  end if;
-end
-$m15_s7_size$;
 create index if not exists touch_visitor on inquiry.touch (tenant_id, visitor_id) where visitor_id is not null;
 
+-- ---- inbound.website: the WhatsApp settings ----------------------------------------------------------------------------
+alter table inbound.website
+  add column if not exists whatsapp_mode text not null default 'marked',
+  add column if not exists whatsapp_numbers text[] not null default '{}',
+  add column if not exists site_id_source text,
+  add column if not exists site_id_name text,
+  add column if not exists site_id_pattern text,
+  add column if not exists last_whatsapp_click_at timestamptz,
+  add column if not exists last_whatsapp_match_at timestamptz;
+
+do $m15_s7_website$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'website_whatsapp_check'
+                  and conrelid = 'inbound.website'::regclass) then
+    alter table inbound.website add constraint website_whatsapp_check check (
+      whatsapp_mode in ('marked', 'auto', 'site_id')
+      and cardinality(whatsapp_numbers) <= 10
+      and array_position(whatsapp_numbers, null) is null
+      and array_to_string(whatsapp_numbers, ',') ~ '^([1-9][0-9]{6,14}(,[1-9][0-9]{6,14})*)?$'
+      and (site_id_source is null or site_id_source in ('local_storage', 'session_storage', 'cookie', 'global'))
+      and (site_id_name is null or (char_length(site_id_name) between 1 and 100 and site_id_name !~ '[\x01-\x1f\x7f-\x9f]'))
+      and (site_id_pattern is null
+           or (char_length(site_id_pattern) between 1 and 200 and site_id_pattern !~ '[\x01-\x20\x7f-\x9f]'))
+      -- the three come together, and `site_id` needs them
+      and ((site_id_source is null) = (site_id_name is null) and (site_id_name is null) = (site_id_pattern is null))
+      and (whatsapp_mode <> 'site_id' or site_id_source is not null)
+    ) not valid;
+  end if;
+end
+$m15_s7_website$;
+alter table inbound.website validate constraint website_whatsapp_check;
+
+grant update (whatsapp_mode, whatsapp_numbers, site_id_source, site_id_name, site_id_pattern,
+              last_whatsapp_click_at, last_whatsapp_match_at) on inbound.website to crm_app;
+
+
 -- ============================================================================================================================
--- Schema 108 (SUPPORTED_SCHEMA { min: 107, latest: 108 }): the website routes and the public settings answer read the new
--- website columns through one function that falls back to `marked` on 107 (42703); the new table and identifier columns are
--- used only for a website in `auto` or `site_id` mode, which a 107 database cannot hold.
+-- Schema 108 (SUPPORTED_SCHEMA { min: 107, latest: 108 }): the build names a new column only after
+-- `platform.schema_version() >= 108` (websiteWhatsappReady); below that a website reads as `marked`. The new table and the
+-- identifier columns are used only for a website in `auto` or `site_id` mode, which a 107 database cannot hold.
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 108';
