@@ -135,9 +135,9 @@ export interface ChannelHealth {
   /**
    * M15-S5: why the check is not ok, when the adapter can tell: the keys were refused (`auth_failed`), the account or
    * the channel was not found or does not match the keys (`not_found`), or the provider could not be reached
-   * (`unavailable`: a timeout, a dropped connection, a 5xx, a rate limit or an unreadable list), or the keys work but the
-   * account lists no template at all (`no_templates`: not healthy, but a connect may go on and wait for the first message
-   * to prove the channel). Absent when ok, or when the adapter cannot say.
+   * (`unavailable`: a timeout, a dropped connection, a 5xx, a rate limit or an unreadable list), or the keys work but no
+   * template names this channel (`no_templates`: not healthy, but a connect may go on WITHOUT claiming the channel, and
+   * claims it when a template naming it is seen with the connection's own keys). Absent when ok, or when the adapter cannot say.
    */
   readonly problem?: ChannelHealthProblem;
 }

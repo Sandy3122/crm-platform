@@ -268,9 +268,10 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
   /**
    * One template entry, or undefined for a malformed one (no id, name or language). M15-S5: Gallabox's documented template
    * objects (`_id, name, language, category, status, components`) may carry no top-level `channelId` or `accountId`. The
-   * channel and account are then read from the nested records every listed template carries (facts file, section 11:
-   * `channel.id` / `channel._id` and `channel.accountId`, `account.id`); only a template that names none at all belongs
-   * to the account (and channel) that was asked, so the field is undefined here and the caller counts it as ours.
+   * facts file (section 11) says each listed template carries the whole channel record; it does not name that record's id
+   * fields, so `channel.id` / `channel._id`, `channel.accountId` and `account.id` are read as our fake and the docs
+   * example show them (to confirm on the first live call: facts file section 13). A template that names no channel or
+   * account at all is listed as the account's, but it never proves the channel (see `health`).
    */
   function parseTemplate(
     raw: unknown,
@@ -301,12 +302,14 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
 
   /**
    * The template list for the account: only OUR channel's templates, and the four health fields of our channel's record.
-   * `others` counts the well-formed templates that name ANOTHER channel or account (so the keys see an account whose
-   * templates are not ours); `malformed` counts the entries skipped as unreadable. Neither is ever an error.
+   * `health` is set only when a template NAMES our channel (top-level or nested): that is the proof, with these keys, that
+   * the channel is the account's. `unnamed` counts ours that name no channel; `others` the well-formed templates that name
+   * ANOTHER channel or account; `malformed` the entries skipped as unreadable. None of them is ever an error.
    */
   async function readTemplates(): Promise<{
     templates: ProviderTemplate[];
     health: ChannelHealth | undefined;
+    unnamed: number;
     others: number;
     malformed: number;
   }> {
@@ -316,6 +319,8 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     const items = body;
     const templates: ProviderTemplate[] = [];
     let health: ChannelHealth | undefined;
+    let unnamed = 0;
+    let named = 0;
     let others = 0;
     let malformed = 0;
     for (const raw of items) {
@@ -333,6 +338,11 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         continue;
       }
       templates.push(t.template);
+      if (t.channelId === undefined) {
+        unnamed++;
+        continue;
+      }
+      named++;
       const recordId =
         isObj(raw) && isObj(raw.channel) ? (str(raw.channel.id) ?? str(raw.channel._id)) : undefined;
       if (
@@ -352,8 +362,8 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         };
       }
     }
-    // a channel record the answer did not carry still counts as found when a template of ours was listed
-    if (!health && templates.length > 0)
+    // a channel record the answer did not carry still counts as found when a template naming our channel was listed
+    if (!health && named > 0)
       health = {
         ok: true,
         qualityRating: 'unknown',
@@ -361,7 +371,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         accountStatus: undefined,
         broadcastLimit: undefined,
       };
-    return { templates, health, others, malformed };
+    return { templates, health, unnamed, others, malformed };
   }
 
   function checkPhone(c: ContactRef): string {
@@ -529,17 +539,17 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
       };
       try {
         const read = await readTemplates();
+        // ok only with the proof: a template that names our channel, read with these keys
         if (read.health) return read.health;
         // The check is scoped to OUR channel and account: keys that work but see only templates that name another channel
         // or account do not own this channel, and are not ok (M4-03 audit, item 1): connecting would claim a channel id
         // that may be another business's.
-        if (read.others > 0) return { ...down, problem: 'not_found' };
-        // M15-S5: entries were listed but none could be read: Gallabox's answer is not usable, so the check is down (never
-        // healthy on an unreadable list)
-        if (read.malformed > 0) return { ...down, problem: 'unavailable' };
-        // M15-S5: the keys work and the account lists no template at all. Not ok (the periodic health check never reads an
-        // empty list as healthy), but `no_templates`: a connect goes on, waiting to claim the channel until its first
-        // message proves it (connection.ts, owner's choice 2026-12-30).
+        if (read.others > 0 && read.unnamed === 0) return { ...down, problem: 'not_found' };
+        // M15-S5: entries were listed but none could be read: Gallabox's answer is not usable (never healthy on it)
+        if (read.malformed > 0 && read.unnamed === 0) return { ...down, problem: 'unavailable' };
+        // M15-S5: the keys work but no template names our channel (none at all, or only templates naming no channel).
+        // `no_templates`: a connect goes on without claiming the channel, and claims it once a template naming it is seen
+        // with these keys (connection.ts, owner's choice 2026-12-30).
         return { ...down, problem: 'no_templates' };
       } catch (e) {
         if (!(e instanceof MessagingError)) throw e;
