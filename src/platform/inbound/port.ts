@@ -125,16 +125,30 @@ export interface InboundIdentityPort {
    */
   fillLaterAd?(req: LaterAdRequest): Promise<void>;
   /**
-   * M15-S7 (PADR-105; owner, 2026-12-30): the first message of a new thread makes a lead through the one lead intake, or links the
-   * thread to the person's open lead. Called by the processor only when the business's switch is on, inside the processing
-   * transaction and a savepoint. Optional so narrower test ports still fit; without it no chat makes a lead.
+   * M15-S7 (PADR-105; owner, 2026-12-30 and 2026-12-31): a message whose thread names no open lead makes a lead through the one
+   * lead intake, or links the thread to the person's open lead; a thread linked to an open lead is left alone (`skipped`). Called
+   * by the processor only when the business's switch is on, inside the processing transaction and a savepoint. Optional so
+   * narrower test ports still fit; without it no chat makes a lead.
    */
   chatLead?(req: ChatLeadRequest): Promise<ChatLeadResult>;
+  /**
+   * M15-S7 (owner, 2026-12-31, PADR-105 amendment B): the website's own visitor id a message carried with no visit recorded for it,
+   * on the thread's empty identifier place (and its open lead's). Answers whether it was written. In a savepoint. Optional so
+   * narrower test ports still fit.
+   */
+  markSiteVisitor?(req: SiteVisitorMarkRequest): Promise<boolean>;
 }
 
-/** M15-S7: what the thread's first message brings to a lead. Never logged. */
+/** M15-S7 amendment B: the id a message carried. Never logged. */
+export interface SiteVisitorMarkRequest extends InboundCall {
+  readonly conversationId: string;
+  /** it matched a `site_id` website's pattern */
+  readonly siteVisitorId: string;
+}
+
+/** M15-S7: what the message brings to a lead. Never logged. */
 export interface ChatLeadRequest extends InboundCall {
-  /** the new thread (attached to one Contact, else nothing is made) */
+  /** the sender's thread (attached to one Contact, else nothing is made) */
   readonly conversationId: string;
   /** the inbox entry: the lead's reference */
   readonly inboxId: string;
@@ -146,11 +160,14 @@ export interface ChatLeadRequest extends InboundCall {
   readonly knownNumber: boolean;
   /** the message came from a click-to-WhatsApp ad (a referral) */
   readonly adClick: boolean;
+  /** the thread's ad and visit may be copied to the lead (they are this message's: a new thread, or a visit it joined) */
+  readonly fills: boolean;
   /** when the message was sent (never later than now): the lead's first-touch time */
   readonly sentAt: Date;
-  /** the website visit the message joined (in memory only, the join of this same run), if any */
+  /** the website visit the message joined, or only the website's own id it carried (in memory only, this same run), if any */
   readonly joined?: {
-    readonly visit: unknown;
+    /** undefined: the id was in the message but no click was recorded (amendment B) */
+    readonly visit: unknown | undefined;
     readonly visitorId: string | undefined;
     readonly siteVisitorId: string | undefined;
     readonly whatsappRef: string | undefined;
@@ -159,7 +176,7 @@ export interface ChatLeadRequest extends InboundCall {
 
 /**
  * `created`: a new lead, the thread linked to it; `linked`: the thread linked to the person's open lead; `erased`: the number belongs
- * to an erased person, nothing made; `skipped`: nothing to do (a thread held for staff, detached, or already linked).
+ * to an erased person, nothing made; `skipped`: nothing to do (a thread held for staff, detached, or linked to an open lead).
  */
 export type ChatLeadResult =
   | {
@@ -248,6 +265,9 @@ export interface LeadVisitTouch {
  */
 export interface LeadVisit {
   readonly visitorId?: string;
+  /** M15-S7 decision 14: the website's own visitor id and the WhatsApp code the visit carried (checked); never logged */
+  readonly siteVisitorId?: string;
+  readonly whatsappRef?: string;
   readonly first?: LeadVisitTouch;
   readonly latest?: LeadVisitTouch;
   readonly clickIds?: Readonly<Record<string, string>>;
