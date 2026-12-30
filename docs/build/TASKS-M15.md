@@ -489,3 +489,37 @@ so a change applies without a restart (the API at once, the workers within the w
   rest are follow-ups.
 - [ ] Follow-up: the old and new origin in the activity record itself: a nullable `detail jsonb` on `platform.operator_action`, written only for the two Unite host actions through
   `recordOperatorAction` (a migration: owner's yes). Until then the log line above is the record.
+
+## M15-S4: Clearer error logs (owner, 2026-12-30)
+Status: built 2026-12-30 (branch `m15-error-logs-gallabox`, from `m15-unite-live-hosts`) · No migration · No API change
+
+On the live server two failures were logged without their cause. Now every failure line carries a safe cause code, never a message text, an address or a name.
+
+- [x] Mail: `mailErrorCode` (`src/platform/mail/delivery.ts`) is the one way to turn a failed send into a code (the sender's `EAUTH`, `ETLS`, `ESOCKET`, ... or `error`). Every `onMailFailure`
+  callback now gets it, and every `*.mail_failed` line logs it as `cause_code`: `ops.mail_failed` (operator code, sign-in notice, operator invite), `identity.mail_failed`, `signup.mail_failed`,
+  `invite.mail_failed`, `second_factor.mail_failed`.
+- [x] Making a business (`POST /ops/v1/businesses`, `/businesses/test`): `ops.business_create_failed` logs `step` (`activity_log`, `provision`, `invite`, or `provision.<step>` for a
+  half-made tenant: `audit`, `admin`, `plan`, `finish`, `claim`, `sample_data`) and `cause_code` from `causeCodeOf` (`src/platform/ops/activity.ts`): an OpsProblem refusal code, a PostgreSQL
+  SQLSTATE as `pg_<code>`, a system code (`ECONNREFUSED`, ...) or an error class name, read along the error's `cause` chain. `ProvisioningIncomplete` and `BusinessIncomplete` keep the step and the cause.
+- [x] Log allow-list (`src/platform/log/fields.ts`): `cause_code` and `step`.
+- No new tests (log wording; the owner's rule). The existing mail and ops tests still pass a callback with no argument.
+
+## M15-S5: Gallabox connect check (owner, 2026-12-30)
+Status: built 2026-12-30 (branch `m15-error-logs-gallabox`) · No migration · Contract: description only (no new enum value)
+
+"Connect WhatsApp" answered `keys_refused` for every failure. The owner's real keys get 401 "Invalid apiKey or apiSecret" from Gallabox's template list; the cause is asked of Gallabox's support.
+
+- [x] `health()` of the Gallabox client (`src/platform/messaging/gallabox.ts`) gives a `problem` when not ok: `auth_failed` (401/403), `not_found` (404, or the keys see only templates that name
+  another channel or account), `unavailable` (timeout, dropped connection, 5xx, 429). `ChannelHealth.problem` is optional; other adapters are unchanged.
+- [x] The connect (`checkKeys` in `src/platform/messaging/connection.ts`) maps them to the EXISTING request codes: `keys_refused`, `not_found`, `provider_failed`. A new code would need a
+  migration (the `inbound.connection_request.error_code` check of 000039) and a new value in the `WhatsAppConnectionRequest.error_code` response enum: left for the owner (see below).
+- [x] Zero templates is not a failure: keys that work on an account that lists no template connect. The template list on the WhatsApp page warns: "No approved templates were found for this
+  channel ..." when no template of the number is approved (shown before the first sync too). Keys that see only ANOTHER channel's templates are still refused (`not_found`): connecting would claim a
+  channel id that may be another business's (M4-03 audit item 1).
+- [x] `parseTemplate` is tolerant: `id` or `_id`, `name` and `language` are needed; a template without `channelId` or `accountId` belongs to the account asked. A malformed entry is skipped and counted.
+- [x] Web: plain words per code for a connect (`whatsapp-words.ts`): wrong keys, account or channel not found, Gallabox not reachable; message codes appended (`apps/web/build/message-codes.json`).
+- [x] Contract: the connect description in `api/openapi.yaml` names the three causes; types regenerated (no shape change, so oasdiff has nothing to flag).
+- [x] Test: `test/gallabox-connect-check.test.ts` (the three causes and nothing kept; zero templates connects; templates without ids are ours; a malformed entry is skipped). Not run (owner's rule):
+  `npx vitest run test/gallabox-connect-check.test.ts test/gallabox-client.test.ts test/gallabox-connection.test.ts test/whatsapp-settings-api.test.ts`
+- [ ] For the test-writer: `test/whatsapp-settings-api.test.ts` line 327 expects `keys_refused` for keys that do not own the channel; the owner's M15-S5 rule makes that `not_found`.
+- [ ] Owner's choice: dedicated request codes (for example `account_not_found`, `provider_unreachable`) need a migration of the request check and a response-enum value (oasdiff may warn).
