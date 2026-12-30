@@ -27,6 +27,7 @@ import type { Logger, MetricsRegistry } from '../platform/log/index.ts';
 import {
   type ConnectDeps,
   ConnectionError,
+  claimProvenChannel,
   connectionAlert,
   rotateWebhookToken,
   setConnectionPaused,
@@ -223,6 +224,8 @@ export function createCheckDeps(o: CheckPortOptions): MessagingCheckDeps {
     },
     pauseConnection: ({ tenantId, connectionId }) =>
       setConnectionPaused({ db: o.db, registry: o.registry, clock: o.clock }, tenantId, connectionId, true),
+    // M15-S5: the channel claim after a template naming it was read with the connection's own keys
+    claimChannel: ({ tenantId, connectionId }) => claimProvenChannel({ db: o.db }, tenantId, connectionId),
     applyStatus: (tx, ev) => {
       const send = o.send();
       if (!send) throw new CheckPortError('no_send_path');
