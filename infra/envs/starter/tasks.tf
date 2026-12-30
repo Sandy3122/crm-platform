@@ -397,6 +397,9 @@ resource "aws_ecs_service" "this" {
   }
   wait_for_steady_state  = true
   enable_execute_command = false
+  # as infra/modules/services: programs read secrets only when they start, so a new secrets_revision starts them again
+  force_new_deployment = true
+  triggers             = { secrets_revision = var.secrets_revision }
 
   tags = local.tags
 }

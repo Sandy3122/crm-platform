@@ -48,7 +48,7 @@ variable "logs_kms_key_arn" {
 }
 
 variable "multi_az" {
-  description = "A standby in a second zone. Always true in production; in nonproduction only for the drill."
+  description = "A standby in a second zone. Always true in production unless single_zone_accepted (the starter, PADR-104); in nonproduction only for the drill."
   type        = bool
 }
 

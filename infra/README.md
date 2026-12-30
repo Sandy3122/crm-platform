@@ -135,7 +135,7 @@ The internal stage before the full design: one account, one region, one server. 
 
 | Part | Here | Full design |
 |---|---|---|
-| Programs | ECS on one EC2 server (`t4g.small`, ARM), bridge network, one role per task | Fargate behind a load balancer |
+| Programs | ECS on one EC2 server (`m6g.medium`, ARM; `t4g.small` when AWS has room), bridge network, one role per task | Fargate behind a load balancer |
 | HTTPS | the `edge` container: Caddy with Let's Encrypt (`tools/images/edge.Dockerfile`), certificates on the server's disk | ACM certificate on the load balancer, WAF |
 | Database | RDS PostgreSQL 18, `db.t4g.micro`, one zone (`single_zone_accepted`), 35 days of backups, deletion protection | Multi-AZ, backup vault in Hyderabad |
 | Keys | one customer key for everything | one key per purpose, recovery copies |
