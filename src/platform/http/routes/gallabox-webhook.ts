@@ -11,7 +11,11 @@
 //     statuses (the verdict's `readBack` advice, honoured where the change matters most). In maintenance it is kept and applied
 //     when that ends (M12-02d, inbound/delivery-notice.ts); the provider gets the same answer;
 //   5 anything that fails a check, or that is not understood, is PARKED with keyed hashes only, never dropped;
-//   6 a duplicate message id creates nothing; the answer is a fast 200 and the work happens later.
+//   6 a duplicate message id creates nothing; the answer is a fast 200 and the work happens later;
+//   7 M15-S5: a connection still waiting for its first message (saved without the channel claim: no template proved the
+//     channel) stores an accepted message but does not process it; after the commit the message, which came through
+//     THIS connection's token with its account and channel ids, confirms the channel (`confirmChannelOnFirstMessage`),
+//     and only then is what was stored processed. A refused claim keeps it waiting; the log line has codes only.
 // Nothing from the body, the token or the ids is ever written to a log.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Clock } from '../../clock/index.ts';
@@ -23,7 +27,9 @@ import { lockSender, senderOf } from '../../inbound/raw-messages.ts';
 import type { BoundLogger } from '../../log/index.ts';
 import {
   type ConnectionFacts,
+  channelClaimedIn,
   checkInbound,
+  confirmChannelOnFirstMessage,
   parkedEvent,
   parseGallaboxInbound,
   WEBHOOK_BODY_CAP_BYTES,
@@ -39,6 +45,10 @@ import { ProblemError } from '../problems.ts';
 import type { RateLimiter } from '../rate-limit.ts';
 
 export const GALLABOX_WEBHOOK_PATH = '/webhooks/gallabox/:token';
+const sqlState = (e: unknown): string => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : 'error';
+};
 const MIN_KEY_LENGTH = 16;
 const MAX_PAYLOAD_BYTES = 60_000; // the inbox payload limit is 64 KiB of stored bytes, not characters
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/; // 256 bits, base64url: anything else cannot be one of ours
@@ -219,13 +229,41 @@ export function registerGallaboxWebhookRoute(
           .set({ last_event_at: clock.now() })
           .where('id', '=', conn.id)
           .execute();
+        // M15-S5: a connection waiting for its first message stores, and processes nothing until the claim is made
+        const claimed = await channelClaimedIn(tx, conn.provider_channel_id ?? '');
         // a paused connection still stores; nothing is processed until it is resumed
-        if (!entry.duplicate && conn.status === 'active')
+        if (!entry.duplicate && conn.status === 'active' && claimed)
           await enqueueInboxProcessing(tx, registry, clock, entry.id, req.id);
-        return { kind: 'stored' as const, duplicate: entry.duplicate };
+        return {
+          kind: 'stored' as const,
+          duplicate: entry.duplicate,
+          ...(claimed ? {} : { confirm: conn.id }),
+        };
       });
 
       if (outcome.kind === 'gone') throw new ProblemError('unauthenticated');
+      if (outcome.kind === 'stored' && 'confirm' in outcome && outcome.confirm !== undefined) {
+        // after the commit (the claim is a crm_connector write, never inside the tenant transaction); a failure here
+        // leaves the message stored and the connection waiting: the next message tries again
+        const connectionId = outcome.confirm;
+        try {
+          const done = await confirmChannelOnFirstMessage(
+            { db, clock, registry },
+            ctx.tenantId,
+            connectionId,
+          );
+          const line = { ref_type: 'whatsapp_connection', ref_id: connectionId, outcome: done };
+          if (done === 'refused') log.warn('messaging.channel_confirm_refused', line);
+          else if (done === 'claimed') log.info('messaging.channel_confirmed', line);
+        } catch (e) {
+          log.warn('messaging.channel_confirm_failed', {
+            ref_type: 'whatsapp_connection',
+            ref_id: connectionId,
+            // a SQLSTATE only (never a message: it can quote a row)
+            error_code: sqlState(e),
+          });
+        }
+      }
       if (outcome.kind === 'park') {
         const p = parkedEvent(event, outcome.reason as Parameters<typeof parkedEvent>[1], parkKey);
         // a notification that carries no id of its own is identified by a keyed hash of its bytes
