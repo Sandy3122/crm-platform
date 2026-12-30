@@ -241,6 +241,11 @@ export interface SettingsConnection {
   readonly locationIds: readonly string[];
   readonly checklistConfirmed: number;
   readonly checklistTotal: number;
+  /**
+   * M15-S5: saved without the channel claim (no template proved the channel), until the first message through its own
+   * webhook proves it. Not removed and this tenant holds no active claim of its channel.
+   */
+  readonly waitingForFirstMessage: boolean;
 }
 
 async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: boolean }) {
@@ -280,6 +285,21 @@ async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: 
     .select(['connection_id', 'item'])
     .where('connection_id', 'in', ids)
     .execute();
+  const channelIds = rows.map((r) => r.provider_channel_id).filter((c): c is string => !!c);
+  // this tenant's own claims only (RLS): another tenant's claim of the same channel id is never seen here
+  const claimed = new Set(
+    channelIds.length === 0
+      ? []
+      : (
+          await tx.db
+            .selectFrom('inbound.route')
+            .select('external_id')
+            .where('system', '=', 'gallabox_channel')
+            .where('status', '=', 'active')
+            .where('external_id', 'in', channelIds)
+            .execute()
+        ).map((r) => r.external_id),
+  );
   return rows.map(
     (r): SettingsConnection => ({
       id: r.id,
@@ -304,6 +324,7 @@ async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: 
       locationIds: locs.filter((l) => l.connection_id === r.id).map((l) => l.location_id),
       checklistConfirmed: checks.filter((c) => c.connection_id === r.id).length,
       checklistTotal: CHECKLIST_ITEMS.length,
+      waitingForFirstMessage: r.status !== 'removed' && !claimed.has(r.provider_channel_id ?? ''),
     }),
   );
 }
