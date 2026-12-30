@@ -42,6 +42,7 @@ export {
   recordMessageStub,
   recordReply,
   StaleConversationVersion,
+  siteVisitorIdsOfContacts,
   threadsOfOthers,
   type UpdateConversationInput,
   updateConversation,

@@ -31,11 +31,12 @@ import { recordChange } from '../../platform/feed/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { CLICK_ID_MAX_AGE_MS } from '../../platform/inbound/visit-envelope.ts';
+import { websiteWhatsappReady } from '../../platform/inbound/websites.ts';
 import { attemptFailedSql } from '../../platform/messaging/delivery.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 import { chatHasFill, fillFromChat } from '../inquiry/index.ts';
-import { chatFillOf, writeConversationVisit } from './visit.ts';
+import { chatFillOf, type VisitMarks, writeConversationVisit, writeVisitMarks } from './visit.ts';
 
 /**
  * Same shape as the Contact module's context, so one transaction context serves both modules' commands. M16-06: `bus` and
@@ -569,16 +570,21 @@ export async function updateConversation(
  * processing transaction and a savepoint). Locks as every change of a thread: its Contact, then the thread; a detached thread
  * takes nothing. When the thread names an open Lead, the Lead's empty places are filled from it (Contact, thread, Lead). The
  * thread's version does not move (nothing of the thread's answer changes); the audit row holds ids and codes only.
+ * M15-S7: `marks` (the website's own visitor id the message carried, or the tap's code) fill the thread's empty places, and the
+ * visit's script visitor id is kept with it; both go to the Lead with the visit. Answers whether the visit was joined.
  */
 export async function joinConversationVisit(
   c: ConversationCtx,
   id: string,
   visit: unknown,
   sentAt: Date,
+  marks?: VisitMarks,
 ): Promise<boolean> {
   const cur = await lockWithContact(c, id);
   if (cur.identity_state === 'detached') return false;
   if (!(await writeConversationVisit(c.tx, cur.id, visit, sentAt, c.clock.now()))) return false;
+  // M15-S7: what matched the visit (the site's own id, or the code), on the thread's identifier row; an empty place only
+  if (marks) await writeVisitMarks(c.tx, cur.id, marks);
   await audit(c.tx, {
     ...c.actor,
     action: 'conversation.visit_joined',
@@ -1112,6 +1118,25 @@ export const conversationMergeMover: MergeMover = async (c, m) => {
     });
   return { conversations: moved.length };
 };
+
+/**
+ * M15-S7: the website visitor ids their messages carried, of the threads of these Contacts (read before an erasure deletes the
+ * identifier rows, so the unused website visits of those ids can go too). Empty on schema 107. Never logged.
+ */
+export async function siteVisitorIdsOfContacts(
+  tx: TenantTx,
+  contactIds: readonly string[],
+): Promise<string[]> {
+  if (contactIds.length === 0 || !(await websiteWhatsappReady(tx))) return [];
+  const rows = await tx.db
+    .selectFrom('conversation.conversation_identifier as i')
+    .innerJoin('conversation.conversation as c', 'c.id', 'i.conversation_id')
+    .select('i.site_visitor_id')
+    .where('c.contact_id', 'in', [...contactIds])
+    .where('i.site_visitor_id', 'is not', null)
+    .execute();
+  return rows.map((r) => r.site_visitor_id).filter((v): v is string => v !== null);
+}
 
 /**
  * The Conversation module's part of an erasure (runs as crm_app inside eraseContact, which holds the Contacts

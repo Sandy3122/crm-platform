@@ -110,9 +110,10 @@ export interface InboundIdentityPort {
    * M16-06: the visit of a WhatsApp tap whose code came in this message, joined to the thread (a newer joined visit replaces
    * an older one; click ids only with their own click time). When the thread names an open lead, the lead's empty places are
    * filled from it. Called inside a savepoint: a throw undoes only the join, never the message. Optional only so narrower
-   * test ports still fit; without it no code is taken.
+   * test ports still fit; without it no code is taken. M15-S7: also the visit of a website's own visitor id, with `marks`;
+   * answers false when nothing was joined (a detached thread, a visit with nothing usable, an older message's visit).
    */
-  joinVisit?(req: VisitJoinRequest): Promise<void>;
+  joinVisit?(req: VisitJoinRequest): Promise<boolean>;
   /**
    * M16-06 (decision 6): a referral on a message of a known thread fills the thread's empty ad places. Run by the processor in a
    * savepoint and not from the third attempt on, so it never costs a message. Optional so narrower test ports still fit.
@@ -135,6 +136,13 @@ export interface VisitJoinRequest extends InboundCall {
   readonly visit: unknown;
   /** when the message was sent (never later than now): the time the visit was joined */
   readonly sentAt: Date;
+  /** M15-S7: what matched the visit, for the thread's empty identifier places. Never logged */
+  readonly marks?: {
+    /** the website's own visitor id as the message carried it */
+    readonly siteVisitorId?: string;
+    /** the tap's code in its normal form */
+    readonly whatsappRef?: string;
+  };
 }
 
 export interface SystemReplyRequest extends InboundCall {

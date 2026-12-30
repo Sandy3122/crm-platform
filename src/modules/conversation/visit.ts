@@ -6,10 +6,23 @@
 // old or older are left out; a visit without click ids has no click time. A newer joined visit replaces an older one (the time
 // it was joined is when the customer's message was sent); an older one never replaces a newer.
 // The caller holds the thread locked (Contact FOR SHARE, then the thread FOR UPDATE).
-// Nothing here logs; no visit, click id or page goes to an audit row, the feed or an event.
+// M15-S7 (S7-3, schema 108): the joined visit's script visitor id goes to `conversation_visit.visitor_id`, and what matched the
+// visit (the site's own id, or the code) to the thread's identifier row (`site_visitor_id`, `whatsapp_ref`, an empty place only).
+// Nothing here logs; no visit, click id, page, site id or code goes to an audit row, the feed or an event.
 import type { TenantTx } from '../../platform/db/index.ts';
 import { splitVisitClicks } from '../../platform/inbound/visit-envelope.ts';
+import { websiteWhatsappReady } from '../../platform/inbound/websites.ts';
 import type { ChatFill } from '../inquiry/index.ts';
+
+/** What matched a joined visit (M15-S7): the website's own visitor id, or the code of a tap. */
+export interface VisitMarks {
+  readonly siteVisitorId?: string | undefined;
+  readonly whatsappRef?: string | undefined;
+}
+/** the table's own checks (current.sql, schema 108): a value they would refuse is left out, never cut */
+const SITE_ID_KEPT = /^[A-Za-z0-9._:-]{6,100}$/;
+const REF_KEPT = /^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$/;
+const VISITOR_KEPT = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** The same click ids by their contents (names and values), whatever the order of the keys (jsonb keeps its own order). */
 function sameClickIds(a: unknown, b: unknown): boolean {
@@ -32,6 +45,11 @@ export async function writeConversationVisit(
 ): Promise<boolean> {
   const split = splitVisitClicks(raw, now);
   if (!split) return false;
+  // schema 108 only: a worker of this build on a 107 database writes the visit as before
+  const vid = split.visit.visitor_id;
+  const visitor = (await websiteWhatsappReady(tx))
+    ? { visitor_id: typeof vid === 'string' && VISITOR_KEPT.test(vid) ? vid : null }
+    : {};
   const cur = await tx.db
     .selectFrom('conversation.conversation_visit')
     .select(['click_ids', 'clicked_at', 'joined_at'])
@@ -47,6 +65,7 @@ export async function writeConversationVisit(
         click_ids: split.clickIds === null ? null : JSON.stringify(split.clickIds),
         clicked_at: split.clickedAt,
         joined_at: joinedAt,
+        ...visitor,
       })
       .execute();
     return true;
@@ -64,7 +83,60 @@ export async function writeConversationVisit(
   else clicks = { click_ids: JSON.stringify(split.clickIds), clicked_at: split.clickedAt };
   await tx.db
     .updateTable('conversation.conversation_visit')
-    .set({ visit: JSON.stringify(split.visit), joined_at: joinedAt, ...(clicks ?? {}) })
+    .set({ visit: JSON.stringify(split.visit), joined_at: joinedAt, ...(clicks ?? {}), ...visitor })
+    .where('conversation_id', '=', conversationId)
+    .execute();
+  return true;
+}
+
+/**
+ * Fills the thread's empty `site_visitor_id` and `whatsapp_ref` (M15-S7) from what matched its joined visit; a filled one is never
+ * changed (the table refuses it too). A value the table's checks would refuse is left out. Nothing on schema 107. The caller holds
+ * the thread locked. Answers whether anything was written.
+ */
+export async function writeVisitMarks(
+  tx: TenantTx,
+  conversationId: string,
+  marks: VisitMarks,
+): Promise<boolean> {
+  const site =
+    typeof marks.siteVisitorId === 'string' && SITE_ID_KEPT.test(marks.siteVisitorId)
+      ? marks.siteVisitorId
+      : null;
+  const ref =
+    typeof marks.whatsappRef === 'string' && REF_KEPT.test(marks.whatsappRef) ? marks.whatsappRef : null;
+  if (site === null && ref === null) return false;
+  if (!(await websiteWhatsappReady(tx))) return false;
+  const row = await tx.db
+    .selectFrom('conversation.conversation_identifier')
+    .select(['site_visitor_id', 'whatsapp_ref'])
+    .where('conversation_id', '=', conversationId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!row) {
+    await tx.db
+      .insertInto('conversation.conversation_identifier')
+      .values({
+        conversation_id: conversationId,
+        ctwa_clid: null,
+        meta_lead_id: null,
+        wa_source_url: null,
+        wa_headline: null,
+        raw_source_value: null,
+        site_visitor_id: site,
+        whatsapp_ref: ref,
+      })
+      .execute();
+    return true;
+  }
+  const fill = {
+    ...(row.site_visitor_id === null && site !== null ? { site_visitor_id: site } : {}),
+    ...(row.whatsapp_ref === null && ref !== null ? { whatsapp_ref: ref } : {}),
+  };
+  if (Object.keys(fill).length === 0) return false;
+  await tx.db
+    .updateTable('conversation.conversation_identifier')
+    .set(fill)
     .where('conversation_id', '=', conversationId)
     .execute();
   return true;
@@ -123,5 +195,18 @@ export async function chatFillOf(tx: TenantTx, conversationId: string): Promise<
       }
     : undefined;
   if (!ad && !visit) return undefined;
-  return { ...(ad ? { ad } : {}), ...(visit ? { visit } : {}) };
+  // M15-S7: what matched the visit goes with it (schema 108 only)
+  const m =
+    visit && (await websiteWhatsappReady(tx))
+      ? await tx.db
+          .selectFrom('conversation.conversation_identifier')
+          .select(['site_visitor_id', 'whatsapp_ref'])
+          .where('conversation_id', '=', conversationId)
+          .executeTakeFirst()
+      : undefined;
+  const marks =
+    m && (m.site_visitor_id !== null || m.whatsapp_ref !== null)
+      ? { siteVisitorId: m.site_visitor_id, whatsappRef: m.whatsapp_ref }
+      : undefined;
+  return { ...(ad ? { ad } : {}), ...(visit ? { visit } : {}), ...(marks ? { marks } : {}) };
 }

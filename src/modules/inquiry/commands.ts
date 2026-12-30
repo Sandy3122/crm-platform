@@ -31,7 +31,7 @@ import {
 } from '../../platform/fields/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
-import { whatsappTrackingReady } from '../../platform/inbound/websites.ts';
+import { websiteWhatsappReady, whatsappTrackingReady } from '../../platform/inbound/websites.ts';
 import type { ParameterTemplate } from '../../platform/parameters/index.ts';
 import { type FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
@@ -1457,6 +1457,22 @@ export const inquiryMergeMover: MergeMover = (ctx, m) => mergeInquiries(ctx as I
  * URL values), the other platforms' click ids (M16-03a) and every custom value that is not "keep for counts". Source, campaign, ad, stage, outcome and dates stay
  * for the numbers.
  */
+/**
+ * M15-S7: the website visitor ids the leads of these Contacts came with (read before an erasure deletes the identifier rows, so
+ * the unused website visits of those ids can go too). Empty on schema 107. Never logged.
+ */
+export async function siteVisitorIdsOfLeads(tx: TenantTx, contactIds: readonly string[]): Promise<string[]> {
+  if (contactIds.length === 0 || !(await websiteWhatsappReady(tx))) return [];
+  const rows = await tx.db
+    .selectFrom('inquiry.first_touch_identifier as f')
+    .innerJoin('inquiry.inquiry as q', 'q.id', 'f.inquiry_id')
+    .select('f.site_visitor_id')
+    .where('q.contact_id', 'in', [...contactIds])
+    .where('f.site_visitor_id', 'is not', null)
+    .execute();
+  return rows.map((r) => r.site_visitor_id).filter((v): v is string => v !== null);
+}
+
 export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
   const c = ctx as InquiryCtx;
   const none = {

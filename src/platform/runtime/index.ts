@@ -32,6 +32,7 @@ import {
   reportingHealth,
   reportingImpls,
 } from '../reporting/index.ts';
+import type { FingerprintKeys } from '../retention/index.ts';
 import { runnableTenantIds } from '../tenancy/index.ts';
 import { fanOutOrQueue } from '../webhooks/index.ts';
 import {
@@ -103,6 +104,8 @@ export interface Runtime {
           sender: { kind: 'phone' | 'provider_user'; key: string },
         ) => Promise<Date | undefined>)
       | undefined;
+    /** M15-S7: the keys a website's own visitor id is fingerprinted with; set where the key is configured (else no id is matched) */
+    siteVisitKeys?: FingerprintKeys | undefined;
   };
   /**
    * The one outbound send path (M4-07). The composition root registers its work kind and sets it (src/app/send-ports.ts,
@@ -173,6 +176,7 @@ export function buildRuntime(clock: Clock, log?: BoundLogger): Runtime {
       send: () => messaging.send,
       logger: () => inbound.logger,
       erasedAt: () => inbound.erasedAt,
+      siteVisitKeys: () => inbound.siteVisitKeys,
     }),
   );
   const reporting = createReporting({

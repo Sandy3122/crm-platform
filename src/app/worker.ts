@@ -279,6 +279,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // without the key: one that may be from before an erasure waits (M12-02f)
   const erasureRoot = config.retention.fingerprintRootKey;
   runtime.inbound.erasedAt = senderErasedAt(erasureRoot ? fingerprintKeys(erasureRoot) : undefined);
+  // M15-S7: a website's own visitor id in a message is matched by its keyed fingerprint; without the key, never
+  runtime.inbound.siteVisitKeys = erasureRoot ? fingerprintKeys(erasureRoot) : undefined;
   // never in production: the worker does not start there without the key (assertWorkerProductionConfig, M12-20-F2)
   if (!erasureRoot) log.warn('inbound.erasure_check_disabled', { reason_code: 'fingerprint_key_missing' });
   // M12-10: feed entries older than 30 days are deleted; a client still behind them gets 410 and reads in full

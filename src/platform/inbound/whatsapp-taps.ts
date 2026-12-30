@@ -79,6 +79,8 @@ export async function waitingTaps(tx: TenantTx, websiteId: string): Promise<numb
 
 export interface TakenTap {
   readonly websiteId: string;
+  /** the code in its normal form (`XXXXX-XXXXX`), written on the chat as its reference (M15-S7); never logged */
+  readonly code: string;
   /** the visit as it was stored (cleaned when it was stored; the caller cleans it again) */
   readonly visit: unknown;
 }
@@ -99,7 +101,7 @@ export async function takeWhatsappTap(
        where code_hash = ${tapCodeHash(code)} and expires_at > ${sentAt}
       returning website_id, visit`.execute(tx.db);
     const row = r.rows[0];
-    if (row) return { websiteId: row.website_id, visit: row.visit };
+    if (row) return { websiteId: row.website_id, code, visit: row.visit };
   }
   return undefined;
 }
