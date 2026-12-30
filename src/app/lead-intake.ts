@@ -52,7 +52,8 @@ import { catalogueFor, listFieldDefinitions, typed } from '../platform/fields/in
 import type { UnmappedAnswer } from '../platform/inbound/form-mapping.ts';
 import { isIdentified, leadIdentity } from '../platform/inbound/lead-identity.ts';
 import type { LeadIntakePort, LeadIntakeRequest, LeadIntakeResult } from '../platform/inbound/port.ts';
-import { whatsappTrackingReady } from '../platform/inbound/websites.ts';
+import { isSiteId } from '../platform/inbound/site-id-pattern.ts';
+import { siteIdWebsites, whatsappTrackingReady } from '../platform/inbound/websites.ts';
 import { Grants, type PermissionCatalogue } from '../platform/policy/index.ts';
 import { type FingerprintKeys, isErasedValue } from '../platform/retention/index.ts';
 import { decideReturning } from './returning-label.ts';
@@ -147,13 +148,18 @@ async function formMarks(
   knownNumber: boolean,
 ): Promise<LeadSiteMarks | undefined> {
   if (!(await whatsappTrackingReady(tx))) return undefined;
+  // isolation review L2: the site's own id is kept only when it is an id of one of the business's `site_id` websites (its
+  // pattern, as a whole); anything else a page put there is dropped
+  const raw = visit?.siteVisitorId;
+  const siteVisitorId =
+    raw !== undefined && (await siteIdWebsites(tx)).some((w) => isSiteId(w.pattern, raw)) ? raw : undefined;
   const label = await decideReturning(tx, {
     knownNumber,
-    siteVisitorId: visit?.siteVisitorId,
+    siteVisitorId,
     visitorId: visit?.visitorId,
   });
   return {
-    siteVisitorId: visit?.siteVisitorId,
+    siteVisitorId,
     whatsappRef: visit?.whatsappRef,
     returningKind: label.kind,
     sameVisitorLeadId: label.sameVisitorLeadId,
