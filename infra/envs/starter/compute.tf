@@ -67,10 +67,9 @@ resource "aws_iam_instance_profile" "server" {
 }
 
 resource "aws_instance" "server" {
-  ami           = data.aws_ssm_parameter.ecs_ami.insecure_value
-  instance_type = var.instance_type
-  # ap-south-1b: on 2026-12-30 AWS had no t4g.small capacity in ap-south-1a (InsufficientInstanceCapacity)
-  subnet_id              = aws_subnet.public[1].id
+  ami                    = data.aws_ssm_parameter.ecs_ami.insecure_value
+  instance_type          = var.instance_type
+  subnet_id              = aws_subnet.public[index(local.zones, var.server_zone)].id
   vpc_security_group_ids = [aws_security_group.server.id]
   iam_instance_profile   = aws_iam_instance_profile.server.name
   monitoring             = false # 5-minute metrics are free and enough for the alarms

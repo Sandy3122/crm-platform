@@ -13,8 +13,9 @@ locals {
   deployment_id = "crm-st-mumbai"
   database_name = "crm"
 
-  region   = "ap-south-1"
-  zones    = ["ap-south-1a", "ap-south-1b"] # RDS wants a subnet in two zones even when it runs in one
+  region = "ap-south-1"
+  # RDS wants a subnet in two zones even when it runs in one; the server goes in var.server_zone
+  zones    = ["ap-south-1a", "ap-south-1b", "ap-south-1c"]
   vpc_cidr = "10.30.0.0/16"
 
   ops_host       = "ops.${var.domain_name}"

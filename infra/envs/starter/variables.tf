@@ -27,9 +27,9 @@ variable "alarm_email_addresses" {
 }
 
 variable "instance_type" {
-  description = "The one server (ARM). t4g.small: 2 vCPU, 2 GiB, plus 2 GiB swap. Next steps: t4g.medium, t4g.large."
+  description = "The one server (ARM). m6g.medium: 1 full core, 4 GiB, plus 2 GiB swap (owner, 2026-12-30: on that day Mumbai had no t4g.small or t4g.medium in any zone). Cheaper when AWS has room: t4g.small (2 GiB) or t4g.medium. Next step up: m6g.large. A change stops and starts the server."
   type        = string
-  default     = "t4g.small"
+  default     = "m6g.medium"
 }
 
 variable "database_instance_class" {
@@ -80,4 +80,14 @@ variable "secrets_revision" {
   description = "Any other text makes ECS start every program again, so that it reads a changed secret (secrets are read at start only)."
   type        = string
   default     = "1"
+}
+
+variable "server_zone" {
+  description = "The zone of the server. Change it when AWS has no capacity for the instance type in a zone (InsufficientInstanceCapacity): on 2026-12-30 no zone had t4g.small or t4g.medium. A change replaces the server; the data is in the database and the file bucket, the certificates are fetched again."
+  type        = string
+  default     = "ap-south-1a"
+  validation {
+    condition     = contains(["ap-south-1a", "ap-south-1b", "ap-south-1c"], var.server_zone)
+    error_message = "server_zone must be ap-south-1a, ap-south-1b or ap-south-1c."
+  }
 }
