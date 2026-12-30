@@ -936,10 +936,18 @@ export interface OperatorLookReadTable {
   path_ids: ColumnType<string[], string[] | undefined, string[]>;
 }
 
-/** M17-20 (PADR-102): a platform-wide number an owner sets in the operator console (no row = the deployment setting) */
+type PlatformSettingName = 'signup_daily_cap' | 'unite_sandbox_url' | 'unite_production_url';
+
+/**
+ * M17-20 (PADR-102): a platform-wide setting an owner sets in the operator console (no row = the deployment setting): a number,
+ * or from M15-S2 a short text
+ */
 export interface PlatformSettingTable {
-  name: ColumnType<'signup_daily_cap', 'signup_daily_cap', never>;
-  value_int: number;
+  name: ColumnType<PlatformSettingName, PlatformSettingName, never>;
+  /** a number setting; null on a text setting (M15-S2: exactly one of the two is set) */
+  value_int: number | null;
+  /** M15-S2 (schema 107): a text setting, an https origin (the Unite API hosts); absent on schema 106 */
+  value_text: ColumnType<string | null, string | null | undefined, string | null>;
   changed_at: Timestamp;
   changed_by: string;
 }
