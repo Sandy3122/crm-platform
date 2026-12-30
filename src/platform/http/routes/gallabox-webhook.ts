@@ -13,8 +13,8 @@
 //   5 anything that fails a check, or that is not understood, is PARKED with keyed hashes only, never dropped;
 //   6 a duplicate message id creates nothing; the answer is a fast 200 and the work happens later;
 //   7 M15-S5: a message never claims a channel (a token holder could forge one). A message naming a channel that ANOTHER
-//     tenant holds the claim of is dropped before anything is stored (an agency's one Gallabox account hosting both
-//     numbers, or a forger): a log line with codes and the connection id only. Otherwise a connection that waits for its
+//     tenant holds the claim of is never stored in this tenant (an agency's one Gallabox account hosting both numbers, or
+//     a forger): it is PARKED as `wrong_channel`, keyed hashes only (point 5). Otherwise a connection that waits for its
 //     template proof stores and processes as any other, inside its own tenant.
 // Nothing from the body, the token or the ids is ever written to a log.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -130,127 +130,116 @@ export function registerGallaboxWebhookRoute(
 
       // 3 and 4. the connection from the route, then the per-event check
       const event = parseGallaboxInbound(body);
-      // 7. a message for a channel another tenant holds is not ours to keep: dropped, nothing stored (the router sees every
-      // tenant's claims; read in its own transaction, before the tenant one)
-      if (event.kind === 'message_received') {
-        const holder = await db.withRouter((tx) => activeChannelClaim(tx, event.channelId));
-        if (holder && holder.tenantId !== ctx.tenantId) {
-          const conn = await db.withTenant(ctx.tenantId, (tx) =>
-            tx.db
+      // 7. a message naming a channel another tenant holds is not this tenant's: PARKED as `wrong_channel` (keyed hashes
+      // only, rule 5), never stored in the tenant (the router sees every tenant's claims; read in its own transaction,
+      // before the tenant one)
+      const holder =
+        event.kind === 'message_received'
+          ? await db.withRouter((tx) => activeChannelClaim(tx, event.channelId))
+          : undefined;
+      const heldElsewhere = holder !== undefined && holder.tenantId !== ctx.tenantId;
+      let matched: string | undefined;
+      const outcome = heldElsewhere
+        ? { kind: 'park' as const, reason: 'wrong_channel' as const }
+        : await db.withTenant(ctx.tenantId, async (tx) => {
+            // first: a freeze waits for this event, or this event sees the freeze (M12-02d)
+            await lifecycleLock(tx, ctx.tenantId, 'shared');
+            const conn = await tx.db
               .selectFrom('inbound.whatsapp_connection')
-              .select('id')
+              .select(['id', 'status', 'provider_account_id', 'provider_channel_id'])
               .where((eb) =>
                 eb.or([eb('route_id', '=', ctx.routeId), eb('previous_route_id', '=', ctx.routeId)]),
               )
-              .executeTakeFirst(),
-          );
-          log.warn('inbound.webhook_dropped', {
-            reason_code: 'channel_claimed_elsewhere',
-            ref_type: 'messaging_connection',
-            ...(conn ? { ref_id: conn.id } : {}),
-            count: 1,
-          });
-          return reply.code(200).send({});
-        }
-      }
-      let matched: string | undefined;
-      const outcome = await db.withTenant(ctx.tenantId, async (tx) => {
-        // first: a freeze waits for this event, or this event sees the freeze (M12-02d)
-        await lifecycleLock(tx, ctx.tenantId, 'shared');
-        const conn = await tx.db
-          .selectFrom('inbound.whatsapp_connection')
-          .select(['id', 'status', 'provider_account_id', 'provider_channel_id'])
-          .where((eb) => eb.or([eb('route_id', '=', ctx.routeId), eb('previous_route_id', '=', ctx.routeId)]))
-          .executeTakeFirst();
-        if (!conn || conn.status === 'removed') return { kind: 'gone' as const };
-        const facts: ConnectionFacts = {
-          accountId: conn.provider_account_id ?? '',
-          channelId: conn.provider_channel_id ?? '',
-          // a status event must name one of this connection's own attempts, to the same recipient; without the send
-          // path's port it is parked (the reconcile reads statuses back)
-          hasMessage: async (providerMessageId) => {
-            if (delivery === undefined) return false;
-            matched = await delivery.matchesAttempt(tx, {
-              connectionId: conn.id,
-              providerMessageId,
-              recipientDigits: event.kind === 'message_status' ? event.recipientDigits : undefined,
-            });
-            return matched !== undefined;
-          },
-          // a template event must name a template this connection has listed (the sync stores the provider's id)
-          hasTemplate: async (providerTemplateId) =>
-            syncOnTemplateEvent &&
-            (await tx.db
-              .selectFrom('inbound.whatsapp_template')
-              .select('id')
-              .where('connection_id', '=', conn.id)
-              .where('provider_template_id', '=', providerTemplateId)
-              .executeTakeFirst()) !== undefined,
-        };
-        const verdict = await checkInbound(event, facts);
-        if (!verdict.accept) return { kind: 'park' as const, reason: verdict.reason };
-        if (event.kind === 'template_status') {
-          // never trusted as it stands (readBack): the sync reads the template list back, at once, and applies that
-          await scheduleTemplateSync(tx, registry, clock, conn.id, req.id, clock.now());
-          await tx.db
-            .updateTable('inbound.whatsapp_connection')
-            .set({ last_event_at: clock.now() })
-            .where('id', '=', conn.id)
-            .execute();
-          return { kind: 'stored' as const, duplicate: false };
-        }
-        if (event.kind === 'message_status' && delivery && matched !== undefined) {
-          // our own attempt to the same recipient: applied through the one send path, by the attempt's id and
-          // connection (never moving backwards, a repeated or late event changes nothing), dated by the provider's time
-          const notice = {
-            attemptId: matched,
-            connectionId: conn.id,
-            providerMessageId: event.providerMessageId,
-            status: event.status,
-            failureCodes: event.failureCodes,
-            at: event.at ?? clock.now(),
-          };
-          let duplicate = false;
-          if ((await tenantStandingIn(tx)).maintenance) {
-            const held = await holdDeliveryNotice(tx, clock, ctx.routeId, notice);
-            duplicate = held.duplicate;
-            // also of a paused connection: it is about a message of ours, and applying it asks the provider nothing
-            if (!duplicate) await enqueueInboxProcessing(tx, registry, clock, held.id, req.id);
-          } else await applyDeliveryNotice(tx, { registry, clock }, delivery, notice, req.id);
-          await tx.db
-            .updateTable('inbound.whatsapp_connection')
-            .set({ last_event_at: clock.now() })
-            .where('id', '=', conn.id)
-            .execute();
-          return { kind: 'stored' as const, duplicate };
-        }
-        if (event.kind !== 'message_received')
-          return { kind: 'park' as const, reason: 'unrecognised' as const };
+              .executeTakeFirst();
+            if (!conn || conn.status === 'removed') return { kind: 'gone' as const };
+            const facts: ConnectionFacts = {
+              accountId: conn.provider_account_id ?? '',
+              channelId: conn.provider_channel_id ?? '',
+              // a status event must name one of this connection's own attempts, to the same recipient; without the send
+              // path's port it is parked (the reconcile reads statuses back)
+              hasMessage: async (providerMessageId) => {
+                if (delivery === undefined) return false;
+                matched = await delivery.matchesAttempt(tx, {
+                  connectionId: conn.id,
+                  providerMessageId,
+                  recipientDigits: event.kind === 'message_status' ? event.recipientDigits : undefined,
+                });
+                return matched !== undefined;
+              },
+              // a template event must name a template this connection has listed (the sync stores the provider's id)
+              hasTemplate: async (providerTemplateId) =>
+                syncOnTemplateEvent &&
+                (await tx.db
+                  .selectFrom('inbound.whatsapp_template')
+                  .select('id')
+                  .where('connection_id', '=', conn.id)
+                  .where('provider_template_id', '=', providerTemplateId)
+                  .executeTakeFirst()) !== undefined,
+            };
+            const verdict = await checkInbound(event, facts);
+            if (!verdict.accept) return { kind: 'park' as const, reason: verdict.reason };
+            if (event.kind === 'template_status') {
+              // never trusted as it stands (readBack): the sync reads the template list back, at once, and applies that
+              await scheduleTemplateSync(tx, registry, clock, conn.id, req.id, clock.now());
+              await tx.db
+                .updateTable('inbound.whatsapp_connection')
+                .set({ last_event_at: clock.now() })
+                .where('id', '=', conn.id)
+                .execute();
+              return { kind: 'stored' as const, duplicate: false };
+            }
+            if (event.kind === 'message_status' && delivery && matched !== undefined) {
+              // our own attempt to the same recipient: applied through the one send path, by the attempt's id and
+              // connection (never moving backwards, a repeated or late event changes nothing), dated by the provider's time
+              const notice = {
+                attemptId: matched,
+                connectionId: conn.id,
+                providerMessageId: event.providerMessageId,
+                status: event.status,
+                failureCodes: event.failureCodes,
+                at: event.at ?? clock.now(),
+              };
+              let duplicate = false;
+              if ((await tenantStandingIn(tx)).maintenance) {
+                const held = await holdDeliveryNotice(tx, clock, ctx.routeId, notice);
+                duplicate = held.duplicate;
+                // also of a paused connection: it is about a message of ours, and applying it asks the provider nothing
+                if (!duplicate) await enqueueInboxProcessing(tx, registry, clock, held.id, req.id);
+              } else await applyDeliveryNotice(tx, { registry, clock }, delivery, notice, req.id);
+              await tx.db
+                .updateTable('inbound.whatsapp_connection')
+                .set({ last_event_at: clock.now() })
+                .where('id', '=', conn.id)
+                .execute();
+              return { kind: 'stored' as const, duplicate };
+            }
+            if (event.kind !== 'message_received')
+              return { kind: 'park' as const, reason: 'unrecognised' as const };
 
-        const payload =
-          Buffer.byteLength(JSON.stringify(body), 'utf8') > MAX_PAYLOAD_BYTES ? { oversize: true } : body;
-        // an erasure of this sender running now either sees this message (and blanks it) or has finished before it
-        const sender = senderOf(event);
-        if (sender) await lockSender(tx, sender.key);
-        const entry = await storeInboxEntry(tx, {
-          routeId: ctx.routeId,
-          system: 'gallabox',
-          vendorEventId: event.providerMessageId,
-          eventType: 'message',
-          payload,
-          receivedAt: clock.now(),
-        });
-        // the time WE received it (never the provider's), for the silence alert
-        await tx.db
-          .updateTable('inbound.whatsapp_connection')
-          .set({ last_event_at: clock.now() })
-          .where('id', '=', conn.id)
-          .execute();
-        // a paused connection still stores; nothing is processed until it is resumed
-        if (!entry.duplicate && conn.status === 'active')
-          await enqueueInboxProcessing(tx, registry, clock, entry.id, req.id);
-        return { kind: 'stored' as const, duplicate: entry.duplicate };
-      });
+            const payload =
+              Buffer.byteLength(JSON.stringify(body), 'utf8') > MAX_PAYLOAD_BYTES ? { oversize: true } : body;
+            // an erasure of this sender running now either sees this message (and blanks it) or has finished before it
+            const sender = senderOf(event);
+            if (sender) await lockSender(tx, sender.key);
+            const entry = await storeInboxEntry(tx, {
+              routeId: ctx.routeId,
+              system: 'gallabox',
+              vendorEventId: event.providerMessageId,
+              eventType: 'message',
+              payload,
+              receivedAt: clock.now(),
+            });
+            // the time WE received it (never the provider's), for the silence alert
+            await tx.db
+              .updateTable('inbound.whatsapp_connection')
+              .set({ last_event_at: clock.now() })
+              .where('id', '=', conn.id)
+              .execute();
+            // a paused connection still stores; nothing is processed until it is resumed
+            if (!entry.duplicate && conn.status === 'active')
+              await enqueueInboxProcessing(tx, registry, clock, entry.id, req.id);
+            return { kind: 'stored' as const, duplicate: entry.duplicate };
+          });
 
       if (outcome.kind === 'gone') throw new ProblemError('unauthenticated');
       if (outcome.kind === 'park') {

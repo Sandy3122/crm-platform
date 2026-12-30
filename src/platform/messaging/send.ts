@@ -530,7 +530,6 @@ async function check(
   };
 }
 
-/** The connection exists in this tenant (RLS) and is not removed. */
 /**
  * M15-S5: the Gallabox channel id of a connection whose tenant does NOT hold that channel's claim (the connection waits for
  * its template proof), else undefined. The tenant's own claims only (RLS), through the one claim helper.
@@ -547,6 +546,7 @@ async function unclaimedChannelOf(tx: TenantTx, connectionId: string): Promise<s
     : undefined;
 }
 
+/** The connection exists in this tenant (RLS) and is not removed. */
 async function connectionUsable(
   tx: TenantTx,
   connectionId: string,

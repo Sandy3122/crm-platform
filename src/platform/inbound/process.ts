@@ -183,14 +183,26 @@ async function markProcessed(tx: TenantTx, clock: Clock, id: string): Promise<vo
     .execute();
 }
 
-/** The connection that owns the entry's route (during a token rotation the old route still maps to it). */
+/**
+ * The connection that owns the entry's route (during a token rotation the old route still maps to it). M15-S5 (review
+ * L-2): a removed Gallabox connection whose number the business connected again (a reconnect replaces a connection that
+ * waited for its template proof) hands what it left unprocessed to the live connection of the same channel.
+ */
 async function connectionOf(tx: TenantTx, routeId: string): Promise<string | undefined> {
   const r = await tx.db
     .selectFrom('inbound.whatsapp_connection')
-    .select('id')
+    .select(['id', 'status', 'provider', 'provider_channel_id'])
     .where((eb) => eb.or([eb('route_id', '=', routeId), eb('previous_route_id', '=', routeId)]))
     .executeTakeFirst();
-  return r?.id;
+  if (r?.status !== 'removed' || r.provider !== 'gallabox' || !r.provider_channel_id) return r?.id;
+  const live = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select('id')
+    .where('provider', '=', 'gallabox')
+    .where('provider_channel_id', '=', r.provider_channel_id)
+    .where('status', '<>', 'removed')
+    .executeTakeFirst();
+  return live?.id ?? r.id;
 }
 
 /** M16-06: from this attempt of the processing item on, a code in the message is not taken (a join never uses up the retries) */
