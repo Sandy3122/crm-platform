@@ -267,8 +267,10 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
 
   /**
    * One template entry, or undefined for a malformed one (no id, name or language). M15-S5: Gallabox's documented template
-   * objects (`_id, name, language, category, status, components`) may carry no `channelId` or `accountId`; such a template
-   * belongs to the account (and channel) that was asked, so the field is undefined here and the caller counts it as ours.
+   * objects (`_id, name, language, category, status, components`) may carry no top-level `channelId` or `accountId`. The
+   * channel and account are then read from the nested records every listed template carries (facts file, section 11:
+   * `channel.id` / `channel._id` and `channel.accountId`, `account.id`); only a template that names none at all belongs
+   * to the account (and channel) that was asked, so the field is undefined here and the caller counts it as ours.
    */
   function parseTemplate(
     raw: unknown,
@@ -279,8 +281,10 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     const id = str(raw.id) ?? str(raw._id);
     const name = str(raw.name);
     const language = str(raw.language);
-    const channelId = str(raw.channelId);
-    const accountId = str(raw.accountId);
+    const nestedChannel = isObj(raw.channel) ? raw.channel : undefined;
+    const nestedAccount = isObj(raw.account) ? raw.account : undefined;
+    const channelId = str(raw.channelId) ?? str(nestedChannel?.id) ?? str(nestedChannel?._id);
+    const accountId = str(raw.accountId) ?? str(nestedChannel?.accountId) ?? str(nestedAccount?.id);
     if (!id || !name || !language) return undefined;
     return {
       channelId,
@@ -530,9 +534,13 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         // or account do not own this channel, and are not ok (M4-03 audit, item 1): connecting would claim a channel id
         // that may be another business's.
         if (read.others > 0) return { ...down, problem: 'not_found' };
-        // M15-S5: the keys work and the account lists no template of anyone (or none we can read): not a failure. The
-        // business may connect; its template list then shows no approved template, and the screen warns about that.
-        return { ...down, ok: true };
+        // M15-S5: entries were listed but none could be read: Gallabox's answer is not usable, so the check is down (never
+        // healthy on an unreadable list)
+        if (read.malformed > 0) return { ...down, problem: 'unavailable' };
+        // M15-S5: the keys work and the account lists no template at all. Not ok (the periodic health check never reads an
+        // empty list as healthy), but `no_templates`: a connect goes on, waiting to claim the channel until its first
+        // message proves it (connection.ts, owner's choice 2026-12-30).
+        return { ...down, problem: 'no_templates' };
       } catch (e) {
         if (!(e instanceof MessagingError)) throw e;
         // M15-S5: three causes told apart (never a body, a URL or a text): wrong keys, an account or channel Gallabox
