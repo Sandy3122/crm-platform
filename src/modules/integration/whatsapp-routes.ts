@@ -103,7 +103,7 @@ const connectionProps = {
   checklist_confirmed: INT,
   checklist_total: INT,
   checklist_complete: { type: 'boolean' },
-  waiting_for_first_message: { type: 'boolean' },
+  waiting_for_template: { type: 'boolean' },
 } as const;
 const connectionSchema = obj(connectionProps);
 const requestSchema = obj({
@@ -186,7 +186,7 @@ const presentConnection = (c: SettingsConnection) => ({
   checklist_confirmed: c.checklistConfirmed,
   checklist_total: c.checklistTotal,
   checklist_complete: c.checklistConfirmed === c.checklistTotal,
-  waiting_for_first_message: c.waitingForFirstMessage,
+  waiting_for_template: c.waitingForTemplate,
 });
 const presentRequest = (r: ConnectionRequestView) => ({
   id: r.id,
