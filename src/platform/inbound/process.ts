@@ -23,7 +23,7 @@ import type { EventBus } from '../events/index.ts';
 import type { Logger } from '../log/index.ts';
 import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
-import { ErasureKeyMissing } from '../retention/index.ts';
+import { ErasureKeyMissing, type FingerprintKeys } from '../retention/index.ts';
 import { tenantStandingIn } from '../tenancy/suspension.ts';
 import { enqueue, type Outcome, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { applyBookingReply, type BookingReplyDeps } from './booking-reply.ts';
@@ -38,6 +38,8 @@ import { type LeadWiring, NOT_CONNECTED_WAIT_MS, processMetaLead } from './lead-
 import { processLeadWebhookEntry } from './lead-source-processing.ts';
 import type { InboundCall, InboundIdentityPort } from './port.ts';
 import { blankRawMessages, isErasedPayload, lockSender, senderOf } from './raw-messages.ts';
+import { markWebsiteWhatsapp, siteIdWebsites } from './websites.ts';
+import { takeWhatsappSiteVisit } from './whatsapp-site-visits.ts';
 import { takeWhatsappTap, tapCodesIn } from './whatsapp-taps.ts';
 
 export const INBOUND_PROCESS_KIND = 'inbound.process_inbox';
@@ -92,6 +94,11 @@ export interface InboundWiring {
     | undefined;
   /** where the holding reply's outcome code is logged (ids and a code only); the worker sets it */
   logger?: () => Logger | undefined;
+  /**
+   * M15-S7: the erasure fingerprint keys a website's own visitor id is kept under. Unset (no key configured), a message is
+   * matched by a tap's code only.
+   */
+  siteVisitKeys?: () => FingerprintKeys | undefined;
 }
 
 interface Entry {
@@ -197,40 +204,84 @@ async function connectionOf(tx: TenantTx, routeId: string): Promise<string | und
 export const JOIN_LAST_ATTEMPT = 2;
 
 /**
- * Takes the tap of a code in the text and joins its visit to the thread, in a savepoint. Nothing is said about a code that is
- * not found; a fault is said with a fixed code and ids, and the message goes on as if there had been no code.
+ * What a message joined (M15-S7, the seam of S7-4): the website it came from, how it matched, the script's visitor id of the
+ * visit and what matched it. Held in memory only; never logged, never in a work item, the feed or an event.
+ */
+export interface JoinedVisit {
+  readonly websiteId: string;
+  readonly via: 'code' | 'site_id';
+  /** the tracking script's visitor id of the joined visit, when it had one */
+  readonly visitorId: string | undefined;
+  /** the website's own visitor id the message carried (`site_id` only) */
+  readonly siteVisitorId: string | undefined;
+  /** the tap's code (`code` only) */
+  readonly whatsappRef: string | undefined;
+}
+
+const visitorIdOf = (visit: unknown): string | undefined => {
+  const v = (visit as { visitor_id?: unknown } | null)?.visitor_id;
+  return typeof v === 'string' ? v : undefined;
+};
+
+/**
+ * Takes the visit a message points to and joins it to the thread, in a savepoint (M16-06, M15-S7 decision 10): first a tap's
+ * code (last line, first line, anywhere; at most 3), then, for each website of the business in `site_id` mode, the website's
+ * own visitor id (start, end, anywhere; at most 3 of the first 4,096 characters). The first candidate with a visit wins. A join
+ * notes the website's last match (the live check). Nothing is said about a code or id that is not found; a fault is said with
+ * a fixed code and ids, and the message goes on as if there had been nothing. Answers what was joined (S7-4 builds on it).
  */
 async function joinTap(
   s: Step,
   port: InboundIdentityPort,
   call: InboundCall,
   m: { conversationId: string; text: string | undefined; sentAt: Date },
+  clock: Clock,
   logger: Logger | undefined,
-): Promise<void> {
-  // a message without anything that looks like a code costs nothing more
-  if (tapCodesIn(m.text).length === 0) return;
+  keys: FingerprintKeys | undefined,
+): Promise<JoinedVisit | undefined> {
+  // a message with no text costs nothing more; one without a code still asks for the business's site_id websites (one read)
+  if (typeof m.text !== 'string' || m.text.length === 0) return undefined;
+  const join = port.joinVisit;
+  if (join === undefined) return undefined;
   try {
-    const joined = await withSavepoint(s.tx, async () => {
-      const tap = await takeWhatsappTap(s.tx, m.text, m.sentAt);
-      if (!tap) return false;
-      await port.joinVisit?.({
+    const joined = await withSavepoint(s.tx, async (): Promise<JoinedVisit | undefined> => {
+      const tap = tapCodesIn(m.text).length > 0 ? await takeWhatsappTap(s.tx, m.text, m.sentAt) : undefined;
+      const site =
+        tap || !keys
+          ? undefined
+          : await takeWhatsappSiteVisit(s.tx, keys, await siteIdWebsites(s.tx), m.text, m.sentAt);
+      const taken = tap ?? site;
+      if (!taken) return undefined;
+      const marks = tap ? { whatsappRef: tap.code } : site ? { siteVisitorId: site.siteVisitorId } : {};
+      const ok = await join({
         ...call,
         conversationId: m.conversationId,
-        visit: tap.visit,
+        visit: taken.visit,
         sentAt: m.sentAt,
+        marks,
       });
-      return true;
+      await markWebsiteWhatsapp(s.tx, clock.now(), taken.websiteId, 'match');
+      if (ok === false) return undefined;
+      return {
+        websiteId: taken.websiteId,
+        via: tap ? 'code' : 'site_id',
+        visitorId: visitorIdOf(taken.visit),
+        siteVisitorId: site?.siteVisitorId,
+        whatsappRef: tap?.code,
+      };
     });
     if (joined)
       logger
         ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
         .info('inbound.whatsapp_tap_joined', {
           outcome: 'joined',
+          reason_code: joined.via,
           ref_type: 'conversation',
           ref_id: m.conversationId,
         });
+    return joined;
   } catch (e) {
-    // the code, the visit and the error text stay out: an error of the database may quote a value
+    // the code, the id, the visit and the error text stay out: an error of the database may quote a value
     logger
       ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
       .warn('inbound.whatsapp_tap_join_failed', {
@@ -242,6 +293,7 @@ async function joinTap(
         ref_type: 'conversation',
         ref_id: m.conversationId,
       });
+    return undefined;
   }
 }
 
@@ -286,6 +338,7 @@ async function processGallabox(
   logger: Logger | undefined,
   erasedAt: ReturnType<NonNullable<InboundWiring['erasedAt']>>,
   attempt: number,
+  siteVisitKeys: FingerprintKeys | undefined,
 ): Promise<Outcome | undefined> {
   // blanked by an erasure while it waited: nothing is left to process
   if (isErasedPayload(s.entry.payload)) return undefined;
@@ -376,7 +429,16 @@ async function processGallabox(
     event.messageType === 'text' &&
     attempt <= JOIN_LAST_ATTEMPT
   )
-    await joinTap(s, port, call, { conversationId: thread.conversationId, text: event.text, sentAt }, logger);
+    // M15-S7: what was joined is the seam of S7-4 (a lead from a new chat); unused until then
+    await joinTap(
+      s,
+      port,
+      call,
+      { conversationId: thread.conversationId, text: event.text, sentAt },
+      clock,
+      logger,
+      siteVisitKeys,
+    );
 
   // A quick-reply tap on a reminder (M6-13): read from the button's payload, never from the words. It runs in this
   // same transaction, so the confirmation and the message on the thread arrive together or not at all. A tap we may
@@ -543,6 +605,7 @@ export function inboundProcessKind(clock: Clock, wiring?: InboundWiring): WorkKi
             wiring.logger?.(),
             wiring.erasedAt?.(),
             ctx.item.attempt,
+            wiring.siteVisitKeys?.(),
           );
           if (stop) return stop;
         }
