@@ -312,6 +312,7 @@ export function composeRuntime(
   registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
   // the one outbound send path (M4-07): the API enqueues sends through it, the worker makes the call; same ports
   registerSendPath(runtime, {
+    db,
     clock,
     logger: send?.logger ?? createLogger({ clock }),
     metrics: new MetricsRegistry(),
