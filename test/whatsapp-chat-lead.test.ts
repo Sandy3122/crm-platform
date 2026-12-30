@@ -40,6 +40,7 @@ import {
   phone,
   plantFault,
   STAFF,
+  scanTables,
   setUpLeads,
   startJoinRig,
   type Tenant,
@@ -483,6 +484,29 @@ describe('messages that never make a lead', () => {
     const next = await rig.receive(A, { from: r.from, text: 'Sorry, I do want a visit' });
     expect(await leadOfChat(r.chat)).not.toBeNull();
     expect(await outcomeOf(next.inboxId)).toBe('created');
+    // the lead is made (amendment A), but no automated message reaches the person: a plain message is no START, and the send
+    // path checks the STOP when the send is asked for (send.ts, `stopForAll`: a STOP to any number of the business)
+    const send = rig.app.runtime.messaging.send;
+    if (!send) throw new Error('no send path in the runtime');
+    const contactId = await contactOfChat(pg, r.chat);
+    // the Location sends through the business's connection (the rig connects one but maps no Location)
+    await pg.query(
+      `insert into inbound.connection_location (tenant_id, connection_id, location_id)
+       select $1, $2, $3 where not exists (select 1 from inbound.connection_location where location_id = $3)`,
+      [A.tenantId, A.connId, A.locationIds[0]],
+    );
+    const gate = await rig.t.db.withTenant(A.tenantId, (tx) =>
+      send.checkSend(tx, {
+        category: 'transactional',
+        locationId: A.locationIds[0] as string,
+        contactId,
+        senderKey: r.from,
+        to: { kind: 'phone', digits: r.from },
+        content: { kind: 'text', body: 'Thank you for your message' },
+        automationWorkflowId: '00000000-0000-7000-8000-000000000001',
+      }),
+    );
+    expect(gate).toEqual({ ok: false, code: 'opted_out' });
   });
 
   it('a new chat from an erased number makes no lead and notes "erased"', async () => {
@@ -588,6 +612,33 @@ describe('the website marks and the label only on the read of one record by a pe
   });
 });
 
+describe('two numbers of one person at the same moment (isolation review L1)', () => {
+  it('make one lead, never two (repeated)', async () => {
+    for (let round = 0; round < 3; round++) {
+      const one = phone();
+      const two = phone();
+      const person = await knownPerson(A, one);
+      await rig.t.db.withTenant(A.tenantId, (tx) =>
+        addContactPoint(rig.ctx(tx), person, { kind: 'phone', value: `+${two}`, primary: false }),
+      );
+      await rig.message(A, { from: one, text: 'Hello from my first number' });
+      await rig.message(A, { from: two, text: 'Hello from my second number' });
+      await Promise.all(
+        [rig.pool('b', `person-race-${round}-1`), rig.pool('b', `person-race-${round}-2`)].map((p) =>
+          p.runOnce(),
+        ),
+      );
+      await rig.run();
+      const leads = await leadsOfContact(person);
+      expect(leads, `round ${round}: one lead`).toHaveLength(1);
+      for (const from of [one, two]) {
+        const chat = await chatOf(pg, A, from);
+        expect(chat && (await leadOfChat(chat)), `round ${round}: both chats name it`).toBe(leads[0]);
+      }
+    }
+  });
+});
+
 describe('a form lead gets the website marks of its visit and the label (review M6)', () => {
   const formLead = (tn: Tenant, digits: string, visit: Record<string, unknown>) =>
     rig.t.db.withTenant(tn.tenantId, async (tx) => {
@@ -664,5 +715,38 @@ describe('a form lead gets the website marks of its visit and the label (review 
       inquiryId: string;
     };
     expect((await lead(made.inquiryId)).site_visitor_id).toBeNull();
+  });
+
+  it("an id that is no id of the business's site_id websites is dropped (isolation review L2)", async () => {
+    // well-formed, but not of the website's pattern
+    const other = (await formLead(A, phone(), { siteVisitorId: 'abcdef-123456' })) as { inquiryId: string };
+    expect((await lead(other.inquiryId)).site_visitor_id).toBeNull();
+    // a business with no site_id website keeps no id at all
+    const inC = (await formLead(C, phone(), { siteVisitorId: newId() })) as { inquiryId: string };
+    expect(await lead(inC.inquiryId)).toMatchObject({ site_visitor_id: null, returning_kind: 'new' });
+  });
+
+  it('erasure leaves no id of a chat without a click, of its lead, or of a form lead (isolation review L4)', async () => {
+    const chatId = newId();
+    const formId = newId();
+    // the id with no click recorded: on the chat and on its lead (amendment B)
+    const chat = await message(A, `${chatId} Hello`);
+    const chatLead = (await leadOfChat(chat.chat)) as string;
+    expect((await lead(chatLead)).site_visitor_id).toBe(chatId);
+    const form = (await formLead(A, phone(), { siteVisitorId: formId })) as {
+      inquiryId: string;
+      contactId: string;
+    };
+    expect((await lead(form.inquiryId)).site_visitor_id).toBe(formId);
+    expect(Object.keys(await scanTables(pg, [chatId, formId])).length, 'planted').toBeGreaterThan(0);
+    for (const person of [await contactOfChat(pg, chat.chat), form.contactId]) {
+      const res = await rig.erase(staffA, person);
+      expect(res.status, await res.clone().text()).toBe(202);
+    }
+    for (let i = 0; i < 6; i++) {
+      await rig.run();
+      for (let k = 0; k < 20; k++) if ((await rig.pool('d').runOnce()).length === 0) break;
+    }
+    expect(await scanTables(pg, [chatId, formId]), 'no table holds either id').toEqual({});
   });
 });
