@@ -502,7 +502,8 @@ export function composeApi(deps: {
           mailer: deps.mailer,
           keys: config.identity,
           appOrigin: passkeySite(config.webauthn, config.production).origin,
-          onMailFailure: () => log.error('invite.mail_failed', { error_code: 'mail_failed' }),
+          onMailFailure: (mailCode) =>
+            log.error('invite.mail_failed', { error_code: 'mail_failed', cause_code: mailCode }),
         })
       : undefined;
   const recipientKey = sendRecipientKey(config.retention.fingerprintRootKey);
@@ -606,7 +607,8 @@ export function composeApi(deps: {
             notices: {
               addressKeys: config.identity,
               mailer: deps.mailer,
-              onMailFailure: () => log.error('second_factor.mail_failed', { error_code: 'mail_failed' }),
+              onMailFailure: (mailCode) =>
+                log.error('second_factor.mail_failed', { error_code: 'mail_failed', cause_code: mailCode }),
             },
           }
         : {}),
