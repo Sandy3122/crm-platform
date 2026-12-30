@@ -13,12 +13,13 @@
 # Base images, fixed by digest (multi-platform index), read 2026-12-26:
 #   node:26.15.1-trixie-slim                   Node.js 26 "Lithium", Active LTS since 2026-10-28 (PADR-069 point 1)
 #   gcr.io/distroless/nodejs26-debian13:nonroot  Node.js 26 with no shell and no package manager; user 65532
-#   nginxinc/nginx-unprivileged:stable-alpine  nginx 1.30 as user 101 on port 8080
+#   nginx:1.30.7-alpine         nginx 1.30.7 (the unprivileged image still had 1.30.6, with critical findings, on 2026-12-30);
+#                               run as its user nginx (101) on port 8080: nginx.conf keeps pid and temporary files in /tmp
 # To update one: `docker buildx imagetools inspect <name:tag>`, take the top "Digest", change it here, run try.sh.
 
 ARG NODE_BUILD=node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG NODE_RUN=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
-ARG NGINX_RUN=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+ARG NGINX_RUN=nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
 
 # ---- the certificate bundle of Amazon RDS ---------------------------------------------------------------------------
 # Downloaded only from AWS's own address and checked against the sha256 written below; a different file stops the build.
@@ -97,6 +98,10 @@ RUN npm run build -w @crm/web \
 
 # ---- web ------------------------------------------------------------------------------------------------------------
 FROM ${NGINX_RUN} AS web
+# The pinned base can be behind Alpine's security fixes (on 2026-12-30 the scan found 39 fixable high or critical ones,
+# nginx itself among them): take the fixed packages at build time; the scan before every push must then find none.
+USER root
+RUN apk upgrade --no-cache
 COPY tools/images/nginx.conf /etc/nginx/nginx.conf
 COPY --from=build-web /out/headers /etc/nginx/crm
 COPY --from=build-web /out/html /usr/share/nginx/html
