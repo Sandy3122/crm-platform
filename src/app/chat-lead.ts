@@ -17,6 +17,7 @@ import type { ContactCtx } from '../modules/contact/index.ts';
 import { getConversation, updateConversation } from '../modules/conversation/index.ts';
 import { getInquiry, listInquiriesOfContact } from '../modules/inquiry/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
+import { sql } from '../platform/db/index.ts';
 import type { EventBus } from '../platform/events/index.ts';
 import type { ChatLeadRequest, ChatLeadResult, LeadIntakePort } from '../platform/inbound/port.ts';
 import { toLeadVisit } from '../platform/inbound/visit-envelope.ts';
@@ -48,6 +49,12 @@ export function createChatLead(deps: {
       ...(deps.bus ? { bus: deps.bus } : {}),
       ...(deps.reporting ? { reporting: deps.reporting } : {}),
     };
+    // one chat lead decision per person at a time (isolation review L1): two numbers of one Contact write at the same moment run
+    // one after the other, and the second finds the lead the first made (the sender lock covers one number only). A transaction
+    // lock, keyed on the tenant and the Contact, taken after the thread's; released at the commit.
+    await sql`select pg_advisory_xact_lock(hashtextextended(platform.current_tenant_id()::text || ':chat-lead:' || ${thread.contactId}, 0))`.execute(
+      req.tx.db,
+    );
     // the person's open lead gets the chat (the newest, by its time-ordered id)
     const open = (await listInquiriesOfContact(req.tx, thread.contactId)).filter((l) => l.outcome === 'open');
     const current = open.at(-1);
