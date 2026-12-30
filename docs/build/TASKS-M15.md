@@ -491,7 +491,7 @@ so a change applies without a restart (the API at once, the workers within the w
   `recordOperatorAction` (a migration: owner's yes). Until then the log line above is the record.
 
 ## M15-S7: WhatsApp tracking for websites (PADR-105, draft)
-Status: **PLAN APPROVED by the owner 2026-12-30** ("Yes, build it"); S7-1 in progress · Branch `m15-whatsapp-visitor-id` (from `m15-unite-live-hosts`) · Migration: yes, one, expand only (schema 108) · Contract: yes
+Status: **PLAN APPROVED by the owner 2026-12-30** ("Yes, build it"); **S7-1 built 2026-12-30** (tests written, not run; migration not committed); S7-2, S7-3, S7-5 next, in parallel · Branch `m15-whatsapp-visitor-id` (from `m15-unite-live-hosts`) · Migration: yes, one, expand only (schema 108) · Contract: yes
 · Owner's scope of 2026-12-30: a product feature under Integrations → WhatsApp, for any business on any website (kinds A, B and C below). No code is written before the owner says yes.
 
 ### Step 1: what is there today (read in the code, 2026-12-30)
@@ -584,4 +584,16 @@ The label and its reason are shown on the lead and on its conversation (the conv
 - `inquiry.first_touch_identifier`: also `returning_kind text` (check in `new`, `known_number`, `same_visitor`) and `same_visitor_lead_id uuid` (no foreign key: an erased earlier lead simply no longer shows).
 - `conversation.conversation_visit`: `visitor_id text` (the script's visitor id of the joined visit, as `inquiry.touch.visitor_id`), written with the visit (S7-3).
 - Partial indexes for the look-up: `first_touch_identifier (tenant_id, site_visitor_id)`, `conversation_identifier (tenant_id, site_visitor_id)`, `conversation_visit (tenant_id, visitor_id)`, `inquiry.touch (tenant_id, visitor_id)`, each `where … is not null`.
-- The export carries the new columns from format 19 (`whatsapp_tracking`); `inbound.whatsapp_site_visit` is not exported (it lives 7 days, as `inbound.whatsapp_tap`).
+- Export, as built: while `SUPPORTED_SCHEMA.min` is 107 the new columns are in `NOT_EXPORTED` (`whatsapp_tracking`), because the export names its columns and would fail on 107. They move to `EXPORTED_SINCE` with format 19 in the change that raises min to 108 (follow-up, with the owner's `db:commit`). `inbound.whatsapp_site_visit` is a `NOT_CLINIC_RECORDS` table (7 days, as `inbound.whatsapp_tap`); the two check times are `NOT_CLINIC_COLUMNS` (health).
+
+### S7-1, as built (2026-12-30)
+- [x] `migrations/current.sql`: schema 108, expand only; applied to the local dev database (`npm run db:watch`); db-catalog OK. **Not committed: the owner runs `npm run db:commit` after migration-reviewer.**
+- [x] `SUPPORTED_SCHEMA = { min: 107, latest: 108 }`; the website reads fall back to `marked` on 107 and a WhatsApp change is 503 there.
+- [x] `src/platform/inbound/site-id-pattern.ts`: the safe pattern language, `compileSiteIdPattern`, `isSiteId`, `siteIdsIn`, `isSiteIdName`, `isWhatsappNumber`, presets.
+- [x] Website settings (`websites.ts`, `tracking-routes.ts`): `whatsapp {mode, numbers, site_id}` on POST/PATCH/GET, `last_whatsapp_click_at`/`_match_at`; `POST /v1/tracking/websites/pattern-check`; `siteIdWebsites`, `markWebsiteWhatsapp`, `whatsappForScript` for S7-3.
+- [x] The script's settings answer carries `whatsapp` only when the mode is not `marked`.
+- [x] The chat-lead switch: parameter `messaging.whatsapp_chat_leads` (default on), `chatLeadsOn`, `GET/PUT /v1/integrations/whatsapp/chat-leads`.
+- [x] Contract and types (`npm run api:types`); changelog points and `api/published-surface.json` (`npm run api:changelog`).
+- [x] Tests written, NOT run (owner's rule): `npx vitest run test/site-id-pattern.test.ts test/whatsapp-tracking-settings.test.ts test/restore-stopped.test.ts test/offboarding.test.ts`.
+- [ ] Reviews before merge: isolation-auditor, migration-reviewer (then the owner's `db:commit`).
+
