@@ -4894,7 +4894,7 @@ The cheapest set-up that keeps every rule about data and rights: same images, ta
 
 ## 55. PADR-105 — WhatsApp tracking for websites: the script finds WhatsApp links by itself, or reads the visitor id the website already has; a chat joins the newest visit recorded before it (AMENDMENT of PADR-101 and its amendment 7, `05f` §36 and §44; changes M16-04 and M16-06)
 
-Status: **DRAFT, waiting for the owner's yes on the plan** (`docs/build/TASKS-M15.md`, M15-S7). The direction "general setting, privacy-safe" was accepted by the owner on 2026-12-30 (multiple choice, "Recommended"); the owner widened it the same day to a feature for every website (kinds A, B, C). The option "send the visit when the page is hidden or closed" was put to the owner and rejected. On the owner-decision list (`docs/status/STAGE17.md`, item 160).
+Status: **ACCEPTED by the owner on 2026-12-30** (the plan: "Yes, build it"; the five questions answered by multiple choice, each "Recommended"; `docs/build/TASKS-M15.md`, M15-S7). Decision 11 was asked for by the owner the same day. The direction "general setting, privacy-safe" was accepted by the owner on 2026-12-30 (multiple choice, "Recommended"); the owner widened it the same day to a feature for every website (kinds A, B, C). The option "send the visit when the page is hidden or closed" was put to the owner and rejected. On the owner-decision list (`docs/status/STAGE17.md`, item 160).
 
 ### Exact text that changes
 - §44 point 1, "The visitor's browser makes a code of 10 signs when the button is tapped": a "button" is now a link marked `data-crm-whatsapp` (mode `marked`, the default, unchanged) or, in mode `auto`, any WhatsApp link with a phone number and any `window.open` of one. The code, its format and its place stay.
@@ -4911,7 +4911,9 @@ Status: **DRAFT, waiting for the owner's yes on the plan** (`docs/build/TASKS-M1
 7. The matched code or id is shown on the chat and the lead (`site_visitor_id`, `whatsapp_ref` on the identifier rows), under the visibility of the ad data, erased with the person.
 8. `getVisit()` carries `site_visitor_id` and `whatsapp_ref`, so a form lead stores them too.
 9. Nothing is sent for a visitor who does not click WhatsApp or send a form; the id may be read at page hide only into the browser's own record. Consent works exactly as for taps. The script writes nothing to the console.
-10. No match: the chat works exactly as today. Whether every new chat makes a lead ("WhatsApp – source unknown") is the owner's open question 1 in M15-S7.
+10. A new chat makes a lead (owner, 2026-12-30): a switch on the WhatsApp page, on by default. A chat from a number with no open lead makes one, with the matched source or "WhatsApp – source unknown"; a number with an open lead gets the chat linked to it. No match never drops a chat.
+11. New or returning (owner-requested 2026-12-30): each lead from a chat or a form is labelled when it is made, inside the tenant only: "Returning: known number" when the phone already belonged to a Contact (the existing phone matching), else "Returning: same website visitor" when its visitor id was seen on an earlier lead or chat (a hint linking to that lead, never a merge), else "New". Stored on the lead's identifier row and erased with it.
+12. A form lead and a chat with the same visitor id are never joined automatically: the hint of decision 11 is all (owner, 2026-12-30). Kind B never changes any link, marked links included, and may call a page function once, without arguments (owner, 2026-12-30).
 
 ### Five layers
 - Core platform capability: the safe pattern language, the fingerprint store and the join (`src/platform/inbound`).
@@ -4969,5 +4971,5 @@ It covers websites with no code, websites with their own tracker and developers,
 
 ### Classification
 - Build for launch: modes `auto` and `site_id`, the page, the inbox match, the id on the lead.
-- Design the seam now: presets list; the lead-from-chat switch (owner's question 1).
+- Design the seam now: the presets list.
 - Not needed until measurements justify: `sendBeacon` fallback; automatic joining of a form lead and a chat.

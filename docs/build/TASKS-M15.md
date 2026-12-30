@@ -491,7 +491,7 @@ so a change applies without a restart (the API at once, the workers within the w
   `recordOperatorAction` (a migration: owner's yes). Until then the log line above is the record.
 
 ## M15-S7: WhatsApp tracking for websites (PADR-105, draft)
-Status: **PLAN, waiting for the owner's yes** (2026-12-30) · Branch `m15-whatsapp-visitor-id` (from `m15-unite-live-hosts`) · Migration: yes, one, expand only (schema 108) · Contract: yes
+Status: **PLAN APPROVED by the owner 2026-12-30** ("Yes, build it"); S7-1 in progress · Branch `m15-whatsapp-visitor-id` (from `m15-unite-live-hosts`) · Migration: yes, one, expand only (schema 108) · Contract: yes
 · Owner's scope of 2026-12-30: a product feature under Integrations → WhatsApp, for any business on any website (kinds A, B and C below). No code is written before the owner says yes.
 
 ### Step 1: what is there today (read in the code, 2026-12-30)
@@ -559,9 +559,29 @@ In parallel after S7-1: S7-2, S7-3 and S7-5. S7-4 after S7-3. Reviews: isolation
 - Lead and conversation reads: `site_visitor_id`, `whatsapp_ref` under the ad-data visibility.
 - Form `visit`: optional `site_visitor_id`, `whatsapp_ref` (additive).
 
-### Questions only the owner can answer
+### Questions only the owner can answer (answered 2026-12-30, below)
 1. **A WhatsApp chat makes no lead today.** Your words were "no match still creates the lead". Should every new WhatsApp chat make a lead? Recommended: yes, as a switch on the WhatsApp page that is on by default, for a chat from a number that has no open lead (an open lead gets the chat linked instead, so a customer asking about an appointment does not become a second lead).
 2. Kind B never changes any link, also not a link marked `data-crm-whatsapp`. Recommended: yes (Magnum gets no `Ref:` line in any case).
 3. Time limit 7 days with 2 minutes' grace. Recommended: yes.
 4. A form lead and a WhatsApp chat with the same visitor ID: show "same website visitor as lead …" on both instead of joining them to one Contact automatically (the platform never guesses identity, PADR-014/028). Recommended: the hint, as a follow-up after S7-5.
 5. Kind B may call a page function to get the ID (decision 5, `global`). Recommended: yes, inside try/catch, no arguments, a string answer only.
+
+### The owner's answers (2026-12-30, multiple choice, each "Recommended")
+1. **Leads from chats: yes**, a switch on the WhatsApp page, **on by default**. A new chat from a number with no open lead makes a lead (the matched source, or "WhatsApp – source unknown"); a number with an open lead gets the chat linked to it, so there are no duplicates. Stored as a tenant parameter through the one parameter component (as `messaging.contact_time_default`): no table, no column.
+2. Kind B never changes any link, marked links included: **yes**.
+3. Time limit **7 days**, with 2 minutes' grace for clocks.
+4. Same visitor id on a form lead and a chat: a **hint only**, never an automatic join.
+5. Kind B may call a page function: **yes**, once, with no arguments, inside try/catch.
+
+### New or returning (owner-requested 2026-12-30)
+Every lead from a WhatsApp chat or a form gets one label, decided when the lead is made, from the phone number and the website visitor id together, inside the tenant only:
+- **Returning: known number**: the phone already belonged to a Contact of this business before this chat or form (the existing phone matching). The strong signal.
+- **Returning: same website visitor**: the phone is new, but the visitor id (the site's own id of kind B, or the visitor id of the visit a code brought) was seen on an earlier lead or chat of this business. Shown as a hint with a link to that earlier lead ("same website visitor as lead …"). Never merged.
+- **New**: neither.
+The label and its reason are shown on the lead and on its conversation (the conversation shows its lead's label). Stored on the lead's identifier row (`inquiry.first_touch_identifier.returning`, `same_visitor_lead_id`), so it is erased with the lead and never in logs, the change feed, webhooks or audit text. The look-up uses three partial indexes (below). Built in S7-4 (decide and store) and S7-5 (show); the columns and indexes come with S7-1.
+
+### Migration outline, final for S7-1 (adds to the outline above)
+- `inquiry.first_touch_identifier`: also `returning text` (check in `new`, `known_number`, `same_visitor`) and `same_visitor_lead_id uuid` (no foreign key: an erased earlier lead simply no longer shows).
+- `conversation.conversation_visit`: `visitor_id text` (the script's visitor id of the joined visit, as `inquiry.touch.visitor_id`), written with the visit (S7-3).
+- Partial indexes for the look-up: `first_touch_identifier (tenant_id, site_visitor_id)`, `conversation_identifier (tenant_id, site_visitor_id)`, `conversation_visit (tenant_id, visitor_id)`, `inquiry.touch (tenant_id, visitor_id)`, each `where … is not null`.
+- The export carries the new columns from format 19 (`whatsapp_tracking`); `inbound.whatsapp_site_visit` is not exported (it lives 7 days, as `inbound.whatsapp_tap`).
