@@ -4,6 +4,11 @@
 // reach a development machine and the database roles. Exit code 2 blocks the call.
 const input = JSON.parse(await new Response(process.stdin).text() || '{}');
 const cmd = String(input.tool_input?.command ?? '');
+// The one public file under rds.amazonaws.com that is no database: the certificate bundle the images check the database with
+// (Dockerfile, stage rds-ca). Only this exact address is taken out before the checks; any other RDS address in the same command
+// is still refused (owner, 2026-12-30).
+const RDS_CA_BUNDLE = 'https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem';
+const checked = cmd.split(RDS_CA_BUNDLE).join('');
 
 const blocked = [
   [/rds\.amazonaws\.com|crm-prod|\bprod(uction)?[-_.]?db\b/i, 'no connection to a production database from a development session (PADR-055 B)'],
@@ -17,7 +22,7 @@ const blocked = [
   [/\bdrop\s+database\b(?!.*\bcrm_(t_|mut|test|upgrade|shadow|dev))/i, 'only throwaway test, shadow and dev databases may be dropped'],
 ];
 for (const [pattern, why] of blocked) {
-  if (pattern.test(cmd)) {
+  if (pattern.test(checked)) {
     console.error(`Blocked: ${why}.`);
     process.exit(2);
   }
