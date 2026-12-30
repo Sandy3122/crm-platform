@@ -39,7 +39,7 @@ import {
   verifySecondFactor,
 } from '../../identity/second-factor.ts';
 import type { BoundLogger } from '../../log/index.ts';
-import type { Mailer, SecondFactorChangedMail } from '../../mail/index.ts';
+import { type Mailer, mailErrorCode, type SecondFactorChangedMail } from '../../mail/index.ts';
 import type { WebAuthnSite } from '../../security/webauthn.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../problems.ts';
@@ -71,8 +71,8 @@ export interface SecondFactorNotices {
   /** the identity keys: the person's sign-in address is read with them, through the one reviewed reader */
   addressKeys: IdentityKeys;
   mailer: Mailer;
-  /** called with no detail when the notice could not be sent (log an event code; never the address) */
-  onMailFailure?: () => void;
+  /** called with the sender's error code (mailErrorCode) when the notice could not be sent; never the address */
+  onMailFailure?: (mailCode: string) => void;
 }
 
 /** A body that failed the schema: 400 with the schema's own paths and keywords, never what was sent. */
@@ -181,7 +181,7 @@ function notifier(deps: Deps) {
   return (tenantId: string, membershipId: string, change: SecondFactorChangedMail['change']) => {
     const n = deps.notices;
     if (!n) return;
-    const failed = () => n.onMailFailure?.();
+    const failed = (e: unknown) => n.onMailFailure?.(mailErrorCode(e));
     void staffSignInEmails(deps.db, n.addressKeys, tenantId, [membershipId])
       .then((found) => {
         const to = found.get(membershipId);
