@@ -360,8 +360,8 @@ function ConnectionCard({
           </p>
         </div>
       ) : null}
-      {connection.waiting_for_first_message ? (
-        <div role="status" data-state="waiting-first-message" className={WARN}>
+      {connection.waiting_for_template ? (
+        <div role="status" data-state="waiting-template" className={WARN}>
           <Icon
             icon={CircleAlert}
             name="CircleAlert"
@@ -369,8 +369,8 @@ function ConnectionCard({
           />
           <p>
             {t(
-              'whatsapp.waitingFirstMessage',
-              'Waiting for the first message. Gallabox listed no templates for this account, so the number is saved but not confirmed yet. Send any WhatsApp message to this number: the first one that arrives confirms it, and messages are handled from then on.',
+              'whatsapp.waitingTemplate',
+              'Add one approved template in Gallabox to finish connecting. Messages to this number are received meanwhile; the connection is confirmed at the next check after the template appears.',
             )}
           </p>
         </div>
