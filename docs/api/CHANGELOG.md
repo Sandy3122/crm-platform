@@ -2,6 +2,11 @@
 
 What has changed for partners, newest first. A change of wording is not listed.
 
+## 2026-12-30
+
+- `Inquiry` and `Conversation` may carry `website_match` (the schema `WebsiteMatch`): the website's own visitor id the lead or chat came with, and the WhatsApp reference code its message used, so staff can find the person in another tracker. Left out for a caller who may not see the ad data; null when there is none.
+- `Inquiry` may carry `returning` (the schema `LeadReturning`): `new`, `known_number` (the phone already belonged to a Contact of this business) or `same_visitor` (a new phone, but the same website visitor as an earlier lead, named in `same_visitor_lead_id`; a hint, never a merge). Decided when the lead is made; null for older leads.
+
 ## 2026-12-26
 
 - The schema `Problem` has one more code, `operator_read_only` (403): a read-only view of the business opened by the platform's own support team tried to change, export or download something. A partner's token never gets it.
