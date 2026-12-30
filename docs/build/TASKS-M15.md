@@ -505,21 +505,41 @@ On the live server two failures were logged without their cause. Now every failu
 - No new tests (log wording; the owner's rule). The existing mail and ops tests still pass a callback with no argument.
 
 ## M15-S5: Gallabox connect check (owner, 2026-12-30)
-Status: built 2026-12-30 (branch `m15-error-logs-gallabox`) · No migration · Contract: description only (no new enum value)
+Status: built 2026-12-30, review fixes H1, H2, M1, L1-L3 the same day (branch `m15-error-logs-gallabox`) · No migration · Contract: additive (one optional response field)
 
-"Connect WhatsApp" answered `keys_refused` for every failure. The owner's real keys get 401 "Invalid apiKey or apiSecret" from Gallabox's template list; the cause is asked of Gallabox's support.
+"Connect WhatsApp" answered `keys_refused` for every failure. The owner's real keys get 401 "Invalid apiKey or apiSecret" from Gallabox's template list; Gallabox's team confirmed the
+cause is on their side (owner, 2026-12-30).
 
 - [x] `health()` of the Gallabox client (`src/platform/messaging/gallabox.ts`) gives a `problem` when not ok: `auth_failed` (401/403), `not_found` (404, or the keys see only templates that name
-  another channel or account), `unavailable` (timeout, dropped connection, 5xx, 429). `ChannelHealth.problem` is optional; other adapters are unchanged.
+  another channel or account), `unavailable` (timeout, dropped connection, 5xx, 429, or a list of only unreadable entries), `no_templates` (the keys work, the account lists no template).
+  `ChannelHealth.problem` is optional; other adapters are unchanged.
 - [x] The connect (`checkKeys` in `src/platform/messaging/connection.ts`) maps them to the EXISTING request codes: `keys_refused`, `not_found`, `provider_failed`. A new code would need a
   migration (the `inbound.connection_request.error_code` check of 000039) and a new value in the `WhatsAppConnectionRequest.error_code` response enum: left for the owner (see below).
-- [x] Zero templates is not a failure: keys that work on an account that lists no template connect. The template list on the WhatsApp page warns: "No approved templates were found for this
-  channel ..." when no template of the number is approved (shown before the first sync too). Keys that see only ANOTHER channel's templates are still refused (`not_found`): connecting would claim a
-  channel id that may be another business's (M4-03 audit item 1).
-- [x] `parseTemplate` is tolerant: `id` or `_id`, `name` and `language` are needed; a template without `channelId` or `accountId` belongs to the account asked. A malformed entry is skipped and counted.
-- [x] Web: plain words per code for a connect (`whatsapp-words.ts`): wrong keys, account or channel not found, Gallabox not reachable; message codes appended (`apps/web/build/message-codes.json`).
-- [x] Contract: the connect description in `api/openapi.yaml` names the three causes; types regenerated (no shape change, so oasdiff has nothing to flag).
-- [x] Test: `test/gallabox-connect-check.test.ts` (the three causes and nothing kept; zero templates connects; templates without ids are ours; a malformed entry is skipped). Not run (owner's rule):
-  `npx vitest run test/gallabox-connect-check.test.ts test/gallabox-client.test.ts test/gallabox-connection.test.ts test/whatsapp-settings-api.test.ts`
-- [ ] For the test-writer: `test/whatsapp-settings-api.test.ts` line 327 expects `keys_refused` for keys that do not own the channel; the owner's M15-S5 rule makes that `not_found`.
+- [x] `parseTemplate` is tolerant: `id` or `_id`, `name` and `language` are needed. The channel and account come from the top-level `channelId` / `accountId`, else from the nested records every
+  listed template carries (`channel.id` / `channel._id`, `channel.accountId`, `account.id`; facts file section 11). Only a template that names none belongs to the account asked; one that names
+  another channel or account is not ours. A malformed entry is skipped and counted (review H1).
+- [x] **Owner's decision (2026-12-30): "connect, confirm on first message"** (review H2). Keys that work on an account with no template cannot prove they own the channel id typed in. Such a
+  connect is saved and its webhook registered, but the channel is NOT claimed in the global channel route (`gallabox_channel`, the M4-03 ownership claim). The connection is "waiting for the
+  first message" (`waiting_for_first_message: true` on the connection, a warning on its card). The first `Message.Received` that arrives through THIS connection's own webhook token, with its
+  account and channel ids (`checkInbound`), claims the channel (`confirmChannelOnFirstMessage`, after the webhook's tenant transaction); only then are the messages it stored processed. A claim
+  another business holds is refused quietly: the connection keeps waiting, the log line `messaging.channel_confirm_refused` carries codes and the connection id only, nothing reaches either
+  business. A waiting connect never touches the global route, so it can neither block another business's channel nor learn whether one is held (no `channel_unavailable` from another tenant; a
+  second live connection of the same tenant to the channel is still refused). Resume processes stored messages only for a claimed channel. "Waiting" is the absence of the tenant's active channel
+  route: no migration.
+- [x] Amendment note to the M4-03 audit condition (item 1, "keys that work but do not own the channel are refused before any claim"): the condition stays (no channel is claimed without proof;
+  keys that see only another channel's templates are still refused, `not_found`); the proof may now also be the first matching message instead of a template. No accepted decision changes, so no
+  decision record is needed.
+- [x] The periodic health check never reads an empty list (`no_templates`) or an unreadable one as healthy: a step in the streak, as before M15-S5 (review M1, `readHealth` in `templates.ts`).
+- [x] Web: plain words per code for a connect (`whatsapp-words.ts`): wrong keys; account or channel not found, in neutral words because the same code also means the requester lost
+  `integrations.manage` (review L1); Gallabox not reachable. The template list warns when no template of the number is approved; the connection card says when it waits for its first message.
+  Message codes appended (`apps/web/build/message-codes.json`).
+- [x] Contract: the connect description names the causes and the waiting connect; `waiting_for_first_message` (optional boolean) on `WhatsAppConnection` and `WhatsAppConnectionDetail`; types
+  regenerated. Adding an optional response property is not a breaking change for oasdiff.
+- [x] Test: `test/gallabox-connect-check.test.ts` (the three causes and nothing kept; keys whose templates name another channel, top-level or nested, cannot claim it; a zero-template connect,
+  also to a channel another business holds, is saved without a claim; a message naming another channel claims nothing; the first matching message claims and is processed; a held claim is never
+  taken). Not run (owner's rule):
+  `npx vitest run test/gallabox-connect-check.test.ts test/gallabox-client.test.ts test/gallabox-connection.test.ts test/whatsapp-settings-api.test.ts test/messaging-templates.test.ts`
+- [x] For the test-writer: `test/whatsapp-settings-api.test.ts` line 327 expects `not_found` for keys that do not own the channel (commit 22175a42).
 - [ ] Owner's choice: dedicated request codes (for example `account_not_found`, `provider_unreachable`) need a migration of the request check and a response-enum value (oasdiff may warn).
+- [ ] Follow-up: a zero-template connection that waits is also unhealthy after three health checks (about 45 minutes) and is then paused, as a zero-template connection was before M15-S5; the
+  business resumes it by hand. If the owner wants a waiting connection left running, the health check needs a "waiting" case.
