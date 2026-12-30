@@ -10858,6 +10858,10 @@ paths:
       responses:
         '200':
           description: OK.
+          headers:
+            Allow:
+              description: What the caller may do here, `GET, PUT` (with `integrations.manage`) or `GET`.
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WhatsAppChatLeads' }
@@ -16226,7 +16230,9 @@ components:
         same_visitor_lead_id:
           type: [string, 'null']
           format: uuid
-          description: The earlier lead of the same website visitor (only with `same_visitor`); it may since be erased.
+          description: >
+            The earlier lead of the same website visitor (only with `same_visitor`). null when there is none, when the caller may
+            not see that lead, or when it was erased.
     InquiryPage:
       type: object
       required: [data, next_cursor]
@@ -16530,6 +16536,13 @@ components:
           description: PADR-105, as on the lead. Left out for a caller who may not see the chat's ad data.
           oneOf:
             - $ref: '#/components/schemas/WebsiteMatch'
+            - type: 'null'
+        returning:
+          description: >
+            PADR-105: the New / Returning label of the chat's lead (null when it has none, or when the caller may not see that
+            lead). Left out where the website marks are.
+          oneOf:
+            - $ref: '#/components/schemas/LeadReturning'
             - type: 'null'
         flagged_for_staff: { type: boolean }
         status: { type: string, enum: [open, closed] }

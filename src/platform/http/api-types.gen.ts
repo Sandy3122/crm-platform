@@ -8672,7 +8672,7 @@ export interface components {
             kind: "new" | "known_number" | "same_visitor";
             /**
              * Format: uuid
-             * @description The earlier lead of the same website visitor (only with `same_visitor`); it may since be erased.
+             * @description The earlier lead of the same website visitor (only with `same_visitor`). null when there is none, when the caller may not see that lead, or when it was erased.
              */
             same_visitor_lead_id: string | null;
         };
@@ -8940,6 +8940,8 @@ export interface components {
             first_touch: components["schemas"]["ConversationFirstTouch"];
             /** @description PADR-105, as on the lead. Left out for a caller who may not see the chat's ad data. */
             website_match?: components["schemas"]["WebsiteMatch"] | null;
+            /** @description PADR-105: the New / Returning label of the chat's lead (null when it has none, or when the caller may not see that lead). Left out where the website marks are. */
+            returning?: components["schemas"]["LeadReturning"] | null;
             flagged_for_staff: boolean;
             /** @enum {string} */
             status: "open" | "closed";
@@ -22613,6 +22615,8 @@ export interface operations {
             /** @description OK. */
             200: {
                 headers: {
+                    /** @description What the caller may do here, `GET, PUT` (with `integrations.manage`) or `GET`. */
+                    Allow?: string;
                     [name: string]: unknown;
                 };
                 content: {
