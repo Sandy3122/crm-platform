@@ -594,7 +594,12 @@ export async function joinConversationVisit(
   });
   if (cur.inquiry_id !== null) {
     const chat = await chatFillOf(c.tx, cur.id);
-    if (chat?.visit) await fillFromChat(c, cur.inquiry_id, { visit: chat.visit });
+    // M15-S7: what matched the visit goes with it (fillFromChat writes the marks only with the visit)
+    if (chat?.visit)
+      await fillFromChat(c, cur.inquiry_id, {
+        visit: chat.visit,
+        ...(chat.marks ? { marks: chat.marks } : {}),
+      });
   }
   return true;
 }

@@ -53,3 +53,5 @@ export { conversationFeedRules } from './feed-rules.ts';
 export { registerConversationPermissions } from './permissions.ts';
 export { unresolvedIdentityQueue } from './queues.ts';
 export { bodiesVisibleTo, type ConversationRouteDeps, registerConversationRoutes } from './routes.ts';
+// M15-S7: the label of a lead made from a chat looks for an earlier chat of the same website visitor
+export { earlierChatOfVisitor } from './visit.ts';

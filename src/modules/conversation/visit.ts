@@ -210,3 +210,63 @@ export async function chatFillOf(tx: TenantTx, conversationId: string): Promise<
       : undefined;
   return { ...(ad ? { ad } : {}), ...(visit ? { visit } : {}), ...(marks ? { marks } : {}) };
 }
+
+/**
+ * M15-S7 (PADR-105): the newest other chat of this business that the same website visitor wrote from (the site's own id on its
+ * identifier row, then the script's visitor id of its joined visit), with the lead it is linked to, if any. For the New / Returning
+ * label of a lead made from a chat (src/app/chat-lead.ts): `except` is that chat itself. Inside the tenant only (row level security);
+ * an erased person's chat has no identifier row and no joined visit left. Undefined when there is none, or on schema 107.
+ */
+export async function earlierChatOfVisitor(
+  tx: TenantTx,
+  ids: { readonly siteVisitorId?: string | undefined; readonly visitorId?: string | undefined },
+  except: string,
+): Promise<{ conversationId: string; inquiryId: string | null } | undefined> {
+  if (!(await websiteWhatsappReady(tx))) return undefined;
+  if (typeof ids.siteVisitorId === 'string' && SITE_ID_KEPT.test(ids.siteVisitorId)) {
+    const r = await tx.db
+      .selectFrom('conversation.conversation_identifier as i')
+      .innerJoin('conversation.conversation as c', 'c.id', 'i.conversation_id')
+      .select(['c.id', 'c.inquiry_id'])
+      .where('i.site_visitor_id', '=', ids.siteVisitorId)
+      .where('c.id', '<>', except)
+      .orderBy('c.created_at', 'desc')
+      .orderBy('c.id', 'desc')
+      .limit(1)
+      .executeTakeFirst();
+    if (r) return { conversationId: r.id, inquiryId: r.inquiry_id };
+  }
+  if (typeof ids.visitorId === 'string' && VISITOR_KEPT.test(ids.visitorId)) {
+    const r = await tx.db
+      .selectFrom('conversation.conversation_visit as v')
+      .innerJoin('conversation.conversation as c', 'c.id', 'v.conversation_id')
+      .select(['c.id', 'c.inquiry_id'])
+      .where('v.visitor_id', '=', ids.visitorId)
+      .where('c.id', '<>', except)
+      .orderBy('c.created_at', 'desc')
+      .orderBy('c.id', 'desc')
+      .limit(1)
+      .executeTakeFirst();
+    if (r) return { conversationId: r.id, inquiryId: r.inquiry_id };
+  }
+  return undefined;
+}
+
+/** M15-S7: the website marks of these chats, for the chat answer (`website_match`); undefined on schema 107. Never logged. */
+export async function chatMarksOf(
+  tx: TenantTx,
+  conversationIds: readonly string[],
+): Promise<Map<string, { site_visitor_id: string | null; whatsapp_ref: string | null }> | undefined> {
+  if (!(await websiteWhatsappReady(tx))) return undefined;
+  const out = new Map<string, { site_visitor_id: string | null; whatsapp_ref: string | null }>();
+  if (conversationIds.length === 0) return out;
+  const rows = await tx.db
+    .selectFrom('conversation.conversation_identifier')
+    .select(['conversation_id', 'site_visitor_id', 'whatsapp_ref'])
+    .where('conversation_id', 'in', [...conversationIds])
+    .where((eb) => eb.or([eb('site_visitor_id', 'is not', null), eb('whatsapp_ref', 'is not', null)]))
+    .execute();
+  for (const r of rows)
+    out.set(r.conversation_id, { site_visitor_id: r.site_visitor_id, whatsapp_ref: r.whatsapp_ref });
+  return out;
+}
