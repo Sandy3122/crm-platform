@@ -174,6 +174,17 @@ export const nothingFoundWords = (): string =>
     'whatsapp.tracking.test.none',
     'The pattern is fine, but it finds no ID in this message. Check the message and the pattern.',
   );
+/** review L6 (audit L1): a valid pattern that is weak; a warning, never a refusal */
+export const patternWarningWords = (w: 'short_ids' | 'digits_only'): string =>
+  w === 'short_ids'
+    ? t(
+        'whatsapp.tracking.test.warnShort',
+        'This pattern accepts IDs shorter than 8 characters. Short IDs are easy to guess, so a chat could be tied to the wrong visit.',
+      )
+    : t(
+        'whatsapp.tracking.test.warnDigits',
+        'This pattern accepts IDs made only of numbers. A phone or order number in a message could be taken for an ID.',
+      );
 export const validWords = (): string =>
   t('whatsapp.tracking.test.valid', 'The pattern is fine. Paste a message above to see what it finds.');
 
@@ -281,6 +292,12 @@ export const testLinkNote = (): string =>
 /** The place of the Websites page in the menu, said once and used wherever a sentence points to it. */
 export const adsWebsitesName = (): string => t('whatsapp.tracking.adsWebsites', 'Ads, then Websites');
 
+/** review L6: clicks were refused because the ID did not match the pattern */
+export const refusedClickWords = (): string =>
+  t(
+    'whatsapp.tracking.live.refused',
+    'A WhatsApp click was not saved because the visitor ID on your website does not match your pattern. Test the pattern with a real message from your website.',
+  );
 export const markedNoClickWords = (): string =>
   t(
     'whatsapp.tracking.live.markedNoClick',

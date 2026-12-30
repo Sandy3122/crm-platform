@@ -52,6 +52,7 @@ import {
   patternHelp,
   patternLabel,
   patternProblemWords,
+  patternWarningWords,
   presetName,
   problemWords,
   recommended,
@@ -129,7 +130,7 @@ function PatternTest({ pattern }: { pattern: string }) {
             : t('whatsapp.tracking.test.run', 'Test pattern')}
         </Button>
       </div>
-      <div id={live} role="status" aria-live="polite" data-test-result>
+      <div id={live} role="status" aria-live="polite" data-test-result className="flex flex-col gap-2">
         {test.kind === 'failed' ? (
           <p className="flex items-start gap-2 text-[length:var(--text-sm)] text-[var(--color-danger)]">
             <Icon icon={CircleAlert} name="CircleAlert" className="mt-0.5 size-4 shrink-0" />
@@ -182,6 +183,22 @@ function PatternTest({ pattern }: { pattern: string }) {
             {validWords()}
           </p>
         ) : null}
+        {test.kind === 'done' && test.result.valid
+          ? (test.result.warnings ?? []).map((w) => (
+              <p
+                key={w}
+                data-pattern-warning={w}
+                className="flex items-start gap-2 text-[length:var(--text-sm)] text-[var(--color-ink)]"
+              >
+                <Icon
+                  icon={CircleAlert}
+                  name="CircleAlert"
+                  className="mt-0.5 size-4 shrink-0 text-[var(--color-warning)]"
+                />
+                {patternWarningWords(w)}
+              </p>
+            ))
+          : null}
       </div>
     </div>
   );

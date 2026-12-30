@@ -24,6 +24,7 @@ import {
   matchSeenHelp,
   matchSeenLabel,
   neverSeen,
+  refusedClickWords,
   scriptSeenHelp,
   scriptSeenLabel,
   testLinkNote,
@@ -81,6 +82,12 @@ export function LivePanel({
   // the script is loaded but no click was ever saved, and only marked buttons are tracked: the likely reason, in one line
   const quietMarked =
     site.whatsapp.mode === 'marked' && seen(site.last_seen_at) && !seen(site.last_whatsapp_click_at);
+  // review L6: a click refused by the pattern after the last one saved (or with none saved): the pattern or the place is wrong
+  const refused =
+    site.whatsapp.mode === 'site_id' &&
+    seen(site.last_whatsapp_refused_at) &&
+    (!seen(site.last_whatsapp_click_at) ||
+      Date.parse(site.last_whatsapp_refused_at ?? '') > Date.parse(site.last_whatsapp_click_at ?? ''));
   return (
     <section aria-labelledby="live-h" className={`${PANEL} flex flex-col gap-4`} data-part="live">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -105,6 +112,7 @@ export function LivePanel({
         </Attention>
       ) : null}
       {quietMarked ? <Attention id="marked-no-click">{markedNoClickWords()}</Attention> : null}
+      {refused ? <Attention id="refused-click">{refusedClickWords()}</Attention> : null}
       <dl className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-4">
         <Moment label={scriptSeenLabel()} help={scriptSeenHelp()} at={site.last_seen_at} />
         <Moment label={clickSeenLabel()} help={clickSeenHelp()} at={site.last_whatsapp_click_at} />
