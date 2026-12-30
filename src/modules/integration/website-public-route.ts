@@ -1,6 +1,11 @@
 // The tracking script's settings (M16-04; PADR-045, 101):
 //
-//   GET /v1/public/websites/:key/tracking   → { consent: 'immediate' | 'wait', values: [names], clicks: [names] }
+//   GET /v1/public/websites/:key/tracking   → { consent: 'immediate' | 'wait', values: [names], clicks: [names],
+//                                               whatsapp?: { mode, numbers, site_id } }
+//
+// M15-S7 (PADR-105): `whatsapp` is there only when the website's mode is not `marked`, so a script that does not know it, and
+// every website that never changed it, see the same answer as before. `site_id.pattern` is the checked pattern as JavaScript
+// reads it; the storage name, the cookie name or the page variable is the business's setting, never a visitor's value.
 //
 // The script on a business's pages asks only for the names to keep and whether to wait for the visitor's consent. No token,
 // no session: the public key in the path and the page's Origin are all there is, and the tenant comes from the key's website
@@ -39,6 +44,8 @@ import {
   type PublicWebsite,
   readWebsiteTracking,
   WEBSITE_SEEN_EVERY_MS,
+  type WhatsappMode,
+  whatsappForScript,
 } from '../../platform/inbound/websites.ts';
 import type { BoundLogger, MetricsRegistry } from '../../platform/log/index.ts';
 import { admitWebsite, websiteGone } from './website-admit.ts';
@@ -61,6 +68,12 @@ export interface WebsiteTrackingAnswer {
   readonly consent: ConsentMode;
   readonly values: readonly string[];
   readonly clicks: readonly string[];
+  /** M15-S7: only when the mode is not `marked` */
+  readonly whatsapp?: {
+    readonly mode: WhatsappMode;
+    readonly numbers: readonly string[];
+    readonly site_id: { readonly source: string; readonly name: string; readonly pattern: string } | null;
+  };
 }
 
 export interface WebsiteTrackingDeps {
@@ -123,7 +136,15 @@ export function registerPublicWebsiteRoutes(app: FastifyInstance, deps: WebsiteT
         const r = await readWebsiteTracking(tx, site.websiteId);
         if (r?.status !== 'active') return undefined;
         const kept = await trackingNames(tx);
-        return { consent: r.consentMode, values: kept.values, clicks: kept.clicks };
+        const wa = whatsappForScript(r.whatsapp);
+        return {
+          consent: r.consentMode,
+          values: kept.values,
+          clicks: kept.clicks,
+          ...(wa.mode === 'marked'
+            ? {}
+            : { whatsapp: { mode: wa.mode, numbers: wa.numbers, site_id: wa.siteId } }),
+        };
       });
       if (!answer) {
         held.delete(key);
