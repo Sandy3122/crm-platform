@@ -308,13 +308,7 @@ interface InboxFacts {
   contactName: string | undefined;
 }
 
-/** M15-S7: the chat's website marks and its lead's label (undefined: schema 107, both left out) */
-interface SiteFacts {
-  marks: Map<string, { site_visitor_id: string | null; whatsapp_ref: string | null }>;
-  labels: Map<string, { kind: string; same_visitor_lead_id: string | null } | null>;
-}
-
-const present = (r: ConversationRecord, f?: InboxFacts, site?: SiteFacts) => ({
+const present = (r: ConversationRecord, f?: InboxFacts) => ({
   id: r.id,
   channel: r.channel,
   contact_id: r.contactId,
@@ -337,12 +331,6 @@ const present = (r: ConversationRecord, f?: InboxFacts, site?: SiteFacts) => ({
         opted_out: f.channel?.optedOut ?? false,
         needs_reply: r.status === 'open' && (f.last?.direction === 'inbound' || f.lastReplyFailed),
         ...(f.contactName !== undefined ? { contact_display_name: f.contactName } : {}),
-      }
-    : {}),
-  ...(site
-    ? {
-        website_match: site.marks.get(r.id) ?? null,
-        returning: (r.inquiryId !== null ? site.labels.get(r.inquiryId) : undefined) ?? null,
       }
     : {}),
 });
@@ -531,17 +519,23 @@ export function registerConversationRoutes(
     return out;
   }
 
-  /** M15-S7: the website marks of a page of threads and the labels of their leads this caller may see; undefined on schema 107. */
-  async function siteFactsOf(p: PipelineContext, rows: ConversationRecord[]): Promise<SiteFacts | undefined> {
-    const marks = await chatMarksOf(
-      p.tx,
-      rows.map((r) => r.id),
-    );
-    if (!marks) return undefined;
-    const leads = rows.flatMap((r) => (r.inquiryId !== null ? [r.inquiryId] : []));
+  /**
+   * M15-S7 (PADR-105, review M5): the chat's website marks and its lead's New / Returning label, for the read of ONE thread by a
+   * person (never a list, a stored answer or an API client) who may read the thread's message bodies at its Location (the id
+   * comes out of a message). The label only when they may see that lead too (leadLabelsForViewer). Left out on schema 107.
+   */
+  async function siteFactsOf(p: PipelineContext, rec: ConversationRecord) {
+    if (p.principal.kind !== 'membership') return {};
+    const grants = await p.access.grants();
+    if (!bodiesVisibleTo(grants, rec.locationId)) return {};
+    const marks = await chatMarksOf(p.tx, [rec.id]);
+    if (!marks) return {};
     const labels =
-      leads.length > 0 ? await leadLabelsForViewer(p.tx, await p.access.grants(), leads) : undefined;
-    return { marks, labels: labels ?? new Map() };
+      rec.inquiryId !== null ? await leadLabelsForViewer(p.tx, grants, [rec.inquiryId]) : undefined;
+    return {
+      website_match: marks.get(rec.id) ?? null,
+      returning: (rec.inquiryId !== null ? labels?.get(rec.inquiryId) : undefined) ?? null,
+    };
   }
 
   /** A list's rows (with the Contact's name where readable), or one thread's read (`withNames` false). */
@@ -552,8 +546,7 @@ export function registerConversationRoutes(
     contacts = new Map<string, ContactRecord | undefined>(),
   ) => {
     const facts = await factsOf(p, rows, contacts, withNames);
-    const site = await siteFactsOf(p, rows);
-    return rows.map((r) => present(r, facts.get(r.id), site));
+    return rows.map((r) => present(r, facts.get(r.id)));
   };
 
   const locationsOf = async (p: PipelineContext): Promise<'all' | string[]> => {
@@ -781,7 +774,11 @@ export function registerConversationRoutes(
         const headline = grants.has('conversations.manage', rec.locationId)
           ? await referralHeadlineOf(p.tx, rec.id)
           : undefined;
-        return { ...out, ...(headline ? { referral_headline: headline } : {}) };
+        return {
+          ...out,
+          ...(headline ? { referral_headline: headline } : {}),
+          ...(await siteFactsOf(p, rec)),
+        };
       }),
   );
 

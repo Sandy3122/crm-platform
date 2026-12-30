@@ -362,16 +362,28 @@ export function registerInquiryRoutes(
     if ((await listStages(p.tx)).length === 0) await ensureInquirySetup(ctxOf(req, p), undefined, inactivity);
   }
 
-  async function present(p: PipelineContext, defs: FieldDefinition[], rows: InquiryRecord[]) {
+  /**
+   * `withMarks` (M15-S7, review M5): the website marks and the New / Returning label, only for the read of ONE Lead by a person
+   * (never a list, a stored answer or an API client); a reader of the Lead sees its first-touch details, these with them.
+   */
+  async function present(
+    p: PipelineContext,
+    defs: FieldDefinition[],
+    rows: InquiryRecord[],
+    withMarks = false,
+  ) {
     const grants = await p.access.grants();
     const catalogue = await catalogueFor(p.tx, permissions, 'inquiry');
     const byId = new Map(defs.map((d) => [d.id, d.key]));
     // M15-S7: the website marks and the New / Returning label (the earlier lead's id only when this reader may see it)
-    const marks = await leadMarksFor(
-      p.tx,
-      grants,
-      rows.map((r) => r.id),
-    );
+    const marks =
+      withMarks && p.principal.kind === 'membership'
+        ? await leadMarksFor(
+            p.tx,
+            grants,
+            rows.map((r) => r.id),
+          )
+        : undefined;
     return rows.map((r) => ({
       id: r.id,
       contact_id: r.contactId,
@@ -1006,7 +1018,7 @@ export function registerInquiryRoutes(
       pipeline.run(req, async (p) => {
         const rec = await visible(p, req, req.params.id);
         reply.header('etag', `"${rec.version}"`);
-        return presentOne(p, rec);
+        return (await present(p, await listFieldDefinitions(p.tx, 'inquiry'), [rec], true))[0];
       }),
   );
 
