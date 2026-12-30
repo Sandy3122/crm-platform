@@ -53,6 +53,11 @@ export interface ThreadAnswer {
    * message) and a new one was made: the link must be replaced.
    */
   readonly relink: boolean;
+  /**
+   * M15-S7: true when the Contact the thread attaches to was made for this message (the number was new to the business). Optional
+   * only so narrower test ports still fit; unset counts as "not known" (no lead is labelled "known number" on a guess).
+   */
+  readonly newContact?: boolean;
 }
 
 export interface KeywordRequest extends InboundCall {
@@ -119,7 +124,50 @@ export interface InboundIdentityPort {
    * savepoint and not from the third attempt on, so it never costs a message. Optional so narrower test ports still fit.
    */
   fillLaterAd?(req: LaterAdRequest): Promise<void>;
+  /**
+   * M15-S7 (PADR-105; owner, 2026-12-30): the first message of a new thread makes a lead through the one lead intake, or links the
+   * thread to the person's open lead. Called by the processor only when the business's switch is on, inside the processing
+   * transaction and a savepoint. Optional so narrower test ports still fit; without it no chat makes a lead.
+   */
+  chatLead?(req: ChatLeadRequest): Promise<ChatLeadResult>;
 }
+
+/** M15-S7: what the thread's first message brings to a lead. Never logged. */
+export interface ChatLeadRequest extends InboundCall {
+  /** the new thread (attached to one Contact, else nothing is made) */
+  readonly conversationId: string;
+  /** the inbox entry: the lead's reference */
+  readonly inboxId: string;
+  /** the sender's number (digits, no "+"): the intake checks it against the erasure fingerprints */
+  readonly digits: string;
+  /** the provider's profile name (personal data) */
+  readonly profileName: string | undefined;
+  /** the Contact existed before this message (ThreadAnswer.newContact false) */
+  readonly knownNumber: boolean;
+  /** the message came from a click-to-WhatsApp ad (a referral) */
+  readonly adClick: boolean;
+  /** when the message was sent (never later than now): the lead's first-touch time */
+  readonly sentAt: Date;
+  /** the website visit the message joined (in memory only, the join of this same run), if any */
+  readonly joined?: {
+    readonly visit: unknown;
+    readonly visitorId: string | undefined;
+    readonly siteVisitorId: string | undefined;
+    readonly whatsappRef: string | undefined;
+  };
+}
+
+/**
+ * `created`: a new lead, the thread linked to it; `linked`: the thread linked to the person's open lead; `erased`: the number belongs
+ * to an erased person, nothing made; `skipped`: nothing to do (a thread held for staff, detached, or already linked).
+ */
+export type ChatLeadResult =
+  | {
+      readonly outcome: 'created' | 'linked';
+      readonly inquiryId: string;
+      readonly conversationVersion: number;
+    }
+  | { readonly outcome: 'erased' | 'skipped' };
 
 /** M16-06 (decision 6): the ad of a later message from a known sender, for its existing thread. */
 export interface LaterAdRequest extends InboundCall {
@@ -209,7 +257,7 @@ export interface LeadVisit {
 }
 
 /** How a lead came in (M16-03a), apart from its source category: only a Meta form lead has a Meta lead id. */
-export type LeadChannel = 'meta_form' | 'website' | 'webhook';
+export type LeadChannel = 'meta_form' | 'website' | 'webhook' | 'whatsapp';
 
 export interface LeadIntakeRequest extends InboundCall {
   /** the tenant's map applied to the answers (form-mapping.ts); personal data, never logged */
@@ -227,7 +275,9 @@ export interface LeadIntakeRequest extends InboundCall {
     | 'walk_in'
     | 'phone'
     | 'organic_social'
-    | 'other';
+    | 'other'
+    /** M15-S7: a lead from a chat that matched no visit and no ad */
+    | 'unknown';
   /**
    * M16-03a: the way the lead came. A Meta form lead keeps its lead id and is recognised when it comes again; a source rule
    * never touches it. Every other lead may carry a visit, and the business's source rules may change its category.
@@ -248,7 +298,7 @@ export interface LeadIntakeRequest extends InboundCall {
    */
   readonly leadRef: string;
   /** the consent record's source code (M16-05: `webhook` for an incoming webhook) */
-  readonly consentSource: 'meta_lead_form' | 'website_form' | 'webhook';
+  readonly consentSource: 'meta_lead_form' | 'website_form' | 'webhook' | 'whatsapp_chat';
   /** when the person sent the form (the vendor's time), the first-touch time and the consent time */
   readonly submittedAt: Date;
   /**
@@ -256,6 +306,17 @@ export interface LeadIntakeRequest extends InboundCall {
    * not be used): the lead is made, dated at the arrival, but gets no request channel (so no automatic answer later)
    */
   readonly requestNotProven?: true;
+  /**
+   * M15-S7: a lead from a WhatsApp chat (channel `whatsapp`): the thread's Contact is the person (never matched again), and the
+   * website marks and the New / Returning label are written with the lead
+   */
+  readonly chat?: {
+    readonly contactId: string;
+    readonly siteVisitorId?: string | undefined;
+    readonly whatsappRef?: string | undefined;
+    readonly returningKind: 'new' | 'known_number' | 'same_visitor';
+    readonly sameVisitorLeadId: string | null;
+  };
 }
 
 export type LeadIntakeResult =

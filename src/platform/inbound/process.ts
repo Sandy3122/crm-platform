@@ -21,6 +21,7 @@ import type { Clock } from '../clock/index.ts';
 import { type TenantTx, withSavepoint } from '../db/index.ts';
 import type { EventBus } from '../events/index.ts';
 import type { Logger } from '../log/index.ts';
+import { chatLeadsOn } from '../messaging/chat-leads.ts';
 import { enqueueConsentMirror } from '../messaging/consent-mirror.ts';
 import { parseGallaboxInbound } from '../messaging/gallabox-inbound.ts';
 import { ErasureKeyMissing, type FingerprintKeys } from '../retention/index.ts';
@@ -36,7 +37,7 @@ import { keywordOf } from './keywords.ts';
 import type { InboxDeadLetterAlert } from './lead-attention.ts';
 import { type LeadWiring, NOT_CONNECTED_WAIT_MS, processMetaLead } from './lead-processing.ts';
 import { processLeadWebhookEntry } from './lead-source-processing.ts';
-import type { InboundCall, InboundIdentityPort } from './port.ts';
+import type { ChatLeadRequest, ChatLeadResult, InboundCall, InboundIdentityPort } from './port.ts';
 import { blankRawMessages, isErasedPayload, lockSender, senderOf } from './raw-messages.ts';
 import { markWebsiteWhatsapp, siteIdWebsites } from './websites.ts';
 import { takeWhatsappSiteVisit } from './whatsapp-site-visits.ts';
@@ -216,6 +217,8 @@ export interface JoinedVisit {
   readonly siteVisitorId: string | undefined;
   /** the tap's code (`code` only) */
   readonly whatsappRef: string | undefined;
+  /** the visit as it was stored (S7-4: it goes with a lead made from this chat) */
+  readonly visit: unknown;
 }
 
 const visitorIdOf = (visit: unknown): string | undefined => {
@@ -268,6 +271,7 @@ async function joinTap(
         visitorId: visitorIdOf(taken.visit),
         siteVisitorId: site?.siteVisitorId,
         whatsappRef: tap?.code,
+        visit: taken.visit,
       };
     });
     if (joined)
@@ -292,6 +296,55 @@ async function joinTap(
             : 'error',
         ref_type: 'conversation',
         ref_id: m.conversationId,
+      });
+    return undefined;
+  }
+}
+
+/**
+ * M15-S7 (S7-4; PADR-105, owner 2026-12-30): the first message of a new thread makes a lead, or links the thread to the person's
+ * open lead, through the port (the one lead intake), when the business's switch is on. In a savepoint after the join: a fault undoes
+ * the lead alone. On the first two attempts it is thrown (the whole entry retries, so a passing fault never costs a lead); from the
+ * third it is said with a fixed code and ids and the message goes on without a lead (a message is never lost). An erasure key that is
+ * missing always goes up (the entry waits). The entry notes what became of the lead (`lead_outcome`), ids and codes only.
+ */
+async function chatLead(
+  s: Step,
+  port: InboundIdentityPort,
+  req: Omit<ChatLeadRequest, keyof InboundCall>,
+  call: InboundCall,
+  logger: Logger | undefined,
+  attempt: number,
+): Promise<ChatLeadResult | undefined> {
+  const make = port.chatLead;
+  if (make === undefined || !(await chatLeadsOn(s.tx))) return undefined;
+  try {
+    const made = await withSavepoint(s.tx, () => make({ ...call, ...req }));
+    if (made.outcome === 'created' || made.outcome === 'erased')
+      await s.tx.db
+        .updateTable('inbound.inbox')
+        .set({ lead_outcome: made.outcome })
+        .where('id', '=', s.entry.id)
+        .execute();
+    logger?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId }).info('inbound.chat_lead', {
+      outcome: made.outcome,
+      ref_type: 'conversation',
+      ref_id: req.conversationId,
+    });
+    return made;
+  } catch (e) {
+    if (e instanceof ErasureKeyMissing || attempt <= JOIN_LAST_ATTEMPT) throw e;
+    // the error text stays out: an error of the database may quote a value
+    logger
+      ?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId })
+      .warn('inbound.chat_lead_failed', {
+        outcome: 'failed',
+        error_code:
+          typeof (e as { code?: unknown })?.code === 'string'
+            ? String((e as { code: string }).code)
+            : 'error',
+        ref_type: 'conversation',
+        ref_id: req.conversationId,
       });
     return undefined;
   }
@@ -382,8 +435,9 @@ async function processGallabox(
     sentAt,
     connectionId,
   });
-  if (row.conversationId === null || thread.relink)
-    await linkConversation(s.tx, row.id, thread.conversationId, { replace: thread.relink });
+  // a thread made by this message (the sender's first, or made again after an erasure): S7-4's "new chat"
+  const newThread = row.conversationId === null || thread.relink;
+  if (newThread) await linkConversation(s.tx, row.id, thread.conversationId, { replace: thread.relink });
   // M16-06: the ad of a later message from a known sender fills its thread's empty ad places; never costs the message
   else if (event.referral !== undefined && port.fillLaterAd !== undefined && attempt <= JOIN_LAST_ATTEMPT)
     await laterAd(
@@ -420,6 +474,7 @@ async function processGallabox(
     sentAt,
   });
 
+  let joined: JoinedVisit | undefined;
   // M16-06: the code of a tap on the business's WhatsApp button joins that visit to the thread, once. Only a new text message,
   // and not from the third attempt on. In a savepoint: a fault undoes the join alone, never the message, the opt-out or the
   // event; it is said by a code. An unknown, used, expired or other business's code changes nothing and is told to nobody.
@@ -429,8 +484,7 @@ async function processGallabox(
     event.messageType === 'text' &&
     attempt <= JOIN_LAST_ATTEMPT
   )
-    // M15-S7: what was joined is the seam of S7-4 (a lead from a new chat); unused until then
-    await joinTap(
+    joined = await joinTap(
       s,
       port,
       call,
@@ -439,6 +493,49 @@ async function processGallabox(
       logger,
       siteVisitKeys,
     );
+
+  // M15-S7 (S7-4): the first message of a new thread (this sender's first, or a thread made again after an erasure) from a phone
+  // makes a lead or joins the open one. Never for a message already recorded (a redelivery), and never for a STOP: that is not a
+  // request. Duplicates cannot happen: the entry is locked and processed once, the sender is locked (two messages of one sender run
+  // one after the other, and the second finds the thread and its lead), and a retry starts again from nothing.
+  let conversationVersion = recorded?.conversationVersion;
+  if (
+    newThread &&
+    recorded !== undefined &&
+    sender.ref.kind === 'phone' &&
+    keyword !== 'opt_out' &&
+    port.chatLead !== undefined
+  ) {
+    const made = await chatLead(
+      s,
+      port,
+      {
+        conversationId: thread.conversationId,
+        inboxId: s.entry.id,
+        digits: sender.ref.digits,
+        profileName: event.profileName,
+        knownNumber: thread.newContact === false,
+        adClick: event.referral !== undefined,
+        sentAt,
+        ...(joined
+          ? {
+              joined: {
+                visit: joined.visit,
+                visitorId: joined.visitorId,
+                siteVisitorId: joined.siteVisitorId,
+                whatsappRef: joined.whatsappRef,
+              },
+            }
+          : {}),
+      },
+      call,
+      logger,
+      attempt,
+    );
+    // the event carries the thread's version after the link
+    if (made && (made.outcome === 'created' || made.outcome === 'linked'))
+      conversationVersion = made.conversationVersion;
+  }
 
   // A quick-reply tap on a reminder (M6-13): read from the button's payload, never from the words. It runs in this
   // same transaction, so the confirmation and the message on the thread arrive together or not at all. A tap we may
@@ -497,7 +594,7 @@ async function processGallabox(
       origin: 'integration',
       entityType: 'conversation',
       entityId: thread.conversationId,
-      entityVersion: recorded.conversationVersion,
+      entityVersion: conversationVersion ?? recorded.conversationVersion,
       correlationId: s.correlationId,
     });
   return undefined;
