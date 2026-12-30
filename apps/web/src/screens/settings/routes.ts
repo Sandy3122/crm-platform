@@ -44,6 +44,7 @@ export const integrationRoutes: Record<string, NonNullable<RouteObject['lazy']>>
   '/integrations/overview': () => import('./integrations.tsx'),
   '/integrations/unite': () => import('./unite.tsx'),
   '/integrations/whatsapp': () => import('./whatsapp.tsx'),
+  '/integrations/website-tracking': () => import('./website-tracking.tsx'),
   '/integrations/lead-forms': () => import('./lead-forms.tsx'),
   '/integrations/incoming': () => import('../integrations/incoming.tsx'),
   '/integrations/attention': () => import('./attention.tsx'),

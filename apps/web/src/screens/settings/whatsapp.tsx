@@ -25,6 +25,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { useSession } from '@/api/session';
 import { LoadingState, OfflineBanner } from '@/components/patterns/states';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
@@ -36,12 +37,14 @@ import { formatDateTime } from '@/lib/format';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet } from '@/records/form-sheet';
+import { textLink } from '@/records/link-style';
 import { useLocations } from '@/records/lookups';
 import { RecordProblem } from '@/records/record-states';
 import { num, t } from '@/records/t';
 import { SettingsPage } from './frame';
 import { Fact } from './unite-parts';
 import { placeLocationId } from './unite-rules';
+import { TRACKING_PATH } from './website-tracking-rules';
 import {
   type Connection,
   type ConnectionRequest,
@@ -563,6 +566,12 @@ function WhatsAppPage() {
       {...(list.status === 'success' && connections.length > 0 ? { actions: add } : {})}
     >
       <OfflineBanner />
+      <p className={QUIET} data-link="website-tracking">
+        {t('whatsapp.trackingLink.lead', 'Want to know which website visit a chat came from?')}{' '}
+        <Link to={TRACKING_PATH} className={textLink}>
+          {t('whatsapp.trackingLink.link', 'Set up website tracking')}
+        </Link>
+      </p>
       {tracked.map((x) => (
         <RequestLine key={x.id} tracked={x} phone={phoneOf(x.connectionId)} onSettled={settle} />
       ))}
