@@ -106,6 +106,8 @@ locals {
     ops = merge({ for n in local.api_secret_names : n => local.secret_arn[n] }, local.smtp_secrets, {
       # never for api or worker: this role can remove the identity of a person
       CRM_DB_IDENTITY_REMOVER_PASSWORD = local.secret_arn["CRM_DB_IDENTITY_REMOVER_PASSWORD"]
+      # read and removed from the environment at once by create-first-owner; every other command ignores it
+      CRM_FIRST_OWNER_EMAIL = local.secret_arn["CRM_FIRST_OWNER_EMAIL"]
     })
     migrate = { PGPASSWORD = local.secret_arn["CRM_DB_OWNER_PASSWORD"] }
     bootstrap = {

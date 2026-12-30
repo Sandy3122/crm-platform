@@ -77,6 +77,7 @@ locals {
     CRM_ERASURE_FINGERPRINT_KEY      = "NEVER CHANGE IT: erased people are recognised with it, 32 bytes or more, base64"
     CRM_WEBHOOK_PARK_KEY             = "keyed hash of parked webhook events, 32 characters or more"
     FILES_ENCRYPTION_KEY             = "encryption of stored files, 32 bytes, base64; a lost key means lost files"
+    CRM_FIRST_OWNER_EMAIL            = "sign-in address of the first owner of the operator console; read once by tools/ops/create-first-owner.ts (its automation mode), so the address stays out of logs and task overrides"
   }
 }
 
