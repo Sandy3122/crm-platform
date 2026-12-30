@@ -40,7 +40,7 @@ export interface WatchAlerts {
 
 export interface WatchDeps {
   clock: Clock;
-  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi;
+  apiFor(conn: UniteConnectionRef, tenantId?: string): UniteApi | Promise<UniteApi>;
   alerts?: WatchAlerts;
   pacerGapMs?: number;
 }
@@ -289,7 +289,9 @@ export function uniteWatchKind(deps: WatchDeps): WorkKind {
         };
         let api: UniteApi;
         try {
-          api = deps.apiFor(ref, tenantId);
+          const got = deps.apiFor(ref, tenantId);
+          // never `await` a client itself: a proxied one would be taken for a promise
+          api = got instanceof Promise ? await got : got;
         } catch (e) {
           if (e instanceof UniteNotConfigured) return next();
           throw e;
