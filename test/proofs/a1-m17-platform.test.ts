@@ -103,11 +103,12 @@ describe('A1 coverage: platform.platform_setting, platform.platform_key, platfor
       del: true,
       trunc: false,
     });
+    // M15-S2 (owner's OK, 2026-12-30): clearing a console value (the Unite hosts) removes its row, so crm_app may delete here
     expect(await rights('platform.platform_setting')).toEqual({
       sel: true,
       ins: true,
       upd: true,
-      del: false,
+      del: true,
       trunc: false,
     });
     expect(await rights('platform.platform_key')).toEqual({
@@ -126,7 +127,13 @@ describe('A1 coverage: platform.platform_setting, platform.platform_key, platfor
           [table],
         )
       ).rows[0].cols;
-    expect(await updatable('platform.platform_setting')).toEqual(['changed_at', 'changed_by', 'value_int']);
+    // M15-S2: a setting may hold a text value (an https origin) in value_text
+    expect(await updatable('platform.platform_setting')).toEqual([
+      'changed_at',
+      'changed_by',
+      'value_int',
+      'value_text',
+    ]);
     expect(await updatable('platform.platform_key')).toEqual(['changed_at', 'changed_by']);
     expect(await updatable('platform.mail_delivery')).toEqual([]);
     // the application cannot rewrite a delivery row or move a key to another reference (42501)
