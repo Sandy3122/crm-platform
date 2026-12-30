@@ -241,14 +241,16 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
         const env = environment as UniteEnvironment;
         const typed = req.body.value.trim();
         const at = clock.now();
-        await runPlatformAction(
+        // one correlation id for the activity row and the log line, so an incident can join them
+        const actor = { ...ctx.actor, correlationId: ctx.actor.correlationId ?? uuidv7() };
+        const change = await runPlatformAction(
           db,
           clock,
-          ctx.actor,
+          actor,
           { action: `settings.unite_${env}_url`, reasonCode: ctx.reason, ticket: ctx.ticket },
           async (tx) => {
             try {
-              await setUniteHost(tx, {
+              return await setUniteHost(tx, {
                 environment: env,
                 value: typed === '' ? null : typed,
                 operatorId: ctx.actor.operatorId,
@@ -262,6 +264,14 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
             }
           },
         );
+        // after the commit: which host had the businesses' Unite keys, and from when (origins only, never personal data)
+        router.deps.log.info('ops.unite_host_changed', {
+          unite_environment: env,
+          unite_old_origin: change.before ?? 'none',
+          unite_new_origin: change.after ?? 'cleared',
+          operator_id: actor.operatorId,
+          ops_action_id: actor.correlationId,
+        });
         unite.invalidate();
         return reply.send((await unite.view())[env]);
       },
