@@ -31,7 +31,8 @@
 -- the migration when inquiry.touch, inquiry.first_touch_identifier, conversation.conversation_identifier or
 -- conversation.conversation_visit is over 256 MB
 -- (build that index concurrently in a file of its own then), or when an earlier concurrent build left the index invalid.
--- The website's settings come last, just before the version, so the tables of the inbox are done first.
+-- inbound.website is locked early: the foreign key of the new inbound.whatsapp_site_visit takes a SHARE ROW EXCLUSIVE lock on it
+-- when the table is made (near the top); its own new columns and checks come last, just before the version.
 -- Give up loudly rather than queue.
 set local lock_timeout = '5s';
 
@@ -100,6 +101,9 @@ revoke all on inbound.whatsapp_site_visit from crm_app;
 grant select, insert, delete on inbound.whatsapp_site_visit to crm_app;
 
 -- ---- the code or id on a chat and a lead, and the lead's New / Returning label ---------------------------------------------
+-- in the order the app locks them (joinConversationVisit: the visit row, then the chat's identifier row, then the lead's)
+alter table conversation.conversation_visit
+  add column if not exists visitor_id text;
 alter table conversation.conversation_identifier
   add column if not exists site_visitor_id text,
   add column if not exists whatsapp_ref text;
@@ -108,8 +112,6 @@ alter table inquiry.first_touch_identifier
   add column if not exists whatsapp_ref text,
   add column if not exists returning_kind text,
   add column if not exists same_visitor_lead_id uuid;
-alter table conversation.conversation_visit
-  add column if not exists visitor_id text;
 
 do $m15_s7_checks$
 begin
