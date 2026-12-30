@@ -49,6 +49,11 @@ import { FIELD_INDEX_BACKFILL_KIND, requestFieldIndexRebuild } from '../platform
 import type { Files } from '../platform/files/index.ts';
 import { formExportSources, formRestoreSinks } from '../platform/inbound/export-sources.ts';
 import {
+  CHAT_LEADS_KEY,
+  CHAT_LEADS_TEMPLATE,
+  chatLeadsParameters,
+} from '../platform/messaging/chat-leads.ts';
+import {
   CONTACT_TIME_DEFAULT_KEY,
   CONTACT_TIME_DEFAULT_TEMPLATE,
   contactTimeParameters,
@@ -190,6 +195,8 @@ export function registerTenantRestore(keys?: FingerprintKeys): void {
       catalogue: contactTimeParameters,
       template: CONTACT_TIME_DEFAULT_TEMPLATE,
     },
+    // M15-S7: whether a new WhatsApp chat makes a lead
+    { key: CHAT_LEADS_KEY, catalogue: chatLeadsParameters, template: CHAT_LEADS_TEMPLATE },
   ]);
   useOutboxDiscard(deleteOutboxRows); // M12-02a: a move ends the source's unsent messages
 }

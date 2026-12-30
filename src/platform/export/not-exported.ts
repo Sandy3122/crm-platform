@@ -32,6 +32,31 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     tables: [],
     columns: ['iam.break_glass_grant.note'],
   },
+  {
+    // M15-S7 (PADR-105), for now: this build still runs on schema 107, which has none of these columns, and the export names
+    // its columns, so carrying them would fail every export there. They join the export (EXPORTED_SINCE, format 19) in the
+    // change that moves SUPPORTED_SCHEMA.min to 108. A website loaded from an export goes back to `marked`.
+    code: 'whatsapp_tracking',
+    what:
+      "how each website's tracking script treats WhatsApp links (the mode, the business's numbers, where the site's own " +
+      'visitor id is read and its pattern), the visitor id and reference code a chat or lead matched, and its New or ' +
+      'Returning label',
+    tables: [],
+    columns: [
+      'inbound.website.whatsapp_mode',
+      'inbound.website.whatsapp_numbers',
+      'inbound.website.site_id_source',
+      'inbound.website.site_id_name',
+      'inbound.website.site_id_pattern',
+      'conversation.conversation_identifier.site_visitor_id',
+      'conversation.conversation_identifier.whatsapp_ref',
+      'conversation.conversation_visit.visitor_id',
+      'inquiry.first_touch_identifier.site_visitor_id',
+      'inquiry.first_touch_identifier.whatsapp_ref',
+      'inquiry.first_touch_identifier.returning_kind',
+      'inquiry.first_touch_identifier.same_visitor_lead_id',
+    ],
+  },
 ];
 
 /** What the export carries today and did not carry before format `since`. */
@@ -355,6 +380,9 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'platform.webhook_endpoint.slow_until': 'delivery health',
   'platform.webhook_endpoint.next_send_at': 'delivery health',
   'platform.webhook_endpoint.row_version': 'a change counter',
+  // M15-S7: the live check of the WhatsApp setup page, which a restore or a move starts afresh
+  'inbound.website.last_whatsapp_click_at': 'tracking health',
+  'inbound.website.last_whatsapp_match_at': 'tracking health',
   'platform.webhook_endpoint.deleted_at': 'only endpoints that are not deleted are exported',
   'inbound.whatsapp_connection.last_event_at': 'connection health',
   'inbound.whatsapp_connection.silence_alert_open': 'connection health',
@@ -453,6 +481,9 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   // for at most 7 days, and is left out because it lives that short; a code that was used is already on its conversation
   // (conversation.conversation_visit, exported)
   'inbound.whatsapp_tap',
+  // M15-S7: a WhatsApp click of a website in `site_id` mode, waiting for its message, the same: at most 7 days, under the
+  // fingerprint of the site's id; a visit that was used is on its conversation (conversation.conversation_visit, exported)
+  'inbound.whatsapp_site_visit',
   // computed from exported records
   'iam.service_relationship',
   'platform.field_value_index',
