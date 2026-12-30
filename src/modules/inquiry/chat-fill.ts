@@ -56,9 +56,17 @@ export interface ChatVisit {
   readonly clickedAt: Date | null;
 }
 
+/** M15-S7: what matched the chat's joined visit (the website's own visitor id, the code of a tap); part of the visit group. */
+export interface ChatMarks {
+  readonly siteVisitorId: string | null;
+  readonly whatsappRef: string | null;
+}
+
 export interface ChatFill {
   readonly ad?: ChatAd;
   readonly visit?: ChatVisit;
+  /** read only on schema 108; copied with the visit, into the Lead's empty places, never on their own */
+  readonly marks?: ChatMarks;
 }
 
 const text = (v: string | null): string | null =>
@@ -162,6 +170,23 @@ export async function fillFromChat(c: InquiryCtx, inquiryId: string, chat: ChatF
             .execute();
         const anyClick = Object.keys(six).length > 0 || Object.keys(others).length > 0;
         visitFilled = parsed.touches.length > 0 || anyClick;
+        // M15-S7: what matched the visit comes with it (empty places only; the table never lets one change into another)
+        if (visitFilled && chat.marks) {
+          const marks = {
+            ...(ids.site_visitor_id === null && chat.marks.siteVisitorId !== null
+              ? { site_visitor_id: chat.marks.siteVisitorId }
+              : {}),
+            ...(ids.whatsapp_ref === null && chat.marks.whatsappRef !== null
+              ? { whatsapp_ref: chat.marks.whatsappRef }
+              : {}),
+          };
+          if (Object.keys(marks).length > 0)
+            await c.tx.db
+              .updateTable('inquiry.first_touch_identifier')
+              .set(marks)
+              .where('inquiry_id', '=', lead.id)
+              .execute();
+        }
         clickFilled ||= anyClick;
         if (visitFilled) mapped = resolved?.fields ?? [];
       }
