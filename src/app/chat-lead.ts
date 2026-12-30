@@ -1,52 +1,27 @@
-// A lead from a WhatsApp chat (M15-S7 S7-4; PADR-105, owner 2026-12-30): the composition root's `chatLead` of the inbound identity
-// port, run by the inbox processor for the first message of a new thread when the business's switch is on (on by default), inside
-// the processing transaction and a savepoint.
+// A lead from a WhatsApp chat (M15-S7 S7-4; PADR-105, owner 2026-12-30 and amendment A of 2026-12-31): the composition root's
+// `chatLead` of the inbound identity port, run by the inbox processor for a message from a phone when the business's switch is on
+// (on by default), after the suspension check, inside the processing transaction and a savepoint.
 //
 //  * The thread must be attached to exactly one Contact (a thread held for staff or detached makes nothing: staff decide who it is).
-//  * The person has an OPEN lead: the thread is linked to the newest one, and its empty places are filled from the chat (the one fill,
-//    fillFromChat, through updateConversation). No second lead for a customer who writes about the same thing.
-//  * Otherwise a lead is made through THE lead intake (createLead, channel `whatsapp`): the erasure fingerprints, the Location, the
-//    `inquiry.created` event and the feed entries exactly as for a form. Its source: `whatsapp_ad` for a click-to-WhatsApp ad, `website`
-//    for a matched website visit (the business's source rules may change it, as for a form), else `unknown` ("WhatsApp - source
-//    unknown"). The joined visit goes with it, and the thread is then linked, so the ad of the chat is copied by the one fill.
-//  * The New / Returning label, decided here, inside the business only: `known_number` when the Contact existed before this message;
-//    else `same_visitor` when the same website visitor (the site's own id, or the script's visitor id) came with an earlier lead or
-//    chat of the business (a hint with that lead's id when there is one, never a merge); else `new`. Written with the lead.
+//  * A thread linked to an OPEN lead is left alone: one lead per conversation turn, never one per message.
+//  * Otherwise, when the person has an open lead, the thread is linked to the newest one (its empty places filled from the chat when
+//    the chat's ad and visit are this message's). No second lead for a customer who writes about the same thing.
+//  * Otherwise (no lead, or only closed ones) a lead is made through THE lead intake (createLead, channel `whatsapp`): the erasure
+//    fingerprints, the Location, the `inquiry.created` event and the feed entries exactly as for a form. Its source: `whatsapp_ad` for
+//    a click-to-WhatsApp ad, `website` for a matched website visit or the website's own id in the message (the business's source
+//    rules may change it, as for a form), else `unknown` ("WhatsApp - source unknown"). The joined visit goes with it, and the thread
+//    is then linked to it.
+//  * The New / Returning label (returning-label.ts): a person known before this message is `known_number` (a closed lead included).
 // Nothing here logs or puts a value in an error: the number, the name, the ids and the visit are personal.
 import type { ContactCtx } from '../modules/contact/index.ts';
-import { earlierChatOfVisitor, getConversation, updateConversation } from '../modules/conversation/index.ts';
-import {
-  earlierLeadOfVisitor,
-  listInquiriesOfContact,
-  type ReturningKind,
-} from '../modules/inquiry/index.ts';
+import { getConversation, updateConversation } from '../modules/conversation/index.ts';
+import { getInquiry, listInquiriesOfContact } from '../modules/inquiry/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
-import type { TenantTx } from '../platform/db/index.ts';
 import type { EventBus } from '../platform/events/index.ts';
 import type { ChatLeadRequest, ChatLeadResult, LeadIntakePort } from '../platform/inbound/port.ts';
 import { toLeadVisit } from '../platform/inbound/visit-envelope.ts';
 import type { Reporting } from '../platform/reporting/index.ts';
-
-/** The label of a lead made from a chat (see the head of this file). */
-export async function decideReturning(
-  tx: TenantTx,
-  o: {
-    knownNumber: boolean;
-    conversationId: string;
-    siteVisitorId: string | undefined;
-    visitorId: string | undefined;
-  },
-): Promise<{ kind: ReturningKind; sameVisitorLeadId: string | null }> {
-  if (o.knownNumber) return { kind: 'known_number', sameVisitorLeadId: null };
-  if (o.siteVisitorId === undefined && o.visitorId === undefined)
-    return { kind: 'new', sameVisitorLeadId: null };
-  const ids = { siteVisitorId: o.siteVisitorId, visitorId: o.visitorId };
-  const lead = await earlierLeadOfVisitor(tx, ids);
-  if (lead !== undefined) return { kind: 'same_visitor', sameVisitorLeadId: lead };
-  const chat = await earlierChatOfVisitor(tx, ids, o.conversationId);
-  if (chat !== undefined) return { kind: 'same_visitor', sameVisitorLeadId: chat.inquiryId };
-  return { kind: 'new', sameVisitorLeadId: null };
-}
+import { decideReturning } from './returning-label.ts';
 
 export function createChatLead(deps: {
   clock: Clock;
@@ -59,12 +34,10 @@ export function createChatLead(deps: {
     const intake = deps.intake();
     if (intake === undefined) return { outcome: 'skipped' };
     const thread = await getConversation(req.tx, req.conversationId);
-    if (
-      !thread ||
-      thread.contactId === null ||
-      thread.identityState !== 'resolved' ||
-      thread.inquiryId !== null
-    )
+    if (!thread || thread.contactId === null || thread.identityState !== 'resolved')
+      return { outcome: 'skipped' };
+    // the conversation already belongs to an open lead: nothing more per message
+    if (thread.inquiryId !== null && (await getInquiry(req.tx, thread.inquiryId))?.outcome === 'open')
       return { outcome: 'skipped' };
     const c: ContactCtx & { bus?: EventBus; reporting?: Reporting } = {
       tx: req.tx,
@@ -79,7 +52,7 @@ export function createChatLead(deps: {
     const open = (await listInquiriesOfContact(req.tx, thread.contactId)).filter((l) => l.outcome === 'open');
     const current = open.at(-1);
     if (current !== undefined) {
-      const linked = await updateConversation(c, thread.id, { inquiryId: current.id, fillsLead: true });
+      const linked = await updateConversation(c, thread.id, { inquiryId: current.id, fillsLead: req.fills });
       return { outcome: 'linked', inquiryId: current.id, conversationVersion: linked.version };
     }
     const label = await decideReturning(req.tx, {
@@ -88,7 +61,8 @@ export function createChatLead(deps: {
       siteVisitorId: req.joined?.siteVisitorId,
       visitorId: req.joined?.visitorId,
     });
-    const visit = req.joined ? toLeadVisit(req.joined.visit) : undefined;
+    const visit = req.joined?.visit !== undefined ? toLeadVisit(req.joined.visit) : undefined;
+    const fromSite = visit !== undefined || req.joined?.siteVisitorId !== undefined;
     const made = await intake.createLead({
       tx: req.tx,
       registry: req.registry,
@@ -109,7 +83,7 @@ export function createChatLead(deps: {
         consents: [],
         unmapped: [],
       },
-      sourceCategory: req.adClick ? 'whatsapp_ad' : visit ? 'website' : 'unknown',
+      sourceCategory: req.adClick ? 'whatsapp_ad' : fromSite ? 'website' : 'unknown',
       channel: 'whatsapp',
       ...(visit ? { visit } : {}),
       attribution: { formId: null, adId: null, adsetId: null, campaignId: null, organic: false },
@@ -127,8 +101,11 @@ export function createChatLead(deps: {
     if (made.outcome === 'erased') return { outcome: 'erased' };
     // a number the intake cannot use (the locale component refused it) or a Meta answer: nothing is made
     if (made.outcome !== 'created') return { outcome: 'skipped' };
-    // the thread names its lead; the chat's WhatsApp ad goes to the lead's empty places by the one fill
-    const linked = await updateConversation(c, thread.id, { inquiryId: made.inquiryId, fillsLead: true });
+    // the thread names its lead (a closed one it named before is replaced); the chat's ad goes by the one fill when it is this message's
+    const linked = await updateConversation(c, thread.id, {
+      inquiryId: made.inquiryId,
+      fillsLead: req.fills,
+    });
     return { outcome: 'created', inquiryId: made.inquiryId, conversationVersion: linked.version };
   };
 }

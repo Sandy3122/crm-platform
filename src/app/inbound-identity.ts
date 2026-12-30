@@ -36,6 +36,7 @@ import {
   getConversation,
   IDENTIFIER_MAX,
   joinConversationVisit,
+  markConversationSiteVisitor,
   recordInboundMessage,
   recordReply,
 } from '../modules/conversation/index.ts';
@@ -324,6 +325,17 @@ export function createInboundIdentity(deps: {
         }
       : {}),
     joinVisit: (req) => joinVisit(deps.clock, req, deps.bus, deps.reporting),
+    // M15-S7 amendment B: the website's own id without a recorded visit
+    markSiteVisitor: (req) =>
+      markConversationSiteVisitor(
+        {
+          ...ctxOf(deps.clock, req),
+          ...(deps.bus ? { bus: deps.bus } : {}),
+          ...(deps.reporting ? { reporting: deps.reporting } : {}),
+        },
+        req.conversationId,
+        req.siteVisitorId,
+      ),
     fillLaterAd: (req) => laterAdClick(deps.clock, req),
     resolveThread: (req) => resolveThread(deps.clock, req, deps.bus),
     recordKeyword: (req) => recordKeyword(deps.clock, req),
