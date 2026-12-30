@@ -33,6 +33,8 @@ ARG NGINX_RUN=nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad867
 # image is labelled "not for release" and must never be pushed.
 # The global bundle holds the authorities of every region, so one image works in Mumbai and in Hyderabad (recovery).
 FROM scratch AS rds-ca
+# ADD saves a downloaded file readable by root only: the stages below copy it with --chmod=0755 for their non-root user
+# (0755, not 0444: --chmod also sets the folder it creates, /etc/ssl/rds, which must stay open)
 ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b \
     https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /global-bundle.pem
 
@@ -70,7 +72,7 @@ WORKDIR /app
 COPY --from=deps-prod /src/package.json ./package.json
 COPY --from=deps-prod /src/node_modules ./node_modules
 COPY --from=build-app /src/dist ./dist
-COPY --from=rds-ca /global-bundle.pem /etc/ssl/rds/global-bundle.pem
+COPY --from=rds-ca --chmod=0755 /global-bundle.pem /etc/ssl/rds/global-bundle.pem
 ENV NODE_ENV=production
 # set by the task definition (D7): PGSSLMODE=verify-full and NODE_EXTRA_CA_CERTS=/etc/ssl/rds/global-bundle.pem
 USER 65532:65532
@@ -138,7 +140,7 @@ COPY tools/env.ts ./tools/env.ts
 COPY tools/dev/seed-guard.ts ./tools/dev/seed-guard.ts
 COPY tools/db ./tools/db
 COPY tools/ops ./tools/ops
-COPY --from=rds-ca /global-bundle.pem /etc/ssl/rds/global-bundle.pem
+COPY --from=rds-ca --chmod=0755 /global-bundle.pem /etc/ssl/rds/global-bundle.pem
 ENV NODE_ENV=production
 USER node
 STOPSIGNAL SIGTERM
