@@ -873,15 +873,17 @@ export async function removeConnection(
 /**
  * The routes are released and the row is `removed`; false when its webhook id is no longer the one that was read. Under
  * the tenant-and-channel lock, as a claim is (review M-2): a claim racing this removal either comes first and is released
- * here, or comes after and sees the removal. `keepChannelClaim` (a waiting connection a reconnect replaced): the tenant's
- * channel claim stays, because it is the tenant's, not this row's, and the new connection uses it.
+ * here, or comes after and sees the removal. The tenant's channel claim is released only when no other live connection of
+ * the tenant uses the channel: removing one never strips a live sibling's claim. `replaced` (a waiting connection a
+ * reconnect replaced): the claim always stays for the new connection, and the row keeps the route of a rotation in
+ * progress, so what arrived there still finds it (and through it the live connection of the channel, `connectionOf`).
  */
 async function markRemoved(
   deps: Pick<ConnectDeps, 'db' | 'clock'>,
   tenantId: string,
   connectionId: string,
   stored: { routeId: string; channelId: string; webhookId: string | null },
-  keepChannelClaim = false,
+  replaced = false,
 ): Promise<boolean> {
   return deps.db.withConnector(tenantId, async (tx) => {
     if (stored.channelId) await lockTenantChannel(tx, stored.channelId);
@@ -890,10 +892,11 @@ async function markRemoved(
     await disconnectRoute(tx, stored.routeId, deps.clock);
     // in the middle of a rotation the old route is still connected too
     if (now.previousRouteId !== null) await disconnectRoute(tx, now.previousRouteId, deps.clock);
-    if (!keepChannelClaim) await disconnectChannelRoute(tx, stored.channelId, deps.clock);
+    if (!replaced && !(await liveConnectionOf(tx, stored.channelId, connectionId)))
+      await disconnectChannelRoute(tx, stored.channelId, deps.clock);
     await tx.db
       .updateTable('inbound.whatsapp_connection')
-      .set({ status: 'removed', previous_route_id: null })
+      .set(replaced ? { status: 'removed' } : { status: 'removed', previous_route_id: null })
       .where('id', '=', connectionId)
       .execute();
     return true;
