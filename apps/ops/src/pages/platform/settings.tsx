@@ -1,8 +1,15 @@
-// Platform -> Settings (M17-20): the sign-up daily limit, the platform app keys (put into the secret store, never shown
-// back: set / not set and the date only) and one business's switches (ad results to Meta and Google). Owners only.
+// Platform -> Settings (M17-20): the sign-up daily limit, the Unite addresses (M15-S2, live: no restart), the platform app keys
+// (put into the secret store, never shown back: set / not set and the date only) and one business's switches (ad results to
+// Meta and Google). Owners only.
 
 import { OpsError } from '@ops/api/client';
-import { type PlatformKeyState, type PlatformSettings, platform } from '@ops/api/platform';
+import {
+  type PlatformKeyState,
+  type PlatformSettings,
+  platform,
+  type UniteEnvironment,
+  type UniteHost,
+} from '@ops/api/platform';
 import { PageStates } from '@ops/components/page-states';
 import {
   checkReason,
@@ -13,6 +20,8 @@ import {
   reasonBody,
   type SwitchState,
   switchAction,
+  type UniteHostProblem,
+  uniteHostProblem,
 } from '@ops/lib/platform';
 import { problemWords } from '@ops/lib/problem-words';
 import { t } from '@ops/lib/t';
@@ -78,6 +87,7 @@ function SettingsBody() {
       {state.kind === 'ready' && (
         <>
           <SignupLimit data={state.data} onSaved={reload} />
+          <UniteHosts data={state.data} onSaved={reload} />
           <Keys data={state.data} onSaved={reload} />
           <Switches />
         </>
@@ -180,6 +190,221 @@ function SignupLimit({ data, onSaved }: { data: PlatformSettings; onSaved: () =>
         </div>
       </form>
     </Section>
+  );
+}
+
+function uniteProblemWords(p: UniteHostProblem): string {
+  switch (p) {
+    case 'not_https':
+      return t('ops.platform.unite.notHttps', 'Use an address that starts with https://.');
+    case 'credentials':
+      return t('ops.platform.unite.credentials', 'Remove the user name or password from the address.');
+    case 'port':
+      return t('ops.platform.unite.port', 'Remove the port number from the address.');
+    case 'path':
+    case 'query':
+    case 'fragment':
+      return t(
+        'ops.platform.unite.path',
+        'Enter the address only, with nothing after the host name. For example https://api.uniteuae.care',
+      );
+    case 'host_not_allowed':
+      return t(
+        'ops.platform.unite.hostNotAllowed',
+        'Enter a Unite address, on uniteuae.care or uniteemr.org. Unite keys are never sent anywhere else.',
+      );
+    case 'format':
+      return t('ops.platform.unite.format', 'Enter a full address, for example https://api.uniteuae.care');
+  }
+}
+
+function uniteSourceWords(h: UniteHost): string {
+  switch (h.source) {
+    case 'console':
+      return h.changedAt
+        ? t('ops.platform.unite.fromConsole', 'Set here, last changed {date}.', {
+            date: whenInText(h.changedAt),
+          })
+        : t('ops.platform.unite.fromConsoleNoDate', 'Set here.');
+    case 'server':
+      return t('ops.platform.unite.fromServer', 'From the server settings.');
+    case 'built_in':
+      return t('ops.platform.unite.fromBuiltIn', 'The built-in address.');
+    case 'none':
+      return t(
+        'ops.platform.unite.none',
+        'No address yet. Unite connections of this kind wait until one is set.',
+      );
+  }
+}
+
+/** What clearing the value falls back to, in words (so the owner knows before pressing Clear). */
+function uniteFallbackWords(h: UniteHost): string {
+  if (h.serverValue)
+    return t('ops.platform.unite.fallbackServer', 'Clearing it uses the server setting: {value}', {
+      value: h.serverValue,
+    });
+  if (h.builtInValue)
+    return t('ops.platform.unite.fallbackBuiltIn', 'Clearing it uses the built-in address: {value}', {
+      value: h.builtInValue,
+    });
+  return t('ops.platform.unite.fallbackNone', 'Clearing it leaves no address: connections wait.');
+}
+
+function UniteHosts({ data, onSaved }: { data: PlatformSettings; onSaved: () => void }) {
+  return (
+    <Section
+      title={t('ops.platform.unite.title', 'Unite addresses')}
+      description={t(
+        'ops.platform.unite.description',
+        'The Unite API address every business connects to. A change applies at once, with no restart: new requests use it within a minute.',
+      )}
+    >
+      <UniteHostForm
+        environment="sandbox"
+        label={t('ops.platform.unite.sandbox', 'Sandbox')}
+        host={data.uniteHosts.sandbox}
+        onSaved={onSaved}
+      />
+      <UniteHostForm
+        environment="production"
+        label={t('ops.platform.unite.production', 'Production')}
+        host={data.uniteHosts.production}
+        onSaved={onSaved}
+      />
+    </Section>
+  );
+}
+
+function UniteHostForm({
+  environment,
+  label,
+  host,
+  onSaved,
+}: {
+  environment: UniteEnvironment;
+  label: string;
+  host: UniteHost;
+  onSaved: () => void;
+}) {
+  const [value, setValue] = useState(host.consoleValue ?? '');
+  const [reason, setReason] = useState('');
+  const [ticket, setTicket] = useState('');
+  const [problems, setProblems] = useState<ReasonProblems & { value?: UniteHostProblem }>({});
+  const [result, setResult] = useState<{ tone: 'ok' | 'problem'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const invalid = useFocusInvalid();
+
+  const send = async (typed: string) => {
+    if (busy) return;
+    const valueProblem = uniteHostProblem(typed);
+    const p = { ...checkReason({ reason, ticket }, false), ...(valueProblem ? { value: valueProblem } : {}) };
+    setProblems(p);
+    if (Object.keys(p).length > 0) {
+      invalid.refuse();
+      return;
+    }
+    setBusy(true);
+    setResult(null);
+    try {
+      const saved = await platform.setUniteHost(environment, typed.trim(), reasonBody({ reason, ticket }));
+      setValue(saved.consoleValue ?? '');
+      setResult({
+        tone: 'ok',
+        text:
+          typed.trim() === ''
+            ? t('ops.platform.unite.cleared', 'Cleared. Unite connections now use: {value}', {
+                value: saved.value ?? t('ops.platform.unite.noAddress', 'no address'),
+              })
+            : t('ops.platform.unite.saved', 'Saved. Unite connections use this address now.'),
+      });
+      onSaved();
+    } catch (err) {
+      const code =
+        err instanceof OpsError && err.code === 'validation_failed'
+          ? err.errors.find((x) => x.field === 'value')?.code
+          : undefined;
+      if (code) setProblems((q) => ({ ...q, value: code as UniteHostProblem }));
+      setResult({
+        tone: 'problem',
+        text: code ? uniteProblemWords(code as UniteHostProblem) : problemWords(err),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void send(value);
+  };
+
+  return (
+    <form
+      ref={invalid.ref}
+      className="flex flex-col gap-4 border-t border-[var(--color-line)] pt-4 first:border-t-0 first:pt-0"
+      onSubmit={submit}
+      noValidate
+      aria-label={label}
+    >
+      <div className="flex flex-col gap-1">
+        <h3 className="font-medium">{label}</h3>
+        <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+          {t('ops.platform.unite.inForce', 'In use:')}{' '}
+          <span dir="ltr" className="font-mono">
+            {host.value ?? '—'}
+          </span>
+          {'. '}
+          {uniteSourceWords(host)}
+        </p>
+      </div>
+      <FormField
+        name={`unite-${environment}`}
+        type="url"
+        label={t('ops.platform.unite.label', '{name} address', { name: label })}
+        description={
+          host.consoleValue
+            ? uniteFallbackWords(host)
+            : t(
+                'ops.platform.unite.hint',
+                'Leave empty to use the server setting or the built-in address. Example: https://api.uniteuae.care',
+              )
+        }
+        value={value}
+        onChange={(v) => {
+          setValue(v);
+          setProblems((p) => ({ ...p, value: undefined }));
+        }}
+        validationBehavior="aria"
+        error={problems.value ? uniteProblemWords(problems.value) : undefined}
+        className="max-w-xl"
+      >
+        <Input inputMode="url" dir="ltr" autoComplete="off" spellCheck={false} />
+      </FormField>
+      <ReasonFields
+        name={`unite-${environment}`}
+        reason={reason}
+        ticket={ticket}
+        onReason={setReason}
+        onTicket={setTicket}
+        problems={problems}
+      />
+      {result && (
+        <Result tone={result.tone} focusKey={result}>
+          {result.text}
+        </Result>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <ActionButton type="submit" busy={busy}>
+          {t('ops.platform.unite.save', 'Save address')}
+        </ActionButton>
+        {host.consoleValue && (
+          <Button variant="outline" isDisabled={busy} onPress={() => void send('')}>
+            {t('ops.platform.unite.clear', 'Clear')}
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }
 

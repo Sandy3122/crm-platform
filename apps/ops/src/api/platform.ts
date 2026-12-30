@@ -15,10 +15,23 @@ export interface PlatformKeyState {
   inDeployment: boolean;
 }
 
+export type UniteEnvironment = 'sandbox' | 'production';
+
+/** The Unite API host in force for one environment and where it comes from (M15-S2). */
+export interface UniteHost {
+  value: string | null;
+  source: 'console' | 'server' | 'built_in' | 'none';
+  consoleValue: string | null;
+  serverValue: string | null;
+  builtInValue: string | null;
+  changedAt: string | null;
+}
+
 export interface PlatformSettings {
   signupDailyLimit: { value: number | null; deploymentValue: number; changedAt: string | null };
   keys: PlatformKeyState[];
   secretStore: boolean;
+  uniteHosts: Record<UniteEnvironment, UniteHost>;
 }
 
 export type JobMode = 'preview' | 'run';
@@ -51,6 +64,12 @@ export const platform = {
         ...why,
       },
     ),
+  /** an empty value clears the console value (the server setting, then the built-in host, is used again) */
+  setUniteHost: (environment: UniteEnvironment, value: string, why: Why) =>
+    ops.request<UniteHost>('PUT', `/platform/settings/unite-hosts/${encodeURIComponent(environment)}`, {
+      value,
+      ...why,
+    }),
   /** the answer never holds the value: set / not set and the date only */
   setKey: (name: string, value: string, why: Why) =>
     ops.request<{ name: string; set: true; changedAt: string }>(
