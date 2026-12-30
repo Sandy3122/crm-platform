@@ -870,6 +870,11 @@ and no account exists yet; the owner's list is in the task file. Built and revie
 to the queue, so another worker takes them at once; an outside send in flight is not made twice (`src/platform/work/stop-grace.test.ts`). Open: the checksum of the RDS certificate bundle (the owner's step),
 the image scan (B2).
 
+**M15-S1 the starter, applied 2026-12-30 (branch `m15-starter-infra`, PADR-104):** the owner chose a lean start for Magnum's own use instead of the full design: one account in Mumbai,
+one server (m6g.medium: Mumbai had no t4g.small or t4g.medium that day) running the API, the worker, the web app and the operator console on ECS, RDS PostgreSQL 18 in one zone with 35 days
+of backups, HTTPS by a Caddy `edge` image, alarms by e-mail. The bootstrap ran with the real RDS master user (M15-A1's open check), the 106 migrations ran, the first console owner exists.
+M15-B1: the RDS certificate checksum is recorded and the four images scan clean. Waiting for the owner: the DNS records at the registrar, two e-mail confirmations. Details: `docs/build/TASKS-M15.md`, M15-S1.
+
 ## Environment notes
 
 - The Stage 17 workspace could not reach Docker Hub, Quay, Maven Central or nodejs.org; it ran PostgreSQL 18.4 from

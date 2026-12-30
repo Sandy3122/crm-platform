@@ -55,7 +55,7 @@ Steps: (1) the bootstrap works with a master user that has only `CREATEDB CREATE
 to change role attributes it may not touch; (2) a test with a stand-in user with just these rights in a PostgreSQL 18 container; (3) the last proof on an empty RDS test database (needs D5).
 - [ ] First run with the stand-in user: `created` and `roles ready`; second run: `kept` and `roles ready`, no `permission denied`.
 - [ ] Nothing gives the program the master user as a way around: the API, the worker and the tools never connect as it.
-- [ ] On an empty RDS test database: the same two runs, then the extensions and the rights on schema `public` (not reached in the Mac test) [needs AWS].
+- [x] On an empty RDS database: done 2026-12-30 in the starter (PADR-104), with the real RDS master user (PostgreSQL 18): `crm created`, `roles ready`, then all 106 migrations ran as `crm_owner` and the API, the worker and the operator commands connected with their own roles. The second run (`kept`) was not repeated on RDS.
 - [ ] `docs/runbooks/deploy-release.md` A2 and B4 say what was seen.
 Safety cases: a run that stops half-way is finished by the next one (M12-29-F1 stays true); two runs at once are still refused or harmless.
 Reviewers: isolation-auditor (roles and grants), independent-reviewer.
@@ -135,12 +135,12 @@ Node version: **26** (`node:26.15.1`), because PADR-069 point 1 moves the produc
 - [x] `app` and `web` also build for linux/amd64 on an arm64 Mac, and node starts there (`x64 v26.15.1`). (try.sh with `TRY_AMD64=1`)
 Sizes measured 2026-12-26 (files in the image / compressed): `app` 232 MB / 68 MB, `web` 58 MB / 28 MB, `ops` 545 MB / 175 MB.
 Evidence: `TRY_AMD64=1 sh tools/images/try.sh` on 2026-12-26 (both platforms), then `sh tools/images/try.sh` on `main` `e78f1eaa` with the stop repair: 49 PASS, "try.sh: all checks passed" (one INFO line for A2, below); `src/platform/work/stop-grace.test.ts`, `test/proofs/a3-work-queue.test.ts`, `test/work-telemetry.test.ts` and `test/work-save-failure.test.ts` green.
-- [ ] **OPEN: the RDS certificate bundle.** The `rds-ca` stage downloads `global-bundle.pem` only from AWS's own truststore address with `ADD --checksum`. The checksum is not recorded yet: the download
+- [x] **The RDS certificate bundle** (closed 2026-12-30: two downloads over HTTPS, from a desktop in India and from the starter's server in AWS Mumbai, the same sha256 and 114 certificates, each a self-signed Amazon RDS root authority; written into the Dockerfile with the date. The first run on AWS then showed the file was readable by root only: it is now copied with `--chmod=0755`). Before: the `rds-ca` stage downloads `global-bundle.pem` only from AWS's own truststore address with `ADD --checksum`. The checksum is not recorded yet: the download
   was not possible from this session (a guard blocks every command that names an AWS database address), and AWS publishes no checksum for the file [CHECK]. Until it is written, the zeros in the
   Dockerfile stop every build of `app` and `ops`, on purpose; certificate checking is never switched off instead. To close: download the file twice over HTTPS from two networks, compare the two sha256 values,
   read the certificates once (`openssl x509 -noout -subject -enddate` for each: only Amazon RDS root authorities), write the value and the date into the Dockerfile, and say in the commit where it came from.
   try.sh uses a stand-in file for its run (images labelled `crm.try=not-for-release`, never pushed).
-- [ ] An image scan (B2 runs it in CI; not run here: no scanner image on this machine and little disk).
+- [x] An image scan by hand, 2026-12-30 (Trivy 0.77.0 as in `infra/check.sh`, fixable high and critical): app and ops 0; web had 39 (nginx 1.30.6 itself among them) and edge 21, both 0 after the official nginx 1.30.7 base, Alpine's fixes at build time and Caddy compiled again with Go 1.27.5. B2 still has to run it in CI.
 Safety cases: no secret in any layer or build argument (every key comes from the container's environment; try.sh makes made-up keys per run and deletes them); nothing is pushed; no AWS call.
 Known and accepted:
 - ECS runs `web` with a read-only root only when the task gives `/tmp` a writable volume; the exact form on Fargate is in D7 [CHECK].
@@ -433,3 +433,20 @@ costs the fixed part again. PADR-055 H has an estimate from 2026-10-12; recalcul
 - Fargate on ARM in Mumbai (else x86); a read-only root with a writable `/tmp` on Fargate; whether ECS uses the image's stop signal. Secrets Manager: deleting at once, and reusing a name.
 - Region-deny exceptions; Hyderabad activation; new-account limits.
 - Whether AWS publishes a checksum or signature for the RDS certificate bundles.
+
+## M15-S1 The starter for Magnum's own use (PADR-104)
+Status: applied 2026-12-30 (branch `m15-starter-infra`); **waiting for three owner steps** before the web address works · Depends on: D1, the owner's yes to the setup (2026-12-30) · Migration: no · Changes `infra/`, `.claude/hooks/`: **owner's yes, given 2026-12-30**
+
+The owner chose a lean start instead of the full design for the internal stage: one account, one region, one server. What it is and why: PADR-104 and `infra/README.md`, "The starter".
+The four programs run in ECS on one EC2 server (m6g.medium: on 2026-12-30 Mumbai had no t4g.small or t4g.medium in any zone; the owner chose m6g.medium), RDS PostgreSQL 18 in one zone, HTTPS by
+the `edge` image (Caddy).
+
+- [x] `infra/envs/starter` and `tools/images/edge.Dockerfile`: tests with a mock provider (3 runs), the database module's tests (7), format and policy scan pass; a plan after the apply shows no change.
+- [x] The bootstrap, the 106 migrations and the four programs on AWS: API ready (`/readyz` 200 on the server), web 200, worker started with pools a to d; the edge answers on the server (plain HTTP sends to HTTPS). From outside (HTTPS, health addresses 404) not checked yet: needs the DNS.
+- [x] Secrets: made by a script, put in from files deleted afterwards, never printed; one offline copy for the owner; three different database passwords. The RDS master password was changed by RDS after the bootstrap.
+- [x] The first owner of the operator console (`create-first-owner`, ticket OPS-0001): the address came from a secret entry, never a flag, an override or a log.
+- [ ] **Owner:** the 4 NS records of the CRM's name at the domain's registrar. Until then no certificate, no web address, no DKIM for the mail domain.
+- [ ] **Owner:** the confirmation link in the alarm e-mail (AWS notifications), and the verification link of AWS mail for the owner's address (the account's mail is in the SES sandbox).
+- [ ] After the DNS: HTTPS on both names, sign-in with the e-mailed code, the console's first sign-in (authenticator app), Magnum made from the console's "New business".
+- [ ] The database from a desktop client: the tunnel is ready (`infra/README.md`); a read-only login of its own is not made yet (a new role needs a migration and the catalog check: owner's yes).
+- [ ] Found on the way, for the owner: `infra/check.sh` can report "all checks passed" without running the Terraform steps when Docker runs in a VM that does not share the system's temporary folder (Colima): its helper scripts are written to `mktemp -d`. Format and policy scan run; init, validate and test did not. To repair in `infra/check.sh` (owner's yes).
