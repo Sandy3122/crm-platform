@@ -97,3 +97,9 @@ variable "maintenance_window" {
   type        = string
   default     = "sat:21:15-sat:22:15"
 }
+
+variable "single_zone_accepted" {
+  description = "Production in one zone, on the owner's recorded decision only (PADR-104: the starter for one business). Default false."
+  type        = bool
+  default     = false
+}

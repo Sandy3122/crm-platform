@@ -117,8 +117,8 @@ resource "aws_db_instance" "this" {
     prevent_destroy = true
 
     precondition {
-      condition     = var.environment != "production" || var.multi_az
-      error_message = "Production needs its second zone from the start: multi_az must be true."
+      condition     = var.environment != "production" || var.multi_az || var.single_zone_accepted
+      error_message = "Production needs its second zone from the start: multi_az must be true (or the owner's recorded exception, single_zone_accepted)."
     }
   }
 }
