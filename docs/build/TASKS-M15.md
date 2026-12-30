@@ -595,5 +595,8 @@ The label and its reason are shown on the lead and on its conversation (the conv
 - [x] The chat-lead switch: parameter `messaging.whatsapp_chat_leads` (default on), `chatLeadsOn`, `GET/PUT /v1/integrations/whatsapp/chat-leads`.
 - [x] Contract and types (`npm run api:types`); changelog points and `api/published-surface.json` (`npm run api:changelog`).
 - [x] Tests written, NOT run (owner's rule): `npx vitest run test/site-id-pattern.test.ts test/whatsapp-tracking-settings.test.ts test/restore-stopped.test.ts test/offboarding.test.ts`.
-- [ ] Reviews before merge: isolation-auditor, migration-reviewer (then the owner's `db:commit`).
+- [x] Review fixes (migration review and isolation audit, 2026-12-30): the pattern language matches only `A-Z a-z 0-9 . _ : -`; a varying part with another after it must be followed directly by a fixed part sharing no sign; the test box is limited to 30 a minute per person; page objects (`window`, `document`, ...) refused as a global name's start; the website block last in `current.sql`; size and validity guards on the three identifier and touch indexes; the label may only be emptied, and erasing a lead empties the labels naming it.
+- [ ] Re-apply `current.sql` (`npm run db:watch`) and re-run `node tools/checks/db-catalog.ts`: Docker was down at the fix.
+- [ ] Tests to run when asked: also `test/lead-returning-label.test.ts`.
+- [ ] Reviews before merge: isolation-auditor, migration-reviewer re-check (then the owner's `db:commit`).
 
