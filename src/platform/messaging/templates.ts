@@ -666,7 +666,13 @@ type Reading =
   /** a refused key: unhealthy at once */
   | { kind: 'fatal'; code: string }
   /** a rate limit, an outage or an inconclusive reading: one step in the streak */
-  | { kind: 'error'; code: string };
+  | { kind: 'error'; code: string }
+  /**
+   * M15-S5 (owner's rule "warn, don't block", 2026-12-30): the keys work and the account lists no template. Never good,
+   * never a step: the streak and the unhealthy flag stay as they are, nothing is paused or resumed, no alert. The card's
+   * "no approved templates" warning tells the business.
+   */
+  | { kind: 'neutral'; code: 'no_templates' };
 
 /**
  * One health read. The Gallabox adapter answers `ok:false` instead of throwing (it hides the code there), so an
@@ -684,10 +690,9 @@ async function readHealth(channel: MessagingChannel): Promise<Reading> {
     return e.code === 'auth_failed' ? { kind: 'fatal', code: e.code } : { kind: 'error', code: e.code };
   }
   if (h.ok) return { kind: 'good', health: h };
-  // M15-S5: an account that lists no template (`no_templates`) is never a good reading here: a step in the streak, as an
-  // outage is (an unreadable list is `unavailable`, and the follow-up read below ends the same way). Zero templates is
-  // accepted by the connect only (connection.ts), never by this check.
-  if (h.problem === 'no_templates') return { kind: 'error', code: 'unavailable' };
+  // M15-S5: an account that lists no template is neutral (neither good nor a step: see Reading). An unreadable list is
+  // `unavailable` and the follow-up read below makes it a step, as an outage is.
+  if (h.problem === 'no_templates') return { kind: 'neutral', code: 'no_templates' };
   try {
     await channel.listTemplates();
     return { kind: 'error', code: 'unavailable' };
@@ -767,6 +772,15 @@ async function applyHealth(
 ): Promise<HealthDecision> {
   const now = deps.clock.now();
   const s = await lockHealth(deps, tx, connectionId);
+  if (reading.kind === 'neutral') {
+    // M15-S5: only the time of the check changes; the streak, the flag and the readings stay; no alert, no pause
+    await tx.db
+      .updateTable('inbound.connection_health')
+      .set({ last_checked_at: now, updated_at: now })
+      .where('connection_id', '=', connectionId)
+      .execute();
+    return { alerts: [], pause: false };
+  }
   const alerts: MessagingCheckAlert[] = [];
   const ids = { tenantId, connectionId };
   let pause = false;
