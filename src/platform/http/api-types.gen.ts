@@ -5112,7 +5112,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a WhatsApp number (asynchronous)
-         * @description Needs `integrations.manage` for the whole tenant. The key pair (and the number to display) goes to the secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks the keys with a call scoped to the channel and the account, claims the channel, registers the webhook and records `done` with the connection id, or `failed` with one fixed code. The keys check tells three causes apart: the provider refused the key pair (`keys_refused`); the provider does not know the account or the channel, or the keys see only another channel's or account's templates (`not_found`); the provider could not be reached (timeout, server error, rate limit: `provider_failed`, try again). A later step gives `channel_unavailable` (the channel is already connected), `provider_failed` (the webhook could not be registered) or `invalid_input`. An account that lists no template at all is not a failure: the number connects, and its template list shows no approved template. Poll `GET .../requests/{id}`. Without a secret store or a public base URL the request is refused with 503 `database_unavailable` and nothing is stored.
+         * @description Needs `integrations.manage` for the whole tenant. The key pair (and the number to display) goes to the secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks the keys with a call scoped to the channel and the account, claims the channel, registers the webhook and records `done` with the connection id, or `failed` with one fixed code. The keys check tells three causes apart: the provider refused the key pair (`keys_refused`); the provider does not know the account or the channel, or the keys see only another channel's or account's templates (`not_found`); the provider could not be reached (timeout, server error, rate limit: `provider_failed`, try again). A later step gives `channel_unavailable` (the channel is already connected), `provider_failed` (the webhook could not be registered) or `invalid_input`. An account that lists no template at all is not a failure: the number is saved with `waiting_for_first_message` true and its channel is not claimed (so it can never block another business's channel); the first WhatsApp message that arrives through its own webhook, with its account and channel ids, confirms the channel. Poll `GET .../requests/{id}`. Without a secret store or a public base URL the request is refused with 503 `database_unavailable` and nothing is stored.
          */
         post: operations["connectWhatsApp"];
         delete?: never;
@@ -10155,6 +10155,8 @@ export interface components {
             checklist_confirmed: number;
             checklist_total: number;
             checklist_complete: boolean;
+            /** @description True while the number is saved but its channel is not confirmed yet: the Gallabox account listed no template, so the first WhatsApp message that arrives through this connection's webhook confirms the channel. Until then nothing it receives is processed. Absent from older servers. */
+            waiting_for_first_message?: boolean;
         };
         WhatsAppConnectionList: {
             data: components["schemas"]["WhatsAppConnection"][];
@@ -10221,6 +10223,8 @@ export interface components {
             checklist_confirmed: number;
             checklist_total: number;
             checklist_complete: boolean;
+            /** @description True while the number is saved but its channel is not confirmed yet: the Gallabox account listed no template, so the first WhatsApp message that arrives through this connection's webhook confirms the channel. Until then nothing it receives is processed. Absent from older servers. */
+            waiting_for_first_message?: boolean;
             checklist: components["schemas"]["WhatsAppChecklistEntry"][];
             latest_request: components["schemas"]["WhatsAppConnectionRequest"] | null;
         };
