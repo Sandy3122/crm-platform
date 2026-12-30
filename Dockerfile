@@ -22,15 +22,17 @@ ARG NGINX_RUN=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb01
 
 # ---- the certificate bundle of Amazon RDS ---------------------------------------------------------------------------
 # Downloaded only from AWS's own address and checked against the sha256 written below; a different file stops the build.
-# OPEN (M15-B1): the checksum is not recorded yet. AWS publishes no checksum for this file, so it must be taken from a
-# download of this exact address over HTTPS, done twice from two networks with the same result, with the certificates
-# inside read once (`openssl x509 -noout -subject -enddate`: only Amazon RDS root authorities). Until then the zeros below
-# make every build of `app` and `ops` stop here, on purpose. Certificate checking is never switched off instead.
+# Checksum recorded 2026-12-30 (M15-B1). AWS publishes no checksum for this file, so it was taken from two downloads of
+# this exact address over HTTPS from two networks (a desktop in India; the starter's server in AWS Mumbai, through Session
+# Manager), both with this sha256 and 114 certificates. The certificates were read once (`openssl x509 -noout -subject
+# -issuer`): every one is a self-signed "Amazon RDS <region> Root CA" of Amazon Web Services, Inc. When AWS changes the
+# file, builds stop here: repeat both downloads and the reading, then change the line. Certificate checking is never
+# switched off instead.
 # tools/images/try.sh replaces this stage with a stand-in file for a laptop run (`--build-context rds-ca=...`); such an
 # image is labelled "not for release" and must never be pushed.
 # The global bundle holds the authorities of every region, so one image works in Mumbai and in Hyderabad (recovery).
 FROM scratch AS rds-ca
-ADD --checksum=sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+ADD --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b \
     https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /global-bundle.pem
 
 # ---- packages -------------------------------------------------------------------------------------------------------
