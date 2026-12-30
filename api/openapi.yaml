@@ -14432,6 +14432,12 @@ components:
           type: [string, 'null']
           format: date-time
           description: The last chat that matched a click of this website; moves at most once a minute.
+        last_whatsapp_refused_at:
+          type: [string, 'null']
+          format: date-time
+          description: >
+            The last click whose id did not match this website's pattern (mode `site_id`; nothing was stored); moves at most once a
+            minute. The setup page warns when it is newer than the last click stored. Never the id.
     TrackingWebsiteWhatsapp:
       type: object
       description: >
@@ -14507,6 +14513,14 @@ components:
           maxItems: 3
           items: { type: string }
           description: The ids in the sample, in the order the inbox tries them; empty without a sample or when refused.
+        warnings:
+          type: array
+          maxItems: 2
+          items: { type: string, enum: [short_ids, digits_only] }
+          description: >
+            A valid pattern that is weak (shown as a warning, never refused): `short_ids` accepts ids of fewer than 8 signs, which
+            can be guessed; `digits_only` accepts an id of digits alone, so a phone or order number in a message may be taken for
+            one. Left out when the pattern is refused.
     TrackingWebsiteList:
       type: object
       required: [data]
@@ -16197,15 +16211,17 @@ components:
         first_touch: { $ref: '#/components/schemas/InquiryFirstTouch' }
         website_match:
           description: >
-            PADR-105: the website's own visitor id the lead came with and the WhatsApp reference code its chat used, for
-            staff to look the person up in the other tracker. Left out for a caller who may not see the lead's ad data.
+            PADR-105: the website's own visitor id the lead came with and the WhatsApp reference code its chat or form used, for
+            staff to look the person up in the other tracker. Only in `GET /v1/inquiries/{id}` read by a person (a staff
+            session); left out of lists, stored replays and answers to API clients, and on an older database.
           oneOf:
             - $ref: '#/components/schemas/WebsiteMatch'
             - type: 'null'
         returning:
           description: >
-            PADR-105 (owner, 2026-12-30): New or Returning, decided when the lead was made, inside this business only. null
-            for a lead made before it existed.
+            PADR-105 (owner, 2026-12-30): New or Returning, decided when the lead was made from a chat, a website form or an
+            incoming webhook, inside this business only. null for a lead made before it existed or another way. Present
+            exactly where `website_match` is.
           oneOf:
             - $ref: '#/components/schemas/LeadReturning'
             - type: 'null'
@@ -16533,14 +16549,16 @@ components:
         inquiry_id: { type: [string, 'null'], format: uuid }
         first_touch: { $ref: '#/components/schemas/ConversationFirstTouch' }
         website_match:
-          description: PADR-105, as on the lead. Left out for a caller who may not see the chat's ad data.
+          description: >
+            PADR-105, as on the lead. Only in `GET /v1/conversations/{id}` read by a person who may read the thread's message
+            bodies at its Location; left out of lists, stored replays and answers to API clients, and on an older database.
           oneOf:
             - $ref: '#/components/schemas/WebsiteMatch'
             - type: 'null'
         returning:
           description: >
             PADR-105: the New / Returning label of the chat's lead (null when it has none, or when the caller may not see that
-            lead). Left out where the website marks are.
+            lead). Present exactly where `website_match` is.
           oneOf:
             - $ref: '#/components/schemas/LeadReturning'
             - type: 'null'

@@ -7227,6 +7227,11 @@ export interface components {
              * @description The last chat that matched a click of this website; moves at most once a minute.
              */
             last_whatsapp_match_at: string | null;
+            /**
+             * Format: date-time
+             * @description The last click whose id did not match this website's pattern (mode `site_id`; nothing was stored); moves at most once a minute. The setup page warns when it is newer than the last click stored. Never the id.
+             */
+            last_whatsapp_refused_at?: string | null;
         };
         /** @description How the tracking script treats WhatsApp on this website (PADR-105). `marked` (the default): only links marked `data-crm-whatsapp` get a reference code. `auto`: every WhatsApp link with a phone number (of `numbers` when any are listed) and every `window.open` of one gets the code; share links never change. `site_id`: the website already puts its own visitor id in the message; the script reads it from `site_id` when a WhatsApp link is clicked and changes no link and no text, marked links included. */
         TrackingWebsiteWhatsapp: {
@@ -7269,6 +7274,8 @@ export interface components {
             problem: "empty" | "too_long" | "not_allowed" | "bad_set" | "bad_count" | "too_many_parts" | "parts_not_apart" | "too_short" | "too_wide" | null;
             /** @description The ids in the sample, in the order the inbox tries them; empty without a sample or when refused. */
             found: string[];
+            /** @description A valid pattern that is weak (shown as a warning, never refused): `short_ids` accepts ids of fewer than 8 signs, which can be guessed; `digits_only` accepts an id of digits alone, so a phone or order number in a message may be taken for one. Left out when the pattern is refused. */
+            warnings?: ("short_ids" | "digits_only")[];
         };
         TrackingWebsiteList: {
             data: components["schemas"]["TrackingWebsite"][];
@@ -8654,9 +8661,9 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             first_touch: components["schemas"]["InquiryFirstTouch"];
-            /** @description PADR-105: the website's own visitor id the lead came with and the WhatsApp reference code its chat used, for staff to look the person up in the other tracker. Left out for a caller who may not see the lead's ad data. */
+            /** @description PADR-105: the website's own visitor id the lead came with and the WhatsApp reference code its chat or form used, for staff to look the person up in the other tracker. Only in `GET /v1/inquiries/{id}` read by a person (a staff session); left out of lists, stored replays and answers to API clients, and on an older database. */
             website_match?: components["schemas"]["WebsiteMatch"] | null;
-            /** @description PADR-105 (owner, 2026-12-30): New or Returning, decided when the lead was made, inside this business only. null for a lead made before it existed. */
+            /** @description PADR-105 (owner, 2026-12-30): New or Returning, decided when the lead was made from a chat, a website form or an incoming webhook, inside this business only. null for a lead made before it existed or another way. Present exactly where `website_match` is. */
             returning?: components["schemas"]["LeadReturning"] | null;
         };
         WebsiteMatch: {
@@ -8938,9 +8945,9 @@ export interface components {
             /** Format: uuid */
             inquiry_id: string | null;
             first_touch: components["schemas"]["ConversationFirstTouch"];
-            /** @description PADR-105, as on the lead. Left out for a caller who may not see the chat's ad data. */
+            /** @description PADR-105, as on the lead. Only in `GET /v1/conversations/{id}` read by a person who may read the thread's message bodies at its Location; left out of lists, stored replays and answers to API clients, and on an older database. */
             website_match?: components["schemas"]["WebsiteMatch"] | null;
-            /** @description PADR-105: the New / Returning label of the chat's lead (null when it has none, or when the caller may not see that lead). Left out where the website marks are. */
+            /** @description PADR-105: the New / Returning label of the chat's lead (null when it has none, or when the caller may not see that lead). Present exactly where `website_match` is. */
             returning?: components["schemas"]["LeadReturning"] | null;
             flagged_for_staff: boolean;
             /** @enum {string} */

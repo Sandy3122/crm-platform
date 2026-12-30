@@ -8,6 +8,9 @@ What has changed for partners, newest first. A change of wording is not listed.
 - `Inquiry` may carry `returning` (the schema `LeadReturning`): `new`, `known_number` (the phone already belonged to a Contact of this business) or `same_visitor` (a new phone, but the same website visitor as an earlier lead, named in `same_visitor_lead_id`; a hint, never a merge). Decided when the lead is made; null for older leads.
 - `LeadReturning`: `same_visitor_lead_id` is null when the caller may not see that lead or it was erased.
 - `Conversation` may carry `returning` (the schema `LeadReturning`): the label of the chat's lead, null when it has none or the caller may not see that lead.
+- `website_match` and `returning` on `Inquiry` and `Conversation` come only with the read of one record by a staff session (a chat's only to who may read its message bodies); lists, stored replays and API clients never get them.
+- `TrackingWebsite` carries `last_whatsapp_refused_at`: the last click whose id did not match the website's pattern (never the id).
+- `TrackingPatternChecked` may carry `warnings` (`short_ids`, `digits_only`) for a valid but weak pattern.
 - `GET /v1/integrations/whatsapp/chat-leads` sends the `Allow` header: `GET, PUT` when the caller may switch it (`integrations.manage`), else `GET`.
 
 ## 2026-12-26
