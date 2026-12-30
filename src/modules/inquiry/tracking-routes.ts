@@ -138,6 +138,7 @@ const websiteSchema = obj({
   last_whatsapp_click_at: NULL_S,
   last_whatsapp_match_at: NULL_S,
   last_whatsapp_refused_at: NULL_S,
+  pattern_warnings: { type: 'array', items: S },
 });
 /** M15-S7 (PADR-105): the WhatsApp part of a website body; the pattern itself is checked in websites.ts */
 const WHATSAPP_BODY = {
@@ -176,6 +177,13 @@ const patternCheckSchema = obj({
   warnings: { type: 'array', items: S },
 });
 const writtenSchema = obj({ id: S, version: INT, warnings: WARNINGS });
+/** a website's write answer: also the warnings of its saved pattern (review L6) */
+const websiteWrittenSchema = obj({
+  id: S,
+  version: INT,
+  warnings: WARNINGS,
+  pattern_warnings: { type: 'array', items: S },
+});
 const valueWrittenSchema = obj({ name: S, version: INT, warnings: WARNINGS });
 const urlValueSchema = obj({
   name: S,
@@ -251,6 +259,16 @@ const patchBody = (properties: Record<string, object>) =>
 
 // ---- presenters ----------------------------------------------------------------------------------------------------------
 
+/**
+ * Review L6 (audit L1): what is weak about the website's saved pattern (`short_ids`, `digits_only`): warnings, never a refusal.
+ * Empty when the website has no pattern (or one stored by an older check that no longer compiles).
+ */
+const patternWarningsOf = (w: WebsiteView): string[] => {
+  if (!w.whatsapp.siteId) return [];
+  const c = compileSiteIdPattern(w.whatsapp.siteId.pattern);
+  return c.ok ? [...c.compiled.warnings] : [];
+};
+
 const presentWebsite = (w: WebsiteView) => ({
   id: w.id,
   name: w.name,
@@ -272,6 +290,7 @@ const presentWebsite = (w: WebsiteView) => ({
   last_whatsapp_click_at: w.lastWhatsappClickAt ? w.lastWhatsappClickAt.toISOString() : null,
   last_whatsapp_match_at: w.lastWhatsappMatchAt ? w.lastWhatsappMatchAt.toISOString() : null,
   last_whatsapp_refused_at: w.lastWhatsappRefusedAt ? w.lastWhatsappRefusedAt.toISOString() : null,
+  pattern_warnings: patternWarningsOf(w),
 });
 /** `position` is the rank among the records the caller sees (0, 1, 2 ...): a hidden one leaves no gap */
 const presentMap = (m: UrlValueMapRecord, position: number, warnings: TrackingWarning[]) => ({
@@ -468,7 +487,7 @@ export function registerTrackingRoutes(
             whatsapp: WHATSAPP_BODY,
           },
         },
-        response: { 201: writtenSchema },
+        response: { 201: websiteWrittenSchema },
       },
     },
     async (req, reply) => {
@@ -481,7 +500,10 @@ export function registerTrackingRoutes(
           ...(b.consent_mode ? { consentMode: b.consent_mode } : {}),
           ...(b.whatsapp ? { whatsapp: whatsappChange(b.whatsapp) } : {}),
         });
-        return { status: 201, body: { id: w.id, version: w.version, warnings: [] } };
+        return {
+          status: 201,
+          body: { id: w.id, version: w.version, warnings: [], pattern_warnings: patternWarningsOf(w) },
+        };
       });
       reply.header('location', `${BASE}/websites/${r.body.id}`);
       return send(reply, r);
@@ -501,7 +523,7 @@ export function registerTrackingRoutes(
           status: { type: 'string', enum: [...WEBSITE_STATUSES] },
           whatsapp: WHATSAPP_BODY,
         }),
-        response: { 200: writtenSchema },
+        response: { 200: websiteWrittenSchema },
       },
     },
     async (req, reply) => {
@@ -519,7 +541,10 @@ export function registerTrackingRoutes(
           ...(b.whatsapp ? { whatsapp: whatsappChange(b.whatsapp) } : {}),
           expectedVersion,
         });
-        return { status: 200, body: { id: w.id, version: w.version, warnings: [] } };
+        return {
+          status: 200,
+          body: { id: w.id, version: w.version, warnings: [], pattern_warnings: patternWarningsOf(w) },
+        };
       });
       return send(reply, r);
     },
