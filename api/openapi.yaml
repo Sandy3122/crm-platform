@@ -10846,6 +10846,52 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/integrations/whatsapp/chat-leads:
+    get:
+      operationId: getWhatsAppChatLeads
+      tags: [Integrations]
+      summary: Whether a new WhatsApp chat makes a lead
+      description: >
+        Needs `integrations.view`. On by default (PADR-105, owner 2026-12-30): a new chat from a number with no open lead
+        makes a lead, with the source of the website click it matched or "WhatsApp - source unknown"; a number with an open
+        lead gets the chat linked to that lead instead, so there are no duplicates.
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppChatLeads' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: setWhatsAppChatLeads
+      tags: [Integrations]
+      summary: Switch leads from new WhatsApp chats on or off
+      description: >
+        Needs `integrations.manage`. A new parameter version; applies to the next chat. Turning it off never removes a lead.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhatsAppChatLeads' }
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhatsAppChatLeads' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/integrations/whatsapp/contact-time:
     get:
       operationId: getWhatsAppContactTime
@@ -12023,6 +12069,12 @@ paths:
         a code is known. Limits: per source address before the key is read, then 20 taps a minute per source and website
         (429 with Retry-After); at most 600 taps stored a minute and 20,000 waiting per website (above them nothing is
         stored, still 204).
+        A website in `site_id` mode (PADR-105) takes `{"site_id": "<the site's own visitor id>", "visit": {...}}` instead
+        when a WhatsApp link of the business is clicked: the id must match the website's pattern as a whole, else nothing is
+        stored and the answer is still 204. Only the SHA-256 of the website and the id is kept, with the visit, for at most 7
+        days and at most 3 visits per id; the customer's message that carries the id joins the newest visit recorded before
+        it (2 minutes' grace), once. The same limits apply. A body with both `code` and `site_id`, or a `site_id` for a
+        website in another mode, stores nothing (204).
       security: []
       parameters:
         - name: Origin
@@ -12037,7 +12089,7 @@ paths:
             schema:
               type: string
               maxLength: 16384
-              description: 'JSON text: `{"code": "XXXXX-XXXXX", "visit": {...}}`.'
+              description: 'JSON text: `{"code": "XXXXX-XXXXX", "visit": {...}}`, or for a website in `site_id` mode `{"site_id": "...", "visit": {...}}` (PADR-105).'
       responses:
         '204':
           description: Taken (or nothing to keep; the two answer alike).
@@ -12696,6 +12748,36 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/tracking/websites/pattern-check:
+    post:
+      operationId: checkTrackingWebsitePattern
+      tags: [Tracking]
+      summary: Check a website visitor id pattern, and try it on a sample message
+      description: >
+        Needs `tracking.manage` tenant-wide (403 before the body is read). The pattern language of PADR-105: plain signs,
+        `\b`, `\d`, `\w`, sets such as `[0-9a-z_]` (never `[^...]`) and counts `{m}`, `{m,n}`, `{m,}` (at most 64) or `?`;
+        no groups, `|`, `*`, `+`, `.`, look-arounds or flags; at most 200 characters; two parts of varying length must be kept
+        apart by a sign neither can match; an id is 6 to 100 signs. `valid: false` names the `problem`. With a `sample`, `found`
+        lists the ids in it in the order the inbox tries them (the start, the end, then the rest; at most 3). Nothing sent here
+        is stored or logged. Writes nothing, so it takes no idempotency key.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrackingPatternCheck' }
+      responses:
+        '200':
+          description: The answer, also when the pattern is refused.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrackingPatternChecked' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
   /v1/tracking/websites/{id}:
@@ -14322,7 +14404,7 @@ components:
         warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
     TrackingWebsite:
       type: object
-      required: [id, name, public_key, allowed_origins, consent_mode, status, last_seen_at, version, created_at, updated_at]
+      required: [id, name, public_key, allowed_origins, consent_mode, status, last_seen_at, version, created_at, updated_at, whatsapp, last_whatsapp_click_at, last_whatsapp_match_at]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -14335,6 +14417,90 @@ components:
         version: { type: integer }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        whatsapp: { $ref: '#/components/schemas/TrackingWebsiteWhatsapp' }
+        last_whatsapp_click_at:
+          type: [string, 'null']
+          format: date-time
+          description: The last WhatsApp click stored for this website (a code or a site id); moves at most once a minute.
+        last_whatsapp_match_at:
+          type: [string, 'null']
+          format: date-time
+          description: The last chat that matched a click of this website; moves at most once a minute.
+    TrackingWebsiteWhatsapp:
+      type: object
+      description: >
+        How the tracking script treats WhatsApp on this website (PADR-105). `marked` (the default): only links marked
+        `data-crm-whatsapp` get a reference code. `auto`: every WhatsApp link with a phone number (of `numbers` when any are
+        listed) and every `window.open` of one gets the code; share links never change. `site_id`: the website already puts
+        its own visitor id in the message; the script reads it from `site_id` when a WhatsApp link is clicked and changes no
+        link and no text, marked links included.
+      required: [mode, numbers, site_id]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [marked, auto, site_id] }
+        numbers:
+          type: array
+          maxItems: 10
+          description: The business's WhatsApp numbers, digits only with the country code. Empty means any number.
+          items: { type: string, pattern: '^[1-9][0-9]{6,14}$' }
+        site_id:
+          description: Where the site's own visitor id is read, and its pattern. Kept when the mode changes; needed for `site_id`.
+          oneOf:
+            - $ref: '#/components/schemas/TrackingSiteIdPlace'
+            - type: 'null'
+    TrackingSiteIdPlace:
+      type: object
+      required: [source, name, pattern]
+      additionalProperties: false
+      properties:
+        source:
+          type: string
+          enum: [local_storage, session_storage, cookie, global]
+          description: '`global`: a page variable such as `tracker.visitorId` (up to five names joined by dots), a text or a function the script calls once with no arguments.'
+        name: { type: string, minLength: 1, maxLength: 100, examples: ['_site_vid'] }
+        pattern:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The pattern language of `POST /v1/tracking/websites/pattern-check`.
+          examples: ['\bv_[0-9a-z]{6,}_[0-9a-z]{1,9}\b']
+    TrackingWebsiteWhatsappWrite:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: What is not sent stays as it is. A refused value answers 400 with an errors[] entry naming `whatsapp.<field>`.
+      properties:
+        mode: { type: string, enum: [marked, auto, site_id] }
+        numbers:
+          type: array
+          maxItems: 10
+          uniqueItems: true
+          items: { type: string, pattern: '^[1-9][0-9]{6,14}$' }
+        site_id:
+          oneOf:
+            - $ref: '#/components/schemas/TrackingSiteIdPlace'
+            - type: 'null'
+    TrackingPatternCheck:
+      type: object
+      required: [pattern]
+      additionalProperties: false
+      properties:
+        pattern: { type: string, maxLength: 500 }
+        sample: { type: string, maxLength: 4096, description: A message to try the pattern on. }
+    TrackingPatternChecked:
+      type: object
+      required: [valid, problem, found]
+      additionalProperties: false
+      properties:
+        valid: { type: boolean }
+        problem:
+          type: [string, 'null']
+          enum: [empty, too_long, not_allowed, bad_set, bad_count, too_many_parts, parts_not_apart, too_short, too_wide, null]
+        found:
+          type: array
+          maxItems: 3
+          items: { type: string }
+          description: The ids in the sample, in the order the inbox tries them; empty without a sample or when refused.
     TrackingWebsiteList:
       type: object
       required: [data]
@@ -14353,6 +14519,7 @@ components:
           maxItems: 20
           items: { type: string, minLength: 1, maxLength: 200, examples: ['https://www.example.com'] }
         consent_mode: { type: string, enum: [immediate, wait], default: immediate }
+        whatsapp: { $ref: '#/components/schemas/TrackingWebsiteWhatsappWrite' }
     TrackingWebsitePatch:
       type: object
       minProperties: 1
@@ -14366,6 +14533,7 @@ components:
           items: { type: string, minLength: 1, maxLength: 200, examples: ['https://www.example.com'] }
         consent_mode: { type: string, enum: [immediate, wait] }
         status: { type: string, enum: [active, paused] }
+        whatsapp: { $ref: '#/components/schemas/TrackingWebsiteWhatsappWrite' }
     TrackingUrlValue:
       type: object
       required: [name, label, state, standard, click_id, version, warnings]
@@ -16021,6 +16189,42 @@ components:
         version: { type: integer }
         created_at: { type: string, format: date-time }
         first_touch: { $ref: '#/components/schemas/InquiryFirstTouch' }
+        website_match:
+          description: >
+            PADR-105: the website's own visitor id the lead came with and the WhatsApp reference code its chat used, for
+            staff to look the person up in the other tracker. Left out for a caller who may not see the lead's ad data.
+          oneOf:
+            - $ref: '#/components/schemas/WebsiteMatch'
+            - type: 'null'
+        returning:
+          description: >
+            PADR-105 (owner, 2026-12-30): New or Returning, decided when the lead was made, inside this business only. null
+            for a lead made before it existed.
+          oneOf:
+            - $ref: '#/components/schemas/LeadReturning'
+            - type: 'null'
+    WebsiteMatch:
+      type: object
+      required: [site_visitor_id, whatsapp_ref]
+      additionalProperties: false
+      properties:
+        site_visitor_id: { type: [string, 'null'], description: "The website's own visitor id (6 to 100 signs)." }
+        whatsapp_ref: { type: [string, 'null'], pattern: '^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$' }
+    LeadReturning:
+      type: object
+      required: [kind, same_visitor_lead_id]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [new, known_number, same_visitor]
+          description: >
+            `known_number`: the phone already belonged to a Contact of this business. `same_visitor`: the phone was new,
+            but the website visitor was seen on an earlier lead or chat (a hint, never a merge). `new`: neither.
+        same_visitor_lead_id:
+          type: [string, 'null']
+          format: uuid
+          description: The earlier lead of the same website visitor (only with `same_visitor`); it may since be erased.
     InquiryPage:
       type: object
       required: [data, next_cursor]
@@ -16320,6 +16524,11 @@ components:
         location_id: { type: string, format: uuid }
         inquiry_id: { type: [string, 'null'], format: uuid }
         first_touch: { $ref: '#/components/schemas/ConversationFirstTouch' }
+        website_match:
+          description: PADR-105, as on the lead. Left out for a caller who may not see the chat's ad data.
+          oneOf:
+            - $ref: '#/components/schemas/WebsiteMatch'
+            - type: 'null'
         flagged_for_staff: { type: boolean }
         status: { type: string, enum: [open, closed] }
         version: { type: integer }
@@ -18343,6 +18552,12 @@ components:
             morning: { $ref: '#/components/schemas/WhatsAppWindowRange' }
             afternoon: { $ref: '#/components/schemas/WhatsAppWindowRange' }
             evening: { $ref: '#/components/schemas/WhatsAppWindowRange' }
+    WhatsAppChatLeads:
+      type: object
+      required: [make_leads]
+      additionalProperties: false
+      properties:
+        make_leads: { type: boolean, description: 'A new chat from a number with no open lead makes a lead (on by default).' }
     WhatsAppContactTime:
       type: object
       required: [default_preference, locations]
@@ -19532,6 +19747,28 @@ components:
           description: '`wait`: the script stores nothing before the page says the visitor consented.'
         values: { type: array, items: { type: string }, description: The URL value names the business keeps. }
         clicks: { type: array, items: { type: string }, description: The click id names the business keeps. }
+        whatsapp: { $ref: '#/components/schemas/WebsiteTrackingWhatsapp' }
+    WebsiteTrackingWhatsapp:
+      type: object
+      description: >
+        How the script treats WhatsApp links (PADR-105). A script that does not know this part behaves as `marked`.
+        `site_id.pattern` is the checked pattern as JavaScript reads it (counts closed); the script tests the id it read
+        against `^(?:pattern)$`.
+      required: [mode, numbers, site_id]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [marked, auto, site_id] }
+        numbers: { type: array, items: { type: string } }
+        site_id:
+          oneOf:
+            - type: object
+              required: [source, name, pattern]
+              additionalProperties: false
+              properties:
+                source: { type: string, enum: [local_storage, session_storage, cookie, global] }
+                name: { type: string }
+                pattern: { type: string }
+            - type: 'null'
     PublicFormAccepted:
       type: object
       required: [status]

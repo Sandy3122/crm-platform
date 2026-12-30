@@ -5385,6 +5385,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/integrations/whatsapp/chat-leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a new WhatsApp chat makes a lead
+         * @description Needs `integrations.view`. On by default (PADR-105, owner 2026-12-30): a new chat from a number with no open lead makes a lead, with the source of the website click it matched or "WhatsApp - source unknown"; a number with an open lead gets the chat linked to that lead instead, so there are no duplicates.
+         */
+        get: operations["getWhatsAppChatLeads"];
+        /**
+         * Switch leads from new WhatsApp chats on or off
+         * @description Needs `integrations.manage`. A new parameter version; applies to the next chat. Turning it off never removes a lead.
+         */
+        put: operations["setWhatsAppChatLeads"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/whatsapp/contact-time": {
         parameters: {
             query?: never;
@@ -6005,7 +6029,7 @@ export interface paths {
         put?: never;
         /**
          * A tap on the website's WhatsApp button (public, no token)
-         * @description Called by the tracking script in the visitor's browser when a marked WhatsApp link is tapped; no token, no session and no cookie. The script made a short code, put it in the WhatsApp message, and sends the code with the visit here without waiting for the answer. The body is JSON sent as `text/plain` (so the browser needs no preflight), at most 16 KiB: `{"code": "XXXXX-XXXXX", "visit": {...}}`, the code being 10 of the signs `0-9` and `A-Z` without I, L, O and U (case ignored, the dash optional), the visit in the shape the forms take. Only the SHA-256 of the code is kept, with the visit cleaned and holding only the names the business keeps, for at most 7 days; the customer's message with that code joins the visit to its chat once. The business comes from the key's website, never from the body. An unknown key, a paused website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers, before the body is read. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`. A body that is not such JSON, or a code of another shape, answers 400. A stored tap, a code that is there already, a visit with nothing to keep, and a website that has reached its limits all answer the same 204: the answer never tells whether a code is known. Limits: per source address before the key is read, then 20 taps a minute per source and website (429 with Retry-After); at most 600 taps stored a minute and 20,000 waiting per website (above them nothing is stored, still 204).
+         * @description Called by the tracking script in the visitor's browser when a marked WhatsApp link is tapped; no token, no session and no cookie. The script made a short code, put it in the WhatsApp message, and sends the code with the visit here without waiting for the answer. The body is JSON sent as `text/plain` (so the browser needs no preflight), at most 16 KiB: `{"code": "XXXXX-XXXXX", "visit": {...}}`, the code being 10 of the signs `0-9` and `A-Z` without I, L, O and U (case ignored, the dash optional), the visit in the shape the forms take. Only the SHA-256 of the code is kept, with the visit cleaned and holding only the names the business keeps, for at most 7 days; the customer's message with that code joins the visit to its chat once. The business comes from the key's website, never from the body. An unknown key, a paused website, another business's key, a key held by more than one business, and a missing or not-allowed `Origin` all answer the same 404 with no CORS headers, before the body is read. An allowed origin gets `Access-Control-Allow-Origin` equal to that origin (never `*`) and `Vary: Origin`. A body that is not such JSON, or a code of another shape, answers 400. A stored tap, a code that is there already, a visit with nothing to keep, and a website that has reached its limits all answer the same 204: the answer never tells whether a code is known. Limits: per source address before the key is read, then 20 taps a minute per source and website (429 with Retry-After); at most 600 taps stored a minute and 20,000 waiting per website (above them nothing is stored, still 204). A website in `site_id` mode (PADR-105) takes `{"site_id": "<the site's own visitor id>", "visit": {...}}` instead when a WhatsApp link of the business is clicked: the id must match the website's pattern as a whole, else nothing is stored and the answer is still 204. Only the SHA-256 of the website and the id is kept, with the visit, for at most 7 days and at most 3 visits per id; the customer's message that carries the id joins the newest visit recorded before it (2 minutes' grace), once. The same limits apply. A body with both `code` and `site_id`, or a `site_id` for a website in another mode, stores nothing (204).
          */
         post: operations["postWebsiteWhatsappTap"];
         delete?: never;
@@ -6295,6 +6319,26 @@ export interface paths {
          * @description Needs `tracking.manage` tenant-wide (403 before the body is read). The server makes the public key. Each allowed origin is `https://host[:port]` exactly (http only for localhost), at most 20; a refused setting answers 400 with an errors[] entry naming the field.
          */
         post: operations["createTrackingWebsite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/tracking/websites/pattern-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a website visitor id pattern, and try it on a sample message
+         * @description Needs `tracking.manage` tenant-wide (403 before the body is read). The pattern language of PADR-105: plain signs, `\b`, `\d`, `\w`, sets such as `[0-9a-z_]` (never `[^...]`) and counts `{m}`, `{m,n}`, `{m,}` (at most 64) or `?`; no groups, `|`, `*`, `+`, `.`, look-arounds or flags; at most 200 characters; two parts of varying length must be kept apart by a sign neither can match; an id is 6 to 100 signs. `valid: false` names the `problem`. With a `sample`, `found` lists the ids in it in the order the inbox tries them (the start, the end, then the rest; at most 3). Nothing sent here is stored or logged. Writes nothing, so it takes no idempotency key.
+         */
+        post: operations["checkTrackingWebsitePattern"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7172,6 +7216,59 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            whatsapp: components["schemas"]["TrackingWebsiteWhatsapp"];
+            /**
+             * Format: date-time
+             * @description The last WhatsApp click stored for this website (a code or a site id); moves at most once a minute.
+             */
+            last_whatsapp_click_at: string | null;
+            /**
+             * Format: date-time
+             * @description The last chat that matched a click of this website; moves at most once a minute.
+             */
+            last_whatsapp_match_at: string | null;
+        };
+        /** @description How the tracking script treats WhatsApp on this website (PADR-105). `marked` (the default): only links marked `data-crm-whatsapp` get a reference code. `auto`: every WhatsApp link with a phone number (of `numbers` when any are listed) and every `window.open` of one gets the code; share links never change. `site_id`: the website already puts its own visitor id in the message; the script reads it from `site_id` when a WhatsApp link is clicked and changes no link and no text, marked links included. */
+        TrackingWebsiteWhatsapp: {
+            /** @enum {string} */
+            mode: "marked" | "auto" | "site_id";
+            /** @description The business's WhatsApp numbers, digits only with the country code. Empty means any number. */
+            numbers: string[];
+            /** @description Where the site's own visitor id is read, and its pattern. Kept when the mode changes; needed for `site_id`. */
+            site_id: components["schemas"]["TrackingSiteIdPlace"] | null;
+        };
+        TrackingSiteIdPlace: {
+            /**
+             * @description `global`: a page variable such as `tracker.visitorId` (up to five names joined by dots), a text or a function the script calls once with no arguments.
+             * @enum {string}
+             */
+            source: "local_storage" | "session_storage" | "cookie" | "global";
+            /** @example _site_vid */
+            name: string;
+            /**
+             * @description The pattern language of `POST /v1/tracking/websites/pattern-check`.
+             * @example \bv_[0-9a-z]{6,}_[0-9a-z]{1,9}\b
+             */
+            pattern: string;
+        };
+        /** @description What is not sent stays as it is. A refused value answers 400 with an errors[] entry naming `whatsapp.<field>`. */
+        TrackingWebsiteWhatsappWrite: {
+            /** @enum {string} */
+            mode?: "marked" | "auto" | "site_id";
+            numbers?: string[];
+            site_id?: components["schemas"]["TrackingSiteIdPlace"] | null;
+        };
+        TrackingPatternCheck: {
+            pattern: string;
+            /** @description A message to try the pattern on. */
+            sample?: string;
+        };
+        TrackingPatternChecked: {
+            valid: boolean;
+            /** @enum {string|null} */
+            problem: "empty" | "too_long" | "not_allowed" | "bad_set" | "bad_count" | "too_many_parts" | "parts_not_apart" | "too_short" | "too_wide" | null;
+            /** @description The ids in the sample, in the order the inbox tries them; empty without a sample or when refused. */
+            found: string[];
         };
         TrackingWebsiteList: {
             data: components["schemas"]["TrackingWebsite"][];
@@ -7185,6 +7282,7 @@ export interface components {
              * @enum {string}
              */
             consent_mode: "immediate" | "wait";
+            whatsapp?: components["schemas"]["TrackingWebsiteWhatsappWrite"];
         };
         TrackingWebsitePatch: {
             /** @example Main website */
@@ -7194,6 +7292,7 @@ export interface components {
             consent_mode?: "immediate" | "wait";
             /** @enum {string} */
             status?: "active" | "paused";
+            whatsapp?: components["schemas"]["TrackingWebsiteWhatsappWrite"];
         };
         TrackingUrlValue: {
             name: string;
@@ -8555,6 +8654,27 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             first_touch: components["schemas"]["InquiryFirstTouch"];
+            /** @description PADR-105: the website's own visitor id the lead came with and the WhatsApp reference code its chat used, for staff to look the person up in the other tracker. Left out for a caller who may not see the lead's ad data. */
+            website_match?: components["schemas"]["WebsiteMatch"] | null;
+            /** @description PADR-105 (owner, 2026-12-30): New or Returning, decided when the lead was made, inside this business only. null for a lead made before it existed. */
+            returning?: components["schemas"]["LeadReturning"] | null;
+        };
+        WebsiteMatch: {
+            /** @description The website's own visitor id (6 to 100 signs). */
+            site_visitor_id: string | null;
+            whatsapp_ref: string | null;
+        };
+        LeadReturning: {
+            /**
+             * @description `known_number`: the phone already belonged to a Contact of this business. `same_visitor`: the phone was new, but the website visitor was seen on an earlier lead or chat (a hint, never a merge). `new`: neither.
+             * @enum {string}
+             */
+            kind: "new" | "known_number" | "same_visitor";
+            /**
+             * Format: uuid
+             * @description The earlier lead of the same website visitor (only with `same_visitor`); it may since be erased.
+             */
+            same_visitor_lead_id: string | null;
         };
         InquiryPage: {
             data: components["schemas"]["Inquiry"][];
@@ -8818,6 +8938,8 @@ export interface components {
             /** Format: uuid */
             inquiry_id: string | null;
             first_touch: components["schemas"]["ConversationFirstTouch"];
+            /** @description PADR-105, as on the lead. Left out for a caller who may not see the chat's ad data. */
+            website_match?: components["schemas"]["WebsiteMatch"] | null;
             flagged_for_staff: boolean;
             /** @enum {string} */
             status: "open" | "closed";
@@ -10348,6 +10470,10 @@ export interface components {
                 evening: components["schemas"]["WhatsAppWindowRange"];
             };
         };
+        WhatsAppChatLeads: {
+            /** @description A new chat from a number with no open lead makes a lead (on by default). */
+            make_leads: boolean;
+        };
         WhatsAppContactTime: {
             /** @enum {string} */
             default_preference: "any" | "morning" | "afternoon" | "evening";
@@ -11265,6 +11391,19 @@ export interface components {
             values: string[];
             /** @description The click id names the business keeps. */
             clicks: string[];
+            whatsapp?: components["schemas"]["WebsiteTrackingWhatsapp"];
+        };
+        /** @description How the script treats WhatsApp links (PADR-105). A script that does not know this part behaves as `marked`. `site_id.pattern` is the checked pattern as JavaScript reads it (counts closed); the script tests the id it read against `^(?:pattern)$`. */
+        WebsiteTrackingWhatsapp: {
+            /** @enum {string} */
+            mode: "marked" | "auto" | "site_id";
+            numbers: string[];
+            site_id: {
+                /** @enum {string} */
+                source: "local_storage" | "session_storage" | "cookie" | "global";
+                name: string;
+                pattern: string;
+            } | null;
         };
         PublicFormAccepted: {
             /** @enum {string} */
@@ -22462,6 +22601,66 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    getWhatsAppChatLeads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppChatLeads"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    setWhatsAppChatLeads: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppChatLeads"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppChatLeads"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
     getWhatsAppContactTime: {
         parameters: {
             query?: never;
@@ -24411,6 +24610,38 @@ export interface operations {
             403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    checkTrackingWebsitePattern: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingPatternCheck"];
+            };
+        };
+        responses: {
+            /** @description The answer, also when the pattern is refused. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingPatternChecked"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
         };
