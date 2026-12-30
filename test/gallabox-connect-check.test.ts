@@ -10,10 +10,13 @@
 //     message never counts as proof, so a forged message claims nothing and changes nothing on the card. Once another
 //     business holds the channel, a waiting connection's messages for it are dropped, and its card looks the same.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createSendDeps } from '../src/app/send-ports.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
+import { feedSequencerKind } from '../src/platform/feed/index.ts';
 import { GALLABOX_WEBHOOK_PATH } from '../src/platform/http/routes/gallabox-webhook.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
+import { registerTemplate } from '../src/platform/inbound/index.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import {
   type ConnectDeps,
@@ -27,7 +30,10 @@ import {
   type MessagingCheckDeps,
   registerMessagingKinds,
   scheduleHealthCheck,
+  scheduleTemplateSync,
+  templateSyncKind,
 } from '../src/platform/messaging/index.ts';
+import { createSendPath, type SendDeps, sendKind } from '../src/platform/messaging/send.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, startApi } from './support/api.ts';
@@ -160,10 +166,10 @@ const request = (over: Partial<{ apiSecret: string; channelId: string }> = {}) =
   apiSecret: over.apiSecret ?? FAKE_SECRET,
   displayPhone: '+971 4 000 0000',
 });
-/** The real health check over the fake, with the connection's own ids, and the real claim port (pool b). */
+/** The real health check and template sync over the fake, with the connection's own ids, and the real claim port (pool b). */
 const checks = new WorkRegistry();
-checks.register(
-  healthKind({
+const checkDeps = () =>
+  ({
     registry: checks,
     clock,
     metrics: new MetricsRegistry(),
@@ -183,17 +189,24 @@ checks.register(
         timeoutMs: 2000,
       });
     },
+    tasks: { deadlineTasks: async () => undefined },
+    affectedBookings: async () => [],
+    ownCallbackUrls: async () => [],
     pauseConnection: async () => undefined,
     claimChannel: ({ tenantId, connectionId }: { tenantId: string; connectionId: string }) =>
       claimProvenChannel({ db: t.db }, tenantId, connectionId),
     alert: () => undefined,
-  } as unknown as MessagingCheckDeps),
-);
-/** one health check of the connection, now */
-async function healthCheck(tenantId: string, connectionId: string): Promise<void> {
-  await t.db.withTenant(tenantId, (tx) =>
-    scheduleHealthCheck(tx, checks, clock, connectionId, uuidv7(), clock.now()),
-  );
+  }) as unknown as MessagingCheckDeps;
+checks.register(healthKind(checkDeps()));
+checks.register(templateSyncKind(checkDeps()));
+/** one health check (or template sync) of the connection, now */
+async function healthCheck(
+  tenantId: string,
+  connectionId: string,
+  which: 'health' | 'sync' = 'health',
+): Promise<void> {
+  const schedule = which === 'health' ? scheduleHealthCheck : scheduleTemplateSync;
+  await t.db.withTenant(tenantId, (tx) => schedule(tx, checks, clock, connectionId, uuidv7(), clock.now()));
   const pool = new WorkerPool(t.db, checks, clock, { pool: 'b', workerId: 'w-check', concurrency: 1 });
   for (let i = 0; i < 4; i++) if ((await pool.runOnce()).length === 0) break;
   // the check re-arms itself: the next one never runs in a later step of the test
@@ -309,5 +322,117 @@ describe('the Gallabox connect check (M15-S5)', () => {
     await healthCheck(A.tenantId, waiting.id);
     expect(await claims(A.tenantId)).toContain('chan-wait-1');
     expect(await card(A.tenantId, waiting.id)).toEqual({ status: 'active', waitingForTemplate: false });
+  });
+
+  it('the template sync claims a waiting channel once a template naming it is seen with its own keys', async () => {
+    const d = deps(new WatchedSecrets());
+    fake.clearTemplates();
+    fake.channelId = 'chan-sync-1';
+    const waiting = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-sync-1' }));
+    await healthCheck(A.tenantId, waiting.id, 'sync');
+    expect(await claims(A.tenantId)).not.toContain('chan-sync-1');
+    fake.addTemplate('welcome', 'en', 'UTILITY', 'approved');
+    await healthCheck(A.tenantId, waiting.id, 'sync');
+    expect(await claims(A.tenantId)).toContain('chan-sync-1');
+    expect(await card(A.tenantId, waiting.id)).toEqual({ status: 'active', waitingForTemplate: false });
+  });
+
+  it('a waiting connection cannot send once another business holds its channel', async () => {
+    const d = deps(new WatchedSecrets());
+    fake.clearTemplates();
+    fake.channelId = 'chan-send-1';
+    const onB = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-send-1' }));
+    fake.addTemplate('hello_world', 'en', 'UTILITY', 'approved');
+    await connectGallabox(d, B.tenantId, request({ channelId: 'chan-send-1' }));
+    expect(await claims(B.tenantId)).toContain('chan-send-1');
+    expect(await card(A.tenantId, onB.id)).toEqual({ status: 'active', waitingForTemplate: true });
+
+    // the real send path and its real router port; the provider call is a recorder
+    const sends = new WorkRegistry();
+    sends.register(feedSequencerKind(clock, () => sends));
+    const called: string[] = [];
+    const sendDeps: SendDeps = {
+      ...createSendDeps({
+        db: t.db,
+        clock,
+        registry: sends,
+        logger: createLogger({ clock, destination: { write: () => true } as never }),
+        metrics: new MetricsRegistry(),
+      }),
+      channelFor: () =>
+        ({
+          capabilities: {},
+          send: async () => {
+            called.push('send');
+            return { providerMessageId: 'pm-synthetic-1', acceptedAt: clock.now() };
+          },
+        }) as never,
+      consent: { canSend: async () => true },
+      locations: { connectionForLocation: async () => onB.id },
+      earliestSendTime: async (_p, now) => now,
+      staffTask: async () => undefined,
+      alert: () => undefined,
+    };
+    sends.register(sendKind(sendDeps));
+    const path = createSendPath(sendDeps);
+    const r = await t.db.withTenant(A.tenantId, async (tx) => {
+      await registerTemplate(
+        tx,
+        {
+          connection_id: onB.id,
+          meta_status: 'APPROVED',
+          template_name: 'hello_world',
+          language: 'en',
+          meta_category: 'UTILITY',
+          platform_category: 'transactional',
+        },
+        clock,
+      );
+      return path.requestSend(tx, {
+        category: 'transactional',
+        locationId: A.locationIds[0] as string,
+        senderKey: '971500000088',
+        to: { kind: 'phone', digits: '971500000088' },
+        content: { kind: 'template', templateName: 'hello_world', language: 'en', bodyValues: {} },
+      } as never);
+    });
+    if (!r.ok) throw new Error(`send refused at request: ${r.code}`);
+    const pool = new WorkerPool(t.db, sends, clock, { pool: 'a', workerId: 'w-send', concurrency: 1 });
+    for (let i = 0; i < 4; i++) if ((await pool.runOnce()).length === 0) break;
+    expect(called).toEqual([]);
+    const attempt = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.message_attempt')
+        .select(['status', 'error_code'])
+        .where('id', '=', r.attemptId)
+        .executeTakeFirstOrThrow(),
+    );
+    expect(attempt).toEqual({ status: 'failed', error_code: 'no_connection' });
+  });
+
+  it('connecting the same channel again replaces the waiting connection; a claimed one still refuses', async () => {
+    const secrets = new WatchedSecrets();
+    const d = deps(secrets);
+    fake.clearTemplates();
+    fake.channelId = 'chan-re-1';
+    const first = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-re-1' }));
+    expect(await card(A.tenantId, first.id)).toEqual({ status: 'active', waitingForTemplate: true });
+    // again, now with a template naming the channel: the waiting one is removed, its webhook and secret are gone
+    fake.addTemplate('welcome', 'en', 'UTILITY', 'approved');
+    const second = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-re-1' }));
+    expect(second.id).not.toBe(first.id);
+    expect(await claims(A.tenantId)).toContain('chan-re-1');
+    expect((await t.db.withTenant(A.tenantId, listSettingsConnections)).map((c) => c.id)).toContain(
+      second.id,
+    );
+    expect((await t.db.withTenant(A.tenantId, listSettingsConnections)).map((c) => c.id)).not.toContain(
+      first.id,
+    );
+    expect(fake.webhooks.size).toBe(1);
+    expect(secrets.live.size).toBe(1);
+    // a third connect while the claimed connection is live: refused, as before
+    expect(await codeOf(connectGallabox(d, A.tenantId, request({ channelId: 'chan-re-1' })))).toBe(
+      'channel_unavailable',
+    );
   });
 });

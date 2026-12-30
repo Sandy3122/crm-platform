@@ -529,6 +529,12 @@ cause is on their side (owner, 2026-12-30).
 - [x] Messages: a waiting connection's messages are stored and processed in its own tenant as usual. The exception: a `Message.Received` naming a channel that ANOTHER tenant holds is dropped
   before anything is stored (the router reads the claim before the tenant transaction; log `inbound.webhook_dropped`, reason `channel_claimed_elsewhere`, connection id only). The held-message
   gating is gone: resume enqueues what waits on the route and on the previous route of a rotation in progress, so nothing stored under the old design stays stuck.
+- [x] Sends (round 4): a connection whose tenant does not hold its channel's claim never sends while ANOTHER tenant holds it. The send item asks the router (`channelHeldElsewhere`
+  port, `activeChannelClaim`) in its own transaction before the attempt is marked pending, and the attempt FAILS `no_connection` (the existing refusal, no new Problem code); the card keeps
+  "waiting for template". A send request cannot ask the router (it runs inside the caller's transaction), so the refusal is at run time, before any provider call.
+- [x] Same-tenant reconnect (round 4): connecting a channel again while the business's own WAITING connection exists replaces it (routes disconnected and marked removed inside the
+  tenant-and-channel lock, as a disconnect does; its webhook and secret are removed after the commit, best effort). A live connection whose channel the business holds still refuses
+  (`channel_unavailable`).
 - [x] Review L-2: the same-tenant duplicate check and the claim run under a transaction advisory lock on tenant + channel; a failed waiting connect releases only its own routes, never a channel
   claim it did not make. Review L-5: one helper (`activeChannelClaim(s)` in `src/platform/inbound/index.ts`) for "the active claim of channel X", used by the connect, the claim, the settings
   card, the health check and the webhook. Review L-1: the move-connections check names `no_templates` (`keys: 'no_templates'`, refusal `keys_no_templates`) and still never moves an unproven channel.
@@ -546,7 +552,8 @@ cause is on their side (owner, 2026-12-30).
   regenerated. Adding an optional response property is not a breaking change for oasdiff.
 - [x] Test: `test/gallabox-connect-check.test.ts` (the three causes and nothing kept; keys whose templates name another channel, top-level or nested, cannot claim it; a forged message naming B's
   channel never claims and never changes A's card; B connecting with a template later succeeds; A's messages for B's channel are then dropped; A's health check is refused quietly and A's card is
-  unchanged; the health check claims a waiting channel once a template naming it appears). Not run (owner's rule):
+  unchanged; the health check, and the template sync, claim a waiting channel once a template naming it appears; a waiting connection cannot send once another business holds the
+  channel; a reconnect replaces a waiting connection and a claimed one still refuses). Not run (owner's rule):
   `npx vitest run test/gallabox-connect-check.test.ts test/gallabox-client.test.ts test/gallabox-connection.test.ts test/whatsapp-settings-api.test.ts test/messaging-templates.test.ts test/move-connections.test.ts test/move-connections-cli.test.ts`
   (`test/messaging-templates.test.ts`: "an account with no template is neutral" and "after a good reading ... counts as an error step".)
 - [x] For the test-writer: `test/whatsapp-settings-api.test.ts` line 327 expects `not_found` for keys that do not own the channel (commit 22175a42).
