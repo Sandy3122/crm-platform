@@ -340,6 +340,8 @@ export function createUniteHttpApi(cfg: UniteHttpConfig): UniteApi {
           ...(opts.bearer ? { authorization: `Bearer ${opts.bearer}` } : {}),
         },
         ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
+        // M15-S2: a redirect is never followed, so a Unite host can never move the keys (or a token) to another host
+        redirect: 'error',
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {

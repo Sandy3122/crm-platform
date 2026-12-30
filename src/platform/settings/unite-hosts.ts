@@ -90,7 +90,7 @@ export interface UniteHostResolver {
   hostFor(environment: UniteEnvironment): Promise<string | undefined>;
   /** both environments as the console shows them (read fresh) */
   view(): Promise<Record<UniteEnvironment, UniteHostView>>;
-  /** forget the cached console values (after a change on this process) */
+  /** forget the cached console values and any read in flight (after a change on this process) */
   invalidate(): void;
 }
 
@@ -135,9 +135,13 @@ export function uniteHostResolver(o: UniteHostResolverOptions): UniteHostResolve
     (env === 'sandbox' ? o.server?.sandboxUrl : o.server?.productionUrl) || undefined;
   let cached: { at: number; rows: ConsoleRows } | undefined;
   let loading: Promise<ConsoleRows> | undefined;
+  // raised by invalidate(): a read that started before it never fills the cache, so no old host is kept after a change
+  let generation = 0;
 
   const load = (): Promise<ConsoleRows> => {
-    loading ??= o.db
+    if (loading) return loading;
+    const gen = generation;
+    const read: Promise<ConsoleRows> = o.db
       .withPlatform(readConsoleRows)
       .catch((e: unknown) => {
         const code = (e as { code?: unknown } | null)?.code;
@@ -146,13 +150,19 @@ export function uniteHostResolver(o: UniteHostResolverOptions): UniteHostResolve
         return cached?.rows ?? new Map();
       })
       .then((rows) => {
-        cached = { at: o.clock.now().getTime(), rows };
+        if (gen === generation) cached = { at: o.clock.now().getTime(), rows };
         return rows;
       })
       .finally(() => {
-        loading = undefined;
+        if (loading === read) loading = undefined;
       });
-    return loading;
+    loading = read;
+    return read;
+  };
+  const forget = () => {
+    generation += 1;
+    cached = undefined;
+    loading = undefined;
   };
   const rows = async (): Promise<ConsoleRows> =>
     cached && o.clock.now().getTime() - cached.at < cacheMs ? cached.rows : load();
@@ -183,12 +193,12 @@ export function uniteHostResolver(o: UniteHostResolverOptions): UniteHostResolve
       return viewOf(env, await rows()).value ?? undefined;
     },
     async view() {
-      cached = undefined;
+      forget();
       const r = await load();
       return { sandbox: viewOf('sandbox', r), production: viewOf('production', r) };
     },
     invalidate() {
-      cached = undefined;
+      forget();
     },
   };
 }
