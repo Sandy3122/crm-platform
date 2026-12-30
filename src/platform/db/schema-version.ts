@@ -115,7 +115,11 @@
 // platform.ops_notice, ops_notice_dismissal and ops_notice_mail, which schema 105 does not have (42P01 on 105).
 // M15-S2: latest moves to 107, min stays 106. The Unite host resolver, the settings answer and the unite-hosts route read and
 // write platform.platform_setting.value_text (42703 on 106); the reads fall back on 106, so the build still runs there.
-export const SUPPORTED_SCHEMA = { min: 106, latest: 107 } as const;
+// M15-S7: latest moves to 108, min to 107. The website routes and the public settings answer read inbound.website's WhatsApp
+// columns (42703 on 107) through readWebsiteWhatsapp, which falls back to `marked` there; the new table and identifier columns
+// are used only for a website in `auto` or `site_id` mode, which a 107 database cannot hold. min is 107: the schema live on
+// the starter, and the oldest this build is released against.
+export const SUPPORTED_SCHEMA = { min: 107, latest: 108 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

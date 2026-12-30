@@ -2243,6 +2243,31 @@ export interface InboundWebsiteTable {
   version: Generated<number>;
   created_at: ColumnType<Date, Date, never>;
   updated_at: Date;
+  // M15-S7 (schema 108): the WhatsApp mode, the business's numbers, where the site's own visitor id is read and its pattern,
+  // and the live check's two times
+  whatsapp_mode: Generated<'marked' | 'auto' | 'site_id'>;
+  whatsapp_numbers: Generated<string[]>;
+  site_id_source: ColumnType<
+    'local_storage' | 'session_storage' | 'cookie' | 'global' | null,
+    'local_storage' | 'session_storage' | 'cookie' | 'global' | null | undefined,
+    'local_storage' | 'session_storage' | 'cookie' | 'global' | null
+  >;
+  site_id_name: ColumnType<string | null, string | null | undefined, string | null>;
+  site_id_pattern: ColumnType<string | null, string | null | undefined, string | null>;
+  last_whatsapp_click_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  last_whatsapp_match_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+
+/** M15-S7: a click on a WhatsApp link of a website in `site_id` mode, kept at most 7 days under the fingerprint of (website,
+ * site's own id); never the id itself. Insert and delete, never update */
+export interface WhatsAppSiteVisitTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  website_id: ColumnType<string, string, never>;
+  id_hash: ColumnType<Buffer, Buffer, never>;
+  visit: ColumnType<unknown, string, never>;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  expires_at: ColumnType<Date, Date, never>;
 }
 
 /** M16-06: a tap on a marked WhatsApp link, kept at most 7 days; the code's hash only. Insert and delete, never update */
@@ -2435,6 +2460,16 @@ export interface InquiryFirstTouchIdentifierTable {
   // M16-08d B6 (migration 000097): the names of the click ids the Lead ever held (codes, never an id), sorted. Set by triggers,
   // names only added; null: a row from before 000097 or an older export (the age rule applies). Erased with the row.
   had_click_ids: ColumnType<string[] | null, string[] | null | undefined, string[] | null>;
+  // M15-S7 (schema 108): the site's own visitor id and the WhatsApp code that brought the Lead (filled or emptied, never
+  // changed), and its New / Returning label, written with the Lead (no update right)
+  site_visitor_id: ColumnType<string | null, string | null | undefined, string | null>;
+  whatsapp_ref: ColumnType<string | null, string | null | undefined, string | null>;
+  returning_kind: ColumnType<
+    'new' | 'known_number' | 'same_visitor' | null,
+    'new' | 'known_number' | 'same_visitor' | null | undefined,
+    never
+  >;
+  same_visitor_lead_id: ColumnType<string | null, string | null | undefined, never>;
 }
 
 /** M16-02: the first or the latest touch of the visit that made a Lead; insert only */
@@ -2739,6 +2774,9 @@ export interface ConversationIdentifierTable {
   clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   wa_ad_id: ColumnType<string | null, string | null | undefined, string | null>;
   wa_ad_type: ColumnType<string | null, string | null | undefined, string | null>;
+  // M15-S7 (schema 108): the site's own visitor id a message matched, and the code it used; filled or emptied, never changed
+  site_visitor_id: ColumnType<string | null, string | null | undefined, string | null>;
+  whatsapp_ref: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 /** M16-06: the website visit joined to a thread; its click ids apart, always with their click time */
@@ -2749,6 +2787,8 @@ export interface ConversationVisitTable {
   click_ids: ColumnType<unknown | null, string | null | undefined, string | null>;
   clicked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   joined_at: ColumnType<Date, Date, Date>;
+  /** M15-S7 (schema 108): the tracking script's visitor id of the joined visit (as inquiry.touch.visitor_id) */
+  visitor_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface MessageStubTable {
@@ -3023,6 +3063,7 @@ export interface DB {
   'inbound.hosted_form': HostedFormTable;
   'inbound.website': InboundWebsiteTable;
   'inbound.whatsapp_tap': WhatsAppTapTable;
+  'inbound.whatsapp_site_visit': WhatsAppSiteVisitTable;
   'inbound.lead_source': LeadSourceTable;
   'inbound.form_field_map': FormFieldMapTable;
   'inbound.unmapped_answer': UnmappedAnswerTable;
