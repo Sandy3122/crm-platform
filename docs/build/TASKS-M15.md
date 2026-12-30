@@ -597,3 +597,15 @@ The label and its reason are shown on the lead and on its conversation (the conv
 - [x] Tests written, NOT run (owner's rule): `npx vitest run test/site-id-pattern.test.ts test/whatsapp-tracking-settings.test.ts test/restore-stopped.test.ts test/offboarding.test.ts`.
 - [ ] Reviews before merge: isolation-auditor, migration-reviewer (then the owner's `db:commit`).
 
+### S7-3, as built (2026-12-30)
+- [x] Tap route (`whatsapp-tap-route.ts`): `{site_id, visit}` beside `{code, visit}`, same admission and limits (own waiting count). Stored only for an active website in `site_id` mode whose pattern matches the id as a whole; both keys, another mode, schema 107 or no erasure key: the same 204, nothing stored. A stored click notes `last_whatsapp_click_at`.
+- [x] `src/platform/inbound/whatsapp-site-visits.ts`: `id_hash` = HMAC-SHA256 under the tenant's erasure fingerprint key (isolation audit; not a plain SHA-256), every key version tried; 7 days (`expires_at` = `created_at` + 7 days, clock time); the 3 newest per fingerprint kept.
+- [x] Inbox (`process.ts` `joinTap`): codes first, then each `site_id` website's ids (`siteIdsIn`); the newest visit recorded up to the message + 2 minutes and not expired at the sent time; one `delete … returning` takes every visit of that fingerprint up to then (once). Same savepoint, same join port (`joinVisit` → `joinConversationVisit`, now with `marks`); `last_whatsapp_match_at` noted. `joinTap` answers a `JoinedVisit` (website, `code`/`site_id`, visitor id, site id, ref): **the seam for S7-4**.
+- [x] Chat marks: `conversation_identifier.site_visitor_id` / `whatsapp_ref` (empty places only; a value outside `[A-Za-z0-9._:-]` or not a code is skipped, never a 23514) and `conversation_visit.visitor_id`, written only with the visit join; copied to the lead's `first_touch_identifier` together with the visit group (`fillFromChat`).
+- [x] Purge: the same kind (`inbound.purge_whatsapp_taps`) also deletes expired `inbound.whatsapp_site_visit` rows.
+- [x] Erasure: the identifier rows already go with the person; a new first hook (`siteVisitErasureHook`, compose.ts) also deletes the person's unused site visits (their chats' and leads' ids, hashed for every website of the business).
+- [x] Tests written, NOT run (owner's rule): `npx vitest run test/whatsapp-site-visit.test.ts test/whatsapp-tap-join.test.ts test/whatsapp-tap-route.test.ts test/whatsapp-tap-erasure.test.ts test/whatsapp-tap-lead.test.ts`.
+- [ ] Known test conflict: `test/whatsapp-tap-join.test.ts` `fingerprint().identifiers` expects a code join to add no identifier row; decision 13 now writes `whatsapp_ref` there. Needs test-writer.
+- [ ] Not in S7-3: the visit reader keys of forms (decision 14) and the `website_match` read on lead and chat answers (S7-5 or a follow-up).
+- [ ] Reviews before merge: isolation-auditor (again, for the HMAC and the erasure hook).
+
