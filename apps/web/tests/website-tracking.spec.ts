@@ -1,11 +1,12 @@
 // M15-S7-5: Integrations > Website tracking. The three setups and what each one sends, the test box for the pattern, the live
-// check, the switch for leads from new chats, a person who may only read, and a website that is not there yet. The website
+// check, the switch for leads from new chats (on the WhatsApp page), a person who may only read, and a website that is not there yet. The website
 // key, the name and the pattern are in no address, title or browser storage. Synthetic data only. Run at the milestone close.
 import type { Route } from '@playwright/test';
 import { expect, expectWrite, test } from './fixtures';
 import { KEY, siteId, visit, website, world } from './support/ads';
 import { expectNoSeriousViolations, shot, storageText } from './support/forms';
 import { json, refuse } from './support/synthetic';
+import { visit as visitWhatsApp, world as whatsappWorld } from './support/whatsapp';
 
 const PAGE = '/integrations/website-tracking';
 
@@ -63,13 +64,13 @@ test('"Just add the script" with a number sends the mode and the numbers, with t
   const w = world();
   const page = await visit(browser, w, { path: PAGE }, extras(w));
   await page.getByRole('radio', { name: /Just add the script/ }).check();
-  await page.getByLabel('Your WhatsApp numbers').fill('+971 50 123 4567');
+  await page.getByLabel('Your WhatsApp numbers').fill('+1 555 123 4567');
   await page.getByRole('button', { name: 'Save changes' }).click();
   expectWrite(w.sent.at(-1), {
     method: 'PATCH',
     path: `/v1/tracking/websites/${siteId(1)}`,
     ifMatch: '"1"',
-    body: { whatsapp: { mode: 'auto', numbers: ['971501234567'] } },
+    body: { whatsapp: { mode: 'auto', numbers: ['15551234567'] } },
   });
   await expect(page.getByText('All changes saved.')).toBeVisible();
 });
@@ -128,20 +129,58 @@ test('the live check says "Not seen yet" until the click and the chat were seen,
   await expect(live.getByRole('link', { name: /utm_source=crm_test/ })).toHaveAttribute('href', 'https://www1.example.test/?utm_source=crm_test');
 });
 
-test('the switch for leads from new chats starts on and sends the new value', async ({ browser }) => {
-  const w = world();
-  const page = await visit(browser, w, { path: PAGE }, extras(w));
+test('the switch for leads from new chats is on the WhatsApp page, starts on, sends the new value, and a refusal makes it read-only', async ({ browser }) => {
+  const state = { make_leads: true };
+  const w = whatsappWorld();
+  const page = await visitWhatsApp(browser, w, {}, {
+    '/v1/integrations/whatsapp/chat-leads': (route) => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: state });
+      const sent = route.request();
+      w.sent.push({ method: sent.method(), path: new URL(sent.url()).pathname, headers: sent.headers(), body: sent.postDataJSON() });
+      return state.make_leads ? (Object.assign(state, sent.postDataJSON()), route.fulfill({ json: state })) : refuse(403, 'forbidden', 'Forbidden')(route);
+    },
+  });
   const toggle = page.getByRole('switch', { name: /Make a lead from new chats/ });
   await expect(toggle).toBeChecked();
   await toggle.click();
   expectWrite(w.sent.at(-1), { method: 'PUT', path: '/v1/integrations/whatsapp/chat-leads', body: { make_leads: false } });
   await expect(toggle).not.toBeChecked();
+  // turned back on, the server now refuses: the switch is read-only and the line says who may change it
+  await toggle.click();
+  await expect(page.locator('[data-hint="who-may-change"]')).toBeVisible();
+  await expect(toggle).toBeDisabled();
+  // the Website tracking page only points to it
+  const tracking = await visit(browser, world(), { path: PAGE }, extras(world()));
+  await expect(tracking.getByRole('switch')).toHaveCount(0);
+  await expect(tracking.getByRole('link', { name: 'Open the WhatsApp page' })).toBeVisible();
 });
 
-test('no website yet leads to Websites; a person who may only look sees a read-only form; a refusal is one sentence', async ({ browser }) => {
+test('"Only buttons I mark" shows a copyable marked link, and a quiet live check points at the mode', async ({ browser }) => {
+  const w = world();
+  const page = await visit(browser, w, { path: PAGE }, extras(w));
+  await expect(page.locator('[data-part="marked-example"] code')).toContainText('data-crm-whatsapp');
+  await expect(page.locator('[data-hint="marked-no-click"]')).toBeVisible();
+  await expect(page.getByRole('radio', { name: /Just add the script/ })).toBeVisible();
+  await expect(page.getByText('Recommended')).toBeVisible();
+});
+
+test('the page has no serious accessibility violation with the visitor ID setup and a test result showing', async ({ browser }) => {
+  const w = world({
+    sites: [website(1, { whatsapp: { mode: 'site_id', numbers: [], site_id: { source: 'cookie', name: '_site_vid', pattern: '\\bv_[0-9a-z]{6,}_[0-9a-z]{1,9}\\b' } } })],
+  });
+  const page = await visit(browser, w, { path: PAGE }, extras(w));
+  await page.getByLabel('A made-up message').fill('Hi v_lq3x9a_k2m1');
+  await page.getByRole('button', { name: 'Test pattern' }).click();
+  await expect(page.locator('[data-test-result]')).toContainText('Found 1 ID');
+  await expectNoSeriousViolations(page);
+});
+
+test('no website yet leads to Websites (or says who to ask); a person who may only look sees a read-only form; a refusal is one sentence', async ({ browser }) => {
   const none = await visit(browser, world({ sites: [] }), { path: PAGE }, {});
   await expect(none.getByText('Add a website first')).toBeVisible();
   await expect(none.getByRole('button', { name: 'Go to Websites' })).toBeVisible();
+  const noRight = await visit(browser, world({ sites: [], may: false }), { path: PAGE }, {});
+  await expect(noRight.getByText('Ask an administrator to add a website.')).toBeVisible();
 
   const w = world({ may: false });
   const reader = await visit(browser, w, { path: PAGE }, extras(w));
