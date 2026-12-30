@@ -684,6 +684,10 @@ async function readHealth(channel: MessagingChannel): Promise<Reading> {
     return e.code === 'auth_failed' ? { kind: 'fatal', code: e.code } : { kind: 'error', code: e.code };
   }
   if (h.ok) return { kind: 'good', health: h };
+  // M15-S5: an account that lists no template (`no_templates`) is never a good reading here: a step in the streak, as an
+  // outage is (an unreadable list is `unavailable`, and the follow-up read below ends the same way). Zero templates is
+  // accepted by the connect only (connection.ts), never by this check.
+  if (h.problem === 'no_templates') return { kind: 'error', code: 'unavailable' };
   try {
     await channel.listTemplates();
     return { kind: 'error', code: 'unavailable' };
