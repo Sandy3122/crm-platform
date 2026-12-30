@@ -146,6 +146,39 @@ describe('a click on a website in site_id mode', () => {
     expect(site?.last_whatsapp_click_at, 'the live check saw the click').not.toBeNull();
   });
 
+  it('an id the pattern refuses moves only the refused time; it is in no table; a website in another mode notes nothing (isolation review L3)', async () => {
+    const site = await siteIdSite(A, 'Site id refusals');
+    const marked = await rig.site(A, { name: 'Marked refusals' });
+    const columns = async (id: string) =>
+      (
+        await pg.query(
+          'select last_whatsapp_click_at, last_whatsapp_match_at, last_whatsapp_refused_at, version from inbound.website where id = $1',
+          [id],
+        )
+      ).rows[0];
+    const before = await columns(site.id);
+    const refused = 'not-of-the-pattern-123';
+    await siteTap(site, refused);
+    const after = await columns(site.id);
+    expect(after?.last_whatsapp_refused_at, 'the refusal is noted').not.toBeNull();
+    expect({ ...after, last_whatsapp_refused_at: null }).toEqual({
+      ...before,
+      last_whatsapp_refused_at: null,
+    });
+    expect(
+      (
+        await pg.query('select count(*)::int as n from inbound.whatsapp_site_visit where website_id = $1', [
+          site.id,
+        ])
+      ).rows[0]?.n,
+    ).toBe(0);
+    expect(await scanTables(pg, [refused]), 'the refused id is in no table').toEqual({});
+    expect(rig.logged.join('\n')).not.toContain(refused);
+    const markedBefore = await columns(marked.id);
+    await siteTap(marked, newId());
+    expect(await columns(marked.id), 'another mode notes nothing').toEqual(markedBefore);
+  });
+
   it('a website in another mode stores nothing for a site id (the same 204)', async () => {
     const id = newId();
     await siteTap(markedA, id);
