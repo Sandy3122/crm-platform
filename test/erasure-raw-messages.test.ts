@@ -10,6 +10,7 @@
 //   4 the database refuses every other payload change;
 //   5 the one-time run for people erased earlier.
 // Synthetic data only (phone range 9715000221xx).
+
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -36,6 +37,7 @@ import type { ApiServer } from '../src/platform/http/server.ts';
 import { addStaffMember } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createLogger } from '../src/platform/log/index.ts';
+import { setChatLeads } from '../src/platform/messaging/chat-leads.ts';
 import { connectGallabox, createSimulatedChannel } from '../src/platform/messaging/index.ts';
 import { RECIPIENT_ERASED } from '../src/platform/messaging/send.ts';
 import { fingerprintKeys, recordErasure } from '../src/platform/retention/index.ts';
@@ -120,6 +122,8 @@ beforeAll(async () => {
   poolD = new WorkerPool(t.db, worker.registry, clock, opts('d'));
   A = await makeTenant(t.db, 'Raw A', 'AE');
   B = await makeTenant(t.db, 'Raw B', 'AE');
+  // "make leads from new WhatsApp chats" (on by default since M15-S7-4) off: this file is about something else
+  for (const tn of [A, B]) await t.db.withTenant(tn.tenantId, (tx) => setChatLeads(tx, clock, false, null));
   const m = await addStaffMember(t.db, keys, { tenantId: A.tenantId, email: 'raw-admin@example.invalid' });
   admin = await makeSession(t.db, A.tenantId, m.membershipId, clock.now(), PERMS);
 

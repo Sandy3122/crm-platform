@@ -15,6 +15,7 @@
 //   H4  without the webhook receiver (no park key) connect answers 503; the start-up warnings name what is missing;
 //   M5  a worker without the connection dependencies keeps the key pair while attempts remain, then fails loudly.
 // Synthetic data only (phone range 97150000xxxx, example hosts).
+
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,6 +32,7 @@ import type { ApiServer } from '../src/platform/http/server.ts';
 import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { createLogger } from '../src/platform/log/index.ts';
+import { setChatLeads } from '../src/platform/messaging/chat-leads.ts';
 import {
   CONNECTION_REQUEST_KIND,
   connectGallabox,
@@ -142,6 +144,8 @@ beforeAll(async () => {
   poolB = new WorkerPool(t.db, worker.registry, clock, { pool: 'b', workerId: 'comp-b', concurrency: 2 });
   A = await makeTenant(t.db, 'Composition A', 'AE');
   B = await makeTenant(t.db, 'Composition B', 'AE');
+  // "make leads from new WhatsApp chats" (on by default since M15-S7-4) off: this file is about something else
+  for (const tn of [A, B]) await t.db.withTenant(tn.tenantId, (tx) => setChatLeads(tx, clock, false, null));
   admin = await session(A, 'admin');
   adminB = await session(B, 'adminb');
 }, 120_000);
