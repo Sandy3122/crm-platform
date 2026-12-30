@@ -4891,3 +4891,83 @@ The cheapest set-up that keeps every rule about data and rights: same images, ta
 - Build for launch: the starter as applied on 2026-12-30; the quarterly restore drill; a swap metric in the heartbeat (trigger 2).
 - Design the seam now: Multi-AZ (one value); Fargate and ALB with the same task definitions; the account that allows Hyderabad, and the cross-Region copy and backup vault in it.
 - Not needed until measurements justify: WAF (trigger 4), a larger server or database (triggers 2 and 5), a second API copy (trigger 3).
+
+## 55. PADR-105 — WhatsApp tracking for websites: the script finds WhatsApp links by itself, or reads the visitor id the website already has; a chat joins the newest visit recorded before it (AMENDMENT of PADR-101 and its amendment 7, `05f` §36 and §44; changes M16-04 and M16-06)
+
+Status: **DRAFT, waiting for the owner's yes on the plan** (`docs/build/TASKS-M15.md`, M15-S7). The direction "general setting, privacy-safe" was accepted by the owner on 2026-12-30 (multiple choice, "Recommended"); the owner widened it the same day to a feature for every website (kinds A, B, C). The option "send the visit when the page is hidden or closed" was put to the owner and rejected. On the owner-decision list (`docs/status/STAGE17.md`, item 160).
+
+### Exact text that changes
+- §44 point 1, "The visitor's browser makes a code of 10 signs when the button is tapped": a "button" is now a link marked `data-crm-whatsapp` (mode `marked`, the default, unchanged) or, in mode `auto`, any WhatsApp link with a phone number and any `window.open` of one. The code, its format and its place stay.
+- §44 point 2, "A message takes a code once": a message takes a code, or a website visitor id (mode `site_id`), once. For an id it takes the newest visit recorded before the message was sent and removes every visit of that id up to then.
+- The runbook rule "nothing about a visitor reaches our server before a form is sent or a WhatsApp tap" is unchanged; in mode `site_id` the "tap" is a click on a WhatsApp link of the business.
+
+### Decision
+1. A website has one WhatsApp mode: `marked` (today), `auto` (kind A: the script finds WhatsApp links itself and adds `Ref: XXXXX-XXXXX` as the last line) or `site_id` (kind B: the script reads the visitor id the website already has and changes no link and no text). The JS API (kind C) works in every mode.
+2. Only links with a phone number are touched, and only the business's numbers when it lists them: a share link or another number never changes.
+3. In mode `site_id` the place of the id is set per website: a `localStorage` or `sessionStorage` key, a cookie name, or a page variable (a string, or a function with no arguments). The id must fully match the website's pattern.
+4. The pattern is written in a small safe language (plain signs, `\b`, `\d`, `\w`, sets without negation, counts up to 64, no groups, alternation, `*`, `+`, look-arounds or back references; two counted parts separated by a sign neither matches; at most 200 characters, 8 counted parts), with named presets. One server function checks and compiles it.
+5. The server keeps SHA-256 of (website, id) and the cleaned visit for at most 7 days in `inbound.whatsapp_site_visit`, up to 3 visits per id; never the raw id there. Same public route, admission and limits as a code.
+6. The inbox looks for codes first (last line, first line, anywhere), then ids (start, end, anywhere), at most 3 of each, in the first 4,096 characters. A match joins the newest visit recorded before the message (2 minutes' grace), within 7 days, through the one join path of §44.
+7. The matched code or id is shown on the chat and the lead (`site_visitor_id`, `whatsapp_ref` on the identifier rows), under the visibility of the ad data, erased with the person.
+8. `getVisit()` carries `site_visitor_id` and `whatsapp_ref`, so a form lead stores them too.
+9. Nothing is sent for a visitor who does not click WhatsApp or send a form; the id may be read at page hide only into the browser's own record. Consent works exactly as for taps. The script writes nothing to the console.
+10. No match: the chat works exactly as today. Whether every new chat makes a lead ("WhatsApp – source unknown") is the owner's open question 1 in M15-S7.
+
+### Five layers
+- Core platform capability: the safe pattern language, the fingerprint store and the join (`src/platform/inbound`).
+- Tenant configuration: the mode, numbers, id place and pattern per website.
+- Domain logic: the lead's and the chat's identifiers (inquiry, conversation modules).
+- Reusable platform capability: the script and its JS API.
+- Vertical module: none. Nothing here is for one industry or one tracker.
+
+### Problem/Context
+Most websites have no tracking of their own and no developer to mark links: `data-crm-whatsapp` reaches few of them. Some (the first customer's) already run another tracker that puts its own visitor id at the start of every WhatsApp message and must not change. Both lose the campaign of every WhatsApp chat today.
+
+### Alternatives
+1. Send the visit when the page is hidden or closed, so a chat can be joined even without a click we saw. **Rejected by the owner (2026-12-30):** it sends data about every visitor, also those who never write, against the rule that nothing leaves the browser before a form or a WhatsApp click.
+2. A setting hard-wired to the first customer's tracker (one key, one pattern). Rejected: the product is one CRM for every business (owner, 2026-12-23), and the key differs per website.
+3. Any regular expression, run with a time limit or with RE2. Rejected: Node has no regex time limit; RE2 is a native dependency for one field; a restricted language takes the real patterns.
+4. Keep the raw id in the store. Rejected: anybody can feed the public route; a fingerprint is enough to join.
+5. Keep only the latest visit per id. Rejected: a second click after the message, before the worker runs, would replace the visit the message belongs to.
+6. A new shorter code for kind A. Rejected: a second format to find, less guessing safety, and cached v1.js copies already use `Ref:`.
+7. **Chosen:** as above.
+
+### Reason
+It covers websites with no code, websites with their own tracker and developers, with one setting, one route and one join, and keeps the privacy rule of M16.
+
+### Trade-offs
+- Kind B joins by browser, not by click: two people sharing one browser share a visit (true of the script already).
+- A page that opens WhatsApp by setting `location.href` is not seen without `crmTracking.whatsapp(url)`.
+- The id in the message is controlled by the other tracker: if it changes its format, the business changes the pattern.
+- The safe pattern language refuses some regular expressions a developer may want; presets and the test box show what works.
+
+### Risks
+- Wrapping `window.open` could clash with a page that wraps it too; any fault calls the original, and only WhatsApp addresses are changed.
+- An id read from a page variable runs page code inside our click handler; it is called once, without arguments, in try/catch.
+- Invented visits on the public route change a marketing label, never access or consent (as §44). Ids of the other tracker are not secret; a guessed id joins at most a visit of that website within 7 days, never another business's (the fingerprint has the website, the read runs under RLS).
+- Delivery from a phone that switches to WhatsApp is still unproven on real devices (§44, runbook section 5).
+
+### Operational Impact
+- One migration (schema 108, expand only); the new reads fall back on schema 107, so `SUPPORTED_SCHEMA` min stays 107.
+- The existing purge work kind also deletes expired id visits. Log lines keep fixed codes and ids only.
+- Release the workers before the API, as for §44.
+
+### Security/Scalability Impact
+- No code, id, fingerprint, visit or message text in logs, metrics, traces, the change feed, webhooks, events, work items, audit data or addresses; nothing in the browser console.
+- The pattern cannot backtrack badly (decision 4) and reads at most 4,096 characters; each website in `site_id` mode costs one compiled pattern per message, cached per tenant.
+- The same limits as taps per source and website; at most 3 visits per id.
+
+### Future Migration Path
+- More presets as trackers are met. A `v2.js` only if a change could break pages.
+- If phones turn out to drop the background request, a `sendBeacon` fallback (same body, same route).
+- Joining a form lead and a chat with the same id to one Contact stays a staff decision (a hint on both, follow-up).
+
+### Sources (read 2026-12-30)
+- Code: `apps/web/public/t/v1.js`; `src/platform/inbound/whatsapp-taps.ts`, `tap-purge.ts`, `process.ts`, `visit-envelope.ts`, `websites.ts`; `src/modules/integration/whatsapp-tap-route.ts`, `website-public-route.ts`; `src/modules/conversation/commands.ts` (`joinConversationVisit`, erasure); `src/modules/inquiry/commands.ts` (erasure); `src/app/inbound-identity.ts`; migrations 000085, 000090.
+- Decisions: §36 (PADR-101), §44 (amendment 7); PADR-014/028 (identity never guessed); PADR-003/019/020.
+- Guide: `docs/runbooks/website-tracking.md`. Plan: `docs/build/TASKS-M15.md`, M15-S7.
+
+### Classification
+- Build for launch: modes `auto` and `site_id`, the page, the inbox match, the id on the lead.
+- Design the seam now: presets list; the lead-from-chat switch (owner's question 1).
+- Not needed until measurements justify: `sendBeacon` fallback; automatic joining of a form lead and a chat.
