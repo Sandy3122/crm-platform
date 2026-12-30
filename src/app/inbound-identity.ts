@@ -282,12 +282,13 @@ async function joinVisit(
   req: VisitJoinRequest,
   bus?: EventBus,
   reporting?: Reporting,
-): Promise<void> {
-  await joinConversationVisit(
+): Promise<boolean> {
+  return joinConversationVisit(
     { ...ctxOf(clock, req), ...(bus ? { bus } : {}), ...(reporting ? { reporting } : {}) },
     req.conversationId,
     req.visit,
     req.sentAt,
+    req.marks,
   );
 }
 

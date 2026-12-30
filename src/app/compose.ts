@@ -38,6 +38,7 @@ import {
   registerConversationKinds,
   registerConversationPermissions,
   registerConversationRoutes,
+  siteVisitorIdsOfContacts,
   unresolvedIdentityQueue,
 } from '../modules/conversation/index.ts';
 import {
@@ -61,6 +62,7 @@ import {
   registerInquiryPermissions,
   registerInquiryRoutes,
   registerTrackingRoutes,
+  siteVisitorIdsOfLeads,
 } from '../modules/inquiry/index.ts';
 import {
   registerFormSettingsRoutes,
@@ -111,6 +113,7 @@ import {
 } from '../platform/inbound/lead-source-test-kind.ts';
 import { registerRawMessagePurge } from '../platform/inbound/raw-purge.ts';
 import { registerWhatsAppTapPurge } from '../platform/inbound/tap-purge.ts';
+import { deleteSiteVisitsOfIds } from '../platform/inbound/whatsapp-site-visits.ts';
 import {
   createSweepStart,
   notConnectedResolver,
@@ -213,6 +216,22 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
   deal: { viewPermission: 'deals.view', keys: {} },
   conversation: { viewPermission: 'conversations.view', keys: {} },
 };
+
+/**
+ * M15-S7: erasure of a Contact also deletes the unused website visits of the visitor ids their chats and leads carried (kept
+ * under a keyed fingerprint for at most 7 days, inbound.whatsapp_site_visit). Runs before the modules delete the identifier
+ * rows those ids are read from. Without the key nothing was stored (and no erasure runs without it). Counts only.
+ */
+const siteVisitErasureHook =
+  (keys: FingerprintKeys | undefined): ErasureHook =>
+  async (c, e) => {
+    if (!keys || e.erasedIds.length === 0) return { website_visits: 0 };
+    const ids = [
+      ...(await siteVisitorIdsOfContacts(c.tx, e.erasedIds)),
+      ...(await siteVisitorIdsOfLeads(c.tx, e.erasedIds)),
+    ];
+    return { website_visits: await deleteSiteVisitsOfIds(c.tx, keys, ids) };
+  };
 
 /**
  * Erasure of a Contact also removes who-treats-them (M2-08, PADR-033): the projection holds a Contact id per doctor, so
@@ -742,6 +761,8 @@ export function composeApi(deps: {
   const keys = config.retention.fingerprintRootKey
     ? fingerprintKeys(config.retention.fingerprintRootKey)
     : undefined;
+  // M15-S7: the inbox matches a website's own visitor id by its keyed fingerprint (the worker sets the same)
+  runtime.inbound.siteVisitKeys = keys;
   // Scheduling configuration (M2-03): services, resources, hours, closures, time off, booking rules. Booking routes: M2-06.
   // Without the erasure key new visits of unknown customers wait (M12-02f): the list of bookings of such a Location says so
   registerSchedulingRoutes(server.app, server.pipeline, {
@@ -833,6 +854,8 @@ export function composeApi(deps: {
     clock,
     limiter: new RateLimiter(clock, config.http.rateLimit),
     trackingNames: async (tx) => keptTrackingNames(await loadTracking(tx)),
+    // M15-S7: a website's own visitor id is kept only as a keyed fingerprint
+    fingerprintKeys: keys,
   });
   registerMergeRoutes(server.app, server.pipeline, {
     clock,
@@ -870,6 +893,8 @@ export function composeApi(deps: {
     registry,
     keys,
     hooks: [
+      // M15-S7: first, while the leads and threads still hold the ids the unused website visits are found by
+      siteVisitErasureHook(keys),
       companyErasureHook,
       inquiryErasureHook,
       // M16-11b: after the Inquiry module's part (it deletes the result seeds); waiting results stop, their ids go
