@@ -268,6 +268,25 @@ describe('refusals', () => {
     ).rejects.toMatchObject({ code: '23514' });
   });
 
+  it('a foreign host written around the code (it passes the database check) is never used', async () => {
+    const root = await t.raw('postgres');
+    await root.query(
+      `insert into platform.platform_setting (name, value_text, changed_at, changed_by)
+       values ('unite_sandbox_url', 'https://keys-catcher.example', now(), $1)`,
+      [ownerId],
+    );
+    try {
+      const withServer = uniteHostResolver({ db: t.db, clock, server: SERVER });
+      expect(await withServer.hostFor('sandbox')).toBe(SERVER.sandboxUrl);
+      expect((await withServer.view()).sandbox).toMatchObject({ consoleValue: null, source: 'server' });
+      const plain = uniteHostResolver({ db: t.db, clock });
+      expect(await plain.hostFor('sandbox')).toBe(UNITE_BUILT_IN_SANDBOX_URL);
+      expect((await plain.view()).sandbox).toMatchObject({ consoleValue: null, source: 'built_in' });
+    } finally {
+      await root.query(`delete from platform.platform_setting where name = 'unite_sandbox_url'`);
+    }
+  });
+
   it('support may not change it (logged)', async () => {
     const email = 'support.unite@ops.example.invalid';
     const { operatorId } = await makeOperator(t.db, keys, { email, role: 'support', at: now() });
