@@ -459,3 +459,25 @@ the `edge` image (Caddy).
   task after the first owner exists); the Bash guard can be gone round by rebuilding a database address in the shell (true before the exception too: the guard is best effort); a swap metric in the
   heartbeat (PADR-104 trigger 2).
 
+
+## M15-S2: Unite addresses live from the ops console (no restart)
+Status: built 2026-12-30 (branch `m15-unite-live-hosts`, from `m15-starter-infra`); **waits for the owner's `npm run db:commit`** of `migrations/current.sql` · Migration: yes (expand only, not committed) · Owner's rule (2026-12-30): no setting may ever need a server restart
+
+Today the Unite API hosts were server settings read once at start (`UNITE_SANDBOX_URL`, `UNITE_PRODUCTION_URL`); on AWS neither was set, so a Unite connection saved but its polls held quietly. Now the host in
+force is found on every Unite call: the value an owner set on the console's Platform settings page, else the server setting, else the built-in host (sandbox only:
+`https://ucexternalapiprod.uniteuae.care`, `docs/status/UNITE-CONTRACT-GAPS.md` L1; production has none until Unite gives it). The API and every worker read the console value with a 30-second cache,
+so a change applies without a restart (the API at once, the workers within the window).
+
+- [x] `src/platform/settings/unite-hosts.ts`: the check (https only; a host on `uniteuae.care` or `uniteemr.org` or a subdomain; no user, password, port, path, query or fragment; stored as its
+  origin; empty clears), the live resolver and the write. A stored value is checked again when read. A failed read (schema 106 has no `value_text`) falls back to the server or built-in host.
+- [x] `uniteClients` takes the resolver; the client cache key already has the host, so a changed host makes a new client. `apiFor` / `readerFor` may now answer a promise (poll, write, watch, restore read).
+- [x] Ops route `PUT /ops/v1/platform/settings/unite-hosts/{environment}` (owner only, `settings.change`, reason and optional ticket; activity-log action `settings.unite_sandbox_url` /
+  `settings.unite_production_url`, a refusal logged with its code, never the typed value); `GET /platform/settings` answers `uniteHosts` with the source of each. Contract: `api/ops-openapi.yaml`, types regenerated.
+- [x] Console: "Unite addresses" section on Platform settings (Sandbox, Production): the address in use and where it comes from, save, clear, field errors; the same check as the server.
+- [x] Migration in `migrations/current.sql`: `platform.platform_setting.value_text` (nullable), `value_int` drops NOT NULL, checks "exactly one of the two" and "an https origin", `grant update (value_text)`
+  and `grant delete` (clearing removes the row) to crm_app. On commit it is schema 107: `SUPPORTED_SCHEMA.latest` moves to 107; `min` may stay 106 (the code tolerates 106).
+- [x] Tests: `test/unite-hosts-live.test.ts` (precedence, a live change after the cache window, a new client for a new host, refusals of a foreign host / http / credentials / port / path /
+  query / fragment, the database check, owner can set, support refused, log rows). `test/restore-unite-cli.test.ts`: "Unite down" is now a local address that answers nothing (with no host set the sandbox
+  has a built-in one). `test/unite-poll.test.ts`: two casts.
+- [ ] **Owner:** `npm run db:commit -- --message "M15-S2 Unite hosts as live platform settings"` (after the migration-reviewer), then `SUPPORTED_SCHEMA.latest` to 107. Until then the console's save answers an
+  error on the deployed schema (no `value_text` column); polls keep working on the server or built-in host.
