@@ -578,10 +578,10 @@ Every lead from a WhatsApp chat or a form gets one label, decided when the lead 
 - **Returning: known number**: the phone already belonged to a Contact of this business before this chat or form (the existing phone matching). The strong signal.
 - **Returning: same website visitor**: the phone is new, but the visitor id (the site's own id of kind B, or the visitor id of the visit a code brought) was seen on an earlier lead or chat of this business. Shown as a hint with a link to that earlier lead ("same website visitor as lead …"). Never merged.
 - **New**: neither.
-The label and its reason are shown on the lead and on its conversation (the conversation shows its lead's label). Stored on the lead's identifier row (`inquiry.first_touch_identifier.returning`, `same_visitor_lead_id`), so it is erased with the lead and never in logs, the change feed, webhooks or audit text. The look-up uses three partial indexes (below). Built in S7-4 (decide and store) and S7-5 (show); the columns and indexes come with S7-1.
+The label and its reason are shown on the lead and on its conversation (the conversation shows its lead's label). Stored on the lead's identifier row (`inquiry.first_touch_identifier.returning_kind`, `same_visitor_lead_id`), so it is erased with the lead and never in logs, the change feed, webhooks or audit text. The look-up uses four partial indexes (below). Built in S7-4 (decide and store) and S7-5 (show); the columns and indexes come with S7-1.
 
 ### Migration outline, final for S7-1 (adds to the outline above)
-- `inquiry.first_touch_identifier`: also `returning text` (check in `new`, `known_number`, `same_visitor`) and `same_visitor_lead_id uuid` (no foreign key: an erased earlier lead simply no longer shows).
+- `inquiry.first_touch_identifier`: also `returning_kind text` (check in `new`, `known_number`, `same_visitor`) and `same_visitor_lead_id uuid` (no foreign key: an erased earlier lead simply no longer shows).
 - `conversation.conversation_visit`: `visitor_id text` (the script's visitor id of the joined visit, as `inquiry.touch.visitor_id`), written with the visit (S7-3).
 - Partial indexes for the look-up: `first_touch_identifier (tenant_id, site_visitor_id)`, `conversation_identifier (tenant_id, site_visitor_id)`, `conversation_visit (tenant_id, visitor_id)`, `inquiry.touch (tenant_id, visitor_id)`, each `where … is not null`.
 - The export carries the new columns from format 19 (`whatsapp_tracking`); `inbound.whatsapp_site_visit` is not exported (it lives 7 days, as `inbound.whatsapp_tap`).
