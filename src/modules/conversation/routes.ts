@@ -51,6 +51,7 @@ import {
   heldVisibleTo,
   listContactPoints,
 } from '../contact/index.ts';
+import { leadLabelsForViewer } from '../inquiry/index.ts';
 import {
   assignConversation,
   CHANNELS,
@@ -70,6 +71,7 @@ import {
   StaleConversationVersion,
   updateConversation,
 } from './commands.ts';
+import { chatMarksOf } from './visit.ts';
 
 const DEFAULT_LIMIT = 50;
 const ID = { type: 'string', maxLength: 200 } as const;
@@ -142,6 +144,21 @@ const conversationSchema = {
     needs_reply: { type: 'boolean' },
     contact_display_name: { type: 'string' },
     referral_headline: { type: 'string' },
+    // M15-S7 (PADR-105): left out on schema 107; `returning` is the label of the thread's lead, when the caller may see that lead
+    website_match: {
+      type: ['object', 'null'],
+      properties: {
+        site_visitor_id: { type: ['string', 'null'] },
+        whatsapp_ref: { type: ['string', 'null'] },
+      },
+    },
+    returning: {
+      type: ['object', 'null'],
+      properties: {
+        kind: { type: 'string' },
+        same_visitor_lead_id: { type: ['string', 'null'] },
+      },
+    },
   },
 } as const;
 
@@ -291,7 +308,13 @@ interface InboxFacts {
   contactName: string | undefined;
 }
 
-const present = (r: ConversationRecord, f?: InboxFacts) => ({
+/** M15-S7: the chat's website marks and its lead's label (undefined: schema 107, both left out) */
+interface SiteFacts {
+  marks: Map<string, { site_visitor_id: string | null; whatsapp_ref: string | null }>;
+  labels: Map<string, { kind: string; same_visitor_lead_id: string | null } | null>;
+}
+
+const present = (r: ConversationRecord, f?: InboxFacts, site?: SiteFacts) => ({
   id: r.id,
   channel: r.channel,
   contact_id: r.contactId,
@@ -314,6 +337,12 @@ const present = (r: ConversationRecord, f?: InboxFacts) => ({
         opted_out: f.channel?.optedOut ?? false,
         needs_reply: r.status === 'open' && (f.last?.direction === 'inbound' || f.lastReplyFailed),
         ...(f.contactName !== undefined ? { contact_display_name: f.contactName } : {}),
+      }
+    : {}),
+  ...(site
+    ? {
+        website_match: site.marks.get(r.id) ?? null,
+        returning: (r.inquiryId !== null ? site.labels.get(r.inquiryId) : undefined) ?? null,
       }
     : {}),
 });
@@ -502,6 +531,19 @@ export function registerConversationRoutes(
     return out;
   }
 
+  /** M15-S7: the website marks of a page of threads and the labels of their leads this caller may see; undefined on schema 107. */
+  async function siteFactsOf(p: PipelineContext, rows: ConversationRecord[]): Promise<SiteFacts | undefined> {
+    const marks = await chatMarksOf(
+      p.tx,
+      rows.map((r) => r.id),
+    );
+    if (!marks) return undefined;
+    const leads = rows.flatMap((r) => (r.inquiryId !== null ? [r.inquiryId] : []));
+    const labels =
+      leads.length > 0 ? await leadLabelsForViewer(p.tx, await p.access.grants(), leads) : undefined;
+    return { marks, labels: labels ?? new Map() };
+  }
+
   /** A list's rows (with the Contact's name where readable), or one thread's read (`withNames` false). */
   const presentAll = async (
     p: PipelineContext,
@@ -510,7 +552,8 @@ export function registerConversationRoutes(
     contacts = new Map<string, ContactRecord | undefined>(),
   ) => {
     const facts = await factsOf(p, rows, contacts, withNames);
-    return rows.map((r) => present(r, facts.get(r.id)));
+    const site = await siteFactsOf(p, rows);
+    return rows.map((r) => present(r, facts.get(r.id), site));
   };
 
   const locationsOf = async (p: PipelineContext): Promise<'all' | string[]> => {
