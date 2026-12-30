@@ -687,11 +687,15 @@ export function registerWhatsAppSettingsRoutes(
 
   const chatLeadsSchema = obj({ make_leads: { type: 'boolean' } });
   app.get(`${BASE}/chat-leads`, { schema: { response: { 200: chatLeadsSchema } } }, async (req, reply) => {
-    const body = await pipeline.run(req, async (p) => {
+    const { body, mayManage } = await pipeline.run(req, async (p) => {
       await p.access.require(VIEW);
-      return { make_leads: await chatLeadsOn(p.tx) };
+      return { body: { make_leads: await chatLeadsOn(p.tx) }, mayManage: await p.access.can(MANAGE) };
     });
-    return reply.header('cache-control', 'no-store').send(body);
+    // the standard `Allow` header says whether this person may switch it (the page draws it read-only otherwise)
+    return reply
+      .header('allow', mayManage ? 'GET, PUT' : 'GET')
+      .header('cache-control', 'no-store')
+      .send(body);
   });
 
   app.put<{ Body: { make_leads: boolean } }>(
