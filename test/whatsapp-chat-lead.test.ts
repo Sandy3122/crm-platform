@@ -13,6 +13,13 @@
 //   * isolation: another business's lead with the same website visitor is never seen by the label
 //   * erasure of the earlier lead leaves the hint pointer null (in the table and in the answer); the kind stays
 //   * the answer gives the earlier lead's id only to a reader who may see that lead
+// Review of 2026-12-31:
+//   * owner amendment A: no OPEN lead = a new lead (a closed one gives "known number"); one lead per turn, never per message; a
+//     later message links the chat to the person's open lead
+//   * never while the business is suspended (M1), never for STOP, never for an erased number (`erased` noted)
+//   * the marks and the label only on the single read by a person; a chat's only for a reader of its bodies there (M5, L8);
+//     the earlier lead of a held person named only to who may see held people (L8)
+//   * a form lead keeps its visit's checked marks and gets the label the same way (M6)
 // Not covered: schema 107 (no test database of 107 exists); the screen (S7-5).
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -378,5 +385,284 @@ describe('erasure', () => {
     expect(await lead(later)).toMatchObject({ returning_kind: 'same_visitor', same_visitor_lead_id: null });
     const body = (await (await rig.send('GET', staffA, `/v1/inquiries/${later}`)).json()) as Json;
     expect(body.returning).toEqual({ kind: 'same_visitor', same_visitor_lead_id: null });
+  });
+});
+
+// ---- review of 2026-12-31 -------------------------------------------------------------------------------------------------
+
+/** a lead closed as won (planted as whatsapp-tap-lead.test.ts does: the rules of the table are off for this one statement) */
+async function closeLead(id: string) {
+  await pg.query('set session_replication_role = replica');
+  try {
+    await pg.query(
+      "update inquiry.inquiry set outcome = 'won', closed_at = $2, outcome_reason = 'explicit' where id = $1",
+      [id, rig.clock.now()],
+    );
+  } finally {
+    await pg.query('set session_replication_role = default');
+  }
+}
+const leadAnswer = async (who: Person, id: string) =>
+  (await (await rig.send('GET', who, `/v1/inquiries/${id}`)).json()) as Json;
+const chatAnswer = async (who: Person, id: string) =>
+  (await (await rig.send('GET', who, `/v1/conversations/${id}`)).json()) as Json;
+
+describe('no open lead = a new lead (owner, 2026-12-31: PADR-105 amendment A)', () => {
+  it('a person whose only lead is closed gets a new lead "Returning: known number"; the chat names the new one', async () => {
+    const from = phone();
+    const person = await knownPerson(A, from);
+    const old = await newLead(rig, A, person);
+    await closeLead(old);
+    const r = await message(A, 'Hello again, I would like another visit', from);
+    const leads = await leadsOfContact(person);
+    expect(leads, 'a second lead').toHaveLength(2);
+    const made = leads.find((l) => l !== old) as string;
+    expect(await leadOfChat(r.chat)).toBe(made);
+    expect((await lead(made)).returning_kind).toBe('known_number');
+    expect(await outcomeOf(r.inboxId)).toBe('created');
+  });
+
+  it('a later message on a chat whose lead was closed makes a new lead; one on a chat with an open lead makes none', async () => {
+    const r = await message(A, 'Hello, first visit please');
+    const person = await contactOfChat(pg, r.chat);
+    const first = (await leadOfChat(r.chat)) as string;
+    // the next message of the same turn: the chat already names an open lead
+    const again = await rig.receive(A, { from: r.from, text: 'Thank you' });
+    expect(await leadsOfContact(person), 'one lead per turn, not per message').toEqual([first]);
+    expect(await outcomeOf(again.inboxId)).toBeNull();
+    // the lead is closed (won); months later the customer writes again on the same chat
+    await closeLead(first);
+    rig.clock.advance(30 * 24 * 60 * MIN);
+    const later = await rig.receive(A, { from: r.from, text: 'Hello, I need another visit' });
+    const leads = await leadsOfContact(person);
+    expect(leads).toHaveLength(2);
+    const second = leads.find((l) => l !== first) as string;
+    expect(await leadOfChat(r.chat), 'the chat names the new lead').toBe(second);
+    expect((await lead(second)).returning_kind, 'known before this message').toBe('known_number');
+    expect(await outcomeOf(later.inboxId)).toBe('created');
+  });
+
+  it('a later message whose person has another open lead links the chat to it', async () => {
+    const r = await message(A, 'Hello');
+    const person = await contactOfChat(pg, r.chat);
+    const first = (await leadOfChat(r.chat)) as string;
+    await closeLead(first);
+    const open = await newLead(rig, A, person);
+    await rig.receive(A, { from: r.from, text: 'About my booking' });
+    expect(await leadOfChat(r.chat)).toBe(open);
+    expect((await leadsOfContact(person)).sort()).toEqual([first, open].sort());
+  });
+});
+
+describe('messages that never make a lead', () => {
+  it('while the business is suspended: the message is stored, no lead (review M1, PADR-098)', async () => {
+    await pg.query(
+      "update platform.tenant set state = 'suspended', mode = 'normal', state_changed_at = now() where id = $1",
+      [A.tenantId],
+    );
+    try {
+      const r = await message(A, 'Hello, I would like a visit');
+      expect(await leadOfChat(r.chat)).toBeNull();
+      expect(await leadsOfContact(await contactOfChat(pg, r.chat))).toEqual([]);
+      expect(await outcomeOf(r.inboxId)).toBeNull();
+    } finally {
+      await pg.query(
+        "update platform.tenant set state = 'active', mode = 'normal', state_changed_at = now() where id = $1",
+        [A.tenantId],
+      );
+    }
+    // a control: the same business, active again, makes one
+    const after = await message(A, 'Hello, I would like a visit');
+    expect(await leadOfChat(after.chat)).not.toBeNull();
+  });
+
+  it('STOP as the first message makes no lead; the next real message does', async () => {
+    const r = await message(A, 'STOP');
+    expect(await leadOfChat(r.chat)).toBeNull();
+    expect(await outcomeOf(r.inboxId)).toBeNull();
+    const next = await rig.receive(A, { from: r.from, text: 'Sorry, I do want a visit' });
+    expect(await leadOfChat(r.chat)).not.toBeNull();
+    expect(await outcomeOf(next.inboxId)).toBe('created');
+  });
+
+  it('a new chat from an erased number makes no lead and notes "erased"', async () => {
+    const first = await message(A, 'Hello');
+    const res = await rig.erase(staffA, await contactOfChat(pg, first.chat));
+    expect(res.status, await res.clone().text()).toBe(202);
+    for (let i = 0; i < 6; i++) {
+      await rig.run();
+      for (let k = 0; k < 20; k++) if ((await rig.pool('d').runOnce()).length === 0) break;
+    }
+    const again = await rig.receive(A, { from: first.from, text: 'Hello, it is me again' });
+    expect(await outcomeOf(again.inboxId)).toBe('erased');
+    const chat = await chatOf(pg, A, first.from);
+    if (chat) expect(await leadOfChat(chat)).toBeNull();
+  });
+});
+
+describe('the website marks and the label only on the read of one record by a person (review M5)', () => {
+  it('not in lists, not for an API client; on the single read', async () => {
+    const id = newId();
+    await siteTap(siteA, id);
+    rig.clock.advance(2 * MIN);
+    const r = await message(A, `${id} Hello`);
+    const made = (await leadOfChat(r.chat)) as string;
+    expect((await leadAnswer(staffA, made)).website_match).toEqual({
+      site_visitor_id: id,
+      whatsapp_ref: null,
+    });
+    const person = await contactOfChat(pg, r.chat);
+    const leads = (await (await rig.send('GET', staffA, `/v1/inquiries?contact_id=${person}`)).json()) as {
+      data: Json[];
+    };
+    const row = leads.data.find((l) => l.id === made);
+    expect(row, 'the lead is in the list').toBeDefined();
+    expect(row && 'website_match' in row).toBe(false);
+    expect(row && 'returning' in row).toBe(false);
+    const chats = (await (
+      await rig.send('GET', staffA, `/v1/conversations?contact_id=${person}`)
+    ).json()) as {
+      data: Json[];
+    };
+    const chatRow = chats.data.find((c) => c.id === r.chat);
+    expect(chatRow, 'the chat is in the list').toBeDefined();
+    expect(chatRow && 'website_match' in chatRow).toBe(false);
+    expect(chatRow && 'returning' in chatRow).toBe(false);
+    const client = await rig.client(A, STAFF);
+    const asClient = await leadAnswer(client, made);
+    expect(asClient.id).toBe(made);
+    expect('website_match' in asClient).toBe(false);
+    expect('returning' in asClient).toBe(false);
+    const chatAsClient = await chatAnswer(client, r.chat);
+    expect(chatAsClient.id).toBe(r.chat);
+    expect('website_match' in chatAsClient).toBe(false);
+  });
+
+  it("a chat's marks and label only for a reader of its message bodies at its Location (audit L8)", async () => {
+    const id = newId();
+    await siteTap(siteA, id);
+    rig.clock.advance(2 * MIN);
+    const r = await message(A, `${id} Hello`);
+    // the bodies right at another Location only: the chat reads, without the marks
+    const other = await rig.location(A, 'Synthetic Bodies Elsewhere');
+    const noBodies = await rig.member(
+      A.tenantId,
+      STAFF.filter((p) => p !== 'health_data.view'),
+      [{ perms: ['health_data.view'], locationId: other }],
+    );
+    const seen = await chatAnswer(noBodies, r.chat);
+    expect(seen.id).toBe(r.chat);
+    expect('website_match' in seen).toBe(false);
+    expect('returning' in seen).toBe(false);
+    const full = await chatAnswer(staffA, r.chat);
+    expect(full.website_match).toEqual({ site_visitor_id: id, whatsapp_ref: null });
+    expect(full.returning).toEqual({ kind: 'new', same_visitor_lead_id: null });
+  });
+
+  it('the earlier lead of a held person is named only to a reader who may see held people (audit L8)', async () => {
+    const id = newId();
+    await siteTap(siteA, id);
+    rig.clock.advance(2 * MIN);
+    const first = await message(A, `${id} Hello`);
+    const earlier = (await leadOfChat(first.chat)) as string;
+    await siteTap(siteA, id);
+    rig.clock.advance(2 * MIN);
+    const later = (await leadOfChat((await message(A, `${id} Hi`)).chat)) as string;
+    await pg.query(
+      `insert into platform.retention_hold (tenant_id, entity_type, record_id, reason, review_on, placed_at)
+       values ($1, 'contact', $2, 'dispute', '2033-01-01', now())`,
+      [A.tenantId, await contactOfChat(pg, first.chat)],
+    );
+    const noHolds = await rig.member(
+      A.tenantId,
+      STAFF.filter((p) => p !== 'retention_hold.view'),
+    );
+    expect((await leadAnswer(noHolds, later)).returning).toEqual({
+      kind: 'same_visitor',
+      same_visitor_lead_id: null,
+    });
+    expect((await leadAnswer(staffA, later)).returning).toEqual({
+      kind: 'same_visitor',
+      same_visitor_lead_id: earlier,
+    });
+  });
+});
+
+describe('a form lead gets the website marks of its visit and the label (review M6)', () => {
+  const formLead = (tn: Tenant, digits: string, visit: Record<string, unknown>) =>
+    rig.t.db.withTenant(tn.tenantId, async (tx) => {
+      const intake = rig.app.runtime.inbound.leads?.intake;
+      if (!intake) throw new Error('no lead intake in the runtime');
+      return intake.createLead({
+        tx,
+        registry: rig.app.runtime.registry,
+        correlationId: `form-${digits}`,
+        intake: {
+          contact: {
+            fullName: 'Synthetic Form Person',
+            firstName: null,
+            lastName: null,
+            phone: `+${digits}`,
+            email: null,
+          },
+          identified: true,
+          inquiryFields: [],
+          locationId: tn.locationIds[0] as string,
+          locationFrom: 'default',
+          consents: [],
+          unmapped: [],
+        },
+        sourceCategory: 'website',
+        channel: 'website',
+        visit: visit as never,
+        attribution: { formId: null, adId: null, adsetId: null, campaignId: null, organic: false },
+        leadRef: `form-${digits}`,
+        consentSource: 'website_form',
+        submittedAt: rig.clock.now(),
+      } as never);
+    });
+
+  it('the checked site id and code are kept; a new person with the id of an earlier chat lead is "same visitor"', async () => {
+    const id = newId();
+    await siteTap(siteA, id);
+    rig.clock.advance(2 * MIN);
+    const chat = await message(A, `${id} Hello`);
+    const earlier = (await leadOfChat(chat.chat)) as string;
+    const made = await formLead(A, phone(), { siteVisitorId: id, whatsappRef: 'ABCDE-FGHJK' });
+    expect(made.outcome).toBe('created');
+    const inquiryId = (made as { inquiryId: string }).inquiryId;
+    expect(await lead(inquiryId)).toMatchObject({
+      site_visitor_id: id,
+      whatsapp_ref: 'ABCDE-FGHJK',
+      returning_kind: 'same_visitor',
+      same_visitor_lead_id: earlier,
+    });
+    // a person known before the form: known_number; nothing of the visit: new
+    const from = phone();
+    await knownPerson(A, from);
+    const known = (await formLead(A, from, {})) as { inquiryId: string };
+    expect((await lead(known.inquiryId)).returning_kind).toBe('known_number');
+    const fresh = (await formLead(A, phone(), {})) as { inquiryId: string };
+    expect(await lead(fresh.inquiryId)).toMatchObject({ returning_kind: 'new', site_visitor_id: null });
+  });
+
+  it('a mark that fails its check is never stored, and the lead is still made', async () => {
+    const { readVisitEnvelope, toLeadVisit } = await import('../src/platform/inbound/visit-envelope.ts');
+    const read = readVisitEnvelope({
+      site_visitor_id: 'a b<script>',
+      whatsapp_ref: 'nope',
+      visitor_id: 'v1',
+    });
+    expect(read.visit?.site_visitor_id).toBeUndefined();
+    expect(read.visit?.whatsapp_ref).toBeUndefined();
+    const ok = readVisitEnvelope({ site_visitor_id: 'v_mb1x2y3z_k3j', whatsapp_ref: ' abcde-fghjk ' });
+    expect(toLeadVisit(ok.visit)).toMatchObject({
+      siteVisitorId: 'v_mb1x2y3z_k3j',
+      whatsappRef: 'ABCDE-FGHJK',
+    });
+    const made = (await formLead(A, phone(), { siteVisitorId: 'x', visitorId: 'v1' })) as {
+      inquiryId: string;
+    };
+    expect((await lead(made.inquiryId)).site_visitor_id).toBeNull();
   });
 });
