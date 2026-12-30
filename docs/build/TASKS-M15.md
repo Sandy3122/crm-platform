@@ -491,7 +491,7 @@ so a change applies without a restart (the API at once, the workers within the w
   `recordOperatorAction` (a migration: owner's yes). Until then the log line above is the record.
 
 ## M15-S7: WhatsApp tracking for websites (PADR-105, draft)
-Status: **PLAN APPROVED by the owner 2026-12-30** ("Yes, build it"); **S7-1 built 2026-12-30** (tests written, not run; migration not committed); S7-2, S7-3, S7-5 next, in parallel · Branch `m15-whatsapp-visitor-id` (from `m15-unite-live-hosts`) · Migration: yes, one, expand only (schema 108) · Contract: yes
+Status: **PLAN APPROVED by the owner 2026-12-30** ("Yes, build it"); **S7-1 built 2026-12-30** (tests written, not run; migration not committed); **S7-2 built 2026-12-30** (script, tests written, not run); S7-3, S7-5 next, in parallel · Branch `m15-whatsapp-visitor-id` (from `m15-unite-live-hosts`) · Migration: yes, one, expand only (schema 108) · Contract: yes
 · Owner's scope of 2026-12-30: a product feature under Integrations → WhatsApp, for any business on any website (kinds A, B and C below). No code is written before the owner says yes.
 
 ### Step 1: what is there today (read in the code, 2026-12-30)
@@ -596,4 +596,14 @@ The label and its reason are shown on the lead and on its conversation (the conv
 - [x] Contract and types (`npm run api:types`); changelog points and `api/published-surface.json` (`npm run api:changelog`).
 - [x] Tests written, NOT run (owner's rule): `npx vitest run test/site-id-pattern.test.ts test/whatsapp-tracking-settings.test.ts test/restore-stopped.test.ts test/offboarding.test.ts`.
 - [ ] Reviews before merge: isolation-auditor, migration-reviewer (then the owner's `db:commit`).
+
+### S7-2, as built (2026-12-30, branch `m15-wa-script` from `m15-whatsapp-visitor-id`)
+- [x] `apps/web/public/t/v1.js`, still `v1` and backward compatible: reads the settings' optional `whatsapp {mode, numbers, site_id}`; absent or another shape: `marked`, exactly as before (`window.open` not wrapped, `getVisit()` without the new keys).
+- [x] `auto`: every unmarked `wa.me/<n>`, `api.whatsapp.com/send?phone=`, `web.whatsapp.com/send?phone=`, `whatsapp://send?phone=` link with 7-15 digits gets today's `Ref:` code (one capture listener on the document, so later links and single-page apps are covered); only the listed numbers when there are any; links without a phone never change; marked links as before; `window.open` wrapped once (any fault: the original with the original arguments).
+- [x] `site_id`: no link or text changes, marked links included. The id is read from `local_storage`, `session_storage`, `cookie` or `global` (dotted path of at most 5 names; a function is called once, no arguments, in try/catch; never from the browser's own objects, never a built-in function, per the isolation audit) at the click, at the end of the click (bubble listener on `window`) and 0 ms later; the last read may use the id kept in the browser's record. Accepted only when it matches `^(?:pattern)$` (`u`) and `[A-Za-z0-9._:-]{6,100}`. Sends `{site_id, visit}` once per click (`keepalive`, no cookie, no Referer); the visit never carries the raw id. At `pagehide` / hidden: read into the record (`sid`) only, never sent.
+- [x] `getVisit()` adds `site_visitor_id` (site_id, read fresh) and `whatsapp_ref` (auto, this page's code); `crmTracking.ready(cb)` → `cb({loaded, whatsapp})`; consent exactly as taps; nothing written to the console.
+- [x] Guide `docs/runbooks/website-tracking.md` (section 5: the three setups, 5.2 auto, 5.3 site_id, 5.4 the JS calls; getVisit keys).
+- [x] Tests written, NOT run (owner's rule), in `apps/web/src/tracking-whatsapp.test.ts` (harness `tracking-harness.ts`: window listeners, `sessionStorage`, `window.open`, page hide, unmarked links). Command: `npx vitest run apps/web/src/tracking-whatsapp.test.ts apps/web/src/tracking-script.test.ts` (from the repo root). Also re-run the server-side real-script test `test/whatsapp-button.test.ts`.
+- [x] Static checks green: lint (no errors), typecheck (root and `apps/web`), boundaries, check:repo.
+- [ ] ui-reviewer not needed (no screen); independent review with the rest of S7.
 
