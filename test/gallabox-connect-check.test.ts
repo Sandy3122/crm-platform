@@ -29,6 +29,7 @@ import {
   listSettingsConnections,
   type MessagingCheckDeps,
   registerMessagingKinds,
+  removeConnection,
   scheduleHealthCheck,
   scheduleTemplateSync,
   templateSyncKind,
@@ -168,6 +169,9 @@ const request = (over: Partial<{ apiSecret: string; channelId: string }> = {}) =
 });
 /** The real health check and template sync over the fake, with the connection's own ids, and the real claim port (pool b). */
 const checks = new WorkRegistry();
+/** what the checks paused and alerted */
+const checkPauses: string[] = [];
+const checkAlerts: unknown[] = [];
 const checkDeps = () =>
   ({
     registry: checks,
@@ -192,10 +196,14 @@ const checkDeps = () =>
     tasks: { deadlineTasks: async () => undefined },
     affectedBookings: async () => [],
     ownCallbackUrls: async () => [],
-    pauseConnection: async () => undefined,
+    pauseConnection: async (a: { connectionId: string }) => {
+      checkPauses.push(a.connectionId);
+    },
     claimChannel: ({ tenantId, connectionId }: { tenantId: string; connectionId: string }) =>
       claimProvenChannel({ db: t.db }, tenantId, connectionId),
-    alert: () => undefined,
+    alert: (a: unknown) => {
+      checkAlerts.push(a);
+    },
   }) as unknown as MessagingCheckDeps;
 checks.register(healthKind(checkDeps()));
 checks.register(templateSyncKind(checkDeps()));
@@ -294,7 +302,7 @@ describe('the Gallabox connect check (M15-S5)', () => {
     await connectGallabox(d, B.tenantId, request());
     expect(await claims(B.tenantId)).toEqual([FAKE_CHANNEL]);
 
-    // A's messages for B's channel are now dropped before anything is stored
+    // A's messages for B's channel are now parked (wrong_channel), never stored in A
     expect((await post(tokenA, message(FAKE_CHANNEL, 'gb-forged-2'))).status).toBe(200);
     expect(await stored(A.tenantId)).toBe(1);
     expect(await queued(A.tenantId)).toBe(1);
@@ -434,5 +442,43 @@ describe('the Gallabox connect check (M15-S5)', () => {
     expect(await codeOf(connectGallabox(d, A.tenantId, request({ channelId: 'chan-re-1' })))).toBe(
       'channel_unavailable',
     );
+  });
+
+  it('H-1: a waiting connection whose templates name no channel is never paused or alerted, however many checks run', async () => {
+    const d = deps(new WatchedSecrets());
+    fake.clearTemplates();
+    fake.channelId = undefined as unknown as string; // the listed templates, and their nested record, name no channel
+    fake.addTemplate('welcome', 'en', 'UTILITY', 'approved');
+    fake.addTemplate('reminder', 'en', 'UTILITY', 'approved');
+    const waiting = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-unnamed-1' }));
+    checkPauses.length = 0;
+    checkAlerts.length = 0;
+    // the sync stores the templates with their provider ids: that is no proof
+    await healthCheck(A.tenantId, waiting.id, 'sync');
+    for (let i = 0; i < 5; i++) await healthCheck(A.tenantId, waiting.id);
+    expect(checkPauses).toEqual([]);
+    expect(checkAlerts).toEqual([]);
+    expect(await claims(A.tenantId)).not.toContain('chan-unnamed-1');
+    expect(await card(A.tenantId, waiting.id)).toEqual({ status: 'active', waitingForTemplate: true });
+  });
+
+  it('M-2: a removal racing a claim leaves no orphan claim', async () => {
+    const d = deps(new WatchedSecrets());
+    for (let i = 0; i < 5; i++) {
+      const channelId = `chan-race-${i}`;
+      fake.clearTemplates();
+      fake.channelId = channelId;
+      const waiting = await connectGallabox(d, A.tenantId, request({ channelId }));
+      await Promise.allSettled([
+        removeConnection(d, A.tenantId, waiting.id),
+        claimProvenChannel({ db: t.db }, A.tenantId, waiting.id),
+      ]);
+      // whichever came first, the removed connection holds no claim
+      expect(await card(A.tenantId, waiting.id)).toEqual({
+        status: undefined,
+        waitingForTemplate: undefined,
+      });
+      expect(await claims(A.tenantId)).not.toContain(channelId);
+    }
   });
 });
