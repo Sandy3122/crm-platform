@@ -6,14 +6,14 @@
 --    business's WhatsApp numbers, where the script reads the site's own id and its pattern (checked by
 --    src/platform/inbound/site-id-pattern.ts; the check here is only the floor), and two times for the live check (the last
 --    WhatsApp click stored, the last chat matched). Nothing about a visitor.
---  * inbound.whatsapp_site_visit: NEW. A click on a WhatsApp link of a website in `site_id` mode: SHA-256 of (website, id),
+--  * inbound.whatsapp_site_visit: NEW. A click on a WhatsApp link of a website in `site_id` mode: keyed HMAC-SHA-256 of (website, id),
 --    never the id itself, with the cleaned visit, at most 7 days; up to 3 per id (the code keeps the newest). Taken (deleted) by
 --    the message that carries the id; an unused one is deleted by the existing purge kind (inbound.purge_whatsapp_taps).
 --    crm_app may select, insert and delete, never update. Not exported (it lives 7 days, as inbound.whatsapp_tap).
 --  * conversation.conversation_identifier and inquiry.first_touch_identifier: the matched site id (`site_visitor_id`) and the
 --    used code (`whatsapp_ref`), shown to staff; filled or emptied, never changed into another value (a trigger, every role).
 --    Erased with their rows. The lead also gets its New / Returning label (`returning_kind`, `same_visitor_lead_id`, owner-requested
---    2026-12-30), written when the lead is made (no update right).
+--    2026-12-30), written with the lead; afterwards it may only be emptied (a trigger, every role).
 --  * conversation.conversation_visit: `visitor_id`, the tracking script's visitor id of the joined visit, so an earlier chat of
 --    the same visitor can be found (inquiry.touch already has it for leads).
 --  * Four partial indexes for "seen before": the site id on both identifier tables and the visitor id on conversation_visit and
@@ -24,14 +24,45 @@
 -- and the erasure leaves the label alone, so SUPPORTED_SCHEMA.min may stay 107.
 -- No backfill: conversation_visit.visitor_id of older rows stays empty (no WhatsApp number is connected yet anywhere, so the
 -- table is empty in every deployment).
--- Locks: ADD COLUMN with a constant default or none changes the catalogue only (a brief ACCESS EXCLUSIVE, bounded by
--- lock_timeout); each CHECK is added NOT VALID and validated afterwards. The indexes on the new columns are partial over values
+-- Locks: ADD COLUMN with a constant default or none changes the catalogue only, but its ACCESS EXCLUSIVE lock (waited for at most
+-- lock_timeout) is held until this migration commits; each CHECK is added NOT VALID and validated afterwards. The size guard runs
+-- first, before any of those locks. The indexes on the new columns are partial over values
 -- that are all still null (nothing to index), but each build still reads its whole table under a SHARE lock: a guard stops
 -- the migration when inquiry.touch, inquiry.first_touch_identifier or conversation.conversation_identifier is over 256 MB
 -- (build that index concurrently in a file of its own then), or when an earlier concurrent build left the index invalid.
 -- The website's settings come last, just before the version, so the tables of the inbox are done first.
 -- Give up loudly rather than queue.
 set local lock_timeout = '5s';
+
+-- ---- "seen before": the guard, first, before any lock on the tables it measures ------------------------------------------
+-- Partial indexes on plain columns (an expression index is not searched under row level security). Every value of the three new
+-- columns is null now, so nothing is indexed, but each build reads its table. The guard, for each index on a table that may be
+-- large: an index that is there must be valid (a failed concurrent build leaves an invalid one that `if not exists` skips, as
+-- 000088 checks), and a missing one is built here only while its table is at most 256 MB.
+do $m15_s7_size$
+declare
+  t record;
+begin
+  for t in select * from (values
+             ('inquiry.touch', 'inquiry.touch_visitor'),
+             ('inquiry.first_touch_identifier', 'inquiry.first_touch_identifier_site_visitor'),
+             ('inquiry.first_touch_identifier', 'inquiry.first_touch_identifier_same_visitor'),
+             ('conversation.conversation_identifier', 'conversation.conversation_identifier_site_visitor')
+           ) as v (tbl, idx)
+  loop
+    if to_regclass(t.idx) is not null then
+      if not exists (select 1 from pg_index x where x.indexrelid = to_regclass(t.idx) and x.indisvalid) then
+        raise exception 'm15-s7: % is invalid: run "drop index concurrently if exists %" outside a transaction, then again',
+          t.idx, t.idx;
+      end if;
+    elsif pg_relation_size(t.tbl::regclass) > 256 * 1024 * 1024 then
+      raise exception 'm15-s7: % is over 256 MB: build % concurrently in a file of its own', t.tbl, t.idx;
+    end if;
+  end loop;
+end
+$m15_s7_size$;
+-- inquiry.touch.visitor_id is an existing column: its index is built here, before the new columns
+create index if not exists touch_visitor on inquiry.touch (tenant_id, visitor_id) where visitor_id is not null;
 
 -- ---- inbound.whatsapp_site_visit: the visit of a click, under the fingerprint of the site's own id -----------------------
 do $m15_s7_visit$
@@ -44,7 +75,7 @@ begin
     tenant_id   uuid not null default platform.current_tenant_id() references platform.tenant (id),
     id          uuid not null default uuidv7(),
     website_id  uuid not null,
-    -- SHA-256 of the website id and the site's own visitor id; the id itself is never stored here
+    -- keyed HMAC-SHA-256 of the website id and the site's own visitor id; the id itself is never stored here
     id_hash     bytea not null check (octet_length(id_hash) = 32),
     -- the cleaned visit (only the names the business keeps), as inbound.whatsapp_tap
     visit       jsonb not null check (jsonb_typeof(visit) = 'object' and pg_column_size(visit) <= 16384),
@@ -176,33 +207,7 @@ grant update (site_visitor_id, whatsapp_ref) on conversation.conversation_identi
 grant update (site_visitor_id, whatsapp_ref, returning_kind, same_visitor_lead_id) on inquiry.first_touch_identifier to crm_app;
 grant update (visitor_id) on conversation.conversation_visit to crm_app;
 
--- ---- "seen before": the look-ups of the New / Returning label --------------------------------------------------------------
--- Partial indexes on plain columns (an expression index is not searched under row level security). Every value of the three new
--- columns is null now, so nothing is indexed, but each build reads its table. The guard, for each index on a table that may be
--- large: an index that is there must be valid (a failed concurrent build leaves an invalid one that `if not exists` skips, as
--- 000088 checks), and a missing one is built here only while its table is at most 256 MB.
-do $m15_s7_size$
-declare
-  t record;
-begin
-  for t in select * from (values
-             ('inquiry.touch', 'inquiry.touch_visitor'),
-             ('inquiry.first_touch_identifier', 'inquiry.first_touch_identifier_site_visitor'),
-             ('inquiry.first_touch_identifier', 'inquiry.first_touch_identifier_same_visitor'),
-             ('conversation.conversation_identifier', 'conversation.conversation_identifier_site_visitor')
-           ) as v (tbl, idx)
-  loop
-    if to_regclass(t.idx) is not null then
-      if not exists (select 1 from pg_index x where x.indexrelid = to_regclass(t.idx) and x.indisvalid) then
-        raise exception 'm15-s7: % is invalid: run "drop index concurrently if exists %" outside a transaction, then again',
-          t.idx, t.idx;
-      end if;
-    elsif pg_relation_size(t.tbl::regclass) > 256 * 1024 * 1024 then
-      raise exception 'm15-s7: % is over 256 MB: build % concurrently in a file of its own', t.tbl, t.idx;
-    end if;
-  end loop;
-end
-$m15_s7_size$;
+-- ---- "seen before": the indexes of the New / Returning label (the guard and the index on inquiry.touch are at the top) ------
 create index if not exists first_touch_identifier_site_visitor
   on inquiry.first_touch_identifier (tenant_id, site_visitor_id) where site_visitor_id is not null;
 -- the erasure of a lead empties the label of the leads that name it
@@ -212,7 +217,6 @@ create index if not exists conversation_identifier_site_visitor
   on conversation.conversation_identifier (tenant_id, site_visitor_id) where site_visitor_id is not null;
 create index if not exists conversation_visit_visitor
   on conversation.conversation_visit (tenant_id, visitor_id) where visitor_id is not null;
-create index if not exists touch_visitor on inquiry.touch (tenant_id, visitor_id) where visitor_id is not null;
 
 -- ---- inbound.website: the WhatsApp settings ----------------------------------------------------------------------------
 alter table inbound.website
