@@ -4721,3 +4721,173 @@ Code: `src/platform/policy/grants.ts` 1-15, 130-192; `src/platform/policy/fields
 
 ### Classification
 Build for launch: built on the M17 branch before release/M17.
+
+## 54. PADR-104 — The starter: Magnum's own first use runs on one server in one AWS account and one region, with the same images, roles and code as the full design; each part moves to PADR-055 D on a measured trigger (AMENDMENT of PADR-055 A, D, F and G, PADR-058 A, B and E, and `05e` §4 row 041 and §5)
+
+Status: AMENDMENT, **ACCEPTED in substance** by the owner on 2026-12-30. The owner chose the lean start for the internal stage in chat. When Mumbai had no t4g.small or t4g.medium capacity in any zone that day, the owner chose the server too (multiple choice, "m6g.medium, $18.50 (Recommended)"). Wording written by the decision recorder on 2026-12-30 and not shown to the owner; on the owner-decision list (`docs/status/STAGE17.md`, item 159). Built and applied in M15-S1 (`infra/envs/starter`, branch `m15-starter-infra`). Holds only for the starter: PADR-055, PADR-058 and PADR-060 stay the full design and govern every step out of it. Refines PADR-050 (static egress address) and PADR-070 §1 (same origin). Nothing under `src/` changes.
+
+### Exact text that changes
+Each accepted text is quoted here and is not edited. "For the starter" means the environment in `infra/envs/starter` until the trigger named in Decision 6 moves that part.
+- PADR-055 A (Part 2 line 285), "Backend API: at least 2 copies across availability zones": for the starter, one copy on one server (`CRM_API_COPIES=1`). Trigger 3.
+- PADR-055 D, Target A (Part 2 lines 311-317; `05e` §2.5; Part 2 line 756):
+  - "ECS on Fargate in private subnets across 3 availability zones; Application Load Balancer" becomes, for the starter, "ECS on one EC2 server in a public subnet (ports 80 and 443 only), HTTPS ended on that server by the `edge` container (Caddy, Let's Encrypt) with the same routing as the load balancer". TLS still ends in Mumbai. No global edge, as before.
+  - "AWS WAF on the ALB from launch": none in the starter. Trigger 4.
+  - "RDS for PostgreSQL 18, Multi-AZ DB instance … Launch size db.t4g.medium": for the starter, one zone, db.t4g.micro. Triggers 1 and 5.
+  - "Cross-Region automated backup replication to ap-south-2 from day one": none in the starter. Trigger 1.
+  - "Secrets Manager (replicated to ap-south-2), KMS (multi-Region key …) … ECR with replication": for the starter, no replicas, one customer key in ap-south-1.
+  - "one NAT gateway with a static Elastic IP (gives the PADR-050 static egress IP)": no NAT. The server's Elastic IP is the static address, in and out.
+  - "Accounts: production, non-production and backup" (as amended at Part 2 line 756): one account for the starter, an AWS "project" account whose AWS-managed policies allow one Region.
+- PADR-055 F (Part 2 lines 339-340):
+  - "Deploys: rolling, with at least 2 API copies": for the starter, each program stops and then starts again, a pause of about 10 to 30 seconds. Expand/contract migrations and rollback by the previous image stay.
+  - "Rate limiting: per-IP at the edge (AWS WAF rate rule …)": none at the edge in the starter. The API's per-tenant and per-client limits (PADR-022) and the sign-in attempt limits stay.
+- PADR-055 G and PADR-058 A (Part 2 lines 347-348 and 609-613): the starter has the targets in Decision 5, not the "≤ 5 minutes" zone row, the Hyderabad row or the account-compromise row.
+- PADR-058 B (Part 2 lines 620-622), the separate backup account with Vault Lock in Hyderabad and the daily AWS Backup copy: none in the starter. Trigger 1.
+- PADR-058 E (Part 2 lines 641-642), the quarterly zone failover drill and the twice-yearly Hyderabad drill: for the starter, a quarterly point-in-time restore of the database to a separate instance in another zone. The Hyderabad drill waits for trigger 1.
+- `05e` §4 row 041 (line 119), "KMS and Secrets Manager in ap-south-1, replicated to ap-south-2 … AWS-managed keys at launch": for the starter, one customer-managed key in ap-south-1 with rotation on, and no replicas.
+- `05e` §5, PADR-060 (line 132), "ap-south-2 (Hyderabad) recovery": for the starter, no recovery copy yet. The footprint rule (line 133) still holds: everything stays in ap-south-1.
+- `AGENTS.md` line 10, "recovery in Hyderabad (ap-south-2)", reads with "(after PADR-104 trigger 1; the starter has no recovery copy)". Lines 27-28: the next number becomes **PADR-105**.
+- Repository text brought in line in the same branch: `infra/README.md` (the starter's server is `m6g.medium`, `t4g.small` when AWS has room) and `infra/modules/database/variables.tf` ("Always true in production unless `single_zone_accepted` (PADR-104)").
+- Unchanged:
+  - PADR-003/019/020 and every isolation rule;
+  - PADR-024/060 footprint;
+  - PADR-025 expand/contract;
+  - PADR-049 pools (one worker process for pools a-d, as in `infra/modules/services`);
+  - PADR-050 egress filter in the application;
+  - PADR-058 C (35 days);
+  - PADR-070 (same origin, no third-party requests);
+  - PADR-094 (staff mail over SMTP through SES);
+  - the images, task definitions, roles and secret handling of `infra/modules/services`.
+
+### Conflicts checked (2026-12-30)
+- **PADR-055 A, D, F, G; PADR-058 A, B, E; `05e` row 041; PADR-060 recovery:** in conflict for the starter, changed above.
+- **The database module's production rule** (`infra/modules/database/main.tf`): it refuses production without Multi-AZ unless `single_zone_accepted`. This record is the owner decision that flag asks for (`infra/envs/starter/data.tf`). Only the starter sets it.
+- **PADR-024 / PADR-060 footprint:** no conflict. Database, backups, files, logs, images and the server are all in ap-south-1. The only outside requests are Let's Encrypt (certificates; no customer data) and the alarm e-mails. The Route 53 zone is a global DNS service, as in the full design.
+- **PADR-055 D "no global edge in front of the API":** no conflict. Cloudflare Pages / Vercel for the web app were rejected (Alternatives).
+- **PADR-070 §1 and §8 (same origin, every request to the app's own origin):** no conflict. The web app is still its own static deployment unit (the `web` container, nginx), served on the API's origin by the edge, as the load balancer's path routing does in the full design.
+- **PADR-050 static egress:** kept. The server's Elastic IP replaces the NAT's.
+- **PADR-059 paging:** reduced to e-mail alarms (Decision 4). Route 53 health checks were not used: their metrics exist only in US East (N. Virginia), and the account allows us-east-1 only for a fixed list of AWS-defined actions.
+- **§51 point 7 (`/ops-hooks/razorpay`, `/ops-hooks/stripe` on the public API address):** found unmet by both edges while recording (they sent only `/v1/*`, `/webhooks/*` and `GET /oauth/google/callback` to the API). Fixed in the same branch: the Caddyfile and `infra/modules/edge` (`api_paths`, with its test) now send `/ops-hooks/*` to the API.
+
+### Decision
+1. **What runs.**
+   - The account and place: one AWS account, Region ap-south-1 only.
+   - The server: ECS on one EC2 server, `m6g.medium` (ARM Graviton, 1 vCPU, 4 GiB, plus 2 GiB swap). The owner chose it on 2026-12-30 because no Mumbai zone had t4g.small or t4g.medium capacity; t4g.small (about $8 a month) stays the cheaper target when AWS has room.
+   - The programs: four services with one copy each, `edge`, `api`, `worker` (pools a-d in one process) and `web`, on the bridge network with fixed host ports. `migrate`, `ops` and `bootstrap` are started by a person only.
+   - Images by digest only, from immutable ECR repositories, scanned before every push (no fixable high or critical finding).
+2. **Same programs, same rights as the full design.**
+   - Every task has its own execution role (its image, its log, its secrets) and its own task role, with the statements of `infra/modules/services`. The API and the worker never get the owner's or the identity remover's password (`infra/envs/starter/tests/environment.tftest.hcl`).
+   - Root filesystems are read-only, all Linux capabilities are dropped and privileged containers are off.
+   - The server's own role is only an ECS host, Session Manager, and a heartbeat metric in one namespace. IMDSv2 is required with hop limit 1, so a container cannot read the server's role.
+   - No SSH and no open port but 80 (Let's Encrypt check and redirect only) and 443. People reach the server and the database tunnel through Session Manager with an AWS sign-in.
+3. **The edge.**
+   - Caddy (`tools/images/edge.Dockerfile`, `tools/images/Caddyfile`) gets certificates from Let's Encrypt for the CRM name and the console name. The certificates live on the server's disk (`/var/lib/crm-caddy`), and a CAA record allows only Let's Encrypt.
+   - Routing is that of the full design's load balancer: `/v1/*`, `/webhooks/*`, `/ops-hooks/*` and `GET /oauth/google/callback` go to the API; everything else goes to the web app; `/livez` and `/readyz` answer 404 from outside. No access log, and Caddy's own error log keeps neither the address with its query string nor headers nor client addresses (a sign-in code can stand in a query string).
+   - The operator console (M17) is on its own host name (`CRM_OPS_HOST`). `/ops/v1/*` goes to the API; the console's files are served by the edge with their own strict headers.
+   - HTTP/1.1 and HTTP/2 only (UDP 443 is closed).
+4. **Database, keys, watching.**
+   - RDS for PostgreSQL 18, `db.t4g.micro`, one zone (`multi_az = false`, `single_zone_accepted = true`). Encrypted with our key; no public address; reachable only from the server's security group; no route out.
+   - 35 days of automated backups. Deletion protection, a final snapshot, forced TLS (`rds.force_ssl`), and logs with no statement text or values.
+   - The master password is made, stored and rotated by RDS; the programs never use the master user, and its login raises an alarm.
+   - One customer-managed KMS key, with rotation, for the database, its snapshots, secrets, files, images, logs and the alarm topic. It can be used only through those services.
+   - No NAT, ALB, WAF, backup account or cross-Region copy.
+   - Alarms go by e-mail: the server's hardware check (AWS recovers it) and system check (reboot); server CPU; database CPU, credits, memory and disk; a master-user login; a per-minute heartbeat from the server (API ready and the page over HTTPS), where a missing beat counts as a failure.
+5. **Recovery targets of the starter** (none of them measured yet; first measured in the first drill):
+
+   | Failure | Response | Data lost | Back in |
+   |---|---|---|---|
+   | Server hardware fault | EC2 automatic recovery (same disk, same address) | none (data is in RDS and S3) | minutes |
+   | Server lost, or its zone down | new server in another zone (`server_zone`); certificates fetched again | none | about an hour (target) |
+   | Database's zone down | point-in-time restore to another zone; point `CRM_DB_HOST` at it; apply | about 5 minutes | hours |
+   | A mistake damages one business's data | PADR-021 single-tenant restore from point-in-time backups | any point in 35 days | hours |
+   | Region lost, or account compromised and backups deleted | **no recovery path**: no copy outside this account and region | possibly everything | not defined |
+
+6. **Triggers that move each part to the full design.** They are measured continuously and reviewed monthly with PADR-055 E. Each is the owner's step; the code needs no change.
+   1. **Data → Multi-AZ, cross-Region backup copy to Hyderabad, backup account with its vault (PADR-055 D, PADR-058 B).** The first of: a second business keeps real data in the CRM; any business signs a paid contract; personal data of customers of any business other than Magnum enters; one outage of the CRM lasts longer than 4 hours. Done before that business's first real record. Multi-AZ is one value (`multi_az = true`). The Hyderabad copies need an account that allows ap-south-2 (Future Migration Path).
+   2. **Server size.** The alarm `server-cpu` (average above 70% for an hour) fires twice in a week, or swap use stays above 512 MiB for 15 minutes, or a task is stopped for lack of memory. Then the next size (`m6g.large`); if that also reaches a trigger, Fargate behind an ALB. Swap use is not reported yet: the heartbeat script should report it.
+   3. **Deploys without a pause.** Any business or contract needs them, or more than two deploys a week fall inside a business's working hours. Then two API copies, Fargate behind an ALB, rolling deploys (PADR-055 F).
+   4. **WAF.** Before self-serve sign-up opens (`CRM_SIGNUP_DAILY_CAP` above 0), before an outside party gets a public-API client, or on measured attack traffic. Then AWS WAF with the managed core rules and a per-IP rate rule, on the trigger 3 load balancer.
+   5. **Database size.** PADR-055 E's database triggers, unchanged; the alarms `database-cpu`, `database-credits`, `database-memory` and `database-disk` watch them. Next class: db.t4g.small, then db.t4g.medium.
+
+### Five layers
+- Core platform capability: none changes. The images, the one-path helpers, row-level security and the code under `src/` are unchanged.
+- Tenant configuration, domain logic, reusable platform capability, vertical module: none touched.
+- Where the choices live: deployment values in Terraform (`instance_type`, `database_instance_class`, `multi_az`, `single_zone_accepted`, `server_zone`, `image_digests`), never tenant settings.
+- Not dynamic on purpose: the edge's routing table is code (`Caddyfile`), kept equal to the load balancer's rules.
+
+### Problem/Context
+Magnum, the owner's own business, uses the CRM first; other businesses come later. The full design (PADR-055 D) costs about $220 or more a month per environment for its fixed parts. Its zone and region protections guard businesses and data that are not there yet.
+
+The account the owner chose is an AWS "project" whose AWS-managed policies allow one Region. So the Hyderabad copies of PADR-055 D and PADR-058 B cannot be made in it.
+
+On 2026-12-30 Mumbai had no t4g.small or t4g.medium capacity in any zone. The owner chose m6g.medium.
+
+### Alternatives
+- **The full PADR-055 D now.** Strongest case: no second move later, zone and region loss covered from day one, every proof of list (b) can run. Not chosen: about four times the cost for one business's own data, and its Hyderabad part cannot be built in this account.
+- **Fargate behind an ALB in one account and one Region, without NAT, WAF or Hyderabad.** Strongest case: the same compute as the full design, rolling deploys, no server to patch. Not chosen: the ALB and two copies add a fixed monthly cost and buy little before trigger 3. It stays the next step.
+- **Fargate tasks with public addresses and no load balancer.** Strongest case: no server. Not chosen: a task's address changes on every start, so there is no fixed address for DNS or for platforms' allow-lists (PADR-050), and certificates would have no place to stay.
+- **A plain VM with Docker Compose, or Lightsail.** Strongest case: the simplest to run. Not chosen: every container would share the server's role, and the per-task roles, secrets injection and task definitions would differ from the full design. The step to Fargate would then change what the programs are, not only where they run.
+- **The web app on Cloudflare Pages or Vercel.** Strongest case: free static hosting and a global CDN, which PADR-055 D allows for static files. Not chosen: a split origin needs CORS and code changes, and breaks PADR-070 §8's same-origin request test. Putting the API behind such an edge conflicts with PADR-055 D and PADR-024. Vercel's Hobby plan allows only personal or non-commercial use.
+- **t4g.small (about $8 a month).** Strongest case: cheapest. Not chosen that day: no capacity in any Mumbai zone. It stays the target when AWS has room and memory allows.
+- **A server in Hyderabad.** Asked by the owner when Mumbai had no capacity. Not possible: the account allows Mumbai only, and the server must sit next to the database, which has no public address.
+- **Hyderabad copies from a second, standard AWS account now.** Strongest case: closes the region-loss risk. Not chosen now: a second account to set up and pay for, and whether a project account can send copies to it is untested.
+
+### Reason
+The cheapest set-up that keeps every rule about data and rights: same images, task definitions, per-task roles, secrets, migrations and isolation, with data only in ap-south-1. Each missing part is one value or one module away, and is moved by a trigger the owner can measure.
+
+### Trade-offs
+- One server and one zone: availability is lower than the full design's.
+- A pause of 10 to 30 seconds on every deploy.
+- No edge rate limit or WAF.
+- Certificates to keep on a disk.
+- One key for everything: one key policy guards all data.
+- A second move later (to Fargate, ALB and Multi-AZ) that must be planned and rehearsed.
+
+### Risks
+1. **One server and one zone.** A zone outage stops the CRM. The database comes back by a point-in-time restore into another zone (about 5 minutes of data lost, hours to restore) and the server by a new one in another zone. Neither has been rehearsed. Trigger 1 and the quarterly drill.
+2. **No copy outside Mumbai or outside this account.** Losing the Region, or a compromised account that removes deletion protection and deletes the backups, loses the CRM's data. This is the largest risk of the starter. Trigger 1.
+3. **Every deploy pauses the CRM** for 10 to 30 seconds (one copy, fixed ports). A failing version rolls back by itself (circuit breaker). Webhooks that arrive in the pause are retried by their senders; nothing in the queue is lost (PADR-049).
+4. **No WAF or per-IP limit at the edge.** Floods reach the API, which still has its tenant, client and sign-in limits. Sign-up stays closed (`CRM_SIGNUP_DAILY_CAP=0`). Trigger 4.
+5. **A long-lived SMTP access key** (SES SMTP needs a key-based password, PADR-094). It can only send, only as the one sender. It is kept in Secrets Manager and rotated by hand. The same is true in the full design.
+6. **Certificates on the server's disk.** They are lost when the server is replaced and fetched again. Let's Encrypt allows 5 certificates for the same set of names every 7 days and 5 failed validations per name per hour. Repeated replacements, or a DNS mistake, can lock the names out for days. Renewals are exempt from the per-domain limit.
+7. **Memory on a 4 GiB server.** A migration or an operator task runs beside the four programs, with swap as the margin. No host memory metric exists yet (trigger 2).
+8. **Watching is e-mail only.** An alarm read late means a longer outage. AWS sends no paging call. SES is in its sandbox for this account until production access is granted (M15-S1).
+
+### Operational Impact
+- A deploy: new digests in `image_digests`, then `terraform apply`. A secret change: the value, then a new `secrets_revision`, then apply (the services start again).
+- A server replacement: `server_zone`, then apply; the certificates come back by themselves.
+- Runbooks to write or adapt: point-in-time restore into another zone and pointing the programs at it; new server in another zone; SMTP key rotation; moving to trigger 1 and trigger 3.
+- Quarterly: a restore drill of the database to a separate instance, with the times recorded (Decision 5). Monthly: read the triggers. Before a second business: trigger 1's account question answered.
+- Cost per month (ap-south-1, on-demand, about $50 in all):
+
+  | Item | Monthly | Checked |
+  |---|---|---|
+  | m6g.medium | $18.47 | AWS price list, 2026-12-30 ($0.0253 an hour) |
+  | db.t4g.micro single-AZ | about $15.33 | not re-read here |
+  | Public IPv4 address | $3.65 | verified, $0.005 an hour |
+  | Storage, KMS, Secrets Manager, Route 53, alarms | the rest | not itemised |
+
+  The full design costs about $220 or more per environment (unverified; PADR-055 H estimated $400-450 for a one-clinic production set-up in 2026-10).
+
+### Security/Scalability Impact
+- Isolation is unchanged: the same roles, row-level security, grants and per-task AWS rights.
+- What the starter adds: containers cannot reach the server's role (IMDSv2, one hop); nothing is open but 80 and 443; the database has no route in or out except from the server. Against it: one key and one account mean one compromised administrator reaches everything, with no separate backup account to fall back on (Risk 2).
+- CloudTrail is not set up by the starter's code; whether the project account keeps a trail by default is unverified. To check before the first business data beyond Magnum's.
+- Scale: vertical only, on one server and one database, until triggers 2, 3 and 5.
+
+### Future Migration Path
+- **Fargate.** The same task definitions move to Fargate behind the ALB of `infra/modules/edge` (with WAF). Only where they run changes; the database stays where it is.
+- **Multi-AZ** is one value.
+- **Hyderabad copies.** They need an account that allows ap-south-2. AWS's page on project accounts (read 2026-12-30) shows the same Region rule after advanced features are switched on, so a standard AWS account is the likely way. It would also hold the PADR-058 B backup vault. Whether a project account can send backup copies to it is unverified; test it first. A cross-Region read replica (PADR-055 D, on its own trigger) needs RDS to stop managing the master password first: RDS cannot make a read replica of an instance whose master password it manages. Cross-Region automated backups are a separate feature and not affected.
+- **Back to t4g.small** when AWS has room and memory allows.
+- **Move to the full design** when trigger 1 fires: by snapshot restore into the new account, or in place if the account is kept.
+
+### Sources (read 2026-12-30)
+- Code: `infra/envs/starter` (`main.tf`, `compute.tf`, `data.tf`, `tasks.tf`, `alarms.tf`, `variables.tf`, `host/user-data.sh.tftpl`, `tests/environment.tftest.hcl`); `infra/modules/database`; `infra/modules/edge`; `infra/modules/services`; `infra/modules/mail`; `infra/README.md`, "The starter"; `tools/images/edge.Dockerfile`, `tools/images/Caddyfile`; `src/platform/http/routes/payment-hooks.ts`.
+- Decisions: Part 2 PADR-055 (275-405), PADR-058 (599-668), 753-757; `05e` 41-42, 119, 126-139; `05f` §3 (PADR-070), §51 (point 7); `AGENTS.md` 10, 27-28.
+- Status: `docs/build/TASKS-M15.md`, M15-S1; `docs/status/STAGE17.md`.
+- Vendors: AWS VPC pricing (public IPv4 $0.005 an hour), https://aws.amazon.com/vpc/pricing/; Route 53 health-check metrics only in US East (N. Virginia), https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/monitoring-health-checks.html; AWS managed policies for project accounts (the Region rule), https://docs.aws.amazon.com/accounts/latest/reference/scps-and-rcps-for-projects.html; RDS and Secrets Manager (no read replica with a managed master password), https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-secrets-manager.html; Let's Encrypt rate limits, https://letsencrypt.org/docs/rate-limits/; Vercel terms §4 (Hobby is personal or non-commercial only), https://vercel.com/legal/terms; AWS price list API for EC2 in Asia Pacific (Mumbai), read 2026-12-30.
+
+### Classification
+- Build for launch: the starter as applied on 2026-12-30; the quarterly restore drill; a swap metric in the heartbeat (trigger 2).
+- Design the seam now: Multi-AZ (one value); Fargate and ALB with the same task definitions; the account that allows Hyderabad, and the cross-Region copy and backup vault in it.
+- Not needed until measurements justify: WAF (trigger 4), a larger server or database (triggers 2 and 5), a second API copy (trigger 3).
