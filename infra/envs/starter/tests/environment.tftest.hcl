@@ -21,6 +21,8 @@ variables {
   domain_name           = "crm.example.com"
   alarm_email_addresses = ["owner@example.com"]
   service_token_key_id  = "key-1"
+  # set here, not left to the defaults: the test also reads a real terraform.tfvars in this folder
+  services_enabled = false
 }
 
 run "first_apply_without_programs" {
