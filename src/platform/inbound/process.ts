@@ -605,8 +605,9 @@ async function processGallabox(
         // a thread that was there before this message has its Contact from before it
         knownNumber: newThread ? thread.newContact === false : true,
         adClick: event.referral !== undefined,
-        // the thread's own ad, visit and id go to the lead only when they are this message's (a new thread, or what it joined)
-        fills: newThread || joined !== undefined,
+        // the thread's own ad and visit go to the lead only when they are this message's (a new thread, or a visit it joined); a
+        // new lead gets the id this message carried in any case (`joined.siteVisitorId`)
+        fills: newThread || joined?.visit !== undefined,
         sentAt,
         ...(joined
           ? {
