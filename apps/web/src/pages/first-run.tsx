@@ -76,7 +76,7 @@ function useStaffProbe() {
 function LocationForm({ like, onClose }: { like: LocationInfo; onClose: (added: boolean) => void }) {
   const [name, setName] = useState('');
   const [zone, setZone] = useState(like.time_zone);
-  const [missing, setMissing] = useState<{ name?: string }>({});
+  const [missing, setMissing] = useState<{ name?: string; zone?: string }>({});
   const write = useWrite<{ name: string; country_code: string; time_zone: string }, unknown>({
     resource: 'locations',
     place: (field) => (['name', 'time_zone'].includes(field) ? field : null),
@@ -93,6 +93,7 @@ function LocationForm({ like, onClose }: { like: LocationInfo; onClose: (added: 
   const submit = async () => {
     const problems = {
       ...(name.trim() ? {} : { name: t('firstRun.location.nameRequired', 'Enter a name for the Location.') }),
+      ...(zone ? {} : { zone: t('firstRun.location.zoneRequired', 'Pick a time zone from the list.') }),
     };
     setMissing(problems);
     if (Object.keys(problems).length > 0) return;
@@ -136,7 +137,11 @@ function LocationForm({ like, onClose }: { like: LocationInfo; onClose: (added: 
           )}
           value={zone}
           countryCode={like.country_code}
-          onChange={setZone}
+          onChange={(z) => {
+            setZone(z);
+            setMissing((m) => ({ ...m, zone: undefined }));
+          }}
+          error={missing.zone}
           isRequired
         />
       </Suspense>
