@@ -203,9 +203,11 @@ export function createLeadIntake(deps: {
       }
 
       const matches = new Set<string>();
-      if (phone !== undefined)
+      // M15-S7: a lead from a chat belongs to the thread's own Contact (the inbound identity already decided it); never matched again
+      if (req.chat !== undefined) matches.add(req.chat.contactId);
+      else if (phone !== undefined)
         for (const id of await findContactsByPoint(tx, { kind: 'phone', value: phone })) matches.add(id);
-      if (email !== undefined)
+      if (email !== undefined && req.chat === undefined)
         for (const id of await findContactsByPoint(tx, { kind: 'email', value: email })) matches.add(id);
       let contactId = matches.size === 1 ? [...matches][0] : undefined;
       let newContact = false;
@@ -213,8 +215,11 @@ export function createLeadIntake(deps: {
       if (contactId !== undefined) {
         const existing = await getContact(tx, contactId);
         // an erased or merged match is never the person (the module answers it as gone): make a new Contact instead
-        if (!existing || existing.status !== 'active') contactId = undefined;
-        else contactLocation = existing.locationId;
+        if (existing?.status !== 'active') {
+          // the thread's Contact went between the thread and here (an erasure waits on its lock, so this is a fault): retry
+          if (req.chat !== undefined) throw new Error('chat_contact_gone');
+          contactId = undefined;
+        } else contactLocation = existing.locationId;
       }
       const locationId = mapped?.id ?? contactLocation ?? first?.id;
       if (locationId === undefined) throw new Error('no_location'); // a tenant without a Location: retry, then dead
@@ -274,10 +279,22 @@ export function createLeadIntake(deps: {
         // M16-08f F2a: a request the person made here (a form, a webhook, a Meta lead form), written once with the lead; the
         // only writer, so a lead typed by staff or sent through the public API never has it
         // (not when the time of the request could not be proven: a webhook's mapped "submitted at" missing or unusable)
-        ...(req.requestNotProven ? {} : { requestChannel: req.channel }),
+        // M15-S7: a chat has no request channel of its own yet (the column takes website, webhook and meta_form only)
+        ...(req.requestNotProven || req.channel === 'whatsapp' ? {} : { requestChannel: req.channel }),
         // only a Meta lead id is kept as one; a website's submission id is the page's own (its entry is the dedupe)
         ...(req.channel === 'meta_form' && REF.test(req.leadRef)
           ? { identifiers: { metaLeadId: req.leadRef } }
+          : {}),
+        // M15-S7: the website marks and the New / Returning label of a lead from a chat, written with the lead
+        ...(req.chat
+          ? {
+              siteMarks: {
+                siteVisitorId: req.chat.siteVisitorId,
+                whatsappRef: req.chat.whatsappRef,
+                returningKind: req.chat.returningKind,
+                sameVisitorLeadId: req.chat.sameVisitorLeadId,
+              },
+            }
           : {}),
       });
 
