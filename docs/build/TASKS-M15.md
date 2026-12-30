@@ -538,13 +538,14 @@ cause is on their side (owner, 2026-12-30).
 - [x] Sends (round 4): a connection whose tenant does not hold its channel's claim never sends while ANOTHER tenant holds it. The send item asks the router (`channelHeldElsewhere`
   port, `activeChannelClaim`) in its own transaction before the attempt is marked pending, and the attempt FAILS `no_connection` (the existing refusal, no new Problem code); the card keeps
   "waiting for template". A send request cannot ask the router (it runs inside the caller's transaction), so the refusal is at run time, before any provider call.
-- [x] Same-tenant reconnect (round 4, final review L-1 and L-2): connecting a channel again while the business's own WAITING connection exists replaces it. The check runs under the
+- [x] Same-tenant reconnect (round 4, final review L-1 and L-2; code done, tests written, not run): connecting a channel again while the business's own WAITING connection exists replaces it. The check runs under the
   tenant-and-channel lock; the old connection is removed only after the new one is fully registered (a failed connect leaves it as it was), as a disconnect does (routes, then the row, under
   the same lock), but the tenant's channel claim stays for the new connection. Its unprocessed messages are queued again, and the processing hands a removed Gallabox connection's messages to
-  the live connection of the same channel (`connectionOf` in `src/platform/inbound/process.ts`). Its webhook and secret go last, best effort. A live connection whose channel the business holds
-  still refuses (`channel_unavailable`).
+  the live connection of the same channel (`connectionOf` in `src/platform/inbound/process.ts`); the replaced row keeps the route of a rotation in progress, so what arrived there finds it
+  too. Its webhook and secret go last, best effort. A live connection whose channel the business holds still refuses (`channel_unavailable`). Removing a connection releases the channel claim
+  only when no other live connection of the business uses the channel, so a live sibling's claim is never stripped.
 - [x] Final review M-2: a claim takes the tenant-and-channel lock, then reads the connection row again `for update` and claims only a live one; a removal (`markRemoved`) takes the same lock.
-  A removal racing a claim leaves no orphan claim.
+  A removal racing a claim leaves no orphan claim (code done; the test holds the lock from a second session so the removal lands between the claim's read and its claim; written, not run).
 - [x] Review L-2: the same-tenant duplicate check and the claim run under a transaction advisory lock on tenant + channel; a failed waiting connect releases only its own routes, never a channel
   claim it did not make. Review L-5: one helper (`activeChannelClaim(s)` in `src/platform/inbound/index.ts`) for "the active claim of channel X", used by the connect, the claim, the settings
   card, the health check and the webhook. Review L-1: the move-connections check names `no_templates` (`keys: 'no_templates'`, refusal `keys_no_templates`) and still never moves an unproven channel.
@@ -563,10 +564,11 @@ cause is on their side (owner, 2026-12-30).
 - [x] Contract: the connect description names the causes and the waiting connect; `waiting_for_template` (optional boolean) on `WhatsAppConnection` and `WhatsAppConnectionDetail`; types
   regenerated. Adding an optional response property is not a breaking change for oasdiff.
 - [x] Test: `test/gallabox-connect-check.test.ts` (the three causes and nothing kept; keys whose templates name another channel, top-level or nested, cannot claim it; a forged message naming B's
-  channel never claims and never changes A's card; B connecting with a template later succeeds; A's messages for B's channel are then dropped; A's health check is refused quietly and A's card is
+  channel never claims and never changes A's card; B connecting with a template later succeeds; A's messages for B's channel are then parked as `wrong_channel` (the parked row is checked); A's health check is refused quietly and A's card is
   unchanged; the health check, and the template sync, claim a waiting channel once a template naming it appears; a waiting connection cannot send once another business holds the
   channel; a reconnect replaces a waiting connection and a claimed one still refuses; templates that name no channel and several health checks pause and alert nothing; a removal racing a
-  claim leaves no orphan claim). Not run (owner's rule):
+  claim leaves no orphan claim; a replaced connection's unprocessed message is processed on the new connection; a reconnect whose webhook registration fails leaves the waiting
+  connection live and waiting; removing one connection never strips a live sibling's claim). Not run (owner's rule):
   `npx vitest run test/gallabox-connect-check.test.ts test/gallabox-client.test.ts test/gallabox-connection.test.ts test/whatsapp-settings-api.test.ts test/messaging-templates.test.ts test/move-connections.test.ts test/move-connections-cli.test.ts`
   (`test/messaging-templates.test.ts`: "an account with no template is neutral" and "after a good reading ... counts as an error step".)
 - [x] For the test-writer: `test/whatsapp-settings-api.test.ts` line 327 expects `not_found` for keys that do not own the channel (commit 22175a42).

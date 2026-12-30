@@ -28,10 +28,14 @@ import {
   healthKind,
   listSettingsConnections,
   type MessagingCheckDeps,
+  MessagingError,
+  parkedEvent,
+  parseGallaboxInbound,
   registerMessagingKinds,
   removeConnection,
   scheduleHealthCheck,
   scheduleTemplateSync,
+  setConnectionPaused,
   templateSyncKind,
 } from '../src/platform/messaging/index.ts';
 import { createSendPath, type SendDeps, sendKind } from '../src/platform/messaging/send.ts';
@@ -306,6 +310,18 @@ describe('the Gallabox connect check (M15-S5)', () => {
     expect((await post(tokenA, message(FAKE_CHANNEL, 'gb-forged-2'))).status).toBe(200);
     expect(await stored(A.tenantId)).toBe(1);
     expect(await queued(A.tenantId)).toBe(1);
+    // ... and parked as `wrong_channel`, under the keyed hash of its message id only (review L-4)
+    const hash = parkedEvent(
+      parseGallaboxInbound(message(FAKE_CHANNEL, 'gb-forged-2')),
+      'wrong_channel',
+      PARK_KEY,
+    ).messageIdHash;
+    expect(hash).toBeTruthy();
+    const parked = await (await t.raw('postgres')).query(
+      "select count(*)::int as n from inbound.parked_notification where system = 'gallabox' and vendor_event_id = $1",
+      [hash],
+    );
+    expect(parked.rows[0].n).toBe(1);
 
     // A's own health check now sees the template too (same account): the claim is refused quietly, and A's card is
     // the same as before it was tried
@@ -462,23 +478,95 @@ describe('the Gallabox connect check (M15-S5)', () => {
     expect(await card(A.tenantId, waiting.id)).toEqual({ status: 'active', waitingForTemplate: true });
   });
 
-  it('M-2: a removal racing a claim leaves no orphan claim', async () => {
+  it("M-2: a removal that lands between a claim's first read and its claim is seen: no orphan claim", async () => {
     const d = deps(new WatchedSecrets());
-    for (let i = 0; i < 5; i++) {
-      const channelId = `chan-race-${i}`;
-      fake.clearTemplates();
-      fake.channelId = channelId;
-      const waiting = await connectGallabox(d, A.tenantId, request({ channelId }));
-      await Promise.allSettled([
-        removeConnection(d, A.tenantId, waiting.id),
-        claimProvenChannel({ db: t.db }, A.tenantId, waiting.id),
-      ]);
-      // whichever came first, the removed connection holds no claim
-      expect(await card(A.tenantId, waiting.id)).toEqual({
-        status: undefined,
-        waitingForTemplate: undefined,
-      });
-      expect(await claims(A.tenantId)).not.toContain(channelId);
+    fake.clearTemplates();
+    fake.channelId = 'chan-race-1';
+    const waiting = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-race-1' }));
+    // hold the tenant-and-channel lock from a second session, so the claim stops right after its first read
+    const holder = await t.raw('postgres');
+    const key = `gallabox_channel:${A.tenantId}:chan-race-1`;
+    await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key]);
+    const claim = claimProvenChannel({ db: t.db }, A.tenantId, waiting.id);
+    for (let i = 0; i < 200; i++) {
+      const w = await holder.query(
+        "select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted",
+      );
+      if (w.rows[0].n > 0) break;
+      await new Promise((r) => setTimeout(r, 10));
     }
+    // the removal lands now (as markRemoved writes it), while the claim waits
+    await holder.query("update inbound.whatsapp_connection set status = 'removed' where id = $1", [
+      waiting.id,
+    ]);
+    await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key]);
+    expect(await claim).toBe('gone');
+    expect(await claims(A.tenantId)).not.toContain('chan-race-1');
+  });
+
+  it("L-2: a replaced waiting connection's unprocessed message is processed on the new connection", async () => {
+    const d = deps(new WatchedSecrets());
+    fake.clearTemplates();
+    fake.channelId = 'chan-move-1';
+    const first = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-move-1' }));
+    const tokenFirst = lastToken();
+    // paused, so what arrives is stored and not processed
+    await setConnectionPaused(d, A.tenantId, first.id, true);
+    expect((await post(tokenFirst, message('chan-move-1', 'gb-move-1'))).status).toBe(200);
+    // the business connects the number again, now with a template naming it: the waiting one is replaced
+    fake.addTemplate('welcome', 'en', 'UTILITY', 'approved');
+    const second = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-move-1' }));
+    const pool = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'w-inbox', concurrency: 1 });
+    for (let i = 0; i < 6; i++) if ((await pool.runOnce()).length === 0) break;
+    const conv = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .selectFrom('inbound.whatsapp_conversation')
+        .select('connection_id')
+        .where('connection_id', 'in', [first.id, second.id])
+        .execute(),
+    );
+    expect(conv.map((c) => c.connection_id)).toEqual([second.id]);
+  });
+
+  it('L-1: a reconnect whose webhook registration fails leaves the waiting connection live and waiting', async () => {
+    const d = deps(new WatchedSecrets());
+    fake.clearTemplates();
+    fake.channelId = 'chan-fail-1';
+    const first = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-fail-1' }));
+    fake.addTemplate('welcome', 'en', 'UTILITY', 'approved');
+    const failing: ConnectDeps = {
+      ...d,
+      channelFromCredentials: (c) => ({
+        ...d.channelFromCredentials(c),
+        registerWebhook: async () => {
+          throw new MessagingError('unavailable');
+        },
+      }),
+    };
+    expect(await codeOf(connectGallabox(failing, A.tenantId, request({ channelId: 'chan-fail-1' })))).toBe(
+      'provider_failed',
+    );
+    expect(await card(A.tenantId, first.id)).toEqual({ status: 'active', waitingForTemplate: true });
+    expect(await claims(A.tenantId)).not.toContain('chan-fail-1');
+  });
+
+  it('removing one connection never strips the channel claim a live sibling uses', async () => {
+    const d = deps(new WatchedSecrets());
+    fake.clearTemplates();
+    fake.channelId = 'chan-sib-1';
+    fake.addTemplate('welcome', 'en', 'UTILITY', 'approved');
+    const holderConn = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-sib-1' }));
+    expect(await claims(A.tenantId)).toContain('chan-sib-1');
+    // a sibling on the same channel (as for a moment during a replace), made on another channel and moved over
+    fake.clearTemplates();
+    fake.channelId = 'chan-sib-2';
+    const sibling = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-sib-2' }));
+    await (await t.raw('postgres')).query(
+      "update inbound.whatsapp_connection set provider_channel_id = 'chan-sib-1' where id = $1",
+      [sibling.id],
+    );
+    await removeConnection(d, A.tenantId, sibling.id);
+    expect(await claims(A.tenantId)).toContain('chan-sib-1');
+    expect(await card(A.tenantId, holderConn.id)).toEqual({ status: 'active', waitingForTemplate: false });
   });
 });
