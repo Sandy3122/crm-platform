@@ -4924,5 +4924,9 @@
   "notices.showAll": "3sq",
   "notices.showLess": "3sr",
   "notices.showMore": "3ss",
-  "notices.untilLabel": "3st"
+  "notices.untilLabel": "3st",
+  "whatsapp.error.accountNotFound": "3su",
+  "whatsapp.error.keysRefusedConnect": "3sv",
+  "whatsapp.error.providerFailedConnect": "3sw",
+  "whatsapp.templates.noneApproved": "3sx"
 }
