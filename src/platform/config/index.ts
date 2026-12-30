@@ -84,8 +84,10 @@ export interface Config {
    */
   webhookLocalReceivers?: string[] | undefined;
   /**
-   * The Unite API hosts (UNITE_SANDBOX_URL, UNITE_PRODUCTION_URL). No default: a host is named on purpose, and
-   * without one the polls hold quietly (the sandbox host is in the research notes; production is given at go-live).
+   * The Unite API hosts as the server sets them (UNITE_SANDBOX_URL, UNITE_PRODUCTION_URL). M15-S2: they are the middle step
+   * of the live lookup (src/platform/settings/unite-hosts.ts): an owner's value in the operator console comes first, these
+   * next, then the built-in host, which only the sandbox has (https://ucexternalapiprod.uniteuae.care). Production has no
+   * built-in host (Unite gives it at go-live): with neither set, its polls hold quietly.
    */
   unite?: { sandboxUrl: string | undefined; productionUrl: string | undefined };
   /**

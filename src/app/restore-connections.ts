@@ -54,7 +54,19 @@ export function moveConnectionDeps(o: MoveConnectionOptions): ConnectTargetDeps 
     db,
     clock,
     // M15-S2: the same live hosts as the worker (console -> server -> built in)
-    { hosts: uniteHostResolver({ db, clock, server: o.config.unite }), ...(secrets ? { secrets } : {}) },
+    {
+      hosts: uniteHostResolver({
+        db,
+        clock,
+        server: o.config.unite,
+        // a code only, never a host or a value
+        onReadError: (code) =>
+          logger
+            .with({ tenantId: 'platform', correlationId: 'move-connections' })
+            .warn('unite.hosts_read_failed', { error_code: code }),
+      }),
+      ...(secrets ? { secrets } : {}),
+    },
     { logger, ...(secrets ? { secrets } : {}), ...(publicBaseUrl ? { publicBaseUrl } : {}) },
   );
   const { registry } = runtime;
