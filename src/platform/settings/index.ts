@@ -175,3 +175,21 @@ export async function savePlatformKey(
   }
   return { name: input.name, set: true, changedAt: input.at.toISOString() };
 }
+
+export {
+  checkUniteHost,
+  setUniteHost,
+  UNITE_BUILT_IN_SANDBOX_URL,
+  UNITE_DOMAINS,
+  UNITE_ENVIRONMENTS,
+  UNITE_HOST_CACHE_MS,
+  UNITE_HOST_SETTING,
+  type UniteEnvironment,
+  type UniteHostProblem,
+  UniteHostRefused,
+  type UniteHostResolver,
+  type UniteHostResolverOptions,
+  type UniteHostSource,
+  type UniteHostView,
+  uniteHostResolver,
+} from './unite-hosts.ts';
