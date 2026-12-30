@@ -14,19 +14,19 @@
 //   5 the provider's webhook id is recorded.
 // A failure after step 2 undoes what was done (secret removed, claim released), then reports one fixed code.
 //
-// M15-S5 (owner's choice, 2026-12-30: "connect, confirm on first message"). Keys that work on an account that lists no
-// template at all cannot prove they own the channel id that was typed. Such a connect is saved WITHOUT the channel claim
-// (the `gallabox_channel` route of step 3): the connection is "waiting for the first message". Its token route and its
-// webhook exist, so the provider can deliver to it, but it never touches the global channel route, so it can neither block
-// another business's channel nor learn whether one is held (no `channel_unavailable` from another tenant). The first
-// `Message.Received` that arrives through THIS connection's own token, with its account and channel ids, proves the
-// channel: `confirmChannelOnFirstMessage` claims it then, and only then are the stored messages processed. A claim that
-// clashes keeps it waiting (an operations log line, nothing to the business). "Waiting" is the absence of this tenant's
-// active channel route: no new column.
+// M15-S5 (owner, 2026-12-30: warn, don't block, stay safe). The proof that keys own a channel is a template that NAMES
+// the channel, read with those keys; a message never counts as proof (anyone holding a token could forge one). Keys that
+// work but see no such template are saved WITHOUT the channel claim (the `gallabox_channel` route of step 3): the
+// connection waits for a template. It never touches the global channel route, so it can neither block another business's
+// channel nor learn whether one is held (no `channel_unavailable` from another tenant). The claim is made out of band by
+// `claimProvenChannel`, called by the periodic template sync and health check when they see the proof with the
+// connection's OWN keys. A claim another business holds is refused quietly: the connection keeps waiting and looks the
+// same as one not tried yet. Messages of a waiting connection are processed in its own tenant as usual; the webhook drops
+// those of a channel another tenant holds. "Waiting" is the absence of the tenant's active channel claim: no new column.
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
-import { connectRoute, disconnectRoute } from '../inbound/index.ts';
+import { activeChannelClaim, connectRoute, disconnectRoute } from '../inbound/index.ts';
 import { enqueueInboxProcessing } from '../inbound/process.ts';
 import type { Logger } from '../log/index.ts';
 import { SecretError, type SecretStore } from '../secrets/index.ts';
@@ -160,17 +160,26 @@ async function checkKeys(channel: MessagingChannel): Promise<'claim' | 'wait'> {
   throw new ConnectionError('keys_refused');
 }
 
-/** Whether this tenant holds the channel's claim (its active `gallabox_channel` route; RLS shows only its own rows). */
-export async function channelClaimedIn(tx: TenantTx, channelId: string): Promise<boolean> {
-  if (!channelId) return false;
-  const r = await tx.db
-    .selectFrom('inbound.route')
+/**
+ * One tenant and one channel at a time (review L-2): the same-tenant duplicate check and the claim of a channel run under
+ * this transaction lock, so two connects (or a connect and a claim) of the same channel cannot both pass the check.
+ */
+async function lockTenantChannel(tx: TenantTx, channelId: string): Promise<void> {
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`gallabox_channel:${tx.tenantId}:${channelId}`}, 0))`.execute(
+    tx.db,
+  );
+}
+
+/** Whether this tenant already has a live Gallabox connection to the channel (its own rows only, RLS). */
+async function liveConnectionOf(tx: TenantTx, channelId: string, except?: string): Promise<boolean> {
+  let q = tx.db
+    .selectFrom('inbound.whatsapp_connection')
     .select('id')
-    .where('system', '=', 'gallabox_channel')
-    .where('external_id', '=', channelId)
-    .where('status', '=', 'active')
-    .executeTakeFirst();
-  return r !== undefined;
+    .where('provider', '=', 'gallabox')
+    .where('provider_channel_id', '=', channelId)
+    .where('status', '<>', 'removed');
+  if (except !== undefined) q = q.where('id', '<>', except);
+  return (await q.executeTakeFirst()) !== undefined;
 }
 
 /** Connect a Gallabox channel to a tenant. Returns the view of the new connection. */
@@ -262,9 +271,9 @@ export async function connectGallaboxStored(
 }
 
 /**
- * Steps 3 to 6 of a connect, shared by both entry points: the secret is stored, the keys were checked. `claimChannel`
- * false (M15-S5, no template to prove the channel): the channel route is NOT claimed; only this tenant's own connections
- * are looked at for a duplicate, so the answer never depends on another tenant.
+ * Steps 3 to 6 of a connect, shared by both entry points: the secret is stored, the keys were checked. A second live
+ * connection of the same tenant to the channel is refused (under the tenant-and-channel lock). `claimChannel` false
+ * (M15-S5, no template names the channel): the channel route is NOT claimed, so the answer never depends on another tenant.
  */
 async function claimAndRegister(
   deps: ConnectDeps,
@@ -287,19 +296,11 @@ async function claimAndRegister(
     claim = await deps.db.withConnector(tenantId, async (tx) => {
       // first and in here, so nothing is ever saved into a clinic that was closed meanwhile (M12-06d)
       goOn(await savingStandingIn(tx, work));
-      // the channel first: a channel another tenant holds clashes here, and only here
+      // a second live connection of THIS tenant to the channel is refused (its own data: nothing about another tenant)
+      await lockTenantChannel(tx, req.channelId);
+      if (await liveConnectionOf(tx, req.channelId)) throw new ConnectionError('channel_unavailable');
+      // the channel claim: a channel another tenant holds clashes here, and only here (never for a waiting connect)
       if (claimChannel) await connectRoute(tx, 'gallabox_channel', req.channelId);
-      else if (
-        // waiting for the first message: a second live connection of THIS tenant to the channel is still refused
-        (await tx.db
-          .selectFrom('inbound.whatsapp_connection')
-          .select('id')
-          .where('provider', '=', 'gallabox')
-          .where('provider_channel_id', '=', req.channelId)
-          .where('status', '<>', 'removed')
-          .executeTakeFirst()) !== undefined
-      )
-        throw new ConnectionError('channel_unavailable');
       const routeId = await connectRoute(tx, 'gallabox', digest);
       const row = await tx.db
         .insertInto('inbound.whatsapp_connection')
@@ -363,7 +364,8 @@ async function claimAndRegister(
   } catch {
     if (registeredWebhookId !== undefined)
       await takeWebhookBack(deps, tenantId, claim.connectionId, channel, registeredWebhookId);
-    await release(deps, tenantId, claim, secretRef, req.channelId);
+    // only a claim this connect made is released: a waiting connect never drops anybody's claim (review L-2)
+    await release(deps, tenantId, claim, secretRef, claimChannel ? req.channelId : undefined);
     throw new ConnectionError('provider_failed');
   }
 
@@ -372,18 +374,21 @@ async function claimAndRegister(
   return view;
 }
 
-/** Undo a claim: the route is disconnected, the connection is marked removed, the secret is deleted. */
+/**
+ * Undo a claim: the route is disconnected, the connection is marked removed, the secret is deleted. `claimedChannel`: the
+ * channel id whose claim THIS connect made; undefined for a waiting connect, which leaves every channel claim alone.
+ */
 async function release(
   deps: ConnectDeps,
   tenantId: string,
   claim: { connectionId: string; routeId: string },
   secretRef: string,
-  channelId: string,
+  claimedChannel: string | undefined,
 ): Promise<void> {
   await deps.db
     .withConnector(tenantId, async (tx) => {
       await disconnectRoute(tx, claim.routeId, deps.clock);
-      await disconnectChannelRoute(tx, channelId, deps.clock);
+      if (claimedChannel !== undefined) await disconnectChannelRoute(tx, claimedChannel, deps.clock);
       await tx.db
         .updateTable('inbound.whatsapp_connection')
         .set({ status: 'removed' })
@@ -398,14 +403,8 @@ async function release(
 
 /** Release the channel route of a connection (this tenant's own, by the tenant context), so the channel is free again. */
 async function disconnectChannelRoute(tx: TenantTx, channelId: string, clock: Clock): Promise<void> {
-  const r = await tx.db
-    .selectFrom('inbound.route')
-    .select('id')
-    .where('system', '=', 'gallabox_channel')
-    .where('external_id', '=', channelId)
-    .where('status', '=', 'active')
-    .executeTakeFirst();
-  if (r) await disconnectRoute(tx, r.id, clock);
+  const r = await activeChannelClaim(tx, channelId);
+  if (r) await disconnectRoute(tx, r.routeId, clock);
 }
 
 const VIEW_COLUMNS = [
@@ -557,75 +556,63 @@ export async function setConnectionPaused(
   );
   if (updated.numUpdatedRows !== 1n) throw new ConnectionError('not_found');
   if (paused) return;
-  await processWaitingMessages(deps, tenantId, connectionId, stored.routeId, stored.channelId);
-}
-
-/**
- * Queue the processing of what a connection stored and did not process (while paused, or while waiting for its first
- * message). M15-S5: nothing is processed for a connection whose channel this tenant has not claimed yet.
- */
-async function processWaitingMessages(
-  deps: Pick<ConnectDeps, 'db' | 'registry' | 'clock'>,
-  tenantId: string,
-  connectionId: string,
-  routeId: string,
-  channelId: string,
-): Promise<void> {
   await deps.db.withTenant(tenantId, async (tx) => {
-    if (!(await channelClaimedIn(tx, channelId))) return;
+    // what arrived while paused, on the current route and on the one of a rotation in progress
+    const routes = (await tx.db
+      .selectFrom('inbound.whatsapp_connection')
+      .select(['route_id', 'previous_route_id'])
+      .where('id', '=', connectionId)
+      .executeTakeFirst()) ?? { route_id: stored.routeId, previous_route_id: null };
     const waiting = await tx.db
       .selectFrom('inbound.inbox')
       .select('id')
-      .where('route_id', 'in', [routeId])
+      .where(
+        'route_id',
+        'in',
+        [routes.route_id, routes.previous_route_id].filter((r): r is string => r !== null),
+      )
       .where('processed', '=', false)
       .execute();
     for (const e of waiting) await enqueueInboxProcessing(tx, deps.registry, deps.clock, e.id, connectionId);
   });
 }
 
-/** What the first-message confirmation did (M15-S5): an id-free code for the caller's log line. */
-export type ChannelConfirmation = 'claimed' | 'already_claimed' | 'refused' | 'gone';
+/** What a claim attempt did (M15-S5): an id-free code for the caller's log line and counter. */
+export type ChannelClaimOutcome = 'claimed' | 'already_claimed' | 'refused' | 'gone';
 
 /**
- * M15-S5: the first `Message.Received` of a connection that waits for it arrived through THIS connection's own token, with
- * its account and channel ids (the caller has checked both, `checkInbound`). That proves the channel: it is claimed now in
- * the global channel route, and the messages the connection stored meanwhile are queued for processing (when it is not
- * paused). A claim another tenant holds answers `refused` and changes nothing: the connection keeps waiting and nothing
- * about the other tenant is told to anyone (the caller logs a code only). Safe to call again: a claim already held is
- * `already_claimed`.
+ * M15-S5: claim the channel of a connection that waits for its proof. Called ONLY by the template sync and the health
+ * check, right after they read, with the connection's OWN keys, a template that names this channel (`health().ok`);
+ * never from anything a webhook says. Under the tenant-and-channel lock: a removed connection, or another live connection
+ * of the tenant to the channel, is `gone`; a claim this tenant holds is `already_claimed`. A claim another tenant holds
+ * is `refused`, and nothing changes: the connection keeps waiting and looks the same as one not tried yet (no probe).
  */
-export async function confirmChannelOnFirstMessage(
-  deps: Pick<ConnectDeps, 'db' | 'registry' | 'clock'>,
+export async function claimProvenChannel(
+  deps: Pick<ConnectDeps, 'db'>,
   tenantId: string,
   connectionId: string,
-): Promise<ChannelConfirmation> {
-  const stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, connectionId));
-  if (!stored?.channelId) return 'gone';
-  let outcome: ChannelConfirmation;
+): Promise<ChannelClaimOutcome> {
   try {
-    outcome = await deps.db.withConnector(tenantId, async (tx) => {
-      const live = await tx.db
+    return await deps.db.withConnector(tenantId, async (tx): Promise<ChannelClaimOutcome> => {
+      const c = await tx.db
         .selectFrom('inbound.whatsapp_connection')
-        .select('id')
+        .select(['provider_channel_id'])
         .where('id', '=', connectionId)
+        .where('provider', '=', 'gallabox')
         .where('status', '<>', 'removed')
         .executeTakeFirst();
-      if (!live) return 'gone';
-      if (await channelClaimedIn(tx, stored.channelId)) return 'already_claimed';
-      await connectRoute(tx, 'gallabox_channel', stored.channelId);
+      const channelId = c?.provider_channel_id;
+      if (!channelId) return 'gone';
+      await lockTenantChannel(tx, channelId);
+      if (await activeChannelClaim(tx, channelId)) return 'already_claimed';
+      if (await liveConnectionOf(tx, channelId, connectionId)) return 'gone';
+      await connectRoute(tx, 'gallabox_channel', channelId);
       return 'claimed';
     });
   } catch (e) {
-    if (!isUniqueViolation(e)) throw e;
-    // the same tenant may have claimed it at the same moment (two first messages): that is a claim held, not a refusal
-    outcome = (await deps.db.withTenant(tenantId, (tx) => channelClaimedIn(tx, stored.channelId)))
-      ? 'already_claimed'
-      : 'refused';
+    if (isUniqueViolation(e)) return 'refused';
+    throw e;
   }
-  if (outcome === 'refused' || outcome === 'gone') return outcome;
-  if (stored.status === 'active')
-    await processWaitingMessages(deps, tenantId, connectionId, stored.routeId, stored.channelId);
-  return outcome;
 }
 
 /**

@@ -2,7 +2,7 @@
 // The Gallabox client (M4-04) and the one outbound send path (M4-07) are added behind and on top of this.
 
 export type {
-  ChannelConfirmation,
+  ChannelClaimOutcome,
   ConnectDeps,
   ConnectionErrorCode,
   ConnectionView,
@@ -11,8 +11,7 @@ export type {
 } from './connection.ts';
 export {
   ConnectionError,
-  channelClaimedIn,
-  confirmChannelOnFirstMessage,
+  claimProvenChannel,
   connectGallabox,
   connectGallaboxStored,
   connectionAlert,
