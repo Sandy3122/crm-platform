@@ -31,6 +31,7 @@ import {
 } from '../../platform/fields/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { whatsappTrackingReady } from '../../platform/inbound/websites.ts';
 import type { ParameterTemplate } from '../../platform/parameters/index.ts';
 import { type FieldCatalogue, Grants } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
@@ -1499,6 +1500,14 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     .where('inquiry_id', 'in', ids)
     .returning('inquiry_id')
     .execute();
+  // M15-S7 (PADR-105): another lead's "same website visitor as lead ..." no longer names an erased lead (schema 108; the
+  // label itself stays, it says nothing about the erased person)
+  if (await whatsappTrackingReady(c.tx))
+    await c.tx.db
+      .updateTable('inquiry.first_touch_identifier')
+      .set({ same_visitor_lead_id: null })
+      .where('same_visitor_lead_id', 'in', ids)
+      .execute();
   // M16-03a: after the identifier rows, in the order the 90-day deletion takes them (so neither waits for the other in a circle)
   const others = await c.tx.db
     .deleteFrom('inquiry.touch_click_id')

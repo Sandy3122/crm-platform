@@ -158,6 +158,8 @@ export async function websiteWhatsappReady(tx: TenantTx): Promise<boolean> {
   whatsappColumns = (r.rows[0]?.v ?? 0) >= 108;
   return whatsappColumns;
 }
+/** The same question for code outside the website settings (the erasure, the inbox): does the database hold schema 108? */
+export const whatsappTrackingReady = websiteWhatsappReady;
 
 const refuse = (field: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code: 'invalid' }] });
