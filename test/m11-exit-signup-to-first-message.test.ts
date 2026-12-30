@@ -232,6 +232,11 @@ describe('M11-17 exit: a new clinic from signup to its first message to a patien
     expect(locations[0]).toMatchObject({ name: CLINIC_A, country_code: 'AE', time_zone: 'Asia/Dubai' });
     locationA = locations[0].id;
     expect(ok(await call(A.cookie, 'GET', '/v1/usage'), 200).plan).toBe('plan1');
+    // "make leads from new WhatsApp chats" (on by default since M15-S7-4) off through the business's own setting: this story
+    // is about the first message, and counts the business's records (the chat lead is proved in whatsapp-chat-lead.test.ts)
+    expect(
+      ok(await call(A.cookie, 'PUT', '/v1/integrations/whatsapp/chat-leads', { make_leads: false }), 200),
+    ).toEqual({ make_leads: false });
   });
 
   it('step 2: the admin connects WhatsApp, maps the Location and categorizes the template; it becomes sendable', async () => {
