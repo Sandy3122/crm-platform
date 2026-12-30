@@ -39,8 +39,10 @@ export type ConnectionErrorCode =
   | 'invalid_input' // a field is missing or the wrong shape
   | 'keys_refused' // the provider did not accept the key pair
   | 'channel_unavailable' // the channel is already connected (here or to another tenant): one answer for both
-  | 'provider_failed' // the provider could not register the webhook
-  | 'not_found'; // no such connection in this tenant (another tenant's id answers the same)
+  | 'provider_failed' // the provider could not be reached on the keys check (M15-S5), or could not register the webhook
+  // no such connection in this tenant (another tenant's id answers the same); on a connect (M15-S5): the provider does not
+  // know the account or the channel, or the keys see only another channel's or account's templates
+  | 'not_found';
 
 export class ConnectionError extends Error {
   readonly code: ConnectionErrorCode;
@@ -132,6 +134,21 @@ function validate(req: ConnectRequest): void {
 
 const callbackUrl = (base: string, token: string): string => `${base}/webhooks/gallabox/${token}`;
 
+/**
+ * Step 1 of a connect, the keys check (M15-S5): the provider's three failures are three codes, so the business is told
+ * what to fix: wrong keys (`keys_refused`), an account or channel the provider does not know or that is not these keys'
+ * (`not_found`), the provider not reachable (`provider_failed`, try again). An adapter that gives no cause stays
+ * `keys_refused`, as before. A channel with no approved template is NOT a failure: it connects, and the template list
+ * warns (the owner's rule: warn and let the business go on).
+ */
+async function checkKeys(channel: MessagingChannel): Promise<void> {
+  const health = await channel.health();
+  if (health.ok) return;
+  if (health.problem === 'not_found') throw new ConnectionError('not_found');
+  if (health.problem === 'unavailable') throw new ConnectionError('provider_failed');
+  throw new ConnectionError('keys_refused');
+}
+
 /** Connect a Gallabox channel to a tenant. Returns the view of the new connection. */
 export async function connectGallabox(
   deps: ConnectDeps,
@@ -147,7 +164,7 @@ export async function connectGallabox(
     accountId: req.accountId,
     channelId: req.channelId,
   });
-  if (!(await channel.health()).ok) throw new ConnectionError('keys_refused');
+  await checkKeys(channel);
 
   // 2. the key pair goes into the secret store as one secret; only its reference is kept
   const secretRef = await deps.secrets.put(
@@ -201,7 +218,7 @@ export async function connectGallaboxStored(
       { accountId: req.accountId, channelId: req.channelId },
       tenantId,
     );
-    if (!(await channel.health()).ok) throw new ConnectionError('keys_refused');
+    await checkKeys(channel);
   } catch (e) {
     await removeSecret();
     // a secret store that cannot read the pair, or anything else unexpected before the claim: one fixed code
