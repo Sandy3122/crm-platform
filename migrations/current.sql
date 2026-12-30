@@ -11,7 +11,7 @@
 -- The build that uses the column still runs on schema 106 (it reads the column inside a try and falls back to the server
 -- setting), so SUPPORTED_SCHEMA.min may stay 106 when this is committed; only `latest` moves.
 -- Each statement is guarded, so a re-run (graphile-migrate watch) changes nothing. The table is a handful of rows.
-set local lock_timeout = '5s';
+set local lock_timeout = '2s';
 
 do $m15_s2$
 begin
@@ -45,3 +45,9 @@ comment on column platform.platform_setting.value_text is
 grant update (value_text) on platform.platform_setting to crm_app;
 -- delete: clearing a console value removes its row, so the server or built-in setting is used again (no row = not set)
 grant delete on platform.platform_setting to crm_app;
+
+-- ============================================================================================================================
+-- Schema 107 (SUPPORTED_SCHEMA { min: 106, latest: 107 }): the Unite host resolver, the settings answer and the unite-hosts route
+-- read and write platform.platform_setting.value_text (42703 on 106: the reads fall back to the server or built-in host, a save errors).
+create or replace function platform.schema_version() returns integer
+  language sql stable parallel safe as 'select 107';

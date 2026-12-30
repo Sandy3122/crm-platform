@@ -113,7 +113,9 @@
 // and the plan editor writes platform.plan as crm_provisioner, which has no write grant on 104 (42501 on 104).
 // M17-22: both move to 106. The notice routes, the CRM banner read and the notice mail kind read and write
 // platform.ops_notice, ops_notice_dismissal and ops_notice_mail, which schema 105 does not have (42P01 on 105).
-export const SUPPORTED_SCHEMA = { min: 106, latest: 106 } as const;
+// M15-S2: latest moves to 107, min stays 106. The Unite host resolver, the settings answer and the unite-hosts route read and
+// write platform.platform_setting.value_text (42703 on 106); the reads fall back on 106, so the build still runs there.
+export const SUPPORTED_SCHEMA = { min: 106, latest: 107 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
