@@ -111,3 +111,34 @@ describe('where the id is read, and the numbers', () => {
     expect(isWhatsappNumber('+971500000000')).toBe(false);
   });
 });
+
+// Review 2026-12-31: the first customer's site makes its id as `v_` + Date.now() in base 36 + `_` + the base-36 digits of
+// Math.random() after "0." cut to 9 (`substr(2, 9)`), and puts it at the START of the WhatsApp text. A random number with few
+// digits gives a shorter tail; the preset must still take it. Made-up ids only.
+describe('the first preset and the ids of the first customer', () => {
+  const magnumShape = (now: number, random: number) =>
+    `v_${now.toString(36)}_${random.toString(36).substring(2, 11)}`;
+
+  it('takes tails of 1 to 9 signs, at the start of the message', () => {
+    const c = compiled(FIRST);
+    const now = Date.UTC(2026, 11, 31, 9, 30);
+    for (const random of [0.123456789, 0.5, 0.25, 0.75, 0.0625, 0.03125]) {
+      const id = magnumShape(now, random);
+      expect(isSiteId(c, id)).toBe(true);
+      expect(siteIdsIn(c, `${id} Hello, I saw your page`)).toEqual([id]);
+      expect(siteIdsIn(c, `${id}\nHello`)).toEqual([id]);
+    }
+    expect(isSiteId(c, `v_${now.toString(36)}_i`)).toBe(true);
+    expect(isSiteId(c, `v_${now.toString(36)}_k3j9x2m1q`)).toBe(true);
+    // Math.random() of exactly 0 gives no tail: no id (a chance of about 1 in 2^53)
+    expect(isSiteId(c, `v_${now.toString(36)}_`)).toBe(false);
+  });
+
+  it('warns about a weak pattern and never about the presets (review L6, audit L1)', () => {
+    for (const p of SITE_ID_PRESETS) expect(compiled(p.pattern).warnings).toEqual([]);
+    expect(compiled('[0-9]{6}').warnings).toEqual(['short_ids', 'digits_only']);
+    expect(compiled('[0-9a-z]{8,20}').warnings).toEqual(['digits_only']);
+    expect(compiled('id_[a-z]{5}').warnings).toEqual([]);
+    expect(compiled('x[a-z]{5}').warnings).toEqual(['short_ids']);
+  });
+});
