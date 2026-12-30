@@ -2,7 +2,7 @@
 // (Asia/Kolkata) must be valid and one choice with the name the browser lists (Asia/Calcutta), and the words people type
 // must find it.
 import { describe, expect, it } from 'vitest';
-import { createZoneIndex, findZones, isValidTimeZone } from './time-zones';
+import { bestMatch, createZoneIndex, findZones, isValidTimeZone } from './time-zones';
 
 const index = createZoneIndex('en', new Date('2026-12-30T12:00:00Z'));
 const first = (typed: string, country?: string) => findZones(index, typed, country)[0]?.city;
@@ -31,6 +31,22 @@ describe('time zone choices', () => {
     expect(first('dubai')).toBe('Dubai');
     expect(findZones(index, 'GMT+5').length).toBeGreaterThan(1);
     expect(findZones(index, 'no such place')).toEqual([]);
+  });
+
+  it('finds an option by its own text, as it is shown', () => {
+    for (const o of index.options) expect(findZones(index, o.label)).toContain(o);
+    expect(findZones(index, 'UTC+5:30').map((o) => o.city)).toContain('Kolkata');
+  });
+
+  it('sends the modern name', () => {
+    expect(index.optionFor('Asia/Calcutta')?.value).toBe('Asia/Kolkata');
+  });
+
+  it('settles half-typed text only when it can mean one zone', () => {
+    expect(bestMatch(index, 'kolk')?.city).toBe('Kolkata');
+    expect(bestMatch(index, 'india')?.city).toBe('Kolkata');
+    expect(bestMatch(index, 'united states')).toBeNull();
+    expect(bestMatch(index, 'xyz')).toBeNull();
   });
 
   it('lists the chosen country first when nothing is typed', () => {
