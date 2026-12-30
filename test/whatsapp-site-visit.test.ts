@@ -12,7 +12,10 @@
 //   * isolation: another business's visit of the same id never joins, and is not used up; its own message still joins it
 //   * the hourly purge removes expired site visits and keeps the others
 //   * erasure removes the id from the chat and the person's unused visits of that id; a bystander's visit stays
-// Not covered: the lead from a chat (S7-4); the script (S7-2); schema 107 (no test database of 107 exists).
+//   * the 2-minute grace after the message; an expired visit is not joined; two messages with one id at once: one joins
+//   * a join the chat refuses (an older message) undoes the take: the visit stays and the live check does not move
+//   * owner, 2026-12-31 (PADR-105 amendment B): an id with no click recorded is still put on the chat and its lead
+// Not covered: the script (S7-2); schema 107 (no test database of 107 exists).
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { purgeWhatsAppTaps } from '../src/platform/inbound/tap-purge.ts';
@@ -172,10 +175,10 @@ describe('a message with the id', () => {
       await pg.query('select last_whatsapp_match_at from inbound.website where id = $1', [siteA.id])
     ).rows[0];
     expect(site?.last_whatsapp_match_at, 'the live check saw the match').not.toBeNull();
-    // the same id again, from another person: nothing left to join
+    // the same id again, from another person: nothing left to join; the id alone is still marked (owner, 2026-12-31: B)
     const second = await message(A, `${id} Hello again`);
     expect(await visitOf(pg, second.chat)).toBeUndefined();
-    expect(await marksOf(second.chat)).toBeUndefined();
+    expect(await marksOf(second.chat)).toEqual({ site_visitor_id: id, whatsapp_ref: null });
   });
 
   it('an edited message with the id in the middle still joins', async () => {
@@ -207,6 +210,121 @@ describe('a message with the id', () => {
   });
 });
 
+describe('the time of the visit, and two messages at once (review L4)', () => {
+  it('a visit recorded within 2 minutes after the message joins; one recorded 3 minutes after does not', async () => {
+    const id = newId();
+    const sentAt = new Date(rig.clock.now().getTime() - MIN);
+    const visit = await siteTap(siteA, id); // recorded one minute after the message was sent: within the grace
+    const r = await message(A, `${id} hello`, phone(), sentAt);
+    expect((await visitOf(pg, r.chat))?.visit.visitor_id).toBe(visit.visitor_id);
+    const late = newId();
+    const before = new Date(rig.clock.now().getTime() - 3 * MIN);
+    await siteTap(siteA, late);
+    const r2 = await message(A, `${late} hello`, phone(), before);
+    expect(await visitOf(pg, r2.chat)).toBeUndefined();
+    expect(await rowsOf(A, siteA, late)).toHaveLength(1);
+  });
+
+  it('a visit past its 7 days is never joined, even before the purge ran', async () => {
+    const id = newId();
+    await siteTap(siteA, id);
+    rig.clock.advance(7 * DAY + MIN);
+    const r = await message(A, `${id} hello`);
+    expect(await visitOf(pg, r.chat)).toBeUndefined();
+  });
+
+  it('two messages with the same id processed at the same moment: exactly one joins the visit', async () => {
+    for (let round = 0; round < 3; round++) {
+      const id = newId();
+      await siteTap(siteA, id);
+      rig.clock.advance(2 * MIN);
+      const one = phone();
+      const two = phone();
+      await rig.message(A, { from: one, text: `${id} hello` });
+      await rig.message(A, { from: two, text: `${id} hi there` });
+      await Promise.all(
+        [rig.pool('b', `site-race-${round}-1`), rig.pool('b', `site-race-${round}-2`)].map((p) =>
+          p.runOnce(),
+        ),
+      );
+      await rig.run();
+      const chats = [await chatOf(pg, A, one), await chatOf(pg, A, two)];
+      const joined = [];
+      for (const chat of chats) if (chat && (await visitOf(pg, chat))) joined.push(chat);
+      expect(joined, `round ${round}: one join`).toHaveLength(1);
+      expect(await rowsOf(A, siteA, id)).toHaveLength(0);
+    }
+  });
+
+  it('a join the chat refuses (a message older than the visit it already has) leaves the visit and the live check alone', async () => {
+    const from = phone();
+    const older = newId();
+    const newer = newId();
+    const start = rig.clock.now().getTime();
+    await siteTap(siteA, older);
+    rig.clock.advance(MIN);
+    await siteTap(siteA, newer);
+    rig.clock.advance(10 * MIN);
+    const first = await message(A, `${newer} hello`, from);
+    expect((await marksOf(first.chat))?.site_visitor_id).toBe(newer);
+    const matchAt = async () =>
+      (await pg.query('select last_whatsapp_match_at from inbound.website where id = $1', [siteA.id])).rows[0]
+        ?.last_whatsapp_match_at as Date | null;
+    const seen = await matchAt();
+    rig.clock.advance(2 * MIN); // past the once-a-minute limit of the live check
+    // a message the customer sent before the first one, delivered late, carrying the older id
+    await message(A, `${older} hello`, from, new Date(start + 5 * MIN));
+    expect(await rowsOf(A, siteA, older), 'the refused join did not use the visit up').toHaveLength(1);
+    expect(await matchAt(), 'no match noted for a join that did not happen').toEqual(seen);
+    expect((await marksOf(first.chat))?.site_visitor_id, 'the chat keeps its id').toBe(newer);
+  });
+});
+
+describe('the id with no click recorded (owner, 2026-12-31: PADR-105 amendment B)', () => {
+  it('goes on the chat and its new lead; the label still finds the earlier lead of the same id', async () => {
+    const id = newId();
+    // no tap at all: an ad blocker, no consent, or a site that opens WhatsApp its own way
+    const first = await message(A, `${id} Hello, I want to book a visit`);
+    expect(await visitOf(pg, first.chat)).toBeUndefined();
+    expect(await marksOf(first.chat)).toEqual({ site_visitor_id: id, whatsapp_ref: null });
+    const lead = (
+      await pg.query('select inquiry_id from conversation.conversation where id = $1', [first.chat])
+    ).rows[0]?.inquiry_id as string;
+    expect(lead, 'a lead was made (chat leads are on by default)').toBeTruthy();
+    const ids = (
+      await pg.query(
+        `select i.site_visitor_id, i.returning_kind, f.source_category
+           from inquiry.first_touch_identifier i join inquiry.first_touch f on f.inquiry_id = i.inquiry_id
+          where i.inquiry_id = $1`,
+        [lead],
+      )
+    ).rows[0];
+    expect(ids).toMatchObject({ site_visitor_id: id, returning_kind: 'new', source_category: 'website' });
+    // the same id from another number: a new person, the same website visitor
+    const second = await message(A, `${id} Hi again`);
+    const lead2 = (
+      await pg.query('select inquiry_id from conversation.conversation where id = $1', [second.chat])
+    ).rows[0]?.inquiry_id as string;
+    const label = (
+      await pg.query(
+        'select returning_kind, same_visitor_lead_id from inquiry.first_touch_identifier where inquiry_id = $1',
+        [lead2],
+      )
+    ).rows[0];
+    expect(label).toEqual({ returning_kind: 'same_visitor', same_visitor_lead_id: lead });
+    // the id is never logged
+    expect(rig.logged.join('\n')).not.toContain(id);
+  });
+
+  it('a website in another mode does not mark an id-shaped text', async () => {
+    // a business with no site_id website marks nothing
+    const C = await rig.tenant('Site Visit C', 'AE');
+    await rig.site(C, { name: 'Marked C' });
+    const r = await message(C, `${newId()} hello`);
+    expect(await marksOf(r.chat)).toBeUndefined();
+  });
+});
+
 describe('isolation', () => {
   it("another business's visit of the same id never joins and is not used up; its own message joins it", async () => {
     const id = newId();
@@ -214,7 +332,8 @@ describe('isolation', () => {
     rig.clock.advance(2 * MIN);
     const inA = await message(A, `${id} hello`);
     expect(await visitOf(pg, inA.chat), "B's visit is not A's").toBeUndefined();
-    expect(await marksOf(inA.chat)).toBeUndefined();
+    // A's own website has the same pattern: the id alone is A's chat's (amendment B), nothing of B's comes with it
+    expect(await marksOf(inA.chat)).toEqual({ site_visitor_id: id, whatsapp_ref: null });
     expect(await rowsOf(B, siteB, id), "B's visit stays").toHaveLength(1);
     const inB = await message(B, `${id} hello`);
     expect((await visitOf(pg, inB.chat))?.visit.visitor_id).toBe(visitB.visitor_id);
