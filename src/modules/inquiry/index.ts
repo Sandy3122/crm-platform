@@ -148,6 +148,15 @@ export {
   inquiryResultNumber,
 } from './result-facts.ts';
 export { inquiryResultSeed, lockInquiryShared } from './result-seed.ts';
+// M15-S7 (PADR-105): a lead's website marks and New / Returning label (the label decided by the composition root from a chat)
+export {
+  earlierLeadOfVisitor,
+  type LeadMarksOut,
+  type LeadSiteMarks,
+  leadLabelsForViewer,
+  leadMarksFor,
+  type ReturningKind,
+} from './returning.ts';
 export { type InquiryRouteDeps, registerInquiryRoutes } from './routes.ts';
 export { indexInquiry, inquiryContactChangeHook, inquirySearchEntity } from './search-index.ts';
 export {

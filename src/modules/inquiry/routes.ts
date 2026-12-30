@@ -69,6 +69,7 @@ import {
 } from './inactivity.ts';
 import { leadForViewer } from './lead-access.ts';
 import { liveAnswer, liveReadTimeout, NOT_MODIFIED, startLiveRead, stoppedAs503 } from './live-read.ts';
+import { leadMarksFor } from './returning.ts';
 import {
   createLostReason,
   createSource,
@@ -150,6 +151,21 @@ const inquirySchema = {
         organic: { type: 'boolean' },
         wa_source_type: { type: ['string', 'null'] },
         first_touch_at: { type: ['string', 'null'] },
+      },
+    },
+    // M15-S7 (PADR-105): left out on schema 107
+    website_match: {
+      type: ['object', 'null'],
+      properties: {
+        site_visitor_id: { type: ['string', 'null'] },
+        whatsapp_ref: { type: ['string', 'null'] },
+      },
+    },
+    returning: {
+      type: ['object', 'null'],
+      properties: {
+        kind: { type: 'string' },
+        same_visitor_lead_id: { type: ['string', 'null'] },
       },
     },
   },
@@ -350,6 +366,12 @@ export function registerInquiryRoutes(
     const grants = await p.access.grants();
     const catalogue = await catalogueFor(p.tx, permissions, 'inquiry');
     const byId = new Map(defs.map((d) => [d.id, d.key]));
+    // M15-S7: the website marks and the New / Returning label (the earlier lead's id only when this reader may see it)
+    const marks = await leadMarksFor(
+      p.tx,
+      grants,
+      rows.map((r) => r.id),
+    );
     return rows.map((r) => ({
       id: r.id,
       contact_id: r.contactId,
@@ -383,6 +405,12 @@ export function registerInquiryRoutes(
         wa_source_type: r.firstTouch.waSourceType,
         first_touch_at: iso(r.firstTouch.firstTouchAt),
       },
+      ...(marks
+        ? {
+            website_match: marks.get(r.id)?.website_match ?? null,
+            returning: marks.get(r.id)?.returning ?? null,
+          }
+        : {}),
     }));
   }
   const presentOne = async (p: PipelineContext, rec: InquiryRecord) =>
