@@ -99,6 +99,7 @@ import type { Runtime } from '../platform/runtime/index.ts';
 import { buildRuntime, startWorkers } from '../platform/runtime/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { ensureSecretOrphanSweep, secretOrphansKind } from '../platform/secrets/orphans.ts';
+import { uniteHostResolver } from '../platform/settings/index.ts';
 import { offboardingTenantIds, runnableTenantIds } from '../platform/tenancy/index.ts';
 import { createUniteAlerts, ensureUniteWatches, quietWithoutWatch } from '../platform/unite/index.ts';
 import {
@@ -419,7 +420,14 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     clock,
     bus: runtime.bus,
     secrets,
-    hosts: config.unite,
+    // M15-S2: the hosts are read live (console -> server -> built in), so a change in the operator console reaches the
+    // polls within the cache window, without a restart
+    hosts: uniteHostResolver({
+      db,
+      clock,
+      server: config.unite,
+      onReadError: (code) => log.warn('unite.hosts_read_failed', { error_code: code }),
+    }),
     followBooking: runtime.workflow.followBooking,
     remindNew: remindNew({ clock, registry: runtime.registry, handOn: runtime.workflow.handOn }),
     // an erased person is not brought back by an unmatched appointment (PADR-042); no root key: it is held

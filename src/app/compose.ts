@@ -143,6 +143,7 @@ import { buildRuntime, type Runtime } from '../platform/runtime/index.ts';
 import { searchTelemetry } from '../platform/search/index.ts';
 import type { SecretStore } from '../platform/secrets/index.ts';
 import { platformKeySet } from '../platform/security/jwt.ts';
+import { uniteHostResolver } from '../platform/settings/index.ts';
 import { registerSavedViewRoutes, type SavedViewSchemas } from '../platform/views/index.ts';
 import { registerWebhookKeySweep } from '../platform/webhooks/index.ts';
 import { googleOAuthClientOf, registerAdResults } from './ad-results.ts';
@@ -505,10 +506,18 @@ export function composeApi(deps: {
         })
       : undefined;
   const recipientKey = sendRecipientKey(config.retention.fingerprintRootKey);
+  // M15-S2: the Unite hosts, live (console -> server -> built in); the same resolver serves the console's settings page, so a
+  // change made there applies on this process at once and on the workers within the cache window
+  const uniteHosts = uniteHostResolver({
+    db,
+    clock,
+    server: config.unite,
+    onReadError: (code) => log.warn('unite.hosts_read_failed', { error_code: code }),
+  });
   const runtime = composeRuntime(
     db,
     clock,
-    { secrets: deps.secrets, hosts: deps.config.unite },
+    { secrets: deps.secrets, hosts: uniteHosts },
     {
       ...(deps.secrets ? { secrets: deps.secrets } : {}),
       ...(recipientKey ? { recipientKey } : {}),
@@ -610,7 +619,7 @@ export function composeApi(deps: {
             identityKeys: config.identity,
             mailer: deps.mailer,
             // M17-20/21: the Platform pages (settings, maintenance, e-mail)
-            routes: [opsPlatformRoutes(opsPlatformDepsOf(config, deps.secrets, permissions))],
+            routes: [opsPlatformRoutes(opsPlatformDepsOf(config, deps.secrets, permissions, uniteHosts))],
             // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
             ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
             // M17-09/10: State and Close account call the commands' functions with the commands' pieces
