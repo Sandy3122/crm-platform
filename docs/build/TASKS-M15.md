@@ -50,10 +50,10 @@ Correct the runbook the same day.
 # Lane A — repairs that must be in the first release
 
 ## M15-A1 Bootstrap with an RDS master user that is no superuser (M12-29-F2)
-Status: in progress (worktree `dep-a`) · Depends on: nothing · Migration: no · Decisions: PADR-003, 019, 055
+Status: built and in `main` (#353, 2026-12-26; the branch `m15-collect-1` recorded as merged 2026-12-30); open: the run on an empty RDS test database (needs D5) · Depends on: nothing · Migration: no · Decisions: PADR-003, 019, 055
 Steps: (1) the bootstrap works with a master user that has only `CREATEDB CREATEROLE` and no superuser: the database is made with an owner the master user may `SET ROLE` to, and a second run does not try
 to change role attributes it may not touch; (2) a test with a stand-in user with just these rights in a PostgreSQL 18 container; (3) the last proof on an empty RDS test database (needs D5).
-- [ ] First run with the stand-in user: `created` and `roles ready`; second run: `kept` and `roles ready`, no `permission denied`.
+- [x] First run with the stand-in user: `created` and `roles ready`; second run: `kept` and `roles ready`, no `permission denied`. (`test/bootstrap-rds-master.test.ts`)
 - [ ] Nothing gives the program the master user as a way around: the API, the worker and the tools never connect as it.
 - [ ] On an empty RDS test database: the same two runs, then the extensions and the rights on schema `public` (not reached in the Mac test) [needs AWS].
 - [ ] `docs/runbooks/deploy-release.md` A2 and B4 say what was seen.
@@ -90,7 +90,7 @@ Needs from the owner: `db:commit` of the migration, after the migration review.
 # Lane B — images and pipeline
 
 ## M15-B1 Three container images
-Status: in progress (worktree `m15-b1`, branch `m15-b1-container-images`): built and tried 2026-12-26; stays in progress until B2 has scanned the images; **one step open: the checksum of the RDS certificate bundle (the owner's step)** · Depends on: nothing · Migration: no · Decisions: PADR-055 A, C, D; PADR-069 point 1
+Status: in progress: built and tried 2026-12-26, the code in `main` (#353); stays in progress until B2 has scanned the images; **one step open: the checksum of the RDS certificate bundle (the owner's step)** · Depends on: nothing · Migration: no · Decisions: PADR-055 A, C, D; PADR-069 point 1
 Steps, as built:
 - `Dockerfile` at the repository root, one file with three targets, multi-stage, base images fixed by digest (multi-platform index), the Dockerfile frontend fixed by digest too:
   - **`app`**: one image for API and worker. Compiled with `tsc -p tsconfig.build.json` (`dist/`), production packages only (`npm ci --omit=dev --omit=peer --workspaces=false --ignore-scripts`; npm 11 still leaves some packages of the web workspace and the tools
