@@ -57,6 +57,7 @@ export {
   type MailDeliveryRecorder,
   MailLookupRefused,
   mailAddressHash,
+  mailErrorCode,
   pruneMailDeliveries,
   recordingMailer,
 } from './delivery.ts';
