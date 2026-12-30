@@ -2,6 +2,7 @@
 // what to do when it does not work. Plain words, no company names beyond the platform being named. A curly bracket is never
 // written inside a sentence (the message format reads it as a placeholder).
 import { t } from '@/records/t';
+import { adsWebsitesName } from './website-tracking-words';
 
 export type PlatformId = 'html' | 'wordpress' | 'shopify' | 'wix' | 'webflow' | 'gtm' | 'react';
 export const PLATFORMS: readonly PlatformId[] = [
@@ -99,7 +100,7 @@ export const nextScriptTag = (origin: string, key: string): string =>
   `<Script src="${origin}/t/v1.js" data-website="${key}" strategy="afterInteractive" referrerPolicy="no-referrer" />`;
 
 export const scriptTitle = (): string =>
-  t('whatsapp.tracking.script.title', 'Add the script to your website');
+  t('whatsapp.tracking.script.title', '3. Add the script to your website');
 export const scriptHelp = (): string =>
   t(
     'whatsapp.tracking.script.help',
@@ -155,7 +156,7 @@ export const troubles = (): Trouble[] => [
     title: t('whatsapp.tracking.trouble.number.title', 'The number is not in your list'),
     body: t(
       'whatsapp.tracking.trouble.number.body',
-      'Only links to the numbers you listed are tracked. Add the number above, or leave the list empty to track every number. A “share on WhatsApp” link with no number is never changed.',
+      'Only links to the numbers you listed are tracked. Add the number above, or leave the list empty to track every number.',
     ),
   },
   {
@@ -163,7 +164,8 @@ export const troubles = (): Trouble[] => [
     title: t('whatsapp.tracking.trouble.address.title', 'The page address is not on your list'),
     body: t(
       'whatsapp.tracking.trouble.address.body',
-      'The script only works on the website addresses you added. Check the address in Ads, then Websites, including the www part.',
+      'The script only works on the website addresses you added. Check the address in {where}, including the www part.',
+      { where: adsWebsitesName() },
     ),
   },
   {
@@ -177,3 +179,13 @@ export const troubles = (): Trouble[] => [
 ];
 
 export const troubleTitle = (): string => t('whatsapp.tracking.trouble.title', 'If it does not work');
+
+/** A link with the mark, for the setting "Only buttons I mark". The number is a made-up example. */
+export const markedExample = (): string =>
+  '<a href="https://wa.me/15551234567" data-crm-whatsapp>Chat on WhatsApp</a>';
+export const markedTitle = (): string => t('whatsapp.tracking.marked.title', 'Mark each WhatsApp button');
+export const markedHelp = (): string =>
+  t(
+    'whatsapp.tracking.marked.help',
+    'With this setting only links that carry the mark data-crm-whatsapp are tracked. Add it to each WhatsApp link, like this example, with your own number.',
+  );

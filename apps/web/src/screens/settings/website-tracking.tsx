@@ -17,15 +17,14 @@ import { EmptyPlace } from '@/records/display';
 import { textLink } from '@/records/link-style';
 import { t } from '@/records/t';
 import { useMayChangeTracking, useWebsite, useWebsites, type Website } from '../ads/data';
-import { PANEL, QUIET, QueryBody } from '../ads/parts';
+import { HEADING, PANEL, QUIET, QueryBody } from '../ads/parts';
 import { isWebsiteId, WEBSITES_PATH } from '../ads/rules';
 import { SettingsPage } from './frame';
 import { SetupPanel } from './website-tracking-form';
 import { ScriptPanel, Troubleshooting } from './website-tracking-guide';
-import { ChatLeadsPanel, LivePanel } from './website-tracking-live';
-import { WEBSITE_PARAM } from './website-tracking-rules';
-
-const HEADING = 'text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]';
+import { LivePanel } from './website-tracking-live';
+import { WEBSITE_PARAM, WHATSAPP_PATH } from './website-tracking-rules';
+import { adsWebsitesName, chatLeadsPointer, chatLeadsPointerLink } from './website-tracking-words';
 
 /** The first step: which website. One website is named; several are picked from a list. */
 function Picker({
@@ -72,7 +71,7 @@ function Picker({
         <p className={QUIET}>
           {t('whatsapp.tracking.site.manage', 'To add a website or change its addresses, go to')}{' '}
           <Link to={WEBSITES_PATH} className={textLink}>
-            {t('whatsapp.tracking.site.manageLink', 'Ads, then Websites')}
+            {adsWebsitesName()}
           </Link>
           .
         </p>
@@ -126,7 +125,12 @@ function ForWebsite({
         checking={query.isFetching}
         onCheck={() => void query.refetch()}
       />
-      <ChatLeadsPanel />
+      <p className={QUIET} data-link="chat-leads">
+        {chatLeadsPointer()}{' '}
+        <Link to={WHATSAPP_PATH} className={textLink}>
+          {chatLeadsPointerLink()}
+        </Link>
+      </p>
       <Troubleshooting />
     </>
   );
@@ -172,10 +176,15 @@ export function Component() {
             icon={Globe}
             iconName="Globe"
             title={t('whatsapp.tracking.empty.title', 'Add a website first')}
-            description={t(
-              'whatsapp.tracking.empty.description',
-              'Website tracking is set up for each website. Add yours in Ads, then Websites, and come back here.',
-            )}
+            description={
+              known && !may
+                ? t('whatsapp.tracking.empty.noRight', 'Ask an administrator to add a website.')
+                : t(
+                    'whatsapp.tracking.empty.description',
+                    'Website tracking is set up for each website. Add yours in {where}, and come back here.',
+                    { where: adsWebsitesName() },
+                  )
+            }
             action={
               may || waiting ? (
                 <Button isDisabled={waiting} onPress={() => void navigate(WEBSITES_PATH)}>

@@ -45,6 +45,7 @@ import { SettingsPage } from './frame';
 import { Fact } from './unite-parts';
 import { placeLocationId } from './unite-rules';
 import { TRACKING_PATH } from './website-tracking-rules';
+import { ChatLeadsPanel } from './whatsapp-chat-leads';
 import {
   type Connection,
   type ConnectionRequest,
@@ -634,6 +635,7 @@ function WhatsAppPage() {
           <ContactTimeSection />
         </>
       )}
+      <ChatLeadsPanel />
       <FormSheet
         open={connecting}
         onClose={() => setConnecting(false)}

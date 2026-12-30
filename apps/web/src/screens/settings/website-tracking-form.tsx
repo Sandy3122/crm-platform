@@ -8,16 +8,16 @@ import { CircleAlert, CircleCheck, FlaskConical } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { components } from '@/api/schema.gen';
 import { FormErrorSummary, FormErrorsProvider, FormField } from '@/components/patterns/form-pattern';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Radio, RadioGroup } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
-import { toast } from '@/components/ui/toast';
 import { t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { changeWebsite, SITES, type Website, type Written } from '../ads/data';
-import { PANEL, QUIET } from '../ads/parts';
+import { HEADING, PANEL, QUIET } from '../ads/parts';
 import { etagOfVersion } from '../ads/rules';
 import { websiteRefusal } from '../ads/words';
 import { checkPattern, type PatternChecked } from './website-tracking-data';
@@ -54,6 +54,7 @@ import {
   patternProblemWords,
   presetName,
   problemWords,
+  recommended,
   sourceHelp,
   sourceName,
   testHelp,
@@ -288,7 +289,6 @@ function SiteIdPlace({
 /* ---- the form ---- */
 
 export function WhatsappSetup({ website, may }: { website: Website; may: boolean }) {
-  const modeId = useId();
   const [base, setBase] = useState<WaValues>(valuesOf(website.whatsapp));
   // the version the person started from: it moves on only after a save or Reload, never because the page read the website
   // again (that would let a save overwrite a colleague's change of the same field without a 412)
@@ -333,7 +333,6 @@ export function WhatsappSetup({ website, may }: { website: Website; may: boolean
       setBase(values);
       setVersion(done.version);
       setSaved(true);
-      toast(t('whatsapp.tracking.saved', 'Website tracking saved.'));
     }
   };
 
@@ -374,11 +373,8 @@ export function WhatsappSetup({ website, may }: { website: Website; may: boolean
         noValidate
       >
         <div className="flex flex-col gap-2">
-          <span id={modeId} className={SUBTITLE}>
-            {t('whatsapp.tracking.mode.title', 'How does your website open WhatsApp?')}
-          </span>
           <RadioGroup
-            aria-labelledby={modeId}
+            aria-labelledby="setup-h"
             value={values.mode}
             isDisabled={disabled}
             onChange={(v) => set({ mode: MODES.find((m) => m === v) ?? values.mode })}
@@ -387,7 +383,10 @@ export function WhatsappSetup({ website, may }: { website: Website; may: boolean
             {MODES.map((m) => (
               <Radio key={m} value={m} className="items-start">
                 <span className="flex flex-col">
-                  <span>{modeName(m)}</span>
+                  <span className="flex flex-wrap items-center gap-2">
+                    {modeName(m)}
+                    {m === 'auto' ? <Badge variant="outline">{recommended()}</Badge> : null}
+                  </span>
                   <span className={QUIET}>{modeHelp(m)}</span>
                 </span>
               </Radio>
@@ -454,7 +453,7 @@ export function WhatsappSetup({ website, may }: { website: Website; may: boolean
 export function SetupPanel({ website, may }: { website: Website; may: boolean }) {
   return (
     <section aria-labelledby="setup-h" className={`${PANEL} flex flex-col gap-4`} data-part="setup">
-      <h2 id="setup-h" className="text-[length:var(--text-base)] font-semibold text-[var(--color-ink)]">
+      <h2 id="setup-h" className={HEADING}>
         {t('whatsapp.tracking.setup.title', '2. How your website opens WhatsApp')}
       </h2>
       <WhatsappSetup key={website.id} website={website} may={may} />

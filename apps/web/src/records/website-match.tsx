@@ -16,6 +16,7 @@ import { recordPath } from '@/nav/paths';
 import { FieldList } from '@/records/display';
 import { textLink } from '@/records/link-style';
 import { lower, t } from '@/records/t';
+import { CopyValue } from '@/screens/settings/webhooks-parts';
 
 export type WebsiteMatch = components['schemas']['WebsiteMatch'];
 export type LeadReturning = components['schemas']['LeadReturning'];
@@ -42,7 +43,10 @@ export const hasWebsiteMatch = (
 ): boolean => Boolean(match?.site_visitor_id || match?.whatsapp_ref || returning);
 
 const idLabel = () => t('records.match.visitorId', 'Website visitor ID');
-const refLabel = () => t('records.match.ref', 'WhatsApp ref');
+const refLabel = () => t('records.match.ref', 'WhatsApp reference');
+// what is copied, in a sentence: the first word is lower case, WhatsApp keeps its capitals
+const idWhat = () => t('records.match.visitorId.what', 'website visitor ID');
+const refWhat = () => t('records.match.ref.what', 'WhatsApp reference');
 const labelTitle = () => t('records.match.returning', 'New or returning');
 
 function returningWords(kind: LeadReturning['kind']): { badge: string; reason: string | null } {
@@ -65,7 +69,7 @@ export function ReturningLabel({ returning }: { returning: LeadReturning }) {
   const earlier = returning.same_visitor_lead_id;
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-returning={returning.kind}>
-      <Badge variant={returning.kind === 'new' ? 'secondary' : 'success'}>{badge}</Badge>
+      <Badge variant={returning.kind === 'new' ? 'secondary' : 'outline'}>{badge}</Badge>
       {reason ? <span className="font-normal">{reason}</span> : null}
       {earlier ? (
         <Link to={recordPath('inquiry', earlier)} className={`${textLink} font-normal`}>
@@ -97,7 +101,7 @@ function CopyIcon({ value, what }: { value: string; what: string }) {
     <span className="inline-flex items-center gap-1">
       <Button
         variant="ghost"
-        size="sm"
+        size="icon"
         onPress={() => void copy()}
         aria-label={t('records.match.copy', 'Copy {what}', { what })}
       >
@@ -149,13 +153,15 @@ export function WebsiteMatchSection({
             key: 'visitor',
             label: idLabel(),
             value: match?.site_visitor_id ? (
-              <Value value={match.site_visitor_id} what={idLabel()} />
+              <CopyValue value={match.site_visitor_id} label={idWhat()} />
             ) : undefined,
           },
           {
             key: 'ref',
             label: refLabel(),
-            value: match?.whatsapp_ref ? <Value value={match.whatsapp_ref} what={refLabel()} /> : undefined,
+            value: match?.whatsapp_ref ? (
+              <CopyValue value={match.whatsapp_ref} label={refWhat()} />
+            ) : undefined,
           },
         ]}
       />
@@ -181,13 +187,13 @@ export function WebsiteMatchLine({
       {match?.site_visitor_id ? (
         <span className="flex flex-wrap items-center gap-1">
           <span className="text-[var(--color-muted)]">{idLabel()}:</span>
-          <Value value={match.site_visitor_id} what={idLabel()} />
+          <Value value={match.site_visitor_id} what={idWhat()} />
         </span>
       ) : null}
       {match?.whatsapp_ref ? (
         <span className="flex flex-wrap items-center gap-1">
           <span className="text-[var(--color-muted)]">{refLabel()}:</span>
-          <Value value={match.whatsapp_ref} what={refLabel()} />
+          <Value value={match.whatsapp_ref} what={refWhat()} />
         </span>
       ) : null}
     </div>

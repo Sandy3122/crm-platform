@@ -184,12 +184,13 @@ export function mergeReloaded(typed: WaValues, base: WaValues, fresh: WaValues):
   };
 }
 
-/** The field of the form a server field name belongs to (`whatsapp/site_id/name` is the `name` field), else null. */
+/**
+ * The field of the form a server field name belongs to (`whatsapp/site_id/name` is the `name` field), else null. The mode and the
+ * source are choices that cannot be typed wrong: a refusal of them has no field to sit under and goes to the form message.
+ */
 export function placeField(serverField: string): string | null {
   const f = serverField.replace(/[./]/g, '/');
-  if (f === 'whatsapp/mode') return 'mode';
   if (f === 'whatsapp/numbers') return 'numbers';
-  if (f === 'whatsapp/site_id/source') return 'source';
   if (f === 'whatsapp/site_id/name' || f === 'whatsapp/site_id') return 'name';
   if (f === 'whatsapp/site_id/pattern') return 'pattern';
   return null;
@@ -208,3 +209,4 @@ export const seen = (iso: string | null | undefined): boolean => typeof iso === 
 /** The page's address parameter holding the chosen website: an id and nothing else. */
 export const WEBSITE_PARAM = 'website';
 export const TRACKING_PATH = '/integrations/website-tracking';
+export const WHATSAPP_PATH = '/integrations/whatsapp';
