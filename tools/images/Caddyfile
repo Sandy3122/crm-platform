@@ -5,6 +5,17 @@
 # No access log: an address can carry a query string (infra rule "load-balancer logs off or without query strings").
 {
 	admin off
+	# Caddy's own log (errors such as an upstream that is away during a deploy) names the request: keep the method and the
+	# host, never the address with its query string (a sign-in code can stand there) nor the headers
+	log default {
+		output stdout
+		format filter {
+			request>uri delete
+			request>headers delete
+			request>remote_ip delete
+			request>client_ip delete
+		}
+	}
 	servers {
 		# HTTP/3 needs UDP 443, which the server's firewall does not open
 		protocols h1 h2
@@ -13,15 +24,23 @@
 
 (common) {
 	header -Server
-	# health is for the server's own heartbeat, never public (as the load balancer's rule health_not_public)
+}
+
+# health is for the server's own heartbeat, never public (as the load balancer's rule health_not_public). A handle of its
+# own, first in each site: a bare "respond" sorts after "handle" in Caddy's order and would never run
+(no_health) {
 	@health path /livez /readyz
-	respond @health 404
+	handle @health {
+		respond 404
+	}
 }
 
 {$CRM_DOMAIN} {
 	import common
+	import no_health
 
-	@api path /v1/* /webhooks/*
+	# /ops-hooks/*: the payment providers' callbacks (Razorpay, Stripe; 05f §51 point 7)
+	@api path /v1/* /webhooks/* /ops-hooks/*
 	handle @api {
 		reverse_proxy {$CRM_UPSTREAM_API}
 	}
@@ -42,6 +61,7 @@
 
 {$CRM_OPS_HOST} {
 	import common
+	import no_health
 
 	handle /ops/v1/* {
 		reverse_proxy {$CRM_UPSTREAM_API}
