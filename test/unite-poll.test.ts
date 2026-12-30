@@ -632,7 +632,7 @@ describe('holds, the pacer and who is polled', () => {
     const original = pollDeps.apiFor;
     let stolen = false;
     pollDeps.apiFor = (conn) => {
-      const inner = original(conn);
+      const inner = original(conn) as UniteApi; // this test's apiFor answers at once
       return new Proxy(inner, {
         get(target, prop: keyof UniteApi) {
           const fn = target[prop] as (...a: unknown[]) => Promise<unknown>;
@@ -1002,7 +1002,7 @@ describe("the connection's schedule decides when the window is next due (M3-19)"
     const original = pollDeps.apiFor;
     let changed = false;
     pollDeps.apiFor = (conn) => {
-      const inner = original(conn);
+      const inner = original(conn) as UniteApi; // this test's apiFor answers at once
       return new Proxy(inner, {
         get(target, prop: keyof UniteApi) {
           const fn = target[prop] as (...a: unknown[]) => Promise<unknown>;

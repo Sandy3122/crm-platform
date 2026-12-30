@@ -163,7 +163,8 @@ describe('restore-tenant read-unite, as an operator runs it', () => {
     expect(fake.calls).toEqual([]);
     expect(await bookings()).toEqual([]);
 
-    const down = await run([...read, '--confirm'], { UNITE_SANDBOX_URL: '' });
+    // Unite down: a host on this machine that answers nothing (M15-S2: with no host set, the sandbox has a built-in one)
+    const down = await run([...read, '--confirm'], { UNITE_SANDBOX_URL: 'http://127.0.0.1:9' });
     expect(down.code, down.out).toBe(3);
     expect(down.out).toContain(
       `location ${locationId}: its first sync corrects the visits WITHOUT any message`,
