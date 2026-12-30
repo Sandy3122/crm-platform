@@ -81,6 +81,8 @@ export interface WebsiteView {
   readonly whatsapp: WebsiteWhatsapp;
   readonly lastWhatsappClickAt: Date | null;
   readonly lastWhatsappMatchAt: Date | null;
+  /** review L6: the last click refused because the id did not match the website's pattern (the page warns) */
+  readonly lastWhatsappRefusedAt: Date | null;
 }
 
 export interface WebsiteSettings {
@@ -186,6 +188,7 @@ const WHATSAPP_COLUMNS = [
   'site_id_pattern',
   'last_whatsapp_click_at',
   'last_whatsapp_match_at',
+  'last_whatsapp_refused_at',
 ] as const;
 const columnsFor = (ready: boolean) => (ready ? [...COLUMNS, ...WHATSAPP_COLUMNS] : [...COLUMNS]);
 
@@ -207,6 +210,7 @@ type Row = {
   site_id_pattern?: string | null;
   last_whatsapp_click_at?: Date | null;
   last_whatsapp_match_at?: Date | null;
+  last_whatsapp_refused_at?: Date | null;
 };
 
 const whatsappOf = (r: Row): WebsiteWhatsapp =>
@@ -245,6 +249,7 @@ const view = (r: Row): WebsiteView => ({
   whatsapp: whatsappOf(r),
   lastWhatsappClickAt: at(r.last_whatsapp_click_at),
   lastWhatsappMatchAt: at(r.last_whatsapp_match_at),
+  lastWhatsappRefusedAt: at(r.last_whatsapp_refused_at),
 });
 
 export async function listWebsites(tx: TenantTx): Promise<WebsiteView[]> {
@@ -484,11 +489,16 @@ export async function markWebsiteWhatsapp(
   tx: TenantTx,
   now: Date,
   websiteId: string,
-  what: 'click' | 'match',
+  what: 'click' | 'match' | 'refused',
 ): Promise<boolean> {
   if (!isUuid(websiteId) || !(await websiteWhatsappReady(tx))) return false;
   const before = new Date(now.getTime() - WHATSAPP_CHECK_EVERY_MS);
-  const col = what === 'click' ? 'last_whatsapp_click_at' : 'last_whatsapp_match_at';
+  const col =
+    what === 'click'
+      ? 'last_whatsapp_click_at'
+      : what === 'match'
+        ? 'last_whatsapp_match_at'
+        : 'last_whatsapp_refused_at';
   const r = await tx.db
     .updateTable('inbound.website')
     .set({ [col]: now })

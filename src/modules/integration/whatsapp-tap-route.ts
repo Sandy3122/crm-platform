@@ -167,7 +167,13 @@ export function registerPublicWhatsappTapRoute(app: FastifyInstance, deps: Whats
       const settings = await readWebsiteTracking(tx, site.websiteId);
       if (settings?.status !== 'active') return 'gone';
       // on schema 107 the settings read `marked`: a site id is never stored there
-      if (asked.kind === 'site_id' && (!keys || !siteIdOk(settings.whatsapp, asked.id))) return 'empty';
+      if (asked.kind === 'site_id' && (!keys || !siteIdOk(settings.whatsapp, asked.id))) {
+        // review L6: a website in site_id mode whose pattern refused the id is told on its page (a time, never the id); the
+        // update writes at most once a minute (its own condition), and a refused id stores nothing else
+        if (keys && settings.whatsapp.mode === 'site_id')
+          await markWebsiteWhatsapp(tx, clock.now(), site.websiteId, 'refused');
+        return 'empty';
+      }
       const visit = keepChosenNames(readVisitEnvelope(raw).visit, await trackingNames(tx));
       if (!visit) return 'empty';
       const key = cacheKey({

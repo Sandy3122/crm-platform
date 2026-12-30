@@ -137,6 +137,7 @@ const websiteSchema = obj({
   }),
   last_whatsapp_click_at: NULL_S,
   last_whatsapp_match_at: NULL_S,
+  last_whatsapp_refused_at: NULL_S,
 });
 /** M15-S7 (PADR-105): the WhatsApp part of a website body; the pattern itself is checked in websites.ts */
 const WHATSAPP_BODY = {
@@ -172,6 +173,7 @@ const patternCheckSchema = obj({
   valid: BOOL,
   problem: NULL_S,
   found: { type: 'array', items: S },
+  warnings: { type: 'array', items: S },
 });
 const writtenSchema = obj({ id: S, version: INT, warnings: WARNINGS });
 const valueWrittenSchema = obj({ name: S, version: INT, warnings: WARNINGS });
@@ -269,6 +271,7 @@ const presentWebsite = (w: WebsiteView) => ({
   },
   last_whatsapp_click_at: w.lastWhatsappClickAt ? w.lastWhatsappClickAt.toISOString() : null,
   last_whatsapp_match_at: w.lastWhatsappMatchAt ? w.lastWhatsappMatchAt.toISOString() : null,
+  last_whatsapp_refused_at: w.lastWhatsappRefusedAt ? w.lastWhatsappRefusedAt.toISOString() : null,
 });
 /** `position` is the rank among the records the caller sees (0, 1, 2 ...): a hidden one leaves no gap */
 const presentMap = (m: UrlValueMapRecord, position: number, warnings: TrackingWarning[]) => ({
@@ -553,6 +556,8 @@ export function registerTrackingRoutes(
           valid: true,
           problem: null,
           found: req.body.sample === undefined ? [] : siteIdsIn(c.compiled, req.body.sample),
+          // review L6: a weak pattern is allowed with a warning
+          warnings: [...c.compiled.warnings],
         };
       }),
   );

@@ -57,11 +57,22 @@ export type SiteIdPatternProblem =
   | 'too_short'
   | 'too_wide';
 
+/**
+ * Review L6 (audit L1): a pattern that is allowed but weak, shown as a warning on the setup page (never a refusal; the owner's rule
+ * is to warn). `short_ids`: it accepts ids of fewer than 8 signs, which a stranger can guess. `digits_only`: it accepts an id of
+ * digits alone, so a phone number or an order number in a message may be taken for one.
+ */
+export type SiteIdPatternWarning = 'short_ids' | 'digits_only';
+/** fewer signs than this: `short_ids` */
+export const SITE_ID_SHORT_BELOW = 8;
+
 export interface CompiledSiteIdPattern {
   /** the expression as JavaScript reads it (counts closed, signs escaped); what the script receives */
   readonly source: string;
   readonly minLength: number;
   readonly maxLength: number;
+  /** what the setup page warns about (empty for both presets) */
+  readonly warnings: readonly SiteIdPatternWarning[];
 }
 
 export type SiteIdPatternResult =
@@ -238,7 +249,11 @@ export function compileSiteIdPattern(text: unknown): SiteIdPatternResult {
     const source = parts.map((p) => (p.kind === 'boundary' ? '\\b' : p.source)).join('');
     // the compiled form must be one JavaScript reads the same way (a guard: the parser above only writes such forms)
     new RegExp(source, 'u');
-    return { ok: true, compiled: { source, minLength, maxLength } };
+    const warnings: SiteIdPatternWarning[] = [];
+    if (minLength < SITE_ID_SHORT_BELOW) warnings.push('short_ids');
+    // every part can be a digit: some id of this pattern is digits alone
+    if (sets.every((p) => [...p.signs].some((ch) => ch >= '0' && ch <= '9'))) warnings.push('digits_only');
+    return { ok: true, compiled: { source, minLength, maxLength, warnings } };
   } catch (e) {
     if (e instanceof Refused) return { ok: false, problem: e.problem };
     return { ok: false, problem: 'not_allowed' };
