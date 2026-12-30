@@ -31,6 +31,8 @@ export const NUMBERS_MAX = 10;
 export const NAME_MAX = 100;
 export const PATTERN_MAX = 200;
 export const SAMPLE_MAX = 4096;
+/** Below this many signs a pattern's ids are "short" (a warning). Kept equal to `SITE_ID_SHORT_BELOW` of site-id-pattern.ts. */
+export const SITE_ID_SHORT_BELOW = 8;
 
 /**
  * Patterns offered by name. Kept equal to `SITE_ID_PRESETS` in src/platform/inbound/site-id-pattern.ts (the web app never

@@ -3,6 +3,7 @@
 // find the person in the other tracker. Both pieces come from the API only for a person who may see ad data; they are drawn
 // only when the API sent them (`website_match`, `returning`), so a lead made before this existed, or seen by a person without
 // that right, shows nothing here and no gap. The values are never put in an address, a title, storage or a log.
+// The record must come from the single read (GET of one lead or one conversation): lists and write answers never carry them.
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';

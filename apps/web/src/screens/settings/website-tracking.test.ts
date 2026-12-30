@@ -8,6 +8,7 @@ import {
   PRESETS,
   parseNumbers,
   patchOf,
+  SITE_ID_SHORT_BELOW,
   type WaValues,
 } from './website-tracking-rules';
 import { patternProblemWords } from './website-tracking-words';
@@ -64,5 +65,6 @@ describe('the setup form rules', () => {
     );
     for (const p of PRESETS)
       expect(server, p.id).toContain(`pattern: '${p.pattern.replaceAll('\\', '\\\\')}'`);
+    expect(server).toContain(`export const SITE_ID_SHORT_BELOW = ${SITE_ID_SHORT_BELOW};`);
   });
 });
