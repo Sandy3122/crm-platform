@@ -12756,10 +12756,12 @@ paths:
       tags: [Tracking]
       summary: Check a website visitor id pattern, and try it on a sample message
       description: >
-        Needs `tracking.manage` tenant-wide (403 before the body is read). The pattern language of PADR-105: plain signs,
-        `\b`, `\d`, `\w`, sets such as `[0-9a-z_]` (never `[^...]`) and counts `{m}`, `{m,n}`, `{m,}` (at most 64) or `?`;
-        no groups, `|`, `*`, `+`, `.`, look-arounds or flags; at most 200 characters; two parts of varying length must be kept
-        apart by a sign neither can match; an id is 6 to 100 signs. `valid: false` names the `problem`. With a `sample`, `found`
+        Needs `tracking.manage` tenant-wide (403 before the body is read), at most 30 a minute per person (429). The pattern
+        language of PADR-105: letters, digits, `_`, `-`, `:` and `\.`; `\b`, `\d`, `\w`; sets of those such as `[0-9a-z_]` (never
+        `[^...]`); counts `{m}`, `{m,n}`, `{m,}` (at most 64) or `?`. Every sign it matches is one of `A-Z a-z 0-9 . _ : -`. No
+        other sign, groups, `|`, `*`, `+`, an unescaped `.`, look-arounds or flags; at most 200 characters; a part of varying
+        length that has another one after it must be followed directly by a fixed part that shares no sign with it; an id is
+        6 to 100 signs. `valid: false` names the `problem`. With a `sample`, `found`
         lists the ids in it in the order the inbox tries them (the start, the end, then the rest; at most 3). Nothing sent here
         is stored or logged. Writes nothing, so it takes no idempotency key.
       parameters:
