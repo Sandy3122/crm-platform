@@ -1,0 +1,68 @@
+# The edge of the starter (PADR-104; infra/envs/starter): HTTPS for both names with Let's Encrypt, then the same routing as the
+# load balancer of the full design (infra/modules/edge): the API's paths to the API, everything else to the web app. The second
+# name is the operator console (M17): its API paths to the API (which answers /ops/v1 only for this Host), its files from here.
+# Settings come from the task definition: CRM_DOMAIN, CRM_OPS_HOST, CRM_UPSTREAM_API, CRM_UPSTREAM_WEB.
+# No access log: an address can carry a query string (infra rule "load-balancer logs off or without query strings").
+{
+	admin off
+	servers {
+		# HTTP/3 needs UDP 443, which the server's firewall does not open
+		protocols h1 h2
+	}
+}
+
+(common) {
+	header -Server
+	# health is for the server's own heartbeat, never public (as the load balancer's rule health_not_public)
+	@health path /livez /readyz
+	respond @health 404
+}
+
+{$CRM_DOMAIN} {
+	import common
+
+	@api path /v1/* /webhooks/*
+	handle @api {
+		reverse_proxy {$CRM_UPSTREAM_API}
+	}
+
+	@google_callback {
+		method GET
+		path /oauth/google/callback
+	}
+	handle @google_callback {
+		reverse_proxy {$CRM_UPSTREAM_API}
+	}
+
+	# the web app's own headers (apps/web/public/_headers) come from its nginx
+	handle {
+		reverse_proxy {$CRM_UPSTREAM_WEB}
+	}
+}
+
+{$CRM_OPS_HOST} {
+	import common
+
+	handle /ops/v1/* {
+		reverse_proxy {$CRM_UPSTREAM_API}
+	}
+
+	handle {
+		root * /srv/ops
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			X-Content-Type-Options nosniff
+			X-Frame-Options DENY
+			Referrer-Policy no-referrer
+			Permissions-Policy "camera=(), microphone=(), geolocation=()"
+			Cross-Origin-Opener-Policy same-origin
+			Strict-Transport-Security "max-age=31536000"
+			X-Robots-Tag "noindex, nofollow"
+			Cache-Control "no-cache"
+		}
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+}
