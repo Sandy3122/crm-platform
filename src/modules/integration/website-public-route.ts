@@ -48,6 +48,7 @@ import {
   whatsappForScript,
 } from '../../platform/inbound/websites.ts';
 import type { BoundLogger, MetricsRegistry } from '../../platform/log/index.ts';
+import type { FingerprintKeys } from '../../platform/retention/index.ts';
 import { admitWebsite, websiteGone } from './website-admit.ts';
 import { registerPublicWhatsappTapRoute } from './whatsapp-tap-route.ts';
 
@@ -86,6 +87,8 @@ export interface WebsiteTrackingDeps {
   trackingNames: TrackingNames;
   /** accepted for the shape the public routes share; these routes count by fixed outcomes only (no metric may name a visitor) */
   metrics?: MetricsRegistry;
+  /** M15-S7: the erasure fingerprint keys, under which a website's own visitor id is kept (the tap route) */
+  fingerprintKeys?: FingerprintKeys | undefined;
 }
 
 export function registerPublicWebsiteRoutes(app: FastifyInstance, deps: WebsiteTrackingDeps): void {
