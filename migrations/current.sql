@@ -28,13 +28,14 @@
 -- lock_timeout) is held until this migration commits; each CHECK is added NOT VALID and validated afterwards. The size guard runs
 -- first, before any of those locks. The indexes on the new columns are partial over values
 -- that are all still null (nothing to index), but each build still reads its whole table under a SHARE lock: a guard stops
--- the migration when inquiry.touch, inquiry.first_touch_identifier or conversation.conversation_identifier is over 256 MB
+-- the migration when inquiry.touch, inquiry.first_touch_identifier, conversation.conversation_identifier or
+-- conversation.conversation_visit is over 256 MB
 -- (build that index concurrently in a file of its own then), or when an earlier concurrent build left the index invalid.
 -- The website's settings come last, just before the version, so the tables of the inbox are done first.
 -- Give up loudly rather than queue.
 set local lock_timeout = '5s';
 
--- ---- "seen before": the guard, first, before any lock on the tables it measures ------------------------------------------
+-- ---- "seen before": the guard, first (a catalogue read), before any lock on the tables it measures -------------------------
 -- Partial indexes on plain columns (an expression index is not searched under row level security). Every value of the three new
 -- columns is null now, so nothing is indexed, but each build reads its table. The guard, for each index on a table that may be
 -- large: an index that is there must be valid (a failed concurrent build leaves an invalid one that `if not exists` skips, as
@@ -47,7 +48,8 @@ begin
              ('inquiry.touch', 'inquiry.touch_visitor'),
              ('inquiry.first_touch_identifier', 'inquiry.first_touch_identifier_site_visitor'),
              ('inquiry.first_touch_identifier', 'inquiry.first_touch_identifier_same_visitor'),
-             ('conversation.conversation_identifier', 'conversation.conversation_identifier_site_visitor')
+             ('conversation.conversation_identifier', 'conversation.conversation_identifier_site_visitor'),
+             ('conversation.conversation_visit', 'conversation.conversation_visit_visitor')
            ) as v (tbl, idx)
   loop
     if to_regclass(t.idx) is not null then
@@ -61,8 +63,6 @@ begin
   end loop;
 end
 $m15_s7_size$;
--- inquiry.touch.visitor_id is an existing column: its index is built here, before the new columns
-create index if not exists touch_visitor on inquiry.touch (tenant_id, visitor_id) where visitor_id is not null;
 
 -- ---- inbound.whatsapp_site_visit: the visit of a click, under the fingerprint of the site's own id -----------------------
 do $m15_s7_visit$
@@ -207,7 +207,7 @@ grant update (site_visitor_id, whatsapp_ref) on conversation.conversation_identi
 grant update (site_visitor_id, whatsapp_ref, returning_kind, same_visitor_lead_id) on inquiry.first_touch_identifier to crm_app;
 grant update (visitor_id) on conversation.conversation_visit to crm_app;
 
--- ---- "seen before": the indexes of the New / Returning label (the guard and the index on inquiry.touch are at the top) ------
+-- ---- "seen before": the indexes of the New / Returning label (their guard is at the top) -----------------------------------
 create index if not exists first_touch_identifier_site_visitor
   on inquiry.first_touch_identifier (tenant_id, site_visitor_id) where site_visitor_id is not null;
 -- the erasure of a lead empties the label of the leads that name it
@@ -217,6 +217,8 @@ create index if not exists conversation_identifier_site_visitor
   on conversation.conversation_identifier (tenant_id, site_visitor_id) where site_visitor_id is not null;
 create index if not exists conversation_visit_visitor
   on conversation.conversation_visit (tenant_id, visitor_id) where visitor_id is not null;
+-- after the identifier tables' new columns, as the app takes its locks (the identifier row, then the touches)
+create index if not exists touch_visitor on inquiry.touch (tenant_id, visitor_id) where visitor_id is not null;
 
 -- ---- inbound.website: the WhatsApp settings ----------------------------------------------------------------------------
 alter table inbound.website
@@ -226,7 +228,9 @@ alter table inbound.website
   add column if not exists site_id_name text,
   add column if not exists site_id_pattern text,
   add column if not exists last_whatsapp_click_at timestamptz,
-  add column if not exists last_whatsapp_match_at timestamptz;
+  add column if not exists last_whatsapp_match_at timestamptz,
+  -- review L6: the last click refused because the id did not match the pattern (the page warns); a time only, never the id
+  add column if not exists last_whatsapp_refused_at timestamptz;
 
 do $m15_s7_website$
 begin
@@ -251,7 +255,7 @@ $m15_s7_website$;
 alter table inbound.website validate constraint website_whatsapp_check;
 
 grant update (whatsapp_mode, whatsapp_numbers, site_id_source, site_id_name, site_id_pattern,
-              last_whatsapp_click_at, last_whatsapp_match_at) on inbound.website to crm_app;
+              last_whatsapp_click_at, last_whatsapp_match_at, last_whatsapp_refused_at) on inbound.website to crm_app;
 
 
 -- ============================================================================================================================

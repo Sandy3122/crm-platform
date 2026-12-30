@@ -383,6 +383,7 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   // M15-S7: the live check of the WhatsApp setup page, which a restore or a move starts afresh
   'inbound.website.last_whatsapp_click_at': 'tracking health',
   'inbound.website.last_whatsapp_match_at': 'tracking health',
+  'inbound.website.last_whatsapp_refused_at': 'tracking health',
   'platform.webhook_endpoint.deleted_at': 'only endpoints that are not deleted are exported',
   'inbound.whatsapp_connection.last_event_at': 'connection health',
   'inbound.whatsapp_connection.silence_alert_open': 'connection health',

@@ -2256,6 +2256,7 @@ export interface InboundWebsiteTable {
   site_id_pattern: ColumnType<string | null, string | null | undefined, string | null>;
   last_whatsapp_click_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   last_whatsapp_match_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  last_whatsapp_refused_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 /** M15-S7: a click on a WhatsApp link of a website in `site_id` mode, kept at most 7 days under the fingerprint of (website,
