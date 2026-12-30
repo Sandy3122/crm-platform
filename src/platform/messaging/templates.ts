@@ -688,9 +688,9 @@ type Reading =
   | { kind: 'error'; code: string }
   /**
    * M15-S5 (owner's rule "warn, don't block", 2026-12-30): the keys work but no template names the channel. While the
-   * connection has never had a good reading (no quality, tier or limit baseline, and no template synced with a provider
-   * id), never good and never a step: the streak and the unhealthy flag stay, nothing is paused, no alert, and the card
-   * warns. After a good reading it counts as one error step (review M-3): templates that were there have gone.
+   * connection was never proven good (`provenGood`: a Gallabox connection that still waits for its channel claim, or
+   * another with no quality, tier or limit baseline), never good and never a step: the streak and the unhealthy flag
+   * stay, nothing is paused, no alert, and the card warns. Once proven it counts as one error step (review M-3).
    */
   | { kind: 'neutral'; code: 'no_templates' };
 
@@ -771,20 +771,25 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
   };
 }
 
-/** M15-S5 (review M-3): a baseline from a good reading, or a template synced with the provider's id. */
-async function hadGoodReading(
+/**
+ * M15-S5 (reviews M-3 and H-1): whether the connection was ever proven good, from existing columns only. A Gallabox
+ * connection: its tenant holds the channel's claim (made only on a template naming the channel, read with its own keys);
+ * one that still waits for that proof never was, whatever templates it synced. Any other connection: a baseline from a
+ * good reading (quality, tier or limit).
+ */
+async function provenGood(
   tx: TenantTx,
   connectionId: string,
   s: { quality_rating: string | null; tier: string | null; broadcast_limit: number | null },
 ): Promise<boolean> {
-  if (s.quality_rating !== null || s.tier !== null || s.broadcast_limit !== null) return true;
-  const synced = await tx.db
-    .selectFrom('inbound.whatsapp_template')
-    .select('id')
-    .where('connection_id', '=', connectionId)
-    .where('provider_template_id', 'is not', null)
+  const c = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['provider', 'provider_channel_id'])
+    .where('id', '=', connectionId)
     .executeTakeFirst();
-  return synced !== undefined;
+  if (c?.provider === 'gallabox')
+    return !!c.provider_channel_id && (await activeChannelClaim(tx, c.provider_channel_id)) !== undefined;
+  return s.quality_rating !== null || s.tier !== null || s.broadcast_limit !== null;
 }
 
 /**
@@ -801,6 +806,18 @@ async function waitsForProof(tx: TenantTx, connectionId: string): Promise<boolea
   return (await activeChannelClaim(tx, c.provider_channel_id)) === undefined;
 }
 
+/** M15-S5 (review L-5): when the refused-claim line of each connection was last written, in this process (bounded). */
+const refusalLogged = new Map<string, number>();
+const REFUSAL_LOG_EVERY_MS = 60 * 60_000;
+function refusalLogDue(clock: Clock, connectionId: string): boolean {
+  const now = clock.now().getTime();
+  const last = refusalLogged.get(connectionId);
+  if (last !== undefined && now - last < REFUSAL_LOG_EVERY_MS) return false;
+  if (refusalLogged.size >= 10_000) refusalLogged.clear();
+  refusalLogged.set(connectionId, now);
+  return true;
+}
+
 /** M15-S5: after the commit, the claim of a channel just proven with the connection's own keys; never throws. */
 async function claimAfterProof(
   deps: MessagingCheckDeps,
@@ -812,8 +829,9 @@ async function claimAfterProof(
   try {
     const outcome = await deps.claimChannel(a);
     counter.inc({ kind: 'channel_claim', outcome });
-    // refused (another business holds it) looks the same to the business as not tried: a code for operations only
-    if (outcome === 'claimed' || outcome === 'refused')
+    // refused (another business holds it): a code for operations only; at most once an hour per connection (review
+    // L-5), since every health check and sync of a waiting connection asks again; the counter still counts each one
+    if (outcome === 'claimed' || (outcome === 'refused' && refusalLogDue(deps.clock, a.connectionId)))
       log.info('messaging.channel_claim', {
         ref_type: 'messaging_connection',
         ref_id: a.connectionId,
@@ -854,7 +872,7 @@ async function applyHealth(
   const now = deps.clock.now();
   const s = await lockHealth(deps, tx, connectionId);
   let reading = read;
-  if (reading.kind === 'neutral' && (await hadGoodReading(tx, connectionId, s)))
+  if (reading.kind === 'neutral' && (await provenGood(tx, connectionId, s)))
     reading = { kind: 'error', code: 'unavailable' };
   if (reading.kind === 'neutral') {
     // M15-S5: only the time of the check changes; the streak, the flag and the readings stay; no alert, no pause
