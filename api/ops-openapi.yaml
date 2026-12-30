@@ -1263,6 +1263,39 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/settings/unite-hosts/{environment}:
+    put:
+      operationId: opsSetUniteHost
+      tags: [Platform settings]
+      summary: Set or clear the Unite API host of one environment (live, no restart)
+      description: >
+        Owner only, with a reason. The value must be an https address on uniteuae.care, uniteemr.org or a subdomain of one,
+        with no user, port, path, query or fragment; it is stored as its origin. An empty value clears it: the server setting
+        is used again, then the built-in host (sandbox only). The API uses a change at once, the workers within a minute.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - name: environment
+          in: path
+          required: true
+          schema: { type: string, enum: [sandbox, production] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UniteHostChange' }
+      responses:
+        '200':
+          description: The host in force for this environment and where it comes from.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UniteHost' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /platform/keys/{name}:
     put:
       operationId: opsSetPlatformKey
@@ -3471,13 +3504,40 @@ components:
         inDeployment: { type: boolean }
     PlatformSettings:
       type: object
-      required: [signupDailyLimit, keys, secretStore]
+      required: [signupDailyLimit, keys, secretStore, uniteHosts]
       properties:
         signupDailyLimit: { $ref: '#/components/schemas/SignupLimit' }
         keys:
           type: array
           items: { $ref: '#/components/schemas/PlatformKeyState' }
         secretStore: { type: boolean }
+        uniteHosts:
+          type: object
+          required: [sandbox, production]
+          additionalProperties: false
+          properties:
+            sandbox: { $ref: '#/components/schemas/UniteHost' }
+            production: { $ref: '#/components/schemas/UniteHost' }
+    UniteHost:
+      type: object
+      description: The Unite API host in force (console, then server setting, then built in) and the values under it.
+      required: [value, source, consoleValue, serverValue, builtInValue, changedAt]
+      additionalProperties: false
+      properties:
+        value: { type: [string, 'null'], description: The host in force; null when there is none (polls hold). }
+        source: { type: string, enum: [console, server, built_in, none] }
+        consoleValue: { type: [string, 'null'] }
+        serverValue: { type: [string, 'null'] }
+        builtInValue: { type: [string, 'null'] }
+        changedAt: { type: [string, 'null'], format: date-time }
+    UniteHostChange:
+      type: object
+      required: [value, reason]
+      additionalProperties: false
+      properties:
+        value: { type: string, maxLength: 300, description: An https origin on a Unite domain; empty clears the console value. }
+        reason: { type: string }
+        ticket: { type: string }
     PlatformKeyChange:
       type: object
       required: [value, reason]

@@ -38,6 +38,12 @@ import {
   readPlatformSetting,
   savePlatformKey,
   setPlatformSetting,
+  setUniteHost,
+  UNITE_ENVIRONMENTS,
+  type UniteEnvironment,
+  UniteHostRefused,
+  type UniteHostResolver,
+  uniteHostResolver,
 } from '../platform/settings/index.ts';
 import {
   adResultsStopRun,
@@ -66,6 +72,13 @@ export interface OpsPlatformDeps {
   configView: () => { name: string; value: string }[];
   /** the mail sender as an owner may see it: the From address, the server and its TLS mode; never the user or password */
   sender: { from: string; server: string; tls: string } | null;
+  /**
+   * M15-S2: the live Unite hosts (the API's own resolver, so a change applies on this process at once). Absent: one is made
+   * here from `uniteServer`.
+   */
+  uniteHosts?: UniteHostResolver | undefined;
+  /** the deployment's UNITE_SANDBOX_URL / UNITE_PRODUCTION_URL (config.unite) */
+  uniteServer?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
 }
 
 const reasonProps = {
@@ -176,7 +189,11 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
 
     // ---------------- M17-20 Settings ----------------
 
+    const unite = p.uniteHosts ?? uniteHostResolver({ db, clock, server: p.uniteServer });
+
     router.route('GET', '/platform/settings', 'settings.read', {}, async (_req, reply) => {
+      // its own read (no nested transaction); a schema without the text column shows the server and built-in hosts
+      const uniteHosts = await unite.view();
       const out = await db.withPlatform(async (tx) => {
         const row = await tx.db
           .selectFrom('platform.platform_setting')
@@ -193,8 +210,62 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
           secretStore: p.secrets !== undefined,
         };
       });
-      return reply.send(out);
+      return reply.send({ ...out, uniteHosts });
     });
+
+    // M15-S2: the Unite API host of one environment, live. An empty value clears the console value (the server setting, then
+    // the built-in host, is used again). Only a Unite host over https is taken: a business's Unite keys are sent to it.
+    router.route<{ value: string; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/settings/unite-hosts/:environment',
+      'settings.change',
+      {
+        schema: {
+          params: {
+            type: 'object',
+            required: ['environment'],
+            properties: { environment: { type: 'string', maxLength: 16 } },
+          },
+          body: {
+            type: 'object',
+            required: ['value', 'reason'],
+            additionalProperties: false,
+            properties: { value: { type: 'string', maxLength: 300 }, ...reasonProps },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const { environment } = req.params as { environment: string };
+        if (!(UNITE_ENVIRONMENTS as readonly string[]).includes(environment))
+          throw new OpsProblem('not_found');
+        const env = environment as UniteEnvironment;
+        const typed = req.body.value.trim();
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: `settings.unite_${env}_url`, reasonCode: ctx.reason, ticket: ctx.ticket },
+          async (tx) => {
+            try {
+              await setUniteHost(tx, {
+                environment: env,
+                value: typed === '' ? null : typed,
+                operatorId: ctx.actor.operatorId,
+                at,
+              });
+            } catch (e) {
+              // a refused host is logged as a refusal with the problem's code; the typed value is never logged
+              if (e instanceof UniteHostRefused)
+                throw new OpsProblem('validation_failed', { errors: [{ field: 'value', code: e.problem }] });
+              throw e;
+            }
+          },
+        );
+        unite.invalidate();
+        return reply.send((await unite.view())[env]);
+      },
+    );
 
     router.route<{ value: number; reason: string }>(
       'PUT',
@@ -773,6 +844,7 @@ export function opsPlatformDepsOf(
   config: Config,
   secrets: SecretStore | undefined,
   catalogue: PermissionCatalogue,
+  uniteHosts?: UniteHostResolver,
 ): OpsPlatformDeps {
   const inDeployment: Record<PlatformKeyName, boolean> = {
     meta_app_secret: config.meta !== undefined,
@@ -792,5 +864,7 @@ export function opsPlatformDepsOf(
     sender: config.smtp
       ? { from: config.smtp.from, server: `${config.smtp.host}:${config.smtp.port}`, tls: config.smtp.tls }
       : null,
+    uniteServer: config.unite,
+    ...(uniteHosts ? { uniteHosts } : {}),
   };
 }

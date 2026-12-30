@@ -766,6 +766,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/settings/unite-hosts/{environment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or clear the Unite API host of one environment (live, no restart)
+         * @description Owner only, with a reason. The value must be an https address on uniteuae.care, uniteemr.org or a subdomain of one, with no user, port, path, query or fragment; it is stored as its origin. An empty value clears it: the server setting is used again, then the built-in host (sandbox only). The API uses a change at once, the workers within a minute.
+         */
+        put: operations["opsSetUniteHost"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/keys/{name}": {
         parameters: {
             query?: never;
@@ -2199,6 +2219,28 @@ export interface components {
             signupDailyLimit: components["schemas"]["SignupLimit"];
             keys: components["schemas"]["PlatformKeyState"][];
             secretStore: boolean;
+            uniteHosts: {
+                sandbox: components["schemas"]["UniteHost"];
+                production: components["schemas"]["UniteHost"];
+            };
+        };
+        /** @description The Unite API host in force (console, then server setting, then built in) and the values under it. */
+        UniteHost: {
+            /** @description The host in force; null when there is none (polls hold). */
+            value: string | null;
+            /** @enum {string} */
+            source: "console" | "server" | "built_in" | "none";
+            consoleValue: string | null;
+            serverValue: string | null;
+            builtInValue: string | null;
+            /** Format: date-time */
+            changedAt: string | null;
+        };
+        UniteHostChange: {
+            /** @description An https origin on a Unite domain; empty clears the console value. */
+            value: string;
+            reason: string;
+            ticket?: string;
         };
         PlatformKeyChange: {
             value: string;
@@ -4054,6 +4096,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignupLimit"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetUniteHost: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                environment: "sandbox" | "production";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UniteHostChange"];
+            };
+        };
+        responses: {
+            /** @description The host in force for this environment and where it comes from. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UniteHost"];
                 };
             };
             401: components["responses"]["Problem"];
