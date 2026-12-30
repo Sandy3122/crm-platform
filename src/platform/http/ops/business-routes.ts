@@ -110,6 +110,34 @@ function refusalAnswer(e: unknown): never {
   throw e;
 }
 
+/**
+ * M15-S4 (review L3): which step of making a business failed, the activity-log writes around the work included. runBusinessSteps
+ * writes an 'attempted' row before the work and a result row after it; when one of those writes fails, the step is
+ * `activity_log`, not the work step that ran last.
+ */
+function stepTracker() {
+  let step = 'activity_log'; // the 'attempted' row is written first
+  let workFailed = false;
+  let workError: unknown;
+  return {
+    set(s: string) {
+      step = s;
+    },
+    async run(work: () => Promise<void>): Promise<void> {
+      try {
+        await work();
+      } catch (e) {
+        workFailed = true;
+        workError = e;
+        throw e;
+      }
+      step = 'activity_log'; // the 'done' row comes next
+    },
+    /** the error that reached the route is not the work's own: the result row could not be written */
+    failedAt: (e: unknown): string => (workFailed && e !== workError ? 'activity_log' : step),
+  };
+}
+
 const unavailable = (): never => {
   throw new OpsProblem('unavailable', { retryAfterSeconds: 60 });
 };
@@ -276,43 +304,44 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
         }
         const businessId = uuidv7();
         const by = byOf(ctx);
-        let step = 'activity_log';
+        const steps = stepTracker();
         try {
           await runBusinessSteps(
             db,
             clock,
             ctx.actor,
             { action: 'business.create', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
-            async () => {
-              step = 'provision';
-              try {
-                await ports.create({
-                  businessId,
-                  name,
-                  countryCode: b.countryCode,
-                  locationName,
-                  timeZone: b.timeZone,
-                  currency: b.currency,
-                  planCode,
-                  adminEmail,
-                  by,
+            () =>
+              steps.run(async () => {
+                steps.set('provision');
+                try {
+                  await ports.create({
+                    businessId,
+                    name,
+                    countryCode: b.countryCode,
+                    locationName,
+                    timeZone: b.timeZone,
+                    currency: b.currency,
+                    planCode,
+                    adminEmail,
+                    by,
+                  });
+                } catch (e) {
+                  refusalAnswer(e);
+                }
+                steps.set('invite');
+                await ports.invites.invite({
+                  tenantId: businessId,
+                  email: adminEmail,
+                  invitedBy: null,
+                  operator: { operator: by.operator, ticket: by.ticket },
+                  correlationId: by.correlationId,
                 });
-              } catch (e) {
-                refusalAnswer(e);
-              }
-              step = 'invite';
-              await ports.invites.invite({
-                tenantId: businessId,
-                email: adminEmail,
-                invitedBy: null,
-                operator: { operator: by.operator, ticket: by.ticket },
-                correlationId: by.correlationId,
-              });
-            },
+              }),
           );
         } catch (e) {
           if (e instanceof BusinessIncomplete || !(e instanceof OpsProblem)) {
-            createFailed(e, step);
+            createFailed(e, steps.failedAt(e));
             throw new OpsProblem('internal_error');
           }
           throw e;
@@ -351,42 +380,43 @@ export function opsBusinessRoutes(ports: OpsBusinessPorts | undefined): OpsRoute
         const businessId = sandboxTenantId(b.partner, number);
         const by = byOf(ctx);
         let made = false;
-        let step = 'activity_log';
+        const steps = stepTracker();
         try {
           await runBusinessSteps(
             db,
             clock,
             ctx.actor,
             { action: 'business.create_sandbox', businessId, reasonCode: ctx.reason, ticket: ctx.ticket },
-            async () => {
-              step = 'provision';
-              try {
-                made = (
-                  await ports.createTest({
-                    partner: b.partner,
-                    number,
-                    countryCode: b.countryCode,
-                    adminEmail,
-                    by,
-                  })
-                ).made;
-              } catch (e) {
-                refusalAnswer(e);
-              }
-              step = 'invite';
-              if (made)
-                await ports.invites.invite({
-                  tenantId: businessId,
-                  email: adminEmail,
-                  invitedBy: null,
-                  operator: { operator: by.operator, ticket: by.ticket },
-                  correlationId: by.correlationId,
-                });
-            },
+            () =>
+              steps.run(async () => {
+                steps.set('provision');
+                try {
+                  made = (
+                    await ports.createTest({
+                      partner: b.partner,
+                      number,
+                      countryCode: b.countryCode,
+                      adminEmail,
+                      by,
+                    })
+                  ).made;
+                } catch (e) {
+                  refusalAnswer(e);
+                }
+                steps.set('invite');
+                if (made)
+                  await ports.invites.invite({
+                    tenantId: businessId,
+                    email: adminEmail,
+                    invitedBy: null,
+                    operator: { operator: by.operator, ticket: by.ticket },
+                    correlationId: by.correlationId,
+                  });
+              }),
           );
         } catch (e) {
           if (e instanceof BusinessIncomplete || !(e instanceof OpsProblem)) {
-            createFailed(e, step);
+            createFailed(e, steps.failedAt(e));
             throw new OpsProblem('internal_error');
           }
           throw e;
