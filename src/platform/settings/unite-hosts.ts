@@ -205,18 +205,29 @@ export function uniteHostResolver(o: UniteHostResolverOptions): UniteHostResolve
 
 /**
  * Sets (a checked https origin) or clears (null) the console value of one environment, inside the caller's platform
- * transaction (the console's activity-log row goes with it). A refused value throws UniteHostRefused with its problem code.
+ * transaction (the console's activity-log row goes with it). Answers the console value before and after (null: none). A refused
+ * value throws UniteHostRefused with its problem code.
  */
 export async function setUniteHost(
   tx: PlatformTx,
   input: { environment: UniteEnvironment; value: string | null; operatorId: string; at: Date },
-): Promise<void> {
+): Promise<{ before: string | null; after: string | null }> {
   if (!isUuid(input.operatorId)) throw new Error('operator id is not valid');
   const name = UNITE_HOST_SETTING[input.environment];
   if (!name) throw new Error('environment is not valid');
+  // the console value before the change (the row is locked until this transaction ends), for the change's log line
+  const before =
+    (
+      await tx.db
+        .selectFrom('platform.platform_setting')
+        .select('value_text')
+        .where('name', '=', name)
+        .forUpdate()
+        .executeTakeFirst()
+    )?.value_text ?? null;
   if (input.value === null) {
     await tx.db.deleteFrom('platform.platform_setting').where('name', '=', name).execute();
-    return;
+    return { before, after: null };
   }
   const checked = checkUniteHost(input.value);
   if (!checked.ok) throw new UniteHostRefused(checked.problem);
@@ -238,6 +249,7 @@ export async function setUniteHost(
       }),
     )
     .execute();
+  return { before, after: checked.origin };
 }
 
 /** A console value that is not an allowed Unite host. */

@@ -18,6 +18,14 @@ export const LOG_FIELDS = {
   ref_id: 'string',
   worker_id: 'string',
   reason_code: 'string',
+  // M15-S2: an operator console change of a Unite API host (ops.unite_host_changed). The operator is an id; the origins are
+  // Unite's own https origins (checked against Unite's domains before they are stored) or 'none': never personal data
+  operator_id: 'string',
+  unite_environment: 'string',
+  unite_old_origin: 'string',
+  unite_new_origin: 'string',
+  /** the correlation id (a uuid) of the operator activity rows the line belongs to (platform.operator_action) */
+  ops_action_id: 'string',
 } as const;
 
 export type LogFieldName = keyof typeof LOG_FIELDS;
