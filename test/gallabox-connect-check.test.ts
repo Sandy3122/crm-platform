@@ -4,22 +4,32 @@
 //   * wrong keys (401/403) -> keys_refused; an account or channel Gallabox does not know (404), or keys that see only
 //     another channel's templates -> not_found; Gallabox not reachable (5xx, dropped connection) -> provider_failed;
 //     in every failure nothing is kept (no secret, no webhook).
-//   * keys whose templates (top-level or in the nested channel record) name another channel cannot claim it; keys on an
-//     account with no template are saved WITHOUT the channel claim, and claim it only when the first matching message
-//     arrives through that connection's own token (owner's choice 2026-12-30: "connect, confirm on first message"); a
-//     claim another business holds is never taken and never told; a malformed entry is skipped, never a crash.
+//   * keys whose templates (top-level or in the nested channel record) name another channel cannot claim it; keys that
+//     see no template naming the channel are saved WITHOUT the channel claim (waiting for a template). The proof is a
+//     template naming the channel read with the connection's OWN keys, by the health check (or the template sync); a
+//     message never counts as proof, so a forged message claims nothing and changes nothing on the card. Once another
+//     business holds the channel, a waiting connection's messages for it are dropped, and its card looks the same.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TestClock } from '../src/platform/clock/index.ts';
+import type { TenantTx } from '../src/platform/db/index.ts';
 import { GALLABOX_WEBHOOK_PATH } from '../src/platform/http/routes/gallabox-webhook.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
+import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import {
   type ConnectDeps,
   ConnectionError,
   type ConnectionErrorCode,
+  claimProvenChannel,
   connectGallabox,
   createGallaboxChannel,
+  healthKind,
+  listSettingsConnections,
+  type MessagingCheckDeps,
   registerMessagingKinds,
+  scheduleHealthCheck,
 } from '../src/platform/messaging/index.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
+import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, startApi } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { FAKE_ACCOUNT, FAKE_CHANNEL, FAKE_KEY, FAKE_SECRET, GallaboxFake } from './support/gallabox-fake.ts';
@@ -76,6 +86,23 @@ const queued = (tenantId: string) =>
       ).n,
     ),
   );
+/** inbox entries stored for this business */
+const stored = (tenantId: string) =>
+  t.db.withTenant(tenantId, async (tx) =>
+    Number(
+      (
+        await tx.db
+          .selectFrom('inbound.inbox')
+          .select((e) => e.fn.countAll().as('n'))
+          .executeTakeFirstOrThrow()
+      ).n,
+    ),
+  );
+/** what the settings card of this connection says about waiting, and its status */
+const card = async (tenantId: string, id: string) => {
+  const c = (await t.db.withTenant(tenantId, listSettingsConnections)).find((x) => x.id === id);
+  return { status: c?.status, waitingForTemplate: c?.waitingForTemplate };
+};
 /** the path token of the webhook registered last at the fake */
 const lastToken = (): string => {
   const url = [...fake.webhooks.values()].at(-1)?.requestUrl ?? '';
@@ -133,6 +160,48 @@ const request = (over: Partial<{ apiSecret: string; channelId: string }> = {}) =
   apiSecret: over.apiSecret ?? FAKE_SECRET,
   displayPhone: '+971 4 000 0000',
 });
+/** The real health check over the fake, with the connection's own ids, and the real claim port (pool b). */
+const checks = new WorkRegistry();
+checks.register(
+  healthKind({
+    registry: checks,
+    clock,
+    metrics: new MetricsRegistry(),
+    logger: createLogger({ clock, destination: { write: () => true } as never }),
+    channelFor: async (connectionId: string, tx: TenantTx) => {
+      const c = await tx.db
+        .selectFrom('inbound.whatsapp_connection')
+        .select(['provider_account_id', 'provider_channel_id'])
+        .where('id', '=', connectionId)
+        .executeTakeFirstOrThrow();
+      return createGallaboxChannel({
+        accountId: c.provider_account_id ?? '',
+        channelId: c.provider_channel_id ?? '',
+        credentials: async () => ({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
+        clock,
+        baseUrl: fake.baseUrl,
+        timeoutMs: 2000,
+      });
+    },
+    pauseConnection: async () => undefined,
+    claimChannel: ({ tenantId, connectionId }: { tenantId: string; connectionId: string }) =>
+      claimProvenChannel({ db: t.db }, tenantId, connectionId),
+    alert: () => undefined,
+  } as unknown as MessagingCheckDeps),
+);
+/** one health check of the connection, now */
+async function healthCheck(tenantId: string, connectionId: string): Promise<void> {
+  await t.db.withTenant(tenantId, (tx) =>
+    scheduleHealthCheck(tx, checks, clock, connectionId, uuidv7(), clock.now()),
+  );
+  const pool = new WorkerPool(t.db, checks, clock, { pool: 'b', workerId: 'w-check', concurrency: 1 });
+  for (let i = 0; i < 4; i++) if ((await pool.runOnce()).length === 0) break;
+  // the check re-arms itself: the next one never runs in a later step of the test
+  await (await t.raw('postgres')).query(
+    `update platform.work_item set state = 'dropped' where ref_id = '${connectionId}' and state in ('ready', 'claimed')`,
+  );
+}
+
 const codeOf = async (p: Promise<unknown>): Promise<ConnectionErrorCode | 'no error'> =>
   p.then(
     () => 'no error' as const,
@@ -168,13 +237,9 @@ describe('the Gallabox connect check (M15-S5)', () => {
     expect(fake.webhooks.size).toBe(0);
   });
 
-  it('cannot claim a foreign channel with keys that see another channel or no template; claims only on a matching first message', async () => {
+  it('cannot claim a foreign channel with keys that see another channel; a malformed entry is skipped', async () => {
     const secrets = new WatchedSecrets();
     const d = deps(secrets);
-    // business B connects its channel the normal way (its account lists a template of that channel): B holds the claim
-    await connectGallabox(d, B.tenantId, request());
-    expect(await claims(B.tenantId)).toEqual([FAKE_CHANNEL]);
-
     // H1: a template with no top-level channelId still names its channel in the nested channel record: another channel
     fake.clearTemplates();
     const own = fake.channelId;
@@ -190,32 +255,59 @@ describe('the Gallabox connect check (M15-S5)', () => {
         (x) => x.name,
       ),
     ).toEqual(['nested_only']);
+    expect(await claims(A.tenantId)).toEqual([]);
+  });
 
-    // no template at all: A's connect to B's channel is saved, waiting; B's claim is untouched and nothing tells A of it
+  it('a forged message never claims a channel; the real owner connects later; then the forger gets nothing of it', async () => {
+    const secrets = new WatchedSecrets();
+    const d = deps(secrets);
+    // A connects to B's channel id with keys that see no template: saved, waiting, no claim
     fake.clearTemplates();
     const onB = await connectGallabox(d, A.tenantId, request());
-    const tokenOnB = lastToken();
-    expect(onB.status).toBe('active');
+    const tokenA = lastToken();
+    expect(await claims(A.tenantId)).toEqual([]);
+    const before = await card(A.tenantId, onB.id);
+    expect(before).toEqual({ status: 'active', waitingForTemplate: true });
+
+    // a message A forges through its own token, naming the channel: kept and processed in A, but it proves nothing
+    expect((await post(tokenA, message(FAKE_CHANNEL, 'gb-forged-1'))).status).toBe(200);
+    expect(await claims(A.tenantId)).toEqual([]);
+    expect(await card(A.tenantId, onB.id)).toEqual(before);
+    expect(await stored(A.tenantId)).toBe(1);
+    expect(await queued(A.tenantId)).toBe(1);
+
+    // B, the real owner, connects later with a template naming the channel: it succeeds and holds the claim
+    fake.addTemplate('hello_world', 'en', 'UTILITY', 'approved');
+    await connectGallabox(d, B.tenantId, request());
+    expect(await claims(B.tenantId)).toEqual([FAKE_CHANNEL]);
+
+    // A's messages for B's channel are now dropped before anything is stored
+    expect((await post(tokenA, message(FAKE_CHANNEL, 'gb-forged-2'))).status).toBe(200);
+    expect(await stored(A.tenantId)).toBe(1);
+    expect(await queued(A.tenantId)).toBe(1);
+
+    // A's own health check now sees the template too (same account): the claim is refused quietly, and A's card is
+    // the same as before it was tried
+    await healthCheck(A.tenantId, onB.id);
     expect(await claims(A.tenantId)).toEqual([]);
     expect(await claims(B.tenantId)).toEqual([FAKE_CHANNEL]);
-    // and A's own channel, also with no template: waiting too
+    expect(await card(A.tenantId, onB.id)).toEqual(before);
+  });
+
+  it('the health check claims a waiting channel once a template naming it is seen with its own keys', async () => {
+    const secrets = new WatchedSecrets();
+    const d = deps(secrets);
+    fake.clearTemplates();
     const waiting = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-wait-1' }));
-    const tokenWaiting = lastToken();
-    expect(waiting.status).toBe('active');
-    expect(await claims(A.tenantId)).toEqual([]);
-
-    // a message through the right token but naming another channel proves nothing: parked, still no claim
-    expect((await post(tokenWaiting, message('chan-other-9', 'gb-wait-0'))).status).toBe(200);
-    expect(await claims(A.tenantId)).toEqual([]);
-    // the first matching message through the connection's own token confirms the channel, and is then processed
-    expect((await post(tokenWaiting, message('chan-wait-1', 'gb-wait-1'))).status).toBe(200);
-    expect(await claims(A.tenantId)).toEqual(['chan-wait-1']);
-    expect(await queued(A.tenantId)).toBe(1);
-
-    // a matching message on A's connection to B's channel cannot take B's claim: A keeps waiting, nothing is processed
-    expect((await post(tokenOnB, message(FAKE_CHANNEL, 'gb-onb-1'))).status).toBe(200);
-    expect(await claims(A.tenantId)).toEqual(['chan-wait-1']);
-    expect(await claims(B.tenantId)).toEqual([FAKE_CHANNEL]);
-    expect(await queued(A.tenantId)).toBe(1);
+    expect(await card(A.tenantId, waiting.id)).toEqual({ status: 'active', waitingForTemplate: true });
+    // still no template: the check claims nothing
+    await healthCheck(A.tenantId, waiting.id);
+    expect(await claims(A.tenantId)).not.toContain('chan-wait-1');
+    // the business adds an approved template in Gallabox; it names the channel
+    fake.channelId = 'chan-wait-1';
+    fake.addTemplate('welcome', 'en', 'UTILITY', 'approved');
+    await healthCheck(A.tenantId, waiting.id);
+    expect(await claims(A.tenantId)).toContain('chan-wait-1');
+    expect(await card(A.tenantId, waiting.id)).toEqual({ status: 'active', waitingForTemplate: false });
   });
 });

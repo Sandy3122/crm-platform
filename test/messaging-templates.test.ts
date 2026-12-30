@@ -1017,6 +1017,24 @@ describe('M4-06 criterion 6: connection health', () => {
     expect(alerts.filter((a) => a.event === 'connection_unhealthy')).toHaveLength(1);
   });
 
+  it('M15-S5 (review M-3): after a good reading, an account with no template counts as an error step and pauses on the third', async () => {
+    await (await t.raw('postgres')).query(
+      `delete from platform.work_item where kind = '${kinds.HEALTH_KIND}'`,
+    );
+    const w = await newWorld('Health Templates Gone');
+    // the first reading is good: the quality baseline is stored
+    await start(w, 'health');
+    expect(pauses).toEqual([]);
+    // the templates that were there have gone: no longer neutral, three in a row pause once, with one alert
+    w.simA.controls.setHealth({ ok: false, problem: 'no_templates' });
+    await tick('health');
+    await tick('health');
+    expect(pauses).toEqual([]);
+    await tick('health');
+    expect(pauses).toEqual([{ tenantId: w.tenantId, connectionId: w.connA }]);
+    expect(alerts.filter((a) => a.event === 'connection_unhealthy')).toHaveLength(1);
+  });
+
   it('recovery clears it with one alert and does not resume the sends; a later failure alerts and pauses again', async () => {
     const w = await newWorld('Health Recover');
     w.simA.controls.failAll('auth_failed');
