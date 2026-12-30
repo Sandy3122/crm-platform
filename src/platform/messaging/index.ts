@@ -1,6 +1,13 @@
 // The messaging channel component (PADR-081; M4-01). The interface, the typed errors and the simulator.
 // The Gallabox client (M4-04) and the one outbound send path (M4-07) are added behind and on top of this.
 
+export {
+  CHAT_LEADS_KEY,
+  CHAT_LEADS_TEMPLATE,
+  chatLeadsOn,
+  chatLeadsParameters,
+  setChatLeads,
+} from './chat-leads.ts';
 export type {
   ConnectDeps,
   ConnectionErrorCode,

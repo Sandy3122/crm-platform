@@ -32,6 +32,7 @@ import {
   type ConnectionRequestKind,
   type ConnectionRequestView,
   type ContactTimePreference,
+  chatLeadsOn,
   createConnectionRequest,
   GALLABOX_SECRET_PURPOSE,
   getChecklist,
@@ -48,6 +49,7 @@ import {
   RequestKeyUsed,
   type SettingsConnection,
   type SettingsTemplate,
+  setChatLeads,
   setChecklistItem,
   setLocationConnection,
   setLocationWindow,
@@ -676,6 +678,47 @@ export function registerWhatsAppSettingsRoutes(
           data: { platform_category: t.platformCategory },
         });
         return { status: 200, body: presentTemplate(t) };
+      });
+      return send(reply, r);
+    },
+  );
+
+  // ---- leads from new chats (M15-S7, PADR-105 decision 10; on by default) -------------------------------------------
+
+  const chatLeadsSchema = obj({ make_leads: { type: 'boolean' } });
+  app.get(`${BASE}/chat-leads`, { schema: { response: { 200: chatLeadsSchema } } }, async (req, reply) => {
+    const body = await pipeline.run(req, async (p) => {
+      await p.access.require(VIEW);
+      return { make_leads: await chatLeadsOn(p.tx) };
+    });
+    return reply.header('cache-control', 'no-store').send(body);
+  });
+
+  app.put<{ Body: { make_leads: boolean } }>(
+    `${BASE}/chat-leads`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['make_leads'],
+          additionalProperties: NOTHING,
+          properties: { make_leads: { type: 'boolean' } },
+        },
+        response: { 200: chatLeadsSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await writer(req, p);
+        const v = await setChatLeads(p.tx, clock, req.body.make_leads, memberOf(p) ?? null);
+        await audit(p.tx, {
+          ...actorOf(req, p),
+          action: 'integration.whatsapp.chat_leads_set',
+          entityType: 'parameter',
+          data: { make_leads: req.body.make_leads, version: v.version },
+        });
+        return { status: 200, body: { make_leads: req.body.make_leads } };
       });
       return send(reply, r);
     },
