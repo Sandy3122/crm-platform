@@ -12,6 +12,7 @@
 //   inbound.whatsapp_tap (tenant_id, code_hash, website_id, visit, created_at, expires_at)
 //   conversation.conversation_visit (tenant_id, conversation_id, visit, click_ids, clicked_at, joined_at)
 //   the code is 10 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, written XXXXX-XXXXX, found anywhere in a text message
+
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import type { Client } from 'pg';
 import { type ComposedApi, composeApi } from '../../src/app/compose.ts';
@@ -26,6 +27,7 @@ import { connectRoute, createWhatsAppConnection, storeInboxEntry } from '../../s
 import { enqueueInboxProcessing } from '../../src/platform/inbound/process.ts';
 import { addWebsite, type WebsiteView } from '../../src/platform/inbound/websites.ts';
 import { createLogger } from '../../src/platform/log/index.ts';
+import { setChatLeads } from '../../src/platform/messaging/chat-leads.ts';
 import { fingerprintKeys } from '../../src/platform/retention/index.ts';
 import { createLocation } from '../../src/platform/tenancy/locations.ts';
 import { WorkerPool } from '../../src/platform/work/index.ts';
@@ -81,7 +83,11 @@ export interface JoinRig {
   ctx(tx: TenantTx): never;
   /** a second raw client (for a statement that waits while pg is busy) */
   pg2(): Promise<Client>;
-  tenant(label: string, country?: 'AE' | 'IN'): Promise<Tenant>;
+  /**
+   * A business with a connected WhatsApp number. `chatLeads: false` turns off "make leads from new WhatsApp chats" (on by default,
+   * M15-S7-4) for a test that is about something else and counts leads, events or versions.
+   */
+  tenant(label: string, country?: 'AE' | 'IN', o?: { chatLeads?: boolean }): Promise<Tenant>;
   site(tn: Tenant, o?: { origins?: string[]; name?: string }): Promise<WebsiteView>;
   /** POST /v1/public/websites/:key/whatsapp-taps */
   tap(
@@ -221,8 +227,10 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
       clients.push(c);
       return c;
     },
-    async tenant(label, country = 'AE') {
+    async tenant(label, country = 'AE', o = {}) {
       const tn = await makeTenant(t.db, label, country);
+      if (o.chatLeads === false)
+        await t.db.withTenant(tn.tenantId, (tx) => setChatLeads(tx, clock, false, null));
       const n = `${++seq}-${uuidv7()}`;
       const routeId = await t.db.withConnector(tn.tenantId, (tx) =>
         connectRoute(tx, 'gallabox', `digest-join-${n}`),
