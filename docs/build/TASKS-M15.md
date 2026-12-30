@@ -529,7 +529,9 @@ cause is on their side (owner, 2026-12-30).
 - [x] Amendment note to the M4-03 audit condition (item 1, "keys that work but do not own the channel are refused before any claim"): the condition stays (no channel is claimed without proof;
   keys that see only another channel's templates are still refused, `not_found`); the proof may now also be the first matching message instead of a template. No accepted decision changes, so no
   decision record is needed.
-- [x] The periodic health check never reads an empty list (`no_templates`) or an unreadable one as healthy: a step in the streak, as before M15-S5 (review M1, `readHealth` in `templates.ts`).
+- [x] The periodic health check (review M1, then the owner's rule "warn, don't block"; `readHealth` and `applyHealth` in `templates.ts`): an account with no template (`no_templates`) is
+  NEUTRAL: never a good reading and never a step, so it neither counts toward the pause nor resets a running streak or the unhealthy flag; no alert. The card keeps the "no approved templates"
+  warning. A refused key, `not_found`, an outage and an all-malformed list (`unavailable`) count as before.
 - [x] Web: plain words per code for a connect (`whatsapp-words.ts`): wrong keys; account or channel not found, in neutral words because the same code also means the requester lost
   `integrations.manage` (review L1); Gallabox not reachable. The template list warns when no template of the number is approved; the connection card says when it waits for its first message.
   Message codes appended (`apps/web/build/message-codes.json`).
@@ -539,7 +541,6 @@ cause is on their side (owner, 2026-12-30).
   also to a channel another business holds, is saved without a claim; a message naming another channel claims nothing; the first matching message claims and is processed; a held claim is never
   taken). Not run (owner's rule):
   `npx vitest run test/gallabox-connect-check.test.ts test/gallabox-client.test.ts test/gallabox-connection.test.ts test/whatsapp-settings-api.test.ts test/messaging-templates.test.ts`
+  (`test/messaging-templates.test.ts`: the new case "an account with no template is neutral".)
 - [x] For the test-writer: `test/whatsapp-settings-api.test.ts` line 327 expects `not_found` for keys that do not own the channel (commit 22175a42).
 - [ ] Owner's choice: dedicated request codes (for example `account_not_found`, `provider_unreachable`) need a migration of the request check and a response-enum value (oasdiff may warn).
-- [ ] Follow-up: a zero-template connection that waits is also unhealthy after three health checks (about 45 minutes) and is then paused, as a zero-template connection was before M15-S5; the
-  business resumes it by hand. If the owner wants a waiting connection left running, the health check needs a "waiting" case.
