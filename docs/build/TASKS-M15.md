@@ -450,3 +450,12 @@ the `edge` image (Caddy).
 - [ ] After the DNS: HTTPS on both names, sign-in with the e-mailed code, the console's first sign-in (authenticator app), Magnum made from the console's "New business".
 - [ ] The database from a desktop client: the tunnel is ready (`infra/README.md`); a read-only login of its own is not made yet (a new role needs a migration and the catalog check: owner's yes).
 - [ ] Found on the way, for the owner: `infra/check.sh` can report "all checks passed" without running the Terraform steps when Docker runs in a VM that does not share the system's temporary folder (Colima): its helper scripts are written to `mktemp -d`. Format and policy scan run; init, validate and test did not. To repair in `infra/check.sh` (owner's yes).
+- [x] Independent review of the branch (2026-12-30): no high finding. Medium, fixed in the branch: a new `secrets_revision` now starts the services again (`force_new_deployment`, `triggers`, as
+  `infra/modules/services`); Caddy's own error log keeps no address, query string, headers or client address (tried: a planted code in a query string does not reach the log); PADR-104 recorded (`05f` §54).
+  Low, fixed: the health block now runs (`/livez`, `/readyz` 404 on both names, tried), the README's server size. Found while recording PADR-104 and fixed: the payment callbacks `/ops-hooks/*` reach the
+  API in both edges (the Caddyfile and `infra/modules/edge`, with its test).
+- [ ] Low, left for later (the review's items): a new server's first start can stop when `dnf install` fails before its address is attached (the "down" alarm rings), and a change to the user-data
+  template stops and starts the server without running the script again (`user_data_replace_on_change`); the first owner's address reaches every ops task (empty the entry and drop it from the ops
+  task after the first owner exists); the Bash guard can be gone round by rebuilding a database address in the shell (true before the exception too: the guard is best effort); a swap metric in the
+  heartbeat (PADR-104 trigger 2).
+
