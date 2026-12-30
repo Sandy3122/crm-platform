@@ -4928,5 +4928,7 @@
   "whatsapp.error.accountNotFound": "3su",
   "whatsapp.error.keysRefusedConnect": "3sv",
   "whatsapp.error.providerFailedConnect": "3sw",
-  "whatsapp.templates.noneApproved": "3sx"
+  "whatsapp.templates.noneApproved": "3sx",
+  "whatsapp.error.connectNotFound": "3sy",
+  "whatsapp.waitingFirstMessage": "3sz"
 }

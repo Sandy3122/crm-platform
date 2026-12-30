@@ -62,8 +62,8 @@ export function errorCodeWords(code: ErrorCode | null, kind: RequestKind = 'conn
     case 'not_found':
       return kind === 'connect'
         ? t(
-            'whatsapp.error.accountNotFound',
-            'Gallabox did not find this account or channel for these keys. Check the account ID and the channel ID in Gallabox, then try again.',
+            'whatsapp.error.connectNotFound',
+            'The number could not be connected. Check the account ID and the channel ID in Gallabox, and that you can still manage integrations, then try again.',
           )
         : t('whatsapp.error.notFound', 'This connection could not be found. It may have been removed.');
     case null:

@@ -360,6 +360,21 @@ function ConnectionCard({
           </p>
         </div>
       ) : null}
+      {connection.waiting_for_first_message ? (
+        <div role="status" data-state="waiting-first-message" className={WARN}>
+          <Icon
+            icon={CircleAlert}
+            name="CircleAlert"
+            className="mt-0.5 size-5 shrink-0 text-[var(--color-warning)]"
+          />
+          <p>
+            {t(
+              'whatsapp.waitingFirstMessage',
+              'Waiting for the first message. Gallabox listed no templates for this account, so the number is saved but not confirmed yet. Send any WhatsApp message to this number: the first one that arrives confirms it, and messages are handled from then on.',
+            )}
+          </p>
+        </div>
+      ) : null}
       {!connection.checklist_complete ? (
         <div role="status" data-state="checklist-warning" className={WARN}>
           <Icon
