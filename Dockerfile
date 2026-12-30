@@ -135,6 +135,8 @@ COPY --from=deps-ops /src/package.json /src/package-lock.json ./
 COPY --from=deps-ops /src/node_modules ./node_modules
 COPY .gmrc tsconfig.json ./
 COPY migrations/committed ./migrations/committed
+# a migration written by `db:commit` on a developer's machine is owner-read-only (0440): the image's user must read every one
+RUN chmod -R a+rX migrations/committed
 COPY src ./src
 COPY tools/env.ts ./tools/env.ts
 COPY tools/dev/seed-guard.ts ./tools/dev/seed-guard.ts
