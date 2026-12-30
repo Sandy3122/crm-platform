@@ -479,5 +479,13 @@ so a change applies without a restart (the API at once, the workers within the w
 - [x] Tests: `test/unite-hosts-live.test.ts` (precedence, a live change after the cache window, a new client for a new host, refusals of a foreign host / http / credentials / port / path /
   query / fragment, the database check, owner can set, support refused, log rows). `test/restore-unite-cli.test.ts`: "Unite down" is now a local address that answers nothing (with no host set the sandbox
   has a built-in one). `test/unite-poll.test.ts`: two casts.
-- [ ] **Owner:** `npm run db:commit -- --message "M15-S2 Unite hosts as live platform settings"` (after the migration-reviewer), then `SUPPORTED_SCHEMA.latest` to 107. Until then the console's save answers an
-  error on the deployed schema (no `value_text` column); polls keep working on the server or built-in host.
+- [ ] **Owner:** `npm run db:commit -- --message "M15-S2 Unite hosts as live platform settings"` (after the migration-reviewer). `current.sql` already names schema 107 and `SUPPORTED_SCHEMA` is
+  `{ min: 106, latest: 107 }`. Until the commit the console's save answers an error on the deployed schema (no `value_text` column); polls keep working on the server or built-in host.
+- [x] Owner approved on 2026-12-30 the proof A1 change: crm_app gets update on `value_text` and delete on `platform.platform_setting` (`test/proofs/a1-m17-platform.test.ts`).
+- [x] Review fixes: a read in flight is dropped on a change (no old host kept); Unite calls refuse redirects (`redirect: 'error'`); the restore and move tools log a failed host read (code only);
+  a foreign host written around the code is never used (test). Each set and clear writes the log line `ops.unite_host_changed` after the commit, through the one logger: environment, old origin
+  (or `none`), new origin (or `cleared`), operator id and the correlation id of the activity rows (`ops_action_id`). Origins only, never personal data.
+- Review status (2026-12-30): migration-reviewer H1 fixed, H2 owner-approved; isolation-auditor M1 fixed, M2 handled by the log line (the column is a follow-up below); L1, L6 and L8 fixed; the
+  rest are follow-ups.
+- [ ] Follow-up: the old and new origin in the activity record itself: a nullable `detail jsonb` on `platform.operator_action`, written only for the two Unite host actions through
+  `recordOperatorAction` (a migration: owner's yes). Until then the log line above is the record.
