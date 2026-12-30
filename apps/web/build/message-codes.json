@@ -5107,5 +5107,7 @@
   "whatsapp.tracking.recommended": "3xt",
   "whatsapp.tracking.live.refused": "3xu",
   "whatsapp.tracking.test.warnDigits": "3xv",
-  "whatsapp.tracking.test.warnShort": "3xw"
+  "whatsapp.tracking.test.warnShort": "3xw",
+  "whatsapp.tracking.pattern.savedWarnings": "3xx",
+  "whatsapp.tracking.test.weak": "3xy"
 }

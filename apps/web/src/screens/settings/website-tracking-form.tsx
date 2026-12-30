@@ -56,16 +56,55 @@ import {
   presetName,
   problemWords,
   recommended,
+  savedPatternWarningTitle,
   sourceHelp,
   sourceName,
   testHelp,
   testTitle,
   validWords,
+  weakPatternWords,
 } from './website-tracking-words';
 
 type Patch = components['schemas']['TrackingWebsitePatch'];
 
 const SUBTITLE = 'text-[length:var(--text-sm)] font-medium text-[color:var(--color-ink)]';
+
+type PatternWarning = components['schemas']['TrackingPatternWarning'];
+
+/** The warnings of a valid but weak pattern, each with the warning icon (never the green tick). */
+function PatternWarnings({
+  title,
+  warnings,
+  part,
+}: {
+  title: string;
+  warnings: PatternWarning[];
+  part: string;
+}) {
+  if (warnings.length === 0) return null;
+  return (
+    <div
+      className="flex flex-col gap-1 text-[length:var(--text-sm)] text-[var(--color-ink)]"
+      data-part={part}
+    >
+      <p className="flex items-start gap-2">
+        <Icon
+          icon={CircleAlert}
+          name="CircleAlert"
+          className="mt-0.5 size-4 shrink-0 text-[var(--color-warning)]"
+        />
+        {title}
+      </p>
+      <ul className="flex list-disc flex-col gap-1 ps-10">
+        {warnings.map((w) => (
+          <li key={w} data-pattern-warning={w}>
+            {patternWarningWords(w)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /* ---- the test box ---- */
 
@@ -102,6 +141,8 @@ function PatternTest({ pattern }: { pattern: string }) {
     }
   };
 
+  // a valid pattern with warnings never gets the green "fine": it works, with what to know first
+  const weak = test.kind === 'done' && test.result.valid ? (test.result.warnings ?? []) : [];
   return (
     <div className="flex flex-col gap-3 rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-canvas)] p-3">
       <div>
@@ -153,11 +194,19 @@ function PatternTest({ pattern }: { pattern: string }) {
         ) : test.kind === 'done' && test.sampled ? (
           <div className="flex flex-col gap-1 text-[length:var(--text-sm)] text-[var(--color-ink)]">
             <p className="flex items-start gap-2">
-              <Icon
-                icon={CircleCheck}
-                name="CircleCheck"
-                className="mt-0.5 size-4 shrink-0 text-[var(--color-success)]"
-              />
+              {weak.length > 0 ? (
+                <Icon
+                  icon={CircleAlert}
+                  name="CircleAlert"
+                  className="mt-0.5 size-4 shrink-0 text-[var(--color-warning)]"
+                />
+              ) : (
+                <Icon
+                  icon={CircleCheck}
+                  name="CircleCheck"
+                  className="mt-0.5 size-4 shrink-0 text-[var(--color-success)]"
+                />
+              )}
               {foundWords(test.result.found.length)}
             </p>
             <ul className="flex flex-col gap-1 ps-6">
@@ -173,7 +222,7 @@ function PatternTest({ pattern }: { pattern: string }) {
               ))}
             </ul>
           </div>
-        ) : test.kind === 'done' ? (
+        ) : test.kind === 'done' && weak.length === 0 ? (
           <p className="flex items-start gap-2 text-[length:var(--text-sm)] text-[var(--color-ink)]">
             <Icon
               icon={CircleCheck}
@@ -183,22 +232,7 @@ function PatternTest({ pattern }: { pattern: string }) {
             {validWords()}
           </p>
         ) : null}
-        {test.kind === 'done' && test.result.valid
-          ? (test.result.warnings ?? []).map((w) => (
-              <p
-                key={w}
-                data-pattern-warning={w}
-                className="flex items-start gap-2 text-[length:var(--text-sm)] text-[var(--color-ink)]"
-              >
-                <Icon
-                  icon={CircleAlert}
-                  name="CircleAlert"
-                  className="mt-0.5 size-4 shrink-0 text-[var(--color-warning)]"
-                />
-                {patternWarningWords(w)}
-              </p>
-            ))
-          : null}
+        <PatternWarnings title={weakPatternWords()} warnings={weak} part="test-warnings" />
       </div>
     </div>
   );
@@ -211,11 +245,14 @@ function SiteIdPlace({
   set,
   errors,
   disabled,
+  savedWarnings,
 }: {
   values: WaValues;
   set: (patch: Partial<WaValues>) => void;
   errors: Record<string, string | undefined>;
   disabled: boolean;
+  /** the warnings of the saved pattern, while the pattern shown is the saved one (review L6); read-only viewers see them too */
+  savedWarnings: PatternWarning[];
 }) {
   const sourceId = useId();
   const presetId = useId();
@@ -297,6 +334,13 @@ function SiteIdPlace({
             {errors.pattern}
           </p>
         ) : null}
+        {choice === 'custom' ? (
+          <PatternWarnings
+            title={savedPatternWarningTitle()}
+            warnings={savedWarnings}
+            part="saved-warnings"
+          />
+        ) : null}
       </div>
       {disabled ? null : <PatternTest pattern={values.pattern} />}
     </div>
@@ -313,6 +357,8 @@ export function WhatsappSetup({ website, may }: { website: Website; may: boolean
   const [values, setValues] = useState<WaValues>(base);
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [saved, setSaved] = useState(false);
+  // the warnings of the saved pattern: from the read, then from each save's answer (review L6)
+  const [savedWarnings, setSavedWarnings] = useState<PatternWarning[]>(website.pattern_warnings ?? []);
   const summary = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
   const write = useWrite<Patch, Written>({
@@ -349,6 +395,7 @@ export function WhatsappSetup({ website, may }: { website: Website; may: boolean
     if (done) {
       setBase(values);
       setVersion(done.version);
+      setSavedWarnings(done.pattern_warnings ?? []);
       setSaved(true);
     }
   };
@@ -363,6 +410,7 @@ export function WhatsappSetup({ website, may }: { website: Website; may: boolean
     setValues((typed) => mergeReloaded(typed, base, next));
     setBase(next);
     setVersion(latest.version);
+    setSavedWarnings(latest.pattern_warnings ?? []);
   };
 
   // a refusal that names a field of this form goes under that field; the others stay in the message above the button
@@ -428,6 +476,7 @@ export function WhatsappSetup({ website, may }: { website: Website; may: boolean
             set={set}
             errors={{ name: shown.name, pattern: shown.pattern }}
             disabled={disabled}
+            savedWarnings={values.pattern === base.pattern ? savedWarnings : []}
           />
         ) : null}
         {write.message ? (

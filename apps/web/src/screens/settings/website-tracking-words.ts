@@ -5,7 +5,7 @@
 // "customer", a record is a word of the business (entityLabel), never "clinic" or "patient".
 import type { ApiError } from '@/api/errors';
 import { entityLabel } from '@/nav/labels';
-import { lower, t } from '@/records/t';
+import { lower, num, t } from '@/records/t';
 import { isolate } from './lead-forms-meta-words';
 import type {
   NameCheck,
@@ -15,6 +15,7 @@ import type {
   WaMode,
   WaProblem,
 } from './website-tracking-rules';
+import { SITE_ID_SHORT_BELOW } from './website-tracking-rules';
 
 const leadWord = (): string => lower(entityLabel('inquiry', 'one'));
 
@@ -179,7 +180,8 @@ export const patternWarningWords = (w: 'short_ids' | 'digits_only'): string =>
   w === 'short_ids'
     ? t(
         'whatsapp.tracking.test.warnShort',
-        'This pattern accepts IDs shorter than 8 characters. Short IDs are easy to guess, so a chat could be tied to the wrong visit.',
+        'This pattern accepts IDs shorter than {n} characters. Short IDs are easy to guess, so a chat could be tied to the wrong visit.',
+        { n: num(SITE_ID_SHORT_BELOW) },
       )
     : t(
         'whatsapp.tracking.test.warnDigits',
@@ -292,12 +294,19 @@ export const testLinkNote = (): string =>
 /** The place of the Websites page in the menu, said once and used wherever a sentence points to it. */
 export const adsWebsitesName = (): string => t('whatsapp.tracking.adsWebsites', 'Ads, then Websites');
 
-/** review L6: clicks were refused because the ID did not match the pattern */
-export const refusedClickWords = (): string =>
+/** review L6: clicks were refused because the ID did not match the pattern; `when` is the time of the last one */
+export const refusedClickWords = (when: string): string =>
   t(
     'whatsapp.tracking.live.refused',
-    'A WhatsApp click was not saved because the visitor ID on your website does not match your pattern. Test the pattern with a real message from your website.',
+    'Some WhatsApp clicks were not saved (the last on {when}) because the visitor ID on your website does not match your pattern. Open your website with the test link below, copy the WhatsApp message it starts, and paste it into the pattern test.',
+    { when },
   );
+/** the test box: a valid pattern with warnings never gets the green "fine" */
+export const weakPatternWords = (): string =>
+  t('whatsapp.tracking.test.weak', 'The pattern works. Before you use it:');
+/** under a saved custom pattern */
+export const savedPatternWarningTitle = (): string =>
+  t('whatsapp.tracking.pattern.savedWarnings', 'About your saved pattern:');
 export const markedNoClickWords = (): string =>
   t(
     'whatsapp.tracking.live.markedNoClick',
