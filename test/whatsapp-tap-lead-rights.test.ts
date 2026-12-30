@@ -46,7 +46,8 @@ const callers: Record<string, Person> = {};
 beforeAll(async () => {
   rig = await startJoinRig();
   pg = rig.pg;
-  A = await rig.tenant('Tap Rights A', 'AE');
+  // "make leads from new WhatsApp chats" off (on by default since M15-S7-4): this file is about the join and the fill
+  A = await rig.tenant('Tap Rights A', 'AE', { chatLeads: false });
   await setUpLeads(rig, A);
   siteA = await rig.site(A, { origins: [ORIGIN_SHOP] });
   other = await rig.location(A, 'Tap Rights second');
