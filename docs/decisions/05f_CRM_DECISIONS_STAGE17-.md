@@ -4906,7 +4906,7 @@ Status: **ACCEPTED by the owner on 2026-12-30** (the plan: "Yes, build it"; the 
 2. Only links with a phone number are touched, and only the business's numbers when it lists them: a share link or another number never changes.
 3. In mode `site_id` the place of the id is set per website: a `localStorage` or `sessionStorage` key, a cookie name, or a page variable (a string, or a function with no arguments). The id must fully match the website's pattern.
 4. The pattern is written in a small safe language (plain signs, `\b`, `\d`, `\w`, sets without negation, counts up to 64, no groups, alternation, `*`, `+`, look-arounds or back references; two counted parts separated by a sign neither matches; at most 200 characters, 8 counted parts), with named presets. One server function checks and compiles it.
-5. The server keeps SHA-256 of (website, id) and the cleaned visit for at most 7 days in `inbound.whatsapp_site_visit`, up to 3 visits per id; never the raw id there. Same public route, admission and limits as a code.
+5. The server keeps a keyed HMAC-SHA-256 of (website, id), under the tenant's erasure key (corrected 2026-12-31 to match the code; the text said SHA-256), and the cleaned visit for at most 7 days in `inbound.whatsapp_site_visit`, up to 3 visits per id; never the raw id there. Same public route, admission and limits as a code.
 6. The inbox looks for codes first (last line, first line, anywhere), then ids (start, end, anywhere), at most 3 of each, in the first 4,096 characters. A match joins the newest visit recorded before the message (2 minutes' grace), within 7 days, through the one join path of §44.
 7. The matched code or id is shown on the chat and the lead (`site_visitor_id`, `whatsapp_ref` on the identifier rows), under the visibility of the ad data, erased with the person.
 8. `getVisit()` carries `site_visitor_id` and `whatsapp_ref`, so a form lead stores them too.
@@ -4956,7 +4956,7 @@ It covers websites with no code, websites with their own tracker and developers,
 
 ### Security/Scalability Impact
 - No code, id, fingerprint, visit or message text in logs, metrics, traces, the change feed, webhooks, events, work items, audit data or addresses; nothing in the browser console.
-- The pattern cannot backtrack badly (decision 4) and reads at most 4,096 characters; each website in `site_id` mode costs one compiled pattern per message, cached per tenant.
+- The pattern cannot backtrack badly (decision 4) and reads at most 4,096 characters; each website in `site_id` mode costs one compiled pattern per message (compiled for each message, not cached: corrected 2026-12-31 to match the code).
 - The same limits as taps per source and website; at most 3 visits per id.
 
 ### Future Migration Path
@@ -4973,3 +4973,32 @@ It covers websites with no code, websites with their own tracker and developers,
 - Build for launch: modes `auto` and `site_id`, the page, the inbox match, the id on the lead.
 - Design the seam now: the presets list.
 - Not needed until measurements justify: `sendBeacon` fallback; automatic joining of a form lead and a chat.
+
+### Amendments (2026-12-31)
+Status: amendments A and B were **answered by the owner on 2026-12-31** (multiple choice, each "Recommended"); C to E follow the review of the
+same day and change no product choice. On the owner-decision list (`docs/status/STAGE17.md`, item 160).
+
+- **A. When a chat makes a lead (decision 10, owner).** A message makes a lead when its conversation names no OPEN lead, not only the first
+  message of a new thread. A person whose leads are all closed (won or lost) gets a new lead, labelled "Returning: known number"; a person
+  with an open lead gets the chat linked to it. One lead per conversation turn, never one per message: a conversation that already names an
+  open lead makes nothing more. Never for STOP or START, a quick-reply tap, a redelivery, or while the business is suspended (PADR-098).
+  Exact text that changes: decision 10, "A chat from a number with no open lead makes one" now reads "A message whose conversation names no
+  open lead makes one (or links the conversation to the person's open lead)".
+- **B. An id with no click recorded (decisions 6 and 7, owner).** When a message carries a website's own visitor id that matches a `site_id`
+  website's pattern but no click was recorded for it (an ad blocker, no consent, a site that opens WhatsApp its own way), the id is still
+  written on the chat and on its lead (`site_visitor_id`) and used for the New / Returning label. Only the visit and ad details are missing;
+  the lead's source is `website`. Exact text that changes: decision 7, "The matched code or id" now reads "The matched code or id, and an id
+  of the website's pattern even with no visit recorded".
+- **C. Who sees the marks and the label (decision 7, review).** `website_match` and `returning` come only with the read of ONE lead or chat
+  by a person (a staff session): never in lists, stored replays or answers to API clients. A chat's come only to a reader of its message
+  bodies at its Location; the lead's follow the lead's own visibility, and the earlier lead is named only to a reader who may see it (its
+  Location and a held person included).
+- **D. Form leads (decisions 8 and 11).** A form or incoming-webhook lead keeps the checked `site_visitor_id` and `whatsapp_ref` of its visit
+  (6 to 100 of `A-Za-z0-9._:-`; the code in its normal form) and gets the New / Returning label by the same rule as a chat. A Meta form lead
+  has no visit and no label.
+- **E. Pages that wrap `window.open` (Risks).** The first customer's site wraps `window.open` and also rewrites link addresses in its own
+  click code. In mode `site_id` the script wraps `window.open` again at a click when the page replaced it, and counts a link the page made a
+  WhatsApp one by the end of the click. The arguments are never changed, so the order of the wrappers does not matter; one click sends once.
+  A page that keeps the browser's own `window.open` and calls it directly is still not seen (as `location.href`).
+- **Warnings, never blocks (owner's rule of 2026-12-23).** The setup page warns when a click was refused because the id did not match the
+  pattern (`last_whatsapp_refused_at`, a time only), and when a pattern accepts IDs shorter than 8 signs or IDs of digits alone.
