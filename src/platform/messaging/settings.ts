@@ -244,7 +244,7 @@ export interface SettingsConnection {
   readonly checklistTotal: number;
   /**
    * M15-S5: saved without the channel claim: no template naming the channel has been read with its own keys yet, OR the
-   * claim was refused. The two look the same on purpose (no probe of another business). Not removed, and this tenant
+   * claim was refused. The two look the same on purpose on the card (the owner's accepted leftover: connection.ts head). Not removed, and this tenant
    * holds no active claim of its channel.
    */
   readonly waitingForTemplate: boolean;

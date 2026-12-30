@@ -14,15 +14,18 @@
 //   5 the provider's webhook id is recorded.
 // A failure after step 2 undoes what was done (secret removed, claim released), then reports one fixed code.
 //
-// M15-S5 (owner, 2026-12-30: warn, don't block, stay safe). The proof that keys own a channel is a template that NAMES
-// the channel, read with those keys; a message never counts as proof (anyone holding a token could forge one). Keys that
-// work but see no such template are saved WITHOUT the channel claim (the `gallabox_channel` route of step 3): the
-// connection waits for a template. It never touches the global channel route, so it can neither block another business's
-// channel nor learn whether one is held (no `channel_unavailable` from another tenant). The claim is made out of band by
-// `claimProvenChannel`, called by the periodic template sync and health check when they see the proof with the
-// connection's OWN keys. A claim another business holds is refused quietly: the connection keeps waiting and looks the
-// same as one not tried yet. Messages of a waiting connection are processed in its own tenant as usual; the webhook drops
-// those of a channel another tenant holds. "Waiting" is the absence of the tenant's active channel claim: no new column.
+// M15-S5. The owner first chose "connect, confirm on first message" (2026-12-30); a review showed a message can be forged,
+// so it was redesigned, and the owner confirmed this design on 2026-12-31. The proof that keys own a channel is a template
+// that NAMES the channel, read with those keys; a message never counts as proof. Keys that work but see no such template
+// are saved WITHOUT the channel claim (the `gallabox_channel` route of step 3): the connection waits for a template and
+// its card warns. A waiting connect never blocks another business's channel and the connect itself never answers
+// `channel_unavailable` for another tenant. The claim is made out of band by `claimProvenChannel`, called by the periodic
+// template sync and health check when they see the proof with the connection's OWN keys. A claim another business holds
+// is refused quietly and the card looks the same as one not tried yet. Accepted leftover (owner, 2026-12-31): a business
+// that already knows another business's opaque channel id can tell that the channel is held on this platform (its
+// messages for it are parked and its sends fail `no_connection`); it can never claim, block or read it. Messages of a
+// waiting connection are otherwise processed in its own tenant as usual. "Waiting" is the absence of the tenant's active
+// channel claim: no new column.
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
@@ -170,35 +173,17 @@ async function lockTenantChannel(tx: TenantTx, channelId: string): Promise<void>
   );
 }
 
-/** A waiting connection a reconnect replaced: what the provider and the secret store still hold, for after the commit. */
-interface Replaced {
-  secretRef: string | null;
-  webhookId: string | null;
-  accountId: string;
-  channelId: string;
-}
-
 /**
  * M15-S5 (review item 5): a connect of a channel the tenant already has a live connection to. When the tenant holds that
  * channel's claim, `claimed` (the connect is refused, as before). Otherwise those connections only wait for their template
- * proof, and the new connect replaces them: in the caller's transaction (under the tenant-and-channel lock) their routes
- * are disconnected and they are marked removed, as a disconnect does; their webhook and secret go after the commit.
+ * proof, and the new connect will replace them: their ids, locked for the caller's transaction (under the
+ * tenant-and-channel lock). Nothing is changed here: they are removed only once the new connection is fully registered
+ * (`replaceAfterConnect`, review L-1), so a connect that fails leaves them as they were.
  */
-async function replaceWaiting(
-  tx: TenantTx,
-  clock: Clock,
-  channelId: string,
-): Promise<Replaced[] | 'claimed'> {
+async function waitingToReplace(tx: TenantTx, channelId: string): Promise<string[] | 'claimed'> {
   const live = await tx.db
     .selectFrom('inbound.whatsapp_connection')
-    .select([
-      'id',
-      'route_id',
-      'previous_route_id',
-      'secret_ref',
-      'provider_webhook_id',
-      'provider_account_id',
-    ])
+    .select('id')
     .where('provider', '=', 'gallabox')
     .where('provider_channel_id', '=', channelId)
     .where('status', '<>', 'removed')
@@ -206,40 +191,63 @@ async function replaceWaiting(
     .execute();
   if (live.length === 0) return [];
   if ((await activeChannelClaim(tx, channelId)) !== undefined) return 'claimed';
-  for (const c of live) {
-    await disconnectRoute(tx, c.route_id, clock);
-    if (c.previous_route_id !== null) await disconnectRoute(tx, c.previous_route_id, clock);
-    await tx.db
-      .updateTable('inbound.whatsapp_connection')
-      .set({ status: 'removed', previous_route_id: null })
-      .where('id', '=', c.id)
-      .execute();
-  }
-  return live.map((c) => ({
-    secretRef: c.secret_ref,
-    webhookId: c.provider_webhook_id,
-    accountId: c.provider_account_id ?? '',
-    channelId,
-  }));
+  return live.map((c) => c.id);
 }
 
-/** After the commit: the replaced connections' webhooks are taken back and their secrets deleted; best effort, never thrown. */
-async function cleanUpReplaced(
+/**
+ * After a connect is fully registered: each connection it replaces is removed as a disconnect does (routes, then the row,
+ * under the tenant-and-channel lock), except that the tenant's channel claim stays for the new connection. What it left
+ * unprocessed is queued again; the processing hands it to the live connection of the channel (review L-2). Its webhook is
+ * taken back and its secret deleted, best effort: a webhook left behind only reaches a disconnected route. Never thrown.
+ */
+async function replaceAfterConnect(
   deps: ConnectDeps,
   tenantId: string,
-  replaced: readonly Replaced[],
+  ids: readonly string[],
 ): Promise<void> {
-  for (const r of replaced) {
-    if (r.secretRef === null) continue;
-    if (r.webhookId !== null) {
-      await deps
-        .openChannel(r.secretRef, { accountId: r.accountId, channelId: r.channelId }, tenantId)
-        .removeWebhook(r.webhookId)
+  for (const id of ids) {
+    try {
+      let stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, id));
+      if (!stored) continue;
+      const routes = await deps.db.withTenant(tenantId, async (tx) => {
+        const r = await tx.db
+          .selectFrom('inbound.whatsapp_connection')
+          .select(['route_id', 'previous_route_id'])
+          .where('id', '=', id)
+          .executeTakeFirst();
+        return [r?.route_id, r?.previous_route_id].filter((x): x is string => !!x);
+      });
+      if (!(await markRemoved(deps, tenantId, id, stored, true))) {
+        // its webhook id changed meanwhile: once more with the row as it is now
+        stored = await deps.db.withTenant(tenantId, (tx) => loadStored(tx, id));
+        if (!stored || !(await markRemoved(deps, tenantId, id, stored, true))) continue;
+      }
+      const removed = stored;
+      await deps.db.withTenant(tenantId, async (tx) => {
+        if (routes.length === 0) return;
+        const left = await tx.db
+          .selectFrom('inbound.inbox')
+          .select('id')
+          .where('route_id', 'in', routes)
+          .where('processed', '=', false)
+          .execute();
+        for (const e of left) await enqueueInboxProcessing(tx, deps.registry, deps.clock, e.id, id);
+      });
+      if (removed.webhookId !== null)
+        await deps
+          .openChannel(
+            removed.secretRef,
+            { accountId: removed.accountId, channelId: removed.channelId },
+            tenantId,
+          )
+          .removeWebhook(removed.webhookId)
+          .catch(() => undefined);
+      await deps.secrets
+        .remove(removed.secretRef as Parameters<SecretStore['remove']>[0], tenantId)
         .catch(() => undefined);
+    } catch {
+      // the new connection stands; the old one stays waiting and the business can remove it by hand
     }
-    await deps.secrets
-      .remove(r.secretRef as Parameters<SecretStore['remove']>[0], tenantId)
-      .catch(() => undefined);
   }
 }
 
@@ -346,7 +354,7 @@ export async function connectGallaboxStored(
 /**
  * Steps 3 to 6 of a connect, shared by both entry points: the secret is stored, the keys were checked. Under the
  * tenant-and-channel lock, a second live connection of the same tenant to a channel it holds is refused, and one that only
- * waits for its template proof is replaced (`replaceWaiting`). `claimChannel` false
+ * waits for its template proof is replaced once the new one is registered (`replaceAfterConnect`). `claimChannel` false
  * (M15-S5, no template names the channel): the channel route is NOT claimed, so the answer never depends on another tenant.
  */
 async function claimAndRegister(
@@ -365,7 +373,7 @@ async function claimAndRegister(
   };
 
   // 3. the claim
-  let claim: { connectionId: string; routeId: string; replaced: Replaced[] };
+  let claim: { connectionId: string; routeId: string; replaced: string[] };
   try {
     claim = await deps.db.withConnector(tenantId, async (tx) => {
       // first and in here, so nothing is ever saved into a clinic that was closed meanwhile (M12-06d)
@@ -373,7 +381,7 @@ async function claimAndRegister(
       // a second live connection of THIS tenant to a channel it holds is refused; one that only waits for its template
       // proof is replaced (its own data: nothing about another tenant)
       await lockTenantChannel(tx, req.channelId);
-      const replaced = await replaceWaiting(tx, deps.clock, req.channelId);
+      const replaced = await waitingToReplace(tx, req.channelId);
       if (replaced === 'claimed') throw new ConnectionError('channel_unavailable');
       // the channel claim: a channel another tenant holds clashes here, and only here (never for a waiting connect)
       if (claimChannel) await connectRoute(tx, 'gallabox_channel', req.channelId);
@@ -405,8 +413,6 @@ async function claimAndRegister(
       throw new ConnectionError('invalid_input');
     throw e;
   }
-
-  await cleanUpReplaced(deps, tenantId, claim.replaced);
 
   // 4 to 6. the webhook, its id, the hourly silence check and the connection checks. A failure at any of them undoes
   // everything, including a webhook the provider has already registered.
@@ -446,6 +452,8 @@ async function claimAndRegister(
     await release(deps, tenantId, claim, secretRef, claimChannel ? req.channelId : undefined);
     throw new ConnectionError('provider_failed');
   }
+  // only now, with the new connection fully registered, the waiting ones it replaces go (review L-1)
+  await replaceAfterConnect(deps, tenantId, claim.replaced);
 
   const view = await getConnection(deps.db, tenantId, claim.connectionId);
   if (!view) throw new ConnectionError('not_found');
@@ -663,7 +671,8 @@ export type ChannelClaimOutcome = 'claimed' | 'already_claimed' | 'refused' | 'g
  * check, right after they read, with the connection's OWN keys, a template that names this channel (`health().ok`);
  * never from anything a webhook says. Under the tenant-and-channel lock: a removed connection, or another live connection
  * of the tenant to the channel, is `gone`; a claim this tenant holds is `already_claimed`. A claim another tenant holds
- * is `refused`, and nothing changes: the connection keeps waiting and looks the same as one not tried yet (no probe).
+ * is `refused`, and nothing changes: the connection keeps waiting and its card looks the same as one not tried yet (the
+ * "held here" hint through parked messages and refused sends is the leftover the owner accepted, see the head of the file).
  */
 export async function claimProvenChannel(
   deps: Pick<ConnectDeps, 'db'>,
@@ -682,6 +691,14 @@ export async function claimProvenChannel(
       const channelId = c?.provider_channel_id;
       if (!channelId) return 'gone';
       await lockTenantChannel(tx, channelId);
+      // read again under the lock (review M-2): a removal takes the same lock, so one that finished meanwhile is seen here
+      const now = await tx.db
+        .selectFrom('inbound.whatsapp_connection')
+        .select(['status', 'provider_channel_id'])
+        .where('id', '=', connectionId)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!now || now.status === 'removed' || now.provider_channel_id !== channelId) return 'gone';
       if (await activeChannelClaim(tx, channelId)) return 'already_claimed';
       if (await liveConnectionOf(tx, channelId, connectionId)) return 'gone';
       await connectRoute(tx, 'gallabox_channel', channelId);
@@ -853,20 +870,27 @@ export async function removeConnection(
   }
 }
 
-/** The routes are released and the row is `removed`; false when its webhook id is no longer the one that was read. */
+/**
+ * The routes are released and the row is `removed`; false when its webhook id is no longer the one that was read. Under
+ * the tenant-and-channel lock, as a claim is (review M-2): a claim racing this removal either comes first and is released
+ * here, or comes after and sees the removal. `keepChannelClaim` (a waiting connection a reconnect replaced): the tenant's
+ * channel claim stays, because it is the tenant's, not this row's, and the new connection uses it.
+ */
 async function markRemoved(
   deps: Pick<ConnectDeps, 'db' | 'clock'>,
   tenantId: string,
   connectionId: string,
   stored: { routeId: string; channelId: string; webhookId: string | null },
+  keepChannelClaim = false,
 ): Promise<boolean> {
   return deps.db.withConnector(tenantId, async (tx) => {
+    if (stored.channelId) await lockTenantChannel(tx, stored.channelId);
     const now = await lockConnection(tx, connectionId, stored.routeId);
     if (now.webhookId !== stored.webhookId) return false;
     await disconnectRoute(tx, stored.routeId, deps.clock);
     // in the middle of a rotation the old route is still connected too
     if (now.previousRouteId !== null) await disconnectRoute(tx, now.previousRouteId, deps.clock);
-    await disconnectChannelRoute(tx, stored.channelId, deps.clock);
+    if (!keepChannelClaim) await disconnectChannelRoute(tx, stored.channelId, deps.clock);
     await tx.db
       .updateTable('inbound.whatsapp_connection')
       .set({ status: 'removed', previous_route_id: null })
