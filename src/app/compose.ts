@@ -321,7 +321,13 @@ export function composeRuntime(
   const runtime = buildRuntime(clock);
   const { registry, automation, bus, reporting } = runtime;
   // the inbox processor's identity port (contact and conversation modules); the worker sets the same one
-  runtime.inbound.port = createInboundIdentity({ clock, bus, reporting });
+  // M15-S7: a new chat makes a lead through the same lead intake (late-bound: set below, and again by composeApi)
+  runtime.inbound.port = createInboundIdentity({
+    clock,
+    bus,
+    reporting,
+    intake: () => runtime.inbound.leads?.intake,
+  });
   // confirm by reply (M6-13): the send path's recipient match and the Task the staff side needs
   runtime.inbound.bookingReply = createBookingReplyWiring({
     clock,
