@@ -7197,7 +7197,14 @@ export interface components {
             id: string;
             version: number;
             warnings: components["schemas"]["TrackingWarning"][];
+            /** @description A website's write only (PADR-105, review L6), as `TrackingWebsite.pattern_warnings` after the write. */
+            pattern_warnings?: components["schemas"]["TrackingPatternWarning"][];
         };
+        /**
+         * @description A valid pattern that is weak (a warning, never a refusal): `short_ids` accepts ids of fewer than 8 signs, which can be guessed; `digits_only` accepts an id of digits alone, so a phone or order number in a message may be taken for one.
+         * @enum {string}
+         */
+        TrackingPatternWarning: "short_ids" | "digits_only";
         TrackingWebsite: {
             /** Format: uuid */
             id: string;
@@ -7232,6 +7239,8 @@ export interface components {
              * @description The last click whose id did not match this website's pattern (mode `site_id`; nothing was stored); moves at most once a minute. The setup page warns when it is newer than the last click stored. Never the id.
              */
             last_whatsapp_refused_at?: string | null;
+            /** @description What is weak about the saved pattern (empty without one); the setup page shows it under the pattern. */
+            pattern_warnings?: components["schemas"]["TrackingPatternWarning"][];
         };
         /** @description How the tracking script treats WhatsApp on this website (PADR-105). `marked` (the default): only links marked `data-crm-whatsapp` get a reference code. `auto`: every WhatsApp link with a phone number (of `numbers` when any are listed) and every `window.open` of one gets the code; share links never change. `site_id`: the website already puts its own visitor id in the message; the script reads it from `site_id` when a WhatsApp link is clicked and changes no link and no text, marked links included. */
         TrackingWebsiteWhatsapp: {
@@ -7274,8 +7283,8 @@ export interface components {
             problem: "empty" | "too_long" | "not_allowed" | "bad_set" | "bad_count" | "too_many_parts" | "parts_not_apart" | "too_short" | "too_wide" | null;
             /** @description The ids in the sample, in the order the inbox tries them; empty without a sample or when refused. */
             found: string[];
-            /** @description A valid pattern that is weak (shown as a warning, never refused): `short_ids` accepts ids of fewer than 8 signs, which can be guessed; `digits_only` accepts an id of digits alone, so a phone or order number in a message may be taken for one. Left out when the pattern is refused. */
-            warnings?: ("short_ids" | "digits_only")[];
+            /** @description What is weak about a valid pattern (a warning, never a refusal). Left out when the pattern is refused. */
+            warnings?: components["schemas"]["TrackingPatternWarning"][];
         };
         TrackingWebsiteList: {
             data: components["schemas"]["TrackingWebsite"][];

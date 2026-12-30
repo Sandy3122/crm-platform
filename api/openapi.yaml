@@ -14408,6 +14408,17 @@ components:
         id: { type: string, format: uuid }
         version: { type: integer }
         warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
+        pattern_warnings:
+          description: A website's write only (PADR-105, review L6), as `TrackingWebsite.pattern_warnings` after the write.
+          type: array
+          maxItems: 2
+          items: { $ref: '#/components/schemas/TrackingPatternWarning' }
+    TrackingPatternWarning:
+      type: string
+      enum: [short_ids, digits_only]
+      description: >
+        A valid pattern that is weak (a warning, never a refusal): `short_ids` accepts ids of fewer than 8 signs, which can be
+        guessed; `digits_only` accepts an id of digits alone, so a phone or order number in a message may be taken for one.
     TrackingWebsite:
       type: object
       required: [id, name, public_key, allowed_origins, consent_mode, status, last_seen_at, version, created_at, updated_at, whatsapp, last_whatsapp_click_at, last_whatsapp_match_at]
@@ -14438,6 +14449,11 @@ components:
           description: >
             The last click whose id did not match this website's pattern (mode `site_id`; nothing was stored); moves at most once a
             minute. The setup page warns when it is newer than the last click stored. Never the id.
+        pattern_warnings:
+          description: What is weak about the saved pattern (empty without one); the setup page shows it under the pattern.
+          type: array
+          maxItems: 2
+          items: { $ref: '#/components/schemas/TrackingPatternWarning' }
     TrackingWebsiteWhatsapp:
       type: object
       description: >
@@ -14516,11 +14532,8 @@ components:
         warnings:
           type: array
           maxItems: 2
-          items: { type: string, enum: [short_ids, digits_only] }
-          description: >
-            A valid pattern that is weak (shown as a warning, never refused): `short_ids` accepts ids of fewer than 8 signs, which
-            can be guessed; `digits_only` accepts an id of digits alone, so a phone or order number in a message may be taken for
-            one. Left out when the pattern is refused.
+          items: { $ref: '#/components/schemas/TrackingPatternWarning' }
+          description: What is weak about a valid pattern (a warning, never a refusal). Left out when the pattern is refused.
     TrackingWebsiteList:
       type: object
       required: [data]
