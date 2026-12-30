@@ -40,8 +40,34 @@ describe('the pattern language', () => {
       ['', 'empty'],
       ['a'.repeat(201), 'too_long'],
       ['abc def', 'not_allowed'],
+      // a varying part that gives signs back to the next ones (the fixed part after it shares a sign with it)
+      ['a{1,6}[ab]{5}b'.repeat(8), 'parts_not_apart'],
+      ['(a{1,6}[ab]{5}b)'.repeat(8), 'not_allowed'],
     ];
     for (const [p, problem] of refused) expect(compileSiteIdPattern(p)).toEqual({ ok: false, problem });
+  });
+
+  it('matches only signs a stored id may hold (A-Z a-z 0-9 . _ : -): any other sign is refused, in a set too', () => {
+    const refused: [string, string][] = [
+      ['ab=cdefgh', 'not_allowed'],
+      ['abc@defgh', 'not_allowed'],
+      ['ab\\/cdefg', 'not_allowed'],
+      ['abc#defgh', 'not_allowed'],
+      ['[a=]{6}', 'bad_set'],
+      ['[a@b]{6}', 'bad_set'],
+      ['[a\\#]{6}', 'bad_set'],
+    ];
+    for (const [p, problem] of refused) expect(compileSiteIdPattern(p), p).toEqual({ ok: false, problem });
+    expect(compiled('v\\.[a-z0-9]{6}').source).toBe('v\\.[a-z0-9]{6}');
+    expect(compileSiteIdPattern('[a-z\\._:-]{6,12}').ok).toBe(true);
+  });
+
+  it('finishes at once on a long text built to make an accepted multi-part pattern backtrack', () => {
+    const c = compiled('[a-z]{1,30}_[a-z]{1,30}_[a-z]{1,30}_\\d{6}');
+    const text = `${'a'.repeat(30)}_`.repeat(200).slice(0, SITE_ID_TEXT_MAX);
+    const t0 = performance.now();
+    expect(siteIdsIn(c, text)).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(100);
   });
 
   it('finishes at once on a long text built to make it backtrack', () => {
@@ -77,6 +103,9 @@ describe('where the id is read, and the numbers', () => {
     expect(isSiteIdName('global', 'tracker.visitor.id')).toBe(true);
     expect(isSiteIdName('global', 'tracker.__proto__')).toBe(false);
     expect(isSiteIdName('global', 'a.b.c.d.e.f')).toBe(false);
+    for (const page of ['window', 'globalThis', 'document', 'localStorage', 'top', 'opener'])
+      expect(isSiteIdName('global', `${page}.tracker`), page).toBe(false);
+    expect(isSiteIdName('global', 'tracker.window')).toBe(true);
     expect(isSiteIdName('somewhere', 'x')).toBe(false);
     expect(isWhatsappNumber('971500000000')).toBe(true);
     expect(isWhatsappNumber('+971500000000')).toBe(false);

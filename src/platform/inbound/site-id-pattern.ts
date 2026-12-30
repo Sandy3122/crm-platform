@@ -4,20 +4,23 @@
 // not a full regular expression, checked and compiled here, in one place (the settings write, the public settings answer, the
 // "test this pattern" route and the inbox all use it).
 //
-// What a pattern may hold:
-//   * plain signs: letters, digits and `_ - : / @ = # % ~ , ; ! & ' " < > ` (a sign of the expression language written with a
-//     backslash, such as `\.` `\-` `\[` `\{` `\\`, is a plain sign too);
+// What a pattern may hold. Every sign it can match is one of `A-Z a-z 0-9 . _ : -`, the signs the database and the visit
+// reader accept in a stored id (current.sql: `site_visitor_id ~ '^[A-Za-z0-9._:-]{6,100}$'`):
+//   * plain signs: letters, digits, `_`, `-` and `:`; and `\.` for a dot (`\-` `\_` `\:` also mean themselves);
 //   * `\b` (a word boundary), `\d` (a digit), `\w` (a letter, digit or `_`);
-//   * a set `[...]` of plain signs, ranges of the same kind (`a-z`, `A-Z`, `0-9`), `\d` and `\w`; never `[^...]`;
+//   * a set `[...]` of those signs, ranges of the same kind (`a-z`, `A-Z`, `0-9`), `\d` and `\w`; never `[^...]`;
 //   * after a sign or a set: a count `{m}`, `{m,n}`, `{m,}` or `?`, with n at most 64 (`{m,}` means `{m,64}`).
-// Never: groups, `|`, `*`, `+`, `.`, `^`, `$`, back references, look-arounds, flags, spaces or control signs.
+// Never: any other sign (`/ @ = # % ~ , ; ! & ' " < >` and the rest), groups, `|`, `*`, `+`, an unescaped `.`, `^`, `$`, back
+// references, look-arounds, flags, spaces or control signs.
 // Bounds: at most 200 characters, 32 parts, 8 parts with a count that varies; a match is 6 to 100 signs long.
 //
-// Why it cannot run long: a regular expression backtracks badly only when two parts of varying length can match the same
-// signs one after the other (`[a-z]{1,64}[a-z]{1,64}`). Here two parts of varying length must be kept apart by a plain sign
-// (or a set of fixed count) that neither of them can match, as the `_` in `\bv_[0-9a-z]{6,}_[0-9a-z]{1,9}\b`. Each varying run
-// then ends at a fixed sign, the work per position of the text is bounded by the sum of the counts, and the inbox reads at most
-// 4,096 characters of a message. No dependency is needed (a native RE2 module was weighed and left out).
+// Why it cannot run long: a regular expression backtracks badly when a part of varying length can give back signs that the
+// parts after it take (`[a-z]{1,64}[a-z]{1,64}`, or `a{1,6}[ab]{5}b` repeated). Here every varying part that has another
+// varying part after it must be followed directly (`\b` aside) by a FIXED part that shares no sign with it, as the `_` in
+// `\bv_[0-9a-z]{6,}_[0-9a-z]{1,9}\b`. That varying run can then only end where its signs end, so from one start it has at most
+// one length that lets the match go on: the work per start is bounded by the sum of the counts (at most 100), and the inbox
+// reads at most 4,096 characters of a message. The last varying part may be followed by anything: it backtracks at most its
+// own count. No dependency is needed (a native RE2 module was weighed and left out).
 //
 // Nothing here logs: a sample message and a found id are personal.
 
@@ -66,29 +69,11 @@ export type SiteIdPatternResult =
   | { readonly ok: false; readonly problem: SiteIdPatternProblem };
 
 /** Plain signs that may be written as they are. */
-const PLAIN = /^[A-Za-z0-9_\-:/@=#%~,;!&'"<>]$/;
-/** Signs that may be written with a backslash and then mean themselves. */
-const ESCAPABLE = new Set([
-  '.',
-  '-',
-  '_',
-  '/',
-  ':',
-  '\\',
-  '[',
-  ']',
-  '{',
-  '}',
-  '(',
-  ')',
-  '|',
-  '^',
-  '$',
-  '*',
-  '+',
-  '?',
-  '#',
-]);
+const PLAIN = /^[A-Za-z0-9_\-:]$/;
+/** Signs that may be written with a backslash and then mean themselves (`\.` is the only way to write a dot). */
+const ESCAPABLE = new Set(['.', '-', '_', ':']);
+/** Every sign a pattern may match: the signs of a stored id (the database check and the visit reader). */
+const ID_SIGN = /^[A-Za-z0-9._:-]$/;
 
 type Part =
   | { kind: 'boundary' }
@@ -152,6 +137,8 @@ function readSet(text: string, i: number): { signs: Set<string>; source: string;
     out.push(asSign(c, true));
   }
   if (j >= text.length || signs.size === 0) no('bad_set');
+  // a guard: what the set may match never leaves the signs of a stored id
+  for (const sign of signs) if (!ID_SIGN.test(sign)) no('bad_set');
   return { signs, source: `[${out.join('')}]`, next: j + 1 };
 }
 
@@ -217,24 +204,18 @@ const disjoint = (a: Set<string>, b: Set<string>): boolean => {
   return true;
 };
 
-/** Two parts of varying length are kept apart by a fixed part (at least one sign) that neither can match. */
+/**
+ * Every varying part that has another varying part after it is followed directly (`\b` skipped) by a fixed part that shares
+ * no sign with it, so the varying run can only end where its own signs end (one length per start).
+ */
 function apart(parts: Part[]): boolean {
-  let open: Set<string> | undefined; // the signs of the last varying part not yet closed
-  let fence = false; // a fixed part since then that the last varying part cannot match
-  let between: Set<string>[] = []; // the fixed parts since the last varying part
-  for (const p of parts) {
-    if (p.kind === 'boundary') continue;
-    if (p.min === p.max) {
-      if (open && disjoint(p.signs, open)) between.push(p.signs);
-      continue;
-    }
-    if (open) {
-      const next = p.signs;
-      fence = between.some((s) => disjoint(s, next));
-      if (!fence) return false;
-    }
-    open = p.signs;
-    between = [];
+  const sets = parts.filter((p): p is Extract<Part, { kind: 'set' }> => p.kind === 'set');
+  const varying = (p: Extract<Part, { kind: 'set' }>) => p.min !== p.max;
+  for (let i = 0; i < sets.length; i++) {
+    const p = sets[i] as Extract<Part, { kind: 'set' }>;
+    if (!varying(p) || !sets.slice(i + 1).some(varying)) continue;
+    const next = sets[i + 1];
+    if (!next || varying(next) || !disjoint(next.signs, p.signs)) return false;
   }
   return true;
 }
@@ -317,6 +298,22 @@ const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 /** a page variable: up to five names joined by dots */
 const GLOBAL_PATH = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*){0,4}$/;
 const NO_GLOBAL_PART = new Set(['__proto__', 'prototype', 'constructor']);
+/** The page's own objects: a business's tracker is never one of them, and reading through them reaches far more */
+const NO_GLOBAL_START = new Set([
+  'window',
+  'self',
+  'globalThis',
+  'top',
+  'parent',
+  'opener',
+  'frames',
+  'document',
+  'location',
+  'history',
+  'navigator',
+  'localStorage',
+  'sessionStorage',
+]);
 
 /** Whether `name` is a place of that kind the script may read. */
 export function isSiteIdName(source: unknown, name: unknown): boolean {
@@ -328,7 +325,11 @@ export function isSiteIdName(source: unknown, name: unknown): boolean {
     case 'cookie':
       return COOKIE_NAME.test(name);
     case 'global':
-      return GLOBAL_PATH.test(name) && !name.split('.').some((p) => NO_GLOBAL_PART.has(p));
+      return (
+        GLOBAL_PATH.test(name) &&
+        !name.split('.').some((p) => NO_GLOBAL_PART.has(p)) &&
+        !NO_GLOBAL_START.has(name.split('.')[0] as string)
+      );
     default:
       return false;
   }
