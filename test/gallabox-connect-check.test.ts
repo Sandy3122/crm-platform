@@ -10,6 +10,7 @@
 //     message never counts as proof, so a forged message claims nothing and changes nothing on the card. Once another
 //     business holds the channel, a waiting connection's messages for it are dropped, and its card looks the same.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createInboundIdentity } from '../src/app/inbound-identity.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import type { TenantTx } from '../src/platform/db/index.ts';
@@ -47,7 +48,8 @@ import { FAKE_ACCOUNT, FAKE_CHANNEL, FAKE_KEY, FAKE_SECRET, GallaboxFake } from 
 import { WatchedSecrets } from './support/secrets.ts';
 
 const clock = new TestClock('2026-12-30T08:00:00Z');
-const registry = buildRuntime(new TestClock()).registry;
+const runtime = buildRuntime(new TestClock());
+const registry = runtime.registry;
 registerMessagingKinds(registry, { clock, alert: { silent: () => undefined, recovered: () => undefined } });
 
 const PARK_KEY = 'test-park-key-not-real-0001';
@@ -516,6 +518,8 @@ describe('the Gallabox connect check (M15-S5)', () => {
     // the business connects the number again, now with a template naming it: the waiting one is replaced
     fake.addTemplate('welcome', 'en', 'UTILITY', 'approved');
     const second = await connectGallabox(d, A.tenantId, request({ channelId: 'chan-move-1' }));
+    // the inbox entry is processed by the runtime's inbound identity port
+    runtime.inbound.port = createInboundIdentity({ clock });
     const pool = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'w-inbox', concurrency: 1 });
     for (let i = 0; i < 6; i++) if ((await pool.runOnce()).length === 0) break;
     const conv = await t.db.withTenant(A.tenantId, (tx) =>
