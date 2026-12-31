@@ -18,6 +18,7 @@ import type { Logger, MetricsRegistry } from '../log/index.ts';
 import type { Outcome, WorkContext, WorkRegistry } from '../work/index.ts';
 import { loadFormMap, recordUnmapped, withoutRestrictedValues } from './form-map-store.ts';
 import { applyFormMap } from './form-mapping.ts';
+import { placementOf, recordLeadOutcome } from './lead-outcome.ts';
 import type { LeadIntakePort } from './port.ts';
 
 /** How long a lead waits when its Page is not connected (no token or no permission) before it is asked again. */
@@ -171,12 +172,20 @@ export async function processMetaLead(
     alreadyHere = result.outcome === 'already_here';
     // what the lead made, counted on the entry (ids and a code only, isolation review M3); a lead that was already here made
     // nothing, and its unmapped answers were listed the first time
-    if (result.outcome !== 'already_here')
-      await tx.db
-        .updateTable('inbound.inbox')
-        .set({ lead_outcome: result.outcome })
-        .where('id', '=', pointer.entryId)
-        .execute();
+    // M15-L1 (schema 109): a lead already here is noted too, and a made one with its lead and field names, for the lead log
+    await recordLeadOutcome(tx, pointer.entryId, {
+      outcome: result.outcome,
+      ...(result.outcome === 'created'
+        ? {
+            inquiryId: result.inquiryId,
+            contactNew: result.newContact,
+            placement: placementOf(map, lead.answers, lead.consents, [
+              ...intake.unmapped,
+              ...(result.unmapped ?? []),
+            ]),
+          }
+        : {}),
+    });
     // Unmapped answers are listed for the admin. Raw values are kept only with a Contact (so an erasure can find and
     // remove them); without one only the field and the reason are kept (counts); an erased person's lead keeps nothing.
     if (result.outcome !== 'erased' && result.outcome !== 'already_here')

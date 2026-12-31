@@ -35,6 +35,7 @@ import { processHostedEntry } from './hosted-processing.ts';
 import { clearOptOut, linkConversation, optOut, upsertConversation } from './index.ts';
 import { keywordOf } from './keywords.ts';
 import type { InboxDeadLetterAlert } from './lead-attention.ts';
+import { recordLeadOutcome } from './lead-outcome.ts';
 import { type LeadWiring, NOT_CONNECTED_WAIT_MS, processMetaLead } from './lead-processing.ts';
 import { processLeadWebhookEntry } from './lead-source-processing.ts';
 import type { ChatLeadRequest, ChatLeadResult, InboundCall, InboundIdentityPort } from './port.ts';
@@ -369,12 +370,14 @@ async function chatLead(
   if (make === undefined || !(await chatLeadsOn(s.tx))) return undefined;
   try {
     const made = await withSavepoint(s.tx, () => make({ ...call, ...req }));
-    if (made.outcome === 'created' || made.outcome === 'erased')
-      await s.tx.db
-        .updateTable('inbound.inbox')
-        .set({ lead_outcome: made.outcome })
-        .where('id', '=', s.entry.id)
-        .execute();
+    // M15-L1: a made or joined lead is noted with its id, so the chat shows in the lead log
+    if (made.outcome === 'created' || made.outcome === 'linked')
+      await recordLeadOutcome(s.tx, s.entry.id, {
+        outcome: made.outcome,
+        inquiryId: made.inquiryId,
+        contactNew: made.outcome === 'created' ? !req.knownNumber : false,
+      });
+    else if (made.outcome === 'erased') await recordLeadOutcome(s.tx, s.entry.id, { outcome: 'erased' });
     logger?.with({ tenantId: s.tx.tenantId, correlationId: s.correlationId }).info('inbound.chat_lead', {
       outcome: made.outcome,
       ref_type: 'conversation',

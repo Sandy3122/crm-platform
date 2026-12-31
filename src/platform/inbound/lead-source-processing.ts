@@ -30,6 +30,7 @@ import {
   type VisitTarget,
 } from './form-mapping.ts';
 import { VISIT_LAST_ATTEMPT } from './hosted-processing.ts';
+import { placementOf, recordLeadOutcome } from './lead-outcome.ts';
 import { type BodyField, readLeadSourceBody } from './lead-source-body.ts';
 import type { LeadIntakePort } from './port.ts';
 import {
@@ -342,11 +343,20 @@ export async function processLeadWebhookEntry(
   if (result.outcome === 'already_here') throw new Error('unexpected_lead_outcome');
   // the values now live in records an erasure reaches, or were refused for an erased person: the body goes now
   await tx.db.deleteFrom('inbound.hosted_submission').where('inbox_id', '=', entry.id).execute();
-  await tx.db
-    .updateTable('inbound.inbox')
-    .set({ lead_outcome: result.outcome })
-    .where('id', '=', entry.id)
-    .execute();
+  // M15-L1: the lead it made, whether the customer was new and where each field went (names only), for the lead log
+  await recordLeadOutcome(tx, entry.id, {
+    outcome: result.outcome,
+    ...(result.outcome === 'created'
+      ? {
+          inquiryId: result.inquiryId,
+          contactNew: result.newContact,
+          placement: placementOf(map, split.answers, split.checkboxes, [
+            ...intake.unmapped,
+            ...(result.unmapped ?? []),
+          ]),
+        }
+      : {}),
+  });
   if (result.outcome !== 'erased')
     await recordUnmapped(tx, {
       source: formSource,
