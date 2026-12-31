@@ -212,3 +212,17 @@ export function checklistWords(item: string): string {
       return t('whatsapp.check.other', 'Another Gallabox setting is turned off');
   }
 }
+
+/** M15-S8: which Gallabox servers an account is on. */
+export type Region = 'default' | 'ae';
+
+export function regionWords(region: Region | undefined): string {
+  return region === 'ae'
+    ? t('whatsapp.region.ae', 'UAE (United Arab Emirates)')
+    : t('whatsapp.region.default', 'Standard');
+}
+
+export const regionLabel = (): string => t('whatsapp.region.label', 'Gallabox region');
+
+export const regionHint = (): string =>
+  t('whatsapp.region.help', 'Choose UAE only if Gallabox told you your account is on its UAE servers.');

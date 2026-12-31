@@ -5138,7 +5138,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change a connection's Gallabox region
+         * @description Needs `integrations.manage` for the whole tenant (M15-S8). Sets the Gallabox servers the account is on: `ae` (UAE) adds `x-region: AE` to every call to Gallabox from now on, `default` sends none. Only the stored key pair changes; no call to Gallabox is made, so it answers 200 at once with the connection. A removed, unknown, malformed or another tenant's id answers the same 404. Without a secret store it answers 503 `database_unavailable`.
+         */
+        patch: operations["updateWhatsAppConnection"];
         trace?: never;
     };
     "/v1/integrations/whatsapp/connections/{id}/pause": {
@@ -10377,6 +10381,11 @@ export interface components {
             checklist_complete: boolean;
             /** @description True while the number is saved but its channel is not confirmed: no template naming the channel has been read with the connection's own keys yet. Add one approved template in Gallabox; the next template sync or health check confirms the channel. Messages are received meanwhile. Absent from older servers. */
             waiting_for_template?: boolean;
+            /**
+             * @description The Gallabox servers the account is on (M15-S8). `ae` (UAE) sends Gallabox's `x-region: AE` header on every call; `default` sends none. A connection made before this field reads `default`. Absent from older servers.
+             * @enum {string}
+             */
+            region?: "default" | "ae";
         };
         WhatsAppConnectionList: {
             data: components["schemas"]["WhatsAppConnection"][];
@@ -10445,6 +10454,11 @@ export interface components {
             checklist_complete: boolean;
             /** @description True while the number is saved but its channel is not confirmed: no template naming the channel has been read with the connection's own keys yet. Add one approved template in Gallabox; the next template sync or health check confirms the channel. Messages are received meanwhile. Absent from older servers. */
             waiting_for_template?: boolean;
+            /**
+             * @description The Gallabox servers the account is on (M15-S8). `ae` (UAE) sends Gallabox's `x-region: AE` header on every call; `default` sends none. A connection made before this field reads `default`. Absent from older servers.
+             * @enum {string}
+             */
+            region?: "default" | "ae";
             checklist: components["schemas"]["WhatsAppChecklistEntry"][];
             latest_request: components["schemas"]["WhatsAppConnectionRequest"] | null;
         };
@@ -10507,6 +10521,16 @@ export interface components {
             api_key: string;
             api_secret: string;
             display_phone: string;
+            /**
+             * @description The Gallabox servers the account is on (M15-S8). Choose `ae` only if Gallabox said the account is on its UAE servers: every call then carries `x-region: AE`, the keys check included. Stored with the key pair.
+             * @default default
+             * @enum {string}
+             */
+            region: "default" | "ae";
+        };
+        WhatsAppConnectionPatch: {
+            /** @enum {string} */
+            region: "default" | "ae";
         };
         WhatsAppTemplate: {
             /** Format: uuid */
@@ -22339,6 +22363,46 @@ export interface operations {
             404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    updateWhatsAppConnection: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppConnectionPatch"];
+            };
+        };
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsAppConnection"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     pauseWhatsAppConnection: {

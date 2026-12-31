@@ -351,6 +351,25 @@ export async function lockLiveConnection(
   return { id: r.id, status: r.status, hasWebhook: r.provider_webhook_id !== null };
 }
 
+/**
+ * M15-S8: the secret reference of each of these connections of this tenant (RLS), for reading or changing the Gallabox
+ * region stored with the key pair. Never part of a response; another tenant's id selects nothing.
+ */
+export async function connectionSecretRefs(
+  tx: TenantTx,
+  ids: readonly string[],
+): Promise<Map<string, string>> {
+  const valid = ids.filter((id) => isUuid(id));
+  if (valid.length === 0) return new Map();
+  const rows = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['id', 'secret_ref'])
+    .where('id', 'in', valid)
+    .where('provider', '=', 'gallabox')
+    .execute();
+  return new Map(rows.flatMap((r) => (r.secret_ref ? [[r.id, r.secret_ref] as const] : [])));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The checklist (PADR-081 item 9)
 

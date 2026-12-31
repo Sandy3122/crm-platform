@@ -786,3 +786,16 @@ cause is on their side (owner, 2026-12-30).
   (`test/messaging-templates.test.ts`: "an account with no template is neutral" and "after a good reading ... counts as an error step".)
 - [x] For the test-writer: `test/whatsapp-settings-api.test.ts` line 327 expects `not_found` for keys that do not own the channel (commit 22175a42).
 - [ ] Owner's choice: dedicated request codes (for example `account_not_found`, `provider_unreachable`) need a migration of the request check and a response-enum value (oasdiff may warn).
+
+## M15-S8: Gallabox region for UAE accounts (owner, 2026-12-31)
+Status: built 2026-12-31 (branch `m15-gallabox-region`, from `m15-batch-deploy`) · No migration · Contract: additive (one optional request field, one response field, one new PATCH)
+
+Gallabox support told the owner that accounts on its UAE servers must send `x-region: AE` on every API call, or Gallabox refuses them (the earlier 401s). Other regions need no header.
+
+- [x] The region (`default` or `ae`) is stored inside the connection's secret (the Gallabox key pair), so no column and no migration. A pair stored before reads as `default`.
+- [x] `src/platform/messaging/gallabox.ts`: every call (send, status, templates and health check, webhooks, contacts) sends `x-region: AE` for `ae` and no region header otherwise. The connect check reads the stored pair, so it uses the chosen region too.
+- [x] API: `region` (optional, default `default`) on `POST /v1/integrations/whatsapp/connections`; `region` on `WhatsAppConnection` and `WhatsAppConnectionDetail`; new `PATCH /v1/integrations/whatsapp/connections/{id}` (`integrations.manage`, body `{region}`, answers 200 with the connection; it only rewrites the stored pair, with no call to Gallabox). Existing Problem codes only.
+- [x] Web: "Gallabox region" select (Standard, UAE (United Arab Emirates)) with the hint in the connect form; the region on the connected card, with "Change region" for a manager. Message codes appended.
+- [x] Tests: `test/gallabox-client.test.ts` (the header for `ae`, none for `default` or an older pair) and `test/whatsapp-settings-api.test.ts` (saved and read back, the next Gallabox call carries the header; another business's connection answers 404; a viewer gets 403).
+- [ ] Not covered: the restore tool's key file (`src/platform/restore/release-connections.ts`) has no region yet; a restored UAE connection needs the region set again on its card.
+

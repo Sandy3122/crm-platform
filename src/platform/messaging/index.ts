@@ -60,7 +60,13 @@ export {
 export type { MessagingErrorCode, SentCertainty } from './errors.ts';
 export { isMessagingError, MessagingError } from './errors.ts';
 export type { GallaboxCredentials, GallaboxOptions } from './gallabox.ts';
-export { createGallaboxChannel, GALLABOX_BASE_URL, gallaboxChannelFromSecret } from './gallabox.ts';
+export {
+  createGallaboxChannel,
+  GALLABOX_BASE_URL,
+  gallaboxChannelFromSecret,
+  gallaboxStoredRegion,
+  setGallaboxStoredRegion,
+} from './gallabox.ts';
 export { parseGallaboxInbound } from './gallabox-inbound.ts';
 export type {
   ConnectionFacts,
@@ -101,6 +107,7 @@ export {
   CONNECTION_REQUEST_SWEEP_KIND,
   connectionRequestKind,
   connectionRequestSweepKind,
+  connectionSecretRefs,
   createConnectionRequest,
   endMoveRequestDone,
   endRequestWithoutSecret,
@@ -174,6 +181,7 @@ export type {
   ChannelHealthProblem,
   ConsentMirror,
   ContactRef,
+  GallaboxRegion,
   MessageStatus,
   MessageStatusRead,
   MessagingChannel,
@@ -191,4 +199,10 @@ export type {
   WebhookInfo,
   WebhookRegistration,
 } from './types.ts';
-export { MESSAGE_STATUSES, mergeStatus, WEBHOOK_EVENTS } from './types.ts';
+export {
+  GALLABOX_REGIONS,
+  isGallaboxRegion,
+  MESSAGE_STATUSES,
+  mergeStatus,
+  WEBHOOK_EVENTS,
+} from './types.ts';

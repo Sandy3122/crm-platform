@@ -8,6 +8,7 @@ for Gallabox, never an assumption. Synthetic or example values only.
 ## 1. Connection and authentication
 - Production host: `https://server.gallabox.com`; paths start with `/devapi`.
 - Every request carries two headers: `apiKey` and `apiSecret` (the account's key pair, from the Gallabox Settings page).
+- UAE accounts need the `x-region: AE` header (Gallabox support, 2026-12-31). Without it Gallabox answers 401 for a UAE account. Other regions send no region header. Confirmed by the owner with a curl send to `POST /devapi/messages/whatsapp`. Stored with the key pair (M15-S8).
 - Identifiers used in paths and bodies: `accountId` (the Gallabox account) and `channelId` (one WhatsApp channel, that is one number).
 - Request bodies are JSON in the examples (the introduction also says "form-encoded"); responses are JSON only. Reads are GET, writes are POST (some PATCH, PUT, DELETE exist).
 - One GET variant of send puts `apikey` and `apisecret` in the query string. **We never use it** (secrets in URLs).

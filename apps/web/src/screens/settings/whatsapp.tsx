@@ -56,10 +56,19 @@ import {
   useRequest,
   useWhatsAppWrite,
 } from './whatsapp-data';
-import { ConnectForm } from './whatsapp-forms';
+import { ConnectForm, RegionSetting } from './whatsapp-forms';
 import { actionsOf, attentionOf } from './whatsapp-rules';
 import { ChecklistFor, ContactTimeSection, LocationsSection, TemplatesFor } from './whatsapp-sections';
-import { doneWords, errorCodeWords, failedWords, isolate, ltr, pendingWords } from './whatsapp-words';
+import {
+  doneWords,
+  errorCodeWords,
+  failedWords,
+  isolate,
+  ltr,
+  pendingWords,
+  regionLabel,
+  regionWords,
+} from './whatsapp-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const BANNER =
@@ -274,6 +283,8 @@ function ConnectionCard({
   const place = lookup.placeFor(placeLocationId(connection.location_ids));
   const when = (iso: string | null) => (iso ? formatDateTime(iso, place) : null);
   const [confirming, setConfirming] = useState(false);
+  const [changingRegion, setChangingRegion] = useState(false);
+  const region = connection.region === 'ae' ? 'ae' : 'default';
   const pause = useWhatsAppWrite(connectionAction(connection.id, 'pause'));
   const resume = useWhatsAppWrite(connectionAction(connection.id, 'resume'));
   const rotate = useWhatsAppWrite(connectionAction(connection.id, 'rotate-token'));
@@ -333,6 +344,7 @@ function ConnectionCard({
         <Fact label={t('whatsapp.fact.lastEvent', 'Last message event')}>
           {last ? <bdi>{last}</bdi> : t('whatsapp.fact.noEvent', 'None yet')}
         </Fact>
+        <Fact label={regionLabel()}>{regionWords(region)}</Fact>
         <Fact label={t('whatsapp.fact.quality', 'Number quality')}>
           {quality ?? t('whatsapp.fact.unknown', 'Not reported')}
         </Fact>
@@ -452,6 +464,11 @@ function ConnectionCard({
             {t('whatsapp.rotate', 'Register webhook again')}
           </Button>
         ) : null}
+        {actions.remove && !changingRegion ? (
+          <Button variant="outline" size="sm" isDisabled={busy} onPress={() => setChangingRegion(true)}>
+            {t('whatsapp.region.change', 'Change region')}
+          </Button>
+        ) : null}
         {actions.remove ? (
           <Button variant="ghost" size="sm" isDisabled={busy} onPress={() => setConfirming(true)}>
             <Icon icon={Trash2} name="Trash2" className="size-4" />
@@ -459,6 +476,14 @@ function ConnectionCard({
           </Button>
         ) : null}
       </div>
+      {changingRegion ? (
+        <RegionSetting
+          connectionId={connection.id}
+          region={region}
+          isDisabled={busy}
+          onClose={() => setChangingRegion(false)}
+        />
+      ) : null}
       <p className={QUIET}>
         {t(
           'whatsapp.actions.help',

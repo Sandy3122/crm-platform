@@ -196,6 +196,13 @@ type ConnectBody = S['WhatsAppConnectRequest'];
 export const connectNumber = (body: ConnectBody, h: WriteHeaders) =>
   api().POST('/v1/integrations/whatsapp/connections', { params: { header: key(h) }, body });
 
+/** M15-S8: the Gallabox region of a connection; answers 200 with the connection (no request to poll). */
+export const setConnectionRegion = (id: string) => (body: S['WhatsAppConnectionPatch'], h: WriteHeaders) =>
+  api().PATCH('/v1/integrations/whatsapp/connections/{id}', {
+    params: { path: { id }, header: key(h) },
+    body,
+  });
+
 type Action = 'pause' | 'resume' | 'rotate-token' | 'remove';
 export const connectionAction = (id: string, action: Action) => (_: Record<string, never>, h: WriteHeaders) =>
   api().POST(`/v1/integrations/whatsapp/connections/{id}/${action}`, {

@@ -4,6 +4,8 @@
 //
 // Rules that hold for every call:
 //   * Headers `apiKey` and `apiSecret` only. The query-string variant of the send (keys in the URL) is never used.
+//   * M15-S8: an account on Gallabox's UAE servers also needs `x-region: AE` on every call (Gallabox support, 2026-12-31);
+//     the region is stored with the key pair and read with it. Every other account sends no region header.
 //   * Every answer is read through a whitelist of named fields and the raw body is dropped in the same function. The
 //     template list carries the provider's access token and password; the webhook list carries our own path token.
 //   * No error body is documented, so errors are classified by status code and never quote a body, a URL, a number or a text.
@@ -22,6 +24,7 @@ import type {
   ChannelHealth,
   ConsentMirror,
   ContactRef,
+  GallaboxRegion,
   MessageStatus,
   MessageStatusRead,
   MessagingChannel,
@@ -48,6 +51,8 @@ const BUTTON_PAYLOAD_MAX = 128;
 export interface GallaboxCredentials {
   readonly apiKey: string;
   readonly apiSecret: string;
+  /** absent (a pair stored before M15-S8) reads as `default` */
+  readonly region?: GallaboxRegion;
 }
 
 export interface GallaboxOptions {
@@ -160,6 +165,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
       apiSecret: creds.apiSecret,
       accept: 'application/json',
     };
+    if (creds.region === 'ae') headers['x-region'] = 'AE';
     if (o.body !== undefined) headers['content-type'] = 'application/json';
 
     // ONE deadline for the whole exchange, the reading of the answer included: a provider that sends its headers and
@@ -591,9 +597,56 @@ export function gallaboxChannelFromSecret(
       }
       if (!isObj(parsed) || typeof parsed.apiKey !== 'string' || typeof parsed.apiSecret !== 'string')
         throw new SecretError('invalid');
-      return { apiKey: parsed.apiKey, apiSecret: parsed.apiSecret };
+      return { apiKey: parsed.apiKey, apiSecret: parsed.apiSecret, region: regionOf(parsed) };
     },
   });
+}
+
+/** The region stored beside a key pair; a pair stored before M15-S8 (or any other value) is `default`. */
+const regionOf = (parsed: Obj): GallaboxRegion => (parsed.region === 'ae' ? 'ae' : 'default');
+
+/**
+ * M15-S8: the Gallabox region stored with a connection's key pair, for the settings screen. Only that one field is
+ * returned, never a key. A secret that cannot be read answers `default`, as a pair stored before the region existed.
+ */
+export async function gallaboxStoredRegion(
+  secrets: SecretStore,
+  secretRef: string,
+  tenantId: string,
+): Promise<GallaboxRegion> {
+  try {
+    const parsed: unknown = JSON.parse(
+      await secrets.reveal(secretRef as Parameters<SecretStore['reveal']>[0], tenantId),
+    );
+    return isObj(parsed) ? regionOf(parsed) : 'default';
+  } catch {
+    return 'default';
+  }
+}
+
+/**
+ * M15-S8: change the region stored with a connection's key pair. The secret is rewritten in place (same reference, the
+ * business's own tag); the key pair and the number to display stay as they are and are never returned. Throws when the
+ * secret cannot be read as a Gallabox pair (nothing is written then).
+ */
+export async function setGallaboxStoredRegion(
+  secrets: SecretStore,
+  secretRef: string,
+  tenantId: string,
+  region: GallaboxRegion,
+): Promise<void> {
+  const ref = secretRef as Parameters<SecretStore['reveal']>[0];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await secrets.reveal(ref, tenantId));
+  } catch (e) {
+    if (e instanceof SecretError) throw e;
+    throw new SecretError('invalid');
+  }
+  if (!isObj(parsed) || typeof parsed.apiKey !== 'string' || typeof parsed.apiSecret !== 'string')
+    throw new SecretError('invalid');
+  if (regionOf(parsed) === region) return;
+  await secrets.rotate(ref, JSON.stringify({ ...parsed, region }), tenantId);
 }
 
 /**

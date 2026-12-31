@@ -45,8 +45,8 @@ import { isMessagingError } from './errors.ts';
 import { newWebhookToken, webhookTokenDigest } from './inbound.ts';
 import { scheduleSilenceCheck } from './silence.ts';
 import { scheduleConnectionChecks } from './templates.ts';
-import type { MessagingChannel } from './types.ts';
-import { WEBHOOK_EVENTS } from './types.ts';
+import type { GallaboxRegion, MessagingChannel } from './types.ts';
+import { isGallaboxRegion, WEBHOOK_EVENTS } from './types.ts';
 
 export type ConnectionErrorCode =
   | 'invalid_input' // a field is missing or the wrong shape
@@ -80,6 +80,8 @@ export interface ConnectDeps {
     apiSecret: string;
     accountId: string;
     channelId: string;
+    /** M15-S8: `ae` adds Gallabox's `x-region: AE` header to every call; absent is `default` */
+    region?: GallaboxRegion;
   }): MessagingChannel;
   /** A channel for a stored connection, from its secret reference (the provider client reads the secret). */
   openChannel(
@@ -112,6 +114,8 @@ export interface ConnectRequest {
   readonly apiSecret: string;
   /** The number as the clinic shows it; for display only. */
   readonly displayPhone: string;
+  /** M15-S8: the Gallabox servers the account is on; absent is `default` */
+  readonly region?: GallaboxRegion;
 }
 
 /** What a list or a connect returns: nothing secret, no token, no key, no secret reference. */
@@ -141,7 +145,8 @@ function validate(req: ConnectRequest): void {
     req.apiSecret.length <= 500 &&
     typeof req.displayPhone === 'string' &&
     req.displayPhone.length > 0 &&
-    req.displayPhone.length <= 50;
+    req.displayPhone.length <= 50 &&
+    (req.region === undefined || isGallaboxRegion(req.region));
   if (!ok) throw new ConnectionError('invalid_input');
 }
 
@@ -277,6 +282,7 @@ export async function connectGallabox(
     apiSecret: req.apiSecret,
     accountId: req.accountId,
     channelId: req.channelId,
+    region: req.region ?? 'default',
   });
   const claimNow = (await checkKeys(channel)) === 'claim';
 
@@ -284,7 +290,7 @@ export async function connectGallabox(
   const secretRef = await deps.secrets.put(
     tenantId,
     'gallabox_keys',
-    JSON.stringify({ apiKey: req.apiKey, apiSecret: req.apiSecret }),
+    JSON.stringify({ apiKey: req.apiKey, apiSecret: req.apiSecret, region: req.region ?? 'default' }),
   );
 
   return claimAndRegister(deps, tenantId, channel, secretRef, req, undefined, claimNow);
