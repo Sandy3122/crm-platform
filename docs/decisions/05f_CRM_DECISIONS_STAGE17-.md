@@ -5152,6 +5152,11 @@ archive". The safety limits of point 6: "Accept all". On the owner-decision list
     that there is no undo. Warnings let the business go on (owner's rule of 2026-12-23); blocks are only the safety reasons of point 6
     and the security rules of points 4, 10 and 11.
 
+15. **Owner's choices of 2026-12-31 after the build** (multiple choice, both "Accept"): a booking resource that has ever been booked
+    cannot be deleted, only retired, because proof A8 keeps its slot records (point 5 then applies to services, not to resources); a
+    cancelled invite's e-mail address stays on the shared sign-in identity until the removal of unused sign-ins (M12-09) clears it
+    (point 10 deletes the invite and its link at once). Migration 000110 committed by the owner's approval the same day.
+
 ### Five layers
 Core platform capability: the delete-with-move mechanism in `src/platform` (one uses registry, where each module declares which of
 its tables point at which settings kind and how to count and move them; the `in_use` answer; lock-recount-move-delete; the history
