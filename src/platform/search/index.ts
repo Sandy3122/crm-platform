@@ -208,6 +208,29 @@ export async function deleteSearchTier(
 }
 
 /**
+ * A Location's records moved to another one (M15-DEL1, PADR-107: "move and delete"): every search row that names the old
+ * Location names the replacement instead, in the moving transaction, both in its Location list and in a Lead's
+ * `contact_location` key. Only ids change; the rows keep matching what they matched.
+ */
+export async function replaceSearchLocation(
+  tx: TenantTx,
+  clock: Clock,
+  fromLocationId: string,
+  toLocationId: string,
+): Promise<void> {
+  const from = fromLocationId.toLowerCase();
+  const to = toLocationId.toLowerCase();
+  await sql`
+    update platform.search_entry
+       set location_ids = (select coalesce(array_agg(distinct x), '{}') from unnest(array_replace(location_ids, ${from}::uuid, ${to}::uuid)) x),
+           field_values = (select coalesce(array_agg(distinct y), '{}')
+                             from unnest(array_replace(field_values, ${`${CONTACT_LOCATION}=${from}`}, ${`${CONTACT_LOCATION}=${to}`})) y),
+           updated_at = ${clock.now()}
+     where location_ids @> array[${from}::uuid]
+        or field_values @> array[${`${CONTACT_LOCATION}=${from}`}]::text[]`.execute(tx.db);
+}
+
+/**
  * Mark every row of an entity type stale (M8-06): a field definition changed what is searchable (today: archived; the
  * API cannot change the flag, the classification or the permission of a definition). A stale row stops matching free
  * text and field filters at once (findCandidates reads those only from rows of the build's index version) and keeps
