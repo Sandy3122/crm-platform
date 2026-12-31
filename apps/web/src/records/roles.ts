@@ -85,3 +85,39 @@ export function useSetFieldVisibility() {
     },
   });
 }
+
+/** At most this many pages of `GET /v1/members` are walked to find the caller's own row. */
+const MEMBER_PAGES = 20;
+
+/**
+ * The caller's own role assignments (M15-DEL-UI3), for the role editor: which permissions it holds for the whole workspace
+ * and which roles it holds itself. Ids only. Null when they cannot be read (no `members.manage`, or the row was not found):
+ * the editor then offers everything and the server decides. Under the `roles` root, so a role change reads it again.
+ */
+export function useMyAssignments(enabled = true) {
+  return useQuery({
+    queryKey: [...ROLES_KEY, 'mine'],
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async () => {
+      try {
+        const me = (await unwrap(await api().GET('/v1/auth/session'))).membership_id;
+        if (!me) return null;
+        let cursor: string | null = null;
+        for (let page = 0; page < MEMBER_PAGES; page++) {
+          const list: { data: components['schemas']['Member'][]; next_cursor?: string | null } = await api()
+            .GET('/v1/members', { params: { query: cursor ? { cursor } : {} } })
+            .then(unwrap);
+          const found = list.data.find((m) => m.id === me);
+          if (found) return found.role_assignments;
+          cursor = list.next_cursor ?? null;
+          if (!cursor) return null;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+  });
+}
