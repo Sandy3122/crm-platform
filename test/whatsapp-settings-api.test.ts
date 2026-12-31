@@ -462,6 +462,33 @@ describe('pause, resume, rotate, remove', () => {
   it('a viewer cannot pause (403)', async () => {
     problem(await post(viewer, `${BASE}/connections/${connA}/pause`), 'forbidden');
   });
+
+  it('M15-S8: the Gallabox region is saved and read back, and the next Gallabox call carries x-region: AE', async () => {
+    const patch = (cookie: string, id: string, body: unknown) =>
+      call(api, 'PATCH', cookie, `${BASE}/connections/${id}`, body);
+    expect(ok(await get(viewer, `${BASE}/connections/${connA}`), 200).region).toBe('default');
+    // another tenant's connection answers 404 as an unknown one, and nothing changes for A
+    expect(stable(await patch(adminB, connA, { region: 'ae' }))).toEqual(
+      stable(await patch(adminB, uuidv7(), { region: 'ae' })),
+    );
+    problem(await patch(adminB, connA, { region: 'ae' }), 'not_found');
+    problem(await patch(viewer, connA, { region: 'ae' }), 'forbidden');
+    expect(ok(await get(admin, `${BASE}/connections/${connA}`), 200).region).toBe('default');
+
+    const saved = ok(await patch(admin, connA, { region: 'ae' }), 200);
+    validate('WhatsAppConnection', saved);
+    expect(saved).toMatchObject({ id: connA, region: 'ae' });
+    expect(ok(await get(viewer, `${BASE}/connections`), 200).data[0].region).toBe('ae');
+    validate('WhatsAppConnectionDetail', ok(await get(viewer, `${BASE}/connections/${connA}`), 200));
+    const from = fake.requests.length;
+    expect(await run('rotate-token')).toMatchObject({ kind: 'rotate', status: 'done' });
+    const calls = fake.requests.slice(from);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const r of calls) expect(r.headers['x-region']).toBe('AE');
+    // the key pair is never in the answer; back to the standard servers for the tests below
+    expect(JSON.stringify(saved)).not.toContain(FAKE_KEY);
+    expect(ok(await patch(admin, connA, { region: 'default' }), 200).region).toBe('default');
+  });
 });
 
 describe('the checklist (PADR-081 item 9)', () => {

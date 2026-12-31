@@ -33,8 +33,12 @@ import {
   type ConnectionRequestView,
   type ContactTimePreference,
   chatLeadsOn,
+  connectionSecretRefs,
   createConnectionRequest,
+  GALLABOX_REGIONS,
   GALLABOX_SECRET_PURPOSE,
+  type GallaboxRegion,
+  gallaboxStoredRegion,
   getChecklist,
   getConnectionRequest,
   getSettingsConnection,
@@ -51,6 +55,7 @@ import {
   type SettingsTemplate,
   setChatLeads,
   setChecklistItem,
+  setGallaboxStoredRegion,
   setLocationConnection,
   setLocationWindow,
   setTemplatePlatformCategory,
@@ -106,6 +111,7 @@ const connectionProps = {
   checklist_total: INT,
   checklist_complete: { type: 'boolean' },
   waiting_for_template: { type: 'boolean' },
+  region: { enum: [...GALLABOX_REGIONS] },
 } as const;
 const connectionSchema = obj(connectionProps);
 const requestSchema = obj({
@@ -164,8 +170,11 @@ const page = (item: object) => obj({ data: { type: 'array', items: item }, next_
 
 const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
 
-/** A list of fields: the secret reference, the token digest and the webhook id are never selected for a response. */
-const presentConnection = (c: SettingsConnection) => ({
+/**
+ * A list of fields: the secret reference, the token digest and the webhook id are never selected for a response.
+ * `region` (M15-S8) is read from the stored key pair by the caller; only that one field leaves it.
+ */
+const presentConnection = (c: SettingsConnection, region: GallaboxRegion = 'default') => ({
   id: c.id,
   provider: c.provider,
   status: c.status,
@@ -189,6 +198,7 @@ const presentConnection = (c: SettingsConnection) => ({
   checklist_total: c.checklistTotal,
   checklist_complete: c.checklistConfirmed === c.checklistTotal,
   waiting_for_template: c.waitingForTemplate,
+  region,
 });
 const presentRequest = (r: ConnectionRequestView) => ({
   id: r.id,
@@ -304,6 +314,15 @@ export function registerWhatsAppSettingsRoutes(
     (await lockLiveConnection(p.tx, id)) ?? notFound();
   const locationOr404 = async (p: PipelineContext, id: string) =>
     (isUuid(id) ? ((await lockLocation(p.tx, id)) ?? notFound()) : notFound()).id;
+  /** M15-S8: the Gallabox region of each connection, from its stored key pair (`default` without a secret store). */
+  async function regionsOf(p: PipelineContext, ids: readonly string[]): Promise<Map<string, GallaboxRegion>> {
+    const out = new Map<string, GallaboxRegion>();
+    const secrets = deps.secrets;
+    if (!secrets) return out;
+    for (const [id, ref] of await connectionSecretRefs(p.tx, ids))
+      out.set(id, await gallaboxStoredRegion(secrets, ref, p.tx.tenantId));
+    return out;
+  }
 
   async function queue(
     req: FastifyRequest,
@@ -343,7 +362,12 @@ export function registerWhatsAppSettingsRoutes(
     async (req, reply) => {
       const body = await pipeline.run(req, async (p) => {
         await p.access.require(VIEW);
-        return { data: (await listSettingsConnections(p.tx)).map(presentConnection) };
+        const rows = await listSettingsConnections(p.tx);
+        const regions = await regionsOf(
+          p,
+          rows.map((c) => c.id),
+        );
+        return { data: rows.map((c) => presentConnection(c, regions.get(c.id))) };
       });
       return reply.header('cache-control', 'no-store').send(body);
     },
@@ -358,7 +382,7 @@ export function registerWhatsAppSettingsRoutes(
         const c = await connectionOr404(p, req.params.id);
         const latest = (await listConnectionRequests(p.tx, { connectionId: c.id, limit: 1 }))[0];
         return {
-          ...presentConnection(c),
+          ...presentConnection(c, (await regionsOf(p, [c.id])).get(c.id)),
           checklist: (await getChecklist(p.tx, c.id)).map(presentEntry),
           latest_request: latest ? presentRequest(latest) : null,
         };
@@ -374,6 +398,7 @@ export function registerWhatsAppSettingsRoutes(
       api_key: string;
       api_secret: string;
       display_phone: string;
+      region?: GallaboxRegion;
     };
   }>(
     `${BASE}/connections`,
@@ -390,6 +415,7 @@ export function registerWhatsAppSettingsRoutes(
             api_key: TEXT(500),
             api_secret: TEXT(500),
             display_phone: TEXT(50),
+            region: { enum: [...GALLABOX_REGIONS] },
           },
         },
         response: { 202: requestSchema },
@@ -405,7 +431,12 @@ export function registerWhatsAppSettingsRoutes(
         const ref = await secrets.put(
           p.tx.tenantId,
           GALLABOX_SECRET_PURPOSE,
-          JSON.stringify({ apiKey: b.api_key, apiSecret: b.api_secret, displayPhone: b.display_phone }),
+          JSON.stringify({
+            apiKey: b.api_key,
+            apiSecret: b.api_secret,
+            displayPhone: b.display_phone,
+            region: b.region ?? 'default',
+          }),
         );
         stored.push({ ref, secrets, tenantId: p.tx.tenantId });
         const view = await queue(req, p, 'connect', {
@@ -427,6 +458,43 @@ export function registerWhatsAppSettingsRoutes(
         throw e;
       }
       for (const s of stored.slice(0, -1)) await s.secrets.remove(s.ref, s.tenantId).catch(() => undefined);
+      return send(reply, r);
+    },
+  );
+
+  // M15-S8: the Gallabox region of a live connection. Only the stored key pair changes (rewritten in place); the next call
+  // to Gallabox, the template sync and the health check included, uses it. No provider call here, so it answers at once.
+  app.patch<{ Params: { id: string }; Body: { region: GallaboxRegion } }>(
+    `${BASE}/connections/:id`,
+    {
+      attachValidation: true,
+      schema: {
+        body: {
+          type: 'object',
+          required: ['region'],
+          additionalProperties: NOTHING,
+          properties: { region: { enum: [...GALLABOX_REGIONS] } },
+        },
+        response: { 200: connectionSchema },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        await writer(req, p);
+        const c = await liveOr404(p, req.params.id);
+        if (!deps.secrets) throw new ProblemError(UNAVAILABLE);
+        const ref = (await connectionSecretRefs(p.tx, [c.id])).get(c.id) ?? notFound();
+        await setGallaboxStoredRegion(deps.secrets, ref, p.tx.tenantId, req.body.region);
+        await audit(p.tx, {
+          ...actorOf(req, p),
+          action: 'integration.whatsapp.region_set',
+          entityType: 'whatsapp_connection',
+          entityId: c.id,
+          data: { region: req.body.region },
+        });
+        const view = (await getSettingsConnection(p.tx, c.id)) ?? notFound();
+        return { status: 200, body: presentConnection(view, req.body.region) };
+      });
       return send(reply, r);
     },
   );
