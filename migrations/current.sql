@@ -68,8 +68,8 @@ begin
     select * from (values
       -- names only: an array of {name, placed_as} objects, small
       ('inbox_placement_shape',
-       'check (placement is null or (jsonb_typeof(placement) = ''array'' and jsonb_array_length(placement) <= 200 '
-         || 'and pg_column_size(placement) <= 16384))'),
+       'check (placement is null or (jsonb_typeof(placement) = ''array'' and jsonb_array_length(placement) <= 201 '
+         || 'and pg_column_size(placement) <= 32768))'),
       -- a lead only for an outcome that made or joined one
       ('inbox_inquiry_outcome',
        'check (inquiry_id is null or lead_outcome in (''created'', ''already_here'', ''linked''))'),
