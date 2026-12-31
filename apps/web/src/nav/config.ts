@@ -384,6 +384,7 @@ export const NAV: NavItem[] = [
             m('nav.erasureReview', 'Erasure review'),
             'retention.manage',
           ),
+          page('lead-log', 'lead-log', m('nav.leadLog', 'Lead log'), 'integrations.view'),
         ],
       },
       {

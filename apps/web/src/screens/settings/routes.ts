@@ -20,6 +20,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/data/saved-views': () => import('./saved-views.tsx'),
   '/settings/data/held-records': () => import('./held-records.tsx'),
   '/settings/data/erasure-review': () => import('./erasure-review.tsx'),
+  '/settings/data/lead-log': () => import('./lead-log.tsx'),
   '/settings/lead-settings/referrers': () => import('./referrers.tsx'),
   '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
 };
