@@ -5254,5 +5254,13 @@
   "leadLog.utm.source": "41w",
   "leadLog.utm.term": "41x",
   "leadLog.values.hidden": "41y",
-  "leadLog.values.lead": "41z"
+  "leadLog.values.lead": "41z",
+  "whatsapp.region.ae": "420",
+  "whatsapp.region.cancel": "421",
+  "whatsapp.region.change": "422",
+  "whatsapp.region.default": "423",
+  "whatsapp.region.help": "424",
+  "whatsapp.region.label": "425",
+  "whatsapp.region.save": "426",
+  "whatsapp.region.saved": "427"
 }
