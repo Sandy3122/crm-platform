@@ -485,6 +485,8 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   // M15-S7: a WhatsApp click of a website in `site_id` mode, waiting for its message, the same: at most 7 days, under the
   // fingerprint of the site's id; a visit that was used is on its conversation (conversation.conversation_visit, exported)
   'inbound.whatsapp_site_visit',
+  // M15-L2 (PADR-106): hourly counts of lead attempts refused or dropped before they were stored, codes only, kept 90 days
+  'inbound.intake_count',
   // computed from exported records
   'iam.service_relationship',
   'platform.field_value_index',

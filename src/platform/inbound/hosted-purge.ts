@@ -23,6 +23,7 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import type { BoundLogger, Logger, MetricsRegistry } from '../log/index.ts';
 import { enqueue, type WorkKind, WorkRegistry } from '../work/index.ts';
+import { leadLogReady } from './lead-outcome.ts';
 import { INBOUND_PROCESS_KIND } from './process.ts';
 
 export const HOSTED_ANSWERS_PURGE_KIND = 'inbound.purge_hosted_answers';
@@ -34,6 +35,8 @@ export const HOSTED_ANSWERS_WARN_DAYS = 7;
 export const HOSTED_ANSWERS_PURGE_BATCH = 1_000;
 export const HOSTED_ANSWERS_PURGE_SOON_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
+/** M15-L2: the lead log's counts (inbound.intake_count) are deleted this many days after their hour (owner, 2026-12-31) */
+export const INTAKE_COUNT_DAYS = 90;
 /** M16-05: how long the hash of a webhook delivery's body is kept (lead-source-accept.ts reads it for duplicates) */
 const BODY_HASH_KEPT_MS = DAY_MS;
 /** the chain never comes back for a body hash sooner than this */
@@ -225,6 +228,20 @@ export function hostedAnswersPurgeKind(deps: HostedAnswersPurgeDeps): WorkKind {
           .where('body_hash', 'is not', null)
           .where('received_at', '<=', new Date(now.getTime() - BODY_HASH_KEPT_MS))
           .execute();
+        // M15-L2 (PADR-106): the lead log's counts of attempts that never got in are kept 90 days
+        let countsLeft = false;
+        if (await leadLogReady(tx)) {
+          await tx.db
+            .deleteFrom('inbound.intake_count')
+            .where('hour', '<', new Date(now.getTime() - INTAKE_COUNT_DAYS * DAY_MS))
+            .execute();
+          countsLeft =
+            (await tx.db
+              .selectFrom('inbound.intake_count')
+              .select('owner_id')
+              .limit(1)
+              .executeTakeFirst()) !== undefined;
+        }
         // every row left counts, protected ones too, so the chain comes back for them
         const left = await tx.db
           .selectFrom('inbound.hosted_submission')
@@ -256,7 +273,7 @@ export function hostedAnswersPurgeKind(deps: HostedAnswersPurgeDeps): WorkKind {
             d.correlationId,
             HOSTED_ANSWERS_PURGE_SOON_MS,
           );
-        else if (left || hashDue !== undefined)
+        else if (left || countsLeft || hashDue !== undefined)
           await scheduleHostedAnswersPurge(tx, registryOf(), deps.clock, d.correlationId, hashDue ?? DAY_MS);
         await ctx.completeIn(tx);
         return { purged, expiring: Number(expiring.rows[0]?.n ?? 0) };
