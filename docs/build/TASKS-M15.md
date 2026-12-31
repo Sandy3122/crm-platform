@@ -989,3 +989,38 @@ Open, for the owner:
 
 Browser specs to run at the milestone close: `tests/settings.spec.ts`, `tests/settings-custom-fields.spec.ts`,
 `tests/settings-referrers.spec.ts`, `tests/settings-automation-b6.spec.ts`, the products and automations specs.
+
+
+## M15-DEL-UI3: Delete for settings, the phase 3 staff screens (PADR-107 points 5, 10 and 15, owner 2026-12-31)
+Status: built on branch `m15-delete`, waiting for the `ui-reviewer` · Migration: no · Changes `infra/`: no.
+
+What it does, in plain words: a new Booking setup page lists the booking services, resources and resource types, with add,
+edit and the shared Delete dialog. Roles can now be created, edited and deleted. A pending invite can be cancelled. History
+shows a deleted stage or lost reason as "<name> (deleted)".
+
+Built (`apps/web`):
+- Settings > Workspace > Booking setup (`/settings/workspace/booking-setup`, `scheduling.manage`, lazy):
+  `booking-setup.tsx` (services: add, edit with `If-Match`, delete), `booking-resources.tsx` (resources: add with a
+  Location or none, edit name and type; types: add and delete, the API has no rename), `booking-data.ts` (lists under the
+  `scheduling` cache root, so the calendar reads again after a change). The dialog explains the blockers: future bookings
+  (rebook or cancel first), a resource that was ever booked (cannot be deleted; there is no retire switch in the API, so it
+  suggests a rename), time holds, and the Unite link.
+- Roles (`roles.tsx`, `role-editor.tsx`, `role-rules.ts` + one test `role-rules.test.ts`): a role list with Edit and Delete
+  (the built-in role shows neither) above the read-only matrix. The editor offers only the permissions the caller holds for
+  the whole workspace (from `GET /v1/auth/session` + its own row in `GET /v1/members`, `useMyAssignments`); permissions the
+  role has that the caller does not hold stay ticked and locked; a role the caller holds keeps its permissions (name only).
+  Each area is a `fieldset` with a `legend`. Delete moves the holders to another role, with the last-admin warning.
+- People (`team.tsx`): "Cancel invite" with a small confirm ("The invite link stops working.").
+- History: `screens/lead/history.tsx` (stage and lost reason), `screens/ads/results-log.tsx` (stage), via `deletedName()` in
+  `records/delete-words.ts`. No screen shows a Deal's product today, so `Deal.product_name` has no reader yet.
+- Shared: `setting-delete.ts` gained the services, resources, types and roles calls; `delete-words.ts` new kinds
+  (`service_eligibility`, `members`, `service_clients`, blockers `past_bookings`, `slot_holds`) and a generic Unite line.
+- Size budget raised to 760 kB gzip (owner, 2026-12-31): all JavaScript chunks now 748.55 kB.
+
+Open:
+- Cancel invite: `Member` has no "invite pending" flag, so the action is on every active person and a 404 says "no invite is
+  waiting". A boolean `invite_pending` on `Member` would let the screen show it only where it applies (backend, small).
+- A booked resource "is retired" (point 15), but the API has no retire switch for resources yet.
+
+Browser specs: none new. Screens touched whose specs run at the milestone close: `tests/settings.spec.ts`,
+`tests/invite.spec.ts`, the team and roles specs, `tests/ads-results.spec.ts`, the lead history spec.
