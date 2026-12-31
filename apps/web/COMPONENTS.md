@@ -900,4 +900,24 @@ console code (`apps/ops/build/check-web-bundle.ts`).
 - What it does: one field for every form that asks for a time zone. Options read "Kolkata, India · GMT+5:30" (city from the zone name, country from `Intl.Locale#getTimeZones` and `Intl.DisplayNames`, offset from `Intl.DateTimeFormat` `shortOffset`). Search matches city, country (also in English), zone id, old names and the offset ("india", "kolkata", "calcutta", "GMT+5", "dubai"). The chosen country's zones come first. A zone is valid when the browser can format with it (the server's check), so the country pack's `Asia/Kolkata` is accepted as it is and is one choice with the browser's `Asia/Calcutta`; the held value is never rewritten. Renamed zones are decided by a table of 14 pairs in both directions (the browser's `resolvedOptions` is only the backup), and a pick sends the modern name. Half-typed text is settled on blur or Enter when it can mean one zone, else the text stays, the value is emptied and the field says "Pick a time zone from the list.". Where the browser has no `getTimeZones` (Firefox) the country is left out of the text and nothing is listed first; nothing else changes. The index is kept once per language; the list of zones and the table of countries are built on first focus or when the browser is idle, and at most 100 zones are shown.
 - Dependencies added: none. Bundle cost: the combobox code (about 11 kB gzip) is in the CRM's own lazy chunk (first-run's Location form loads it with `lazy`); in the console it is part of the New business page.
 - Accessibility and direction: label, help, required and error are the combobox's own, so tied to the box; arrow keys, Enter, Escape (React Aria; Escape puts the chosen zone's text back); the list opens when typing or with the arrow key or button, not on focus; the text is selected on focus; the offset is isolated so it keeps its order in right-to-left text; logical properties and tokens only.
-- Used in: `apps/ops/src/pages/new-business.tsx`, `src/pages/first-run.tsx`
+- Used in: `apps/ops/src/pages/new-business.tsx`, `src/pages/first-run.tsx`, `src/screens/settings/locations.tsx` (M15-DEL-UI)
+
+### DeleteDialog: the one Delete dialog for settings (M15-DEL-UI, PADR-107 point 14)
+- Source: project code on the existing `ConfirmDialog` (React Aria base), `SelectField`, `Checkbox`, `RadioGroup`, `Banner`,
+  `Skeleton` and `useWrite`; no new package, no 21st.dev component. Licence: project code (Apache-2.0 for react-aria-components,
+  as above). Dependencies added: none.
+- Files: `src/records/delete-dialog.tsx` (the dialog), `src/records/delete-rules.ts` (pure: the counts to one of four views,
+  whether the action may go on, the counts of a 409 body; test `src/records/delete-rules.test.ts`), `src/records/delete-words.ts`
+  (one line per kind of use, and for a blocker what to do), `src/screens/settings/setting-delete.ts` (the usage, delete and
+  move-and-delete calls of the kinds that share one route shape).
+- What it does: reads `GET …/{id}/usage` when it opens (never kept, `gcTime: 0`) and shows a plain confirm ("This cannot be
+  undone"); or the records that move, per kind, a replacement picker (live items of the same kind, the item left out; a stage:
+  the same category) and "Move and delete"; or the blockers with what to do, with the action off; or the refusal of the last
+  Location or a built-in item. Warnings (roles that pass on, a Location's visibility, an automation's waiting runs) never block.
+  A Location adds "Give the same staff access at …" (off by default). A field with values offers "archive instead"; a choice
+  field maps each choice. The server's 409 counts replace the read ones; a 404 leaves Close only.
+- Accessibility: an `alertdialog` named by its title; Cancel has the first focus; the refusal message takes focus; a fallback
+  focus target when the row (and its button) is gone. Colour is never the only signal (an icon and words on each banner).
+- Bundle cost: about 4.9 kB gzip in its own shared chunk (`delete-dialog-*.js`), plus about 6.5 kB across the screens that use it.
+- Used in: `src/screens/settings/{choice-list,locations,products,referrers,custom-fields,tags}.tsx`,
+  `src/screens/automations/detail.tsx`
