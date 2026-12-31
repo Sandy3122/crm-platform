@@ -332,7 +332,6 @@ const APPEND_ONLY = [
   'platform.business_event',
   // 'platform.workflow_action_log' is NOT here: never rewritten (no UPDATE) but the retention pruner deletes it
   // with its run at 13 months; see UPDATE_ONLY_FORBIDDEN below (PADR-084, owner approval 2026-11-29)
-  'platform.workflow_version', // M6-03: a published workflow version is immutable (owner approval 2026-11-29)
   'platform.inquiry_link', // S17-14: how an Inquiry was linked, never rewritten
   'platform.referral_close', // S17-14: a closed referral month is never rewritten
   'inbound.whatsapp_consent', // PADR-048: consent is append-only evidence
@@ -350,6 +349,9 @@ const APPEND_ONLY = [
 const NO_UPDATE = [
   'platform.workflow_action_log', // S17-13: what a workflow did; goes with its run at 13 months (M6-11)
   'platform.mail_delivery', // M17-21: a system e-mail attempt, never rewritten; the recorder deletes rows after 90 days
+  // M6-03: a published workflow version is never rewritten; PADR-107 (owner approval 2026-12-31): it is deleted only with
+  // its automation, when the business deletes that automation
+  'platform.workflow_version',
 ];
 
 // Unique indexes that are intentionally global (no tenant_id) on tenant tables (PADR-045: global uniqueness).
