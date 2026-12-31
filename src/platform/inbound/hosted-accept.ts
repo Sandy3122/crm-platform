@@ -21,6 +21,7 @@ import {
   HOSTED_EVENT_TYPE,
   hostedPayload,
   hostedVendorEventId,
+  SERVER_FORM_EVENT_TYPE,
   storeHostedAnswers,
 } from './hosted-processing.ts';
 import { scheduleHostedAnswersPurge } from './hosted-purge.ts';
@@ -46,6 +47,8 @@ export async function acceptHostedSubmission(
     correlationId: string;
     /** M16-04: told when a visit or part of it was left out (a code and a count, never a value) */
     onVisitDropped?: (outcome: VisitDropOutcome, count: number) => void;
+    /** M15-L2: sent by a server (`POST /v1/form-submissions`), not a browser: its own event type, for the lead log */
+    server?: boolean;
   },
   input: {
     hostedFormId: string;
@@ -68,7 +71,7 @@ export async function acceptHostedSubmission(
     hostedFormId: s.hostedFormId,
     system: 'hosted_form',
     vendorEventId: hostedVendorEventId(s.hostedFormId, s.submissionId),
-    eventType: HOSTED_EVENT_TYPE,
+    eventType: deps.server === true ? SERVER_FORM_EVENT_TYPE : HOSTED_EVENT_TYPE,
     // the inbox keeps the submission id only (it is never rewritten); the answers go in their own row
     payload: { submission_id: s.submissionId },
     source: 'hosted_form',
