@@ -9,7 +9,7 @@
 //  * `erased`, `merged` and `removed_from_scope` go, id only, to every caller who holds the view permission of the type, a
 //    caller limited to a Location included: the record can no longer be read, and without the entry the client would keep
 //    its copy for ever. The owner's exception to PADR-043 of 2026-12-22, recorded in PADR-099.
-//  * `deleted` (allowed by the database, written by nothing today) goes to tenant-wide holders only.
+//  * `deleted` (a deleted setting, PADR-107 point 12: id only) goes to tenant-wide holders only.
 //  * The survivor's id of a merge is shown only to a caller who may read the survivor.
 import type { Clock } from '../clock/index.ts';
 import type { TenantTx } from '../db/index.ts';
