@@ -769,6 +769,8 @@ async function fill(
       ['/v1/integrations/hosted-forms/', { id: form }],
       ['/v1/integrations/lead-sources/', { id: leadSource }],
       ['/v1/integrations/lead-attention/', { id: webhookEntry, inbox_id: webhookEntry }],
+      // M15-L3/L4: the Lead log lists the same incoming-webhook entry (its id is the log's id)
+      ['/v1/lead-log/', { id: webhookEntry }],
       ['/v1/integrations/lead-ads/routes/', { id: pageRoute, formId: '2310001' }],
       ['/v1/integrations/lead-ads/pages/', { id: page }],
       ['/v1/integrations/lead-ads/pages/requests/', { id: pageRequest }],

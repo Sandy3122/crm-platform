@@ -202,7 +202,7 @@ describe('an open lead gets the chat', () => {
     expect(await contactOfChat(pg, r.chat)).toBe(person);
     expect(await leadsOfContact(person), 'still one lead').toEqual([open]);
     expect(await leadOfChat(r.chat), 'linked to the open lead').toBe(open);
-    expect(await outcomeOf(r.inboxId), 'no lead made').toBeNull();
+    expect(await outcomeOf(r.inboxId), 'logged as joined to the open lead').toBe('linked');
   });
 });
 
