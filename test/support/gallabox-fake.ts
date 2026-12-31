@@ -230,7 +230,13 @@ export class GallaboxFake {
     }
 
     if (m === 'POST' && path === '/devapi/webhooks') {
-      if (typeof b.requestUrl !== 'string' || !Array.isArray(b.events) || b.events.length === 0)
+      if (
+        typeof b.name !== 'string' ||
+        b.name.length === 0 ||
+        typeof b.requestUrl !== 'string' ||
+        !Array.isArray(b.events) ||
+        b.events.length === 0
+      )
         return this.#json(res, 400);
       const id = `wh-${++this.#seq}`;
       this.webhooks.set(id, { id, requestUrl: b.requestUrl, events: b.events, disabled: false });

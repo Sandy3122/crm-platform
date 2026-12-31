@@ -386,12 +386,15 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     return c.digits;
   }
 
-  function webhookBody(reg: WebhookRegistration): { requestUrl: string; events: string[] } {
+  const WEBHOOK_NAME = 'CRM Platform';
+
+  function webhookBody(reg: WebhookRegistration): { name: string; requestUrl: string; events: string[] } {
     if (!/^https:\/\//.test(reg.callbackUrl) || reg.events.length === 0)
       throw new MessagingError('invalid_request');
     const events = [...new Set(reg.events.flatMap((e) => EVENT_NAMES[e] ?? []))];
     if (events.length === 0) throw new MessagingError('invalid_request');
-    return { requestUrl: reg.callbackUrl, events };
+    // Gallabox refuses a webhook without a name (422 "Not a valid Webhook with name undefined", seen 2026-12-31)
+    return { name: WEBHOOK_NAME, requestUrl: reg.callbackUrl, events };
   }
 
   const webhookId = (id: string): string => {
