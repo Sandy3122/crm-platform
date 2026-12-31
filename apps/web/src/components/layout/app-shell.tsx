@@ -67,7 +67,10 @@ export function AppShell() {
           id="main"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the scrolling region must be focusable so a keyboard user can scroll a long page that has nothing else to focus (WCAG 2.1.1, axe scrollable-region-focusable)
           tabIndex={0}
-          className="flex-1 overflow-y-auto [scrollbar-gutter:stable] pb-16 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--color-focus)] md:pb-0"
+          // `relative`: the scrolling box must be the containing block of every absolutely placed child (the visually hidden
+          // text of a radio or a checkbox is one). Without it those escape the clip and grow the window's own scroll, so the
+          // whole page scrolled and the menu ended before the bottom of the window.
+          className="relative min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] pb-16 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--color-focus)] md:pb-0"
         >
           <ErrorBoundary>
             <Outlet />

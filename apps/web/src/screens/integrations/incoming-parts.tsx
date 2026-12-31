@@ -107,7 +107,7 @@ export function Region({ label, children }: { label: string; children: ReactNode
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard-focusable (WCAG 2.1.1)
       tabIndex={0}
       aria-label={label}
-      className="overflow-x-auto rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
+      className="relative overflow-x-auto rounded-[var(--radius-control)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]"
     >
       {children}
     </section>

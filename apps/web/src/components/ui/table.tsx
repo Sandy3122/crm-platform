@@ -4,7 +4,11 @@ import { cn } from '@/lib/utils';
 
 export const Table = forwardRef<HTMLTableElement, TableHTMLAttributes<HTMLTableElement>>(
   ({ className, ...props }, ref) => (
-    <table ref={ref} className={cn('w-full text-sm text-[var(--color-ink)]', className)} {...props} />
+    <table
+      ref={ref}
+      className={cn('relative w-full text-sm text-[var(--color-ink)]', className)}
+      {...props}
+    />
   ),
 );
 Table.displayName = 'Table';
