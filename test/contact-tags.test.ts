@@ -6,7 +6,8 @@
 //
 // Criteria (PADR-086), each with its tests below:
 //   1. a tag is a label from a closed list the tenant keeps: create, rename, retire; a retired tag cannot be added,
-//      stays on those who carry it and can still be removed; nothing deletes a definition, the code never changes
+//      stays on those who carry it and can still be removed; a definition is deleted only through the deletion helper (PADR-107):
+//      the database refuses a delete while a Contact carries it, the code never changes
 //   2. adding a carried tag or removing an absent one changes nothing and emits nothing (`05d` 87)
 //   3. a real change raises the version, writes one `updated` feed entry and the event `contact.tags_changed`;
 //      the audit row, the feed and the event hold ids only, never the label; an import/restore writes no event
@@ -244,14 +245,34 @@ describe('the closed list of tag definitions', () => {
     expect(await carried(A, other.id)).toEqual(['keep_me', 'old_label']);
   });
 
-  it('nothing deletes a definition and the code cannot be rewritten: the application role has no such right', async () => {
+  it('a definition is deleted only while nobody carries it, only by its own tenant, and the code cannot be rewritten: the application role has no such right', async () => {
     const A = await makeTenant(t.db, 'Tags Grants A');
+    const B = await makeTenant(t.db, 'Tags Grants B');
     const d = await define(A, 'permanent');
+    const bOwn = await define(B, 'b_own');
     const c = await person(A);
     await add(A, c.id, d.id);
+    // PADR-107: the application holds DELETE on the definition, but a tag a Contact carries cannot go: the
+    // foreign key refuses it even for raw SQL, so the helper's "move first" is the only way out
     expect(
       await pgCode(run(A, (tx) => sql`delete from contact.tag_definition where id = ${d.id}`.execute(tx.db))),
-    ).toBe('42501');
+    ).toBe('23503');
+    expect((await run(A, (tx) => getTagDefinition(tx, d.id)))?.code).toBe('permanent');
+    // another tenant's delete reaches no row (the row is invisible to it), and its own tag is still there to delete
+    const reached = await run(B, (tx) =>
+      sql`delete from contact.tag_definition where id = ${d.id}`.execute(tx.db),
+    );
+    expect(Number(reached.numAffectedRows ?? 0)).toBe(0);
+    expect((await run(A, (tx) => getTagDefinition(tx, d.id)))?.code).toBe('permanent');
+    expect((await run(B, (tx) => getTagDefinition(tx, bOwn.id)))?.code).toBe('b_own');
+    // a tag nobody carries can go
+    const spare = await define(A, 'spare');
+    const gone = await run(A, (tx) =>
+      sql`delete from contact.tag_definition where id = ${spare.id}`.execute(tx.db),
+    );
+    expect(Number(gone.numAffectedRows ?? 0)).toBe(1);
+    expect(await run(A, (tx) => getTagDefinition(tx, spare.id))).toBeUndefined();
+    // the code and the tenant are never rewritten (column grants: label, retired, updated_at only)
     expect(
       await pgCode(
         run(A, (tx) =>

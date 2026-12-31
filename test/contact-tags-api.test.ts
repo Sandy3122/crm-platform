@@ -296,11 +296,39 @@ describe('the closed list: create, rename, retire over HTTP', () => {
         (x: { id: string }) => x.id === d.id,
       ).code,
     ).toBe('rename_me');
-    // there is no delete route
-    expect((await send('DELETE', managerA.cookie, `/v1/contact-tags/${d.id}`)).status).toBeGreaterThanOrEqual(
-      400,
-    );
     expect(await codes()).toContain('rename_me');
+  });
+
+  it('deletes (PADR-107): an unused tag goes (204) and leaves the list; a carried tag answers 409 in_use with its count and stays; the viewer is refused 403', async () => {
+    const unused = await newTag(managerA.cookie, 'del_unused');
+    const carried = await newTag(managerA.cookie, 'del_carried');
+    const c = await newContact(managerA.cookie, A);
+    await send('PUT', managerA.cookie, `/v1/contacts/${c}/tags/${carried.id}`);
+    const listed = async () =>
+      (
+        (await (await get(managerA.cookie, '/v1/contact-tags?include_retired=true')).json()).data as {
+          code: string;
+        }[]
+      ).map((x) => x.code);
+    // a person without contacts.manage cannot delete, and nothing changes
+    expect((await send('DELETE', viewerA.cookie, `/v1/contact-tags/${unused.id}`)).status).toBe(403);
+    expect(await listed()).toContain('del_unused');
+    // a carried tag is refused with the Problem and the count; the person keeps it
+    const refused = await send('DELETE', managerA.cookie, `/v1/contact-tags/${carried.id}`);
+    expect(refused.status).toBe(409);
+    const problem = await refused.json();
+    expect(matches('Problem', problem)).toBe(true);
+    expect(problem.code).toBe('in_use');
+    expect(JSON.stringify(problem.usage)).toContain('contacts');
+    expect(await tagsOf(managerA.cookie, c)).toEqual(['del_carried']);
+    // an unused tag is deleted, and a second delete is 404
+    expect((await send('DELETE', managerA.cookie, `/v1/contact-tags/${unused.id}`)).status).toBe(204);
+    expect(await listed()).not.toContain('del_unused');
+    expect((await send('DELETE', managerA.cookie, `/v1/contact-tags/${unused.id}`)).status).toBe(404);
+    // the deleted id is gone for every other call too
+    expect((await send('PUT', managerA.cookie, `/v1/contact-tags/${unused.id}`, { label: 'x' })).status).toBe(
+      404,
+    );
   });
 
   it('the 201st tag of a tenant is refused with plan_limit_reached; another tenant is not affected', async () => {
@@ -706,6 +734,20 @@ describe('isolation: tenant A tag is invisible and unusable in tenant B, which s
     expect(
       (await send('PUT', managerB.cookie, `/v1/contact-tags/${bTag.id}`, { label: 'B renamed' })).status,
     ).toBe(200);
+    // delete: A's tag from B is the same 404 as an unknown id and A keeps it; B deletes its own unused tag
+    const delTagUnknown = await whole(await send('DELETE', managerB.cookie, `/v1/contact-tags/${uuidv7()}`));
+    const delTagA = await whole(await send('DELETE', managerB.cookie, `/v1/contact-tags/${aTag.id}`));
+    expect(delTagA.status).toBe(404);
+    expect(delTagA).toEqual(delTagUnknown);
+    const usageA = await whole(await send('GET', managerB.cookie, `/v1/contact-tags/${aTag.id}/usage`));
+    const usageUnknown = await whole(
+      await send('GET', managerB.cookie, `/v1/contact-tags/${uuidv7()}/usage`),
+    );
+    expect(usageA.status).toBe(404);
+    expect(usageA).toEqual(usageUnknown);
+    expect(await tagsOf(managerA.cookie, aContact)).toEqual(['iso_api_a']);
+    const bSpare = await newTag(managerB.cookie, 'iso_api_b_spare');
+    expect((await send('DELETE', managerB.cookie, `/v1/contact-tags/${bSpare.id}`)).status).toBe(204);
     // and the saved view in B naming A's tag id is a stored id, never a leak: it matches nothing in B
     const view = await send('POST', managerB.cookie, '/v1/saved-views', {
       entity_type: 'contact',
@@ -757,6 +799,8 @@ describe('privacy: no label, name or code in a log line; ids only in the URL', (
     expect(paths.sort()).toEqual([
       '/v1/contact-tags',
       '/v1/contact-tags/{id}',
+      '/v1/contact-tags/{id}/move-and-delete',
+      '/v1/contact-tags/{id}/usage',
       '/v1/contacts/{id}/tags',
       '/v1/contacts/{id}/tags/{tag_id}',
     ]);
