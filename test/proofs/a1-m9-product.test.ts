@@ -124,7 +124,7 @@ describe('isolation', () => {
     expect(await pgCode(insertProduct(B, { name: 'Own probe', sku: 'PROBE-1' }))).toBe('ok');
   });
 
-  it('without a tenant context nothing is visible, and the application holds select and insert only', async () => {
+  it('without a tenant context nothing is visible, and the application holds select, insert and delete, and no table-wide update', async () => {
     // both tenants hold rows, so zero rows without a context is not "empty table"
     expect(
       (await q<{ n: number }>(A, sql`select count(*)::int as n from deal.product`))[0]?.n,
@@ -137,7 +137,8 @@ describe('isolation', () => {
     );
     expect(Number(n.rows[0]?.n)).toBe(0);
 
-    // deliberately strict: a later task that grants UPDATE (M9-11) has to change this line on purpose
+    // deliberately strict: a later task that grants UPDATE (M9-11) or DELETE (PADR-107, through the deletion helper) has
+    // to change this line on purpose; a table-wide UPDATE and TRUNCATE stay refused
     const root = await t.raw('postgres');
     const r = await root.query(
       `select has_table_privilege('crm_app', $1, 'SELECT') as sel,
@@ -147,12 +148,12 @@ describe('isolation', () => {
               has_table_privilege('crm_app', $1, 'TRUNCATE') as trunc`,
       [TABLE],
     );
-    expect(r.rows[0]).toEqual({ sel: true, ins: true, upd: false, del: false, trunc: false });
+    expect(r.rows[0]).toEqual({ sel: true, ins: true, upd: false, del: true, trunc: false });
   });
 });
 
 describe('M9-11 update grants (the application may change a product and a Deal’s product, and nothing more)', () => {
-  it('update is granted per column: name, price, currency and active yes; sku, id and tenant_id no; delete never; deal.deal gets product_id', async () => {
+  it('update is granted per column: name, price, currency and active yes; sku, id and tenant_id no; delete only as PADR-107 grants it; deal.deal gets product_id and product_name', async () => {
     const root = await t.raw('postgres');
     const allowed = async (table: string, column: string) =>
       (await root.query(`select has_column_privilege('crm_app', $1, $2, 'UPDATE') as ok`, [table, column]))
@@ -161,8 +162,13 @@ describe('M9-11 update grants (the application may change a product and a Deal�
       expect(await allowed(TABLE, column), column).toBe(true);
     for (const column of ['sku', 'id', 'tenant_id']) expect(await allowed(TABLE, column), column).toBe(false);
     expect(await allowed('deal.deal', 'product_id')).toBe(true);
+    // PADR-107: the history name a deleted product leaves on a won Deal is a granted column; its Lead link is not
+    expect(await allowed('deal.deal', 'product_name')).toBe(true);
+    expect(await allowed('deal.deal', 'inquiry_id')).toBe(false);
     const del = await root.query(`select has_table_privilege('crm_app', $1, 'DELETE') as ok`, [TABLE]);
-    expect(del.rows[0]?.ok).toBe(false);
+    expect(del.rows[0]?.ok).toBe(true);
+    const tr = await root.query(`select has_table_privilege('crm_app', $1, 'TRUNCATE') as ok`, [TABLE]);
+    expect(tr.rows[0]?.ok).toBe(false);
     // the same thing as the application sees it: a rename works, a SKU change is refused for lack of privilege
     const id = await insertProduct(A, { name: 'Grant probe', sku: 'GRANT-1' });
     expect(
@@ -174,6 +180,18 @@ describe('M9-11 update grants (the application may change a product and a Deal�
     expect((await q<{ sku: string }>(A, sql`select sku from deal.product where id = ${id}`))[0]?.sku).toBe(
       'GRANT-1',
     );
+  });
+
+  it('a delete reaches only the caller’s own product: B’s delete of A’s product removes nothing, B’s own goes', async () => {
+    const aId = await insertProduct(A, { name: 'Delete probe A', sku: 'DEL-A' });
+    const bId = await insertProduct(B, { name: 'Delete probe B', sku: 'DEL-B' });
+    const removed = async (tenant: T, id: string) =>
+      (await q<{ id: string }>(tenant, sql`delete from deal.product where id = ${id} returning id`)).length;
+    expect(await removed(B, aId)).toBe(0);
+    expect(await removed(B, bId)).toBe(1);
+    expect(
+      (await q<{ n: number }>(A, sql`select count(*)::int as n from deal.product where id = ${aId}`))[0]?.n,
+    ).toBe(1);
   });
 
   it('tenant B cannot update or deactivate A’s product at SQL level: the policy hides the row, so nothing changes; B’s own product can be changed', async () => {
