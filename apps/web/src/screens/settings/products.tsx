@@ -8,10 +8,12 @@
 // - The SKU is fixed once saved (the API leaves it out of an update); the edit form says so.
 // - Deactivate and Reactivate are a status, not a deletion, so they run at once without a dialog (the ChoiceList
 //   precedent): Deals that already name a product keep it, and Reactivate undoes it. Active products come first.
+// - Delete (PADR-107) opens the shared Delete dialog: open and lost Deals that name it move to another active product
+//   first; a won Deal keeps the old name.
 // - Writes go through useWrite: one Idempotency-Key per submit, `If-Match` from the row's version on a PATCH.
 import { useQuery } from '@tanstack/react-query';
-import { Package, Pencil, Plus, RefreshCw } from 'lucide-react';
-import { type ReactNode, type Ref, useMemo, useRef, useState } from 'react';
+import { Package, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { type ReactNode, type Ref, type RefObject, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '@/api/client';
 import type { ApiError } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
@@ -25,6 +27,7 @@ import { toast } from '@/components/ui/toast';
 import { formatMoney, type MoneyInput, moneyInputValue, parseMoneyInput } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
 import { isCurrencyCode, normaliseCurrency } from '@/records/currency';
+import { DeleteDialog } from '@/records/delete-dialog';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
 import { RecordList } from '@/records/record-states';
@@ -32,6 +35,7 @@ import { lower, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { etagOfVersion } from './choice-rules';
 import { SettingsPage } from './frame';
+import { settingDeletion } from './setting-delete';
 
 type Product = components['schemas']['Product'];
 type Written = components['schemas']['Product'];
@@ -118,6 +122,9 @@ export function Component() {
   const [editingId, setEditingId] = useState<string | null>(null);
   // the live row, so a Reload after a 412 puts the new version into the form
   const editing = rows.find((r) => r.id === editingId);
+  // the header button stays once the list has a row, so it is where focus goes after the first product is added
+  // (and after a delete, whose button went with its row)
+  const headerAddRef = useRef<HTMLButtonElement>(null);
 
   const columns = useMemo<ColumnDef<Product>[]>(
     () => [
@@ -158,18 +165,17 @@ export function Component() {
           <div className="flex items-start justify-end gap-1">
             <EditButton row={row.original} onPress={() => setEditingId(row.original.id)} />
             <ToggleButton row={row.original} />
+            <DeleteButton row={row.original} rows={rows} focusAfter={headerAddRef} />
           </div>
         ),
       },
     ],
-    [],
+    [rows],
   );
 
   const deal1 = lower(entityLabel('deal', 'one'));
   const deals = lower(entityLabel('deal', 'many'));
   const add = t('settings.products.add', 'Add product');
-  // the header button stays once the list has a row, so it is where focus goes after the first product is added
-  const headerAddRef = useRef<HTMLButtonElement>(null);
   const addButton = (ref?: Ref<HTMLButtonElement>) => (
     <Button ref={ref} onPress={() => setCreating(true)}>
       <Icon icon={Plus} name="Plus" className="size-4" />
@@ -240,6 +246,7 @@ export function Component() {
               <div className="flex items-start justify-end gap-1">
                 <EditButton row={row} onPress={() => setEditingId(row.id)} />
                 <ToggleButton row={row} />
+                <DeleteButton row={row} rows={rows} focusAfter={headerAddRef} />
               </div>
             </li>
           ))}
@@ -339,6 +346,47 @@ function EditButton({ row, onPress }: { row: Product; onPress: () => void }) {
       <Icon icon={Pencil} name="Pencil" className="size-4" />
       {t('settings.products.edit', 'Edit')}
     </Button>
+  );
+}
+
+/** Delete (PADR-107): the shared dialog; the active products, this one left out, may take its place. */
+function DeleteButton({
+  row,
+  rows,
+  focusAfter,
+}: {
+  row: Product;
+  rows: readonly Product[];
+  focusAfter: RefObject<HTMLButtonElement | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const calls = settingDeletion('products');
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        onPress={() => setOpen(true)}
+        aria-label={t('settings.products.delete.named', 'Delete {name}', { name: row.name })}
+      >
+        <Icon icon={Trash2} name="Trash2" className="size-4" />
+        {t('settings.products.delete', 'Delete')}
+      </Button>
+      <DeleteDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        name={row.name}
+        thing={t('settings.products.thing', 'product')}
+        resource={RESOURCE}
+        usage={{ key: [RESOURCE, row.id], load: () => calls.usage(row.id) }}
+        remove={(h) => calls.remove(row.id, h)}
+        move={{
+          options: rows.filter((r) => r.id !== row.id && r.active).map((r) => ({ id: r.id, label: r.name })),
+          send: (to, _extra, h) => calls.move(row.id, to, h),
+        }}
+        fallbackFocus={() => focusAfter.current}
+      />
+    </>
   );
 }
 

@@ -3,15 +3,19 @@
 // gets no new credit. The list API carries ids only (no names), and a screen never reads one record per row, so each
 // row says what it is and links to the record. NOT built: "Add referrer" needs a way to pick a Contact or Company
 // (no search yet), so a Contact or Company is made a Referrer through the API for now.
-import { UserCheck } from 'lucide-react';
-import { useMemo } from 'react';
+// Delete (PADR-107) removes the Referrer, never the person or business behind it: its Leads move to another active
+// Referrer first. The list carries no names, so the picker names each one by its type and the start of its id.
+import { Trash2, UserCheck } from 'lucide-react';
+import { type RefObject, useMemo, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/ui/icon';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
+import { DeleteDialog } from '@/records/delete-dialog';
 import { EmptyPlace } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
 import { LoadMoreFooter, RowLink } from '@/records/load-more-table';
@@ -20,6 +24,7 @@ import { lower, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { etagOfVersion } from './choice-rules';
 import { SettingsPage } from './frame';
+import { settingDeletion } from './setting-delete';
 
 type Referrer = components['schemas']['Referrer'];
 type Written = { id: string; version: number };
@@ -74,12 +79,65 @@ function Toggle({ row }: { row: Referrer }) {
   );
 }
 
+/** A Referrer in the picker: its type and the start of its id (the list has no names, and reads none). */
+const referrerName = (r: Referrer): string =>
+  t('settings.referrers.pickName', '{kind} · {id}', {
+    kind: r.contact_id ? entityLabel('contact', 'one') : entityLabel('company', 'one'),
+    id: r.id.slice(0, 8),
+  });
+
+function DeleteReferrer({
+  row,
+  rows,
+  focusAfter,
+}: {
+  row: Referrer;
+  rows: readonly Referrer[];
+  focusAfter: RefObject<HTMLHeadingElement | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const calls = settingDeletion('referrers');
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        onPress={() => setOpen(true)}
+        aria-label={t('settings.referrers.delete.named', 'Delete referrer {name}', {
+          name: referrerName(row),
+        })}
+      >
+        <Icon icon={Trash2} name="Trash2" className="size-4" />
+        {t('settings.referrers.delete', 'Delete')}
+      </Button>
+      <DeleteDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        name={referrerName(row)}
+        thing={t('settings.referrers.thing', 'referrer')}
+        resource="referrers"
+        usage={{ key: ['referrers', row.id], load: () => calls.usage(row.id) }}
+        remove={(h) => calls.remove(row.id, h)}
+        move={{
+          options: rows
+            .filter((r) => r.id !== row.id && r.status === 'active')
+            .map((r) => ({ id: r.id, label: referrerName(r) })),
+          send: (to, _extra, h) => calls.move(row.id, to, h),
+        }}
+        fallbackFocus={() => focusAfter.current}
+      />
+    </>
+  );
+}
+
 export function Component() {
   const list = useCursorList({
     key: ['referrers', 'list'],
     fetcher: (cursor) => api().GET('/v1/referrers', { params: { query: cursor ? { cursor } : {} } }),
   });
   const rows = useMemo(() => activeReferrersFirst(list.rows), [list.rows]);
+  // a deleted row takes its Delete button with it: focus goes to the page heading
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const columns = useMemo<ColumnDef<Referrer>[]>(
     () => [
       {
@@ -121,10 +179,15 @@ export function Component() {
         header: () => <span className="sr-only">{t('settings.referrers.col.actions', 'Actions')}</span>,
         enableSorting: false,
         meta: { align: 'end' },
-        cell: ({ row }) => <Toggle row={row.original} />,
+        cell: ({ row }) => (
+          <div className="flex items-start justify-end gap-1">
+            <Toggle row={row.original} />
+            <DeleteReferrer row={row.original} rows={rows} focusAfter={headingRef} />
+          </div>
+        ),
       },
     ],
-    [],
+    [rows],
   );
   const lead = lower(entityLabel('inquiry', 'one'));
   return (
@@ -140,6 +203,7 @@ export function Component() {
         },
       )}
       {...(list.status === 'success' && !list.hasNextPage ? { count: rows.length } : {})}
+      headingRef={headingRef}
     >
       <RecordList
         query={list}
