@@ -8,13 +8,15 @@
 //   carries each row's version, which the API accepts as the strong ETag), refusals in words under the field or in
 //   the form message, a 412 offers Reload. Retire is a status, not a deletion, so it runs at once without a dialog
 //   (DESIGN_SYSTEM.md, "Confirming an action"); the item stays in the list as "Retired".
+// - Delete (PADR-107) opens the shared Delete dialog: erased at once when nothing uses it, else its records move to another
+//   live item of the same kind first (a stage: of the same category). A retired item can be deleted too.
 // - The key is a code: chosen once at creation, never changed (the API never reuses one). The category of a stage or
 //   source is also fixed at creation; the form says so before it is saved, not after.
 // - Not permitted (403) and the other failures use the shared states; the buttons show for everyone because the
 //   client has no permissions source: a refusal is shown in words (same rule as the record screens).
 import { useQuery } from '@tanstack/react-query';
-import { type LucideIcon, Pencil, Plus } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type LucideIcon, Pencil, Plus, Trash2 } from 'lucide-react';
+import { type ReactNode, type RefObject, useMemo, useRef, useState } from 'react';
 import { unwrap } from '@/api/client';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
 import { FormField } from '@/components/patterns/form-pattern';
@@ -23,6 +25,8 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
+import { DeleteDialog } from '@/records/delete-dialog';
+import type { UsageCount } from '@/records/delete-rules';
 import { EmptyPlace } from '@/records/display';
 import { NONE, SelectField, type SelectOption } from '@/records/form-fields';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
@@ -53,7 +57,7 @@ export interface ChoiceBody {
 
 export interface ChoiceKind<R extends ChoiceRow> {
   /** the API resource and the query key root, for example `inquiry-stages` (shared with records/lookups.ts) */
-  resource: 'inquiry-stages' | 'inquiry-sources' | 'inquiry-lost-reasons';
+  resource: 'inquiry-stages' | 'inquiry-sources' | 'inquiry-lost-reasons' | 'contact-tags';
   /** the page's words, already translated */
   title: string;
   description: string;
@@ -77,6 +81,14 @@ export interface ChoiceKind<R extends ChoiceRow> {
   /** one sentence under the table, for what a column does (the stages' "Qualified" switch) */
   note?: ReactNode;
   fetch: () => Promise<R[]>;
+  /** Delete (PADR-107): the kind's usage, delete and move-and-delete calls */
+  deletion?: {
+    usage: (id: string) => Promise<ApiResult<{ usage: UsageCount[] }>>;
+    remove: (id: string, headers: WriteHeaders) => Promise<ApiResult<unknown>>;
+    move: (id: string, replacementId: string, headers: WriteHeaders) => Promise<ApiResult<unknown>>;
+    /** may `candidate` take the place of `item` (a stage: the same category); default any live one */
+    sameKind?: (candidate: R, item: R) => boolean;
+  };
   create: (body: ChoiceBody, headers: WriteHeaders) => Promise<ApiResult<Written>>;
   update: (row: R, body: ChoiceBody, headers: WriteHeaders) => Promise<ApiResult<Written>>;
 }
@@ -95,6 +107,8 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
   const [editingId, setEditingId] = useState<string | null>(null);
   // the live row, so a Reload after a 412 puts the new version into the form
   const editing = rows.find((r) => r.id === editingId);
+  // a deleted row takes its Delete button with it: focus goes to the page's Add button
+  const addRef = useRef<HTMLButtonElement>(null);
 
   const columns = useMemo<ColumnDef<R>[]>(
     () => [
@@ -126,16 +140,20 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
         id: 'actions',
         header: () => <span className="sr-only">{t('settings.choice.col.actions', 'Actions')}</span>,
         enableSorting: false,
-        cell: ({ row }) =>
-          row.original.retired_at ? null : (
-            <div className="flex items-start justify-end gap-1">
-              <RenameButton row={row.original} onPress={() => setEditingId(row.original.id)} />
-              <RetireButton kind={kind} row={row.original} />
-            </div>
-          ),
+        cell: ({ row }) => (
+          <div className="flex items-start justify-end gap-1">
+            {row.original.retired_at ? null : (
+              <>
+                <RenameButton row={row.original} onPress={() => setEditingId(row.original.id)} />
+                <RetireButton kind={kind} row={row.original} />
+              </>
+            )}
+            <DeleteButton kind={kind} row={row.original} rows={rows} focusAfter={addRef} />
+          </div>
+        ),
       },
     ],
-    [kind],
+    [kind, rows],
   );
 
   const add = t('settings.choice.add', 'Add {thing}', { thing: kind.thing });
@@ -145,7 +163,7 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
       description={kind.description}
       {...(query.status === 'success' ? { count: rows.length } : {})}
       actions={
-        <Button onPress={() => setCreating(true)}>
+        <Button ref={addRef} onPress={() => setCreating(true)}>
           <Icon icon={Plus} name="Plus" className="size-4" />
           {add}
         </Button>
@@ -207,12 +225,15 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
                 </div>
                 <code className="text-[length:var(--text-sm)] text-[var(--color-muted)]">{row.key}</code>
                 {kind.cardDetail ? <div className="flex flex-wrap gap-1">{kind.cardDetail(row)}</div> : null}
-                {row.retired_at ? null : (
-                  <div className="flex items-start justify-end gap-1">
-                    <RenameButton row={row} onPress={() => setEditingId(row.id)} />
-                    <RetireButton kind={kind} row={row} />
-                  </div>
-                )}
+                <div className="flex items-start justify-end gap-1">
+                  {row.retired_at ? null : (
+                    <>
+                      <RenameButton row={row} onPress={() => setEditingId(row.id)} />
+                      <RetireButton kind={kind} row={row} />
+                    </>
+                  )}
+                  <DeleteButton kind={kind} row={row} rows={rows} focusAfter={addRef} />
+                </div>
               </li>
             ))}
           </ul>
@@ -220,7 +241,7 @@ export function ChoiceList<R extends ChoiceRow>({ kind }: { kind: ChoiceKind<R> 
         <p className={`${QUIET} mt-3`}>
           {t(
             'settings.choice.retireHelp',
-            'Retiring keeps an item on the records that already use it, but it can no longer be picked.',
+            'Retiring keeps an item on the records that already use it, but it can no longer be picked. Deleting removes it: the records that use it move to another one first.',
           )}
         </p>
         {kind.note}
@@ -282,6 +303,50 @@ function RenameButton({ row, onPress }: { row: ChoiceRow; onPress: () => void })
       <Icon icon={Pencil} name="Pencil" className="size-4" />
       {t('settings.choice.rename', 'Rename')}
     </Button>
+  );
+}
+
+/** Delete (PADR-107): the shared dialog, with the live items of the same kind as the possible replacements. */
+function DeleteButton<R extends ChoiceRow>({
+  kind,
+  row,
+  rows,
+  focusAfter,
+}: {
+  kind: ChoiceKind<R>;
+  row: R;
+  rows: readonly R[];
+  focusAfter: RefObject<HTMLButtonElement | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const deletion = kind.deletion;
+  if (!deletion) return null;
+  const options = rows
+    .filter((r) => r.id !== row.id && !r.retired_at && (deletion.sameKind?.(r, row) ?? true))
+    .map((r) => ({ id: r.id, label: r.label }));
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        onPress={() => setOpen(true)}
+        aria-label={t('settings.choice.delete.named', 'Delete {name}', { name: row.label })}
+      >
+        <Icon icon={Trash2} name="Trash2" className="size-4" />
+        {t('settings.choice.delete', 'Delete')}
+      </Button>
+      <DeleteDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        name={row.label}
+        thing={kind.thing}
+        resource={kind.resource}
+        usage={{ key: [kind.resource, row.id], load: () => deletion.usage(row.id) }}
+        remove={(h) => deletion.remove(row.id, h)}
+        move={{ options, send: (to, _extra, h) => deletion.move(row.id, to, h) }}
+        fallbackFocus={() => focusAfter.current}
+      />
+    </>
   );
 }
 
@@ -354,7 +419,9 @@ function ChoiceForm<R extends ChoiceRow>({
     resource: kind.resource,
     ...(row ? { recordId: row.id, etag: etagOfVersion(row.version) } : {}),
     deferRefresh: true,
-    place: (field) => (field === 'label' || field === 'key' || field === 'category' ? field : null),
+    // a tag's code arrives as `code`: it is the same field as the others' `key`
+    place: (field) =>
+      field === 'code' ? 'key' : field === 'label' || field === 'key' || field === 'category' ? field : null,
     send: (body, h) => (row ? kind.update(row, body, h) : kind.create(body, h)),
   });
 

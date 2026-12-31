@@ -9,6 +9,7 @@ import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
 import { sourceLabel } from '../lead/shared';
 import { type ChoiceKind, ChoiceList, type ChoiceRow, readRows } from './choice-list';
+import { settingDeletion } from './setting-delete';
 
 type Source = components['schemas']['InquirySource'] & ChoiceRow;
 type Category = Source['category'];
@@ -60,6 +61,7 @@ const kind = (): ChoiceKind<Source> => ({
   },
   extraColumns,
   cardDetail: (s) => <Badge variant="outline">{sourceLabel(s.category)}</Badge>,
+  deletion: settingDeletion('inquiry-sources'),
   fetch: () => readRows(() => api().GET('/v1/inquiry-sources')) as Promise<Source[]>,
   create: (body, h) =>
     api().POST('/v1/inquiry-sources', {
