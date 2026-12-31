@@ -204,3 +204,8 @@ export interface MessagingChannel {
   /** A cheap authenticated call plus the quality and tier read for the health screen. */
   health(): Promise<ChannelHealth>;
 }
+
+/** M15-S8: which Gallabox servers an account is on. `ae` (UAE) sends `x-region: AE`; `default` sends no region header. */
+export type GallaboxRegion = 'default' | 'ae';
+export const GALLABOX_REGIONS: readonly GallaboxRegion[] = ['default', 'ae'];
+export const isGallaboxRegion = (v: unknown): v is GallaboxRegion => v === 'default' || v === 'ae';

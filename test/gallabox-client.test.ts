@@ -468,6 +468,49 @@ describe('a client for a stored connection', () => {
   });
 });
 
+describe('the Gallabox region (M15-S8)', () => {
+  it('a UAE pair sends x-region: AE on every call, the stored pair included; a default or older pair sends none', async () => {
+    const store = new InMemorySecretStore();
+    const target = { accountId: FAKE_ACCOUNT, channelId: FAKE_CHANNEL };
+    const uaeRef = await store.put(
+      SOME_TENANT,
+      'gallabox_keys',
+      JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET, region: 'ae' }),
+    );
+    const uae = gallaboxChannelFromSecret(
+      store,
+      uaeRef,
+      target,
+      { clock, baseUrl: fake.baseUrl },
+      SOME_TENANT,
+    );
+    await uae.send(text());
+    await uae.health();
+    expect(fake.requests.length).toBeGreaterThan(1);
+    for (const r of fake.requests) expect(r.headers['x-region']).toBe('AE');
+
+    fake.requests.length = 0;
+    // a pair stored before the region existed reads as default
+    const oldRef = await store.put(
+      SOME_TENANT,
+      'gallabox_keys',
+      JSON.stringify({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET }),
+    );
+    await gallaboxChannelFromSecret(
+      store,
+      oldRef,
+      target,
+      { clock, baseUrl: fake.baseUrl },
+      SOME_TENANT,
+    ).send(text());
+    await client({
+      credentials: async () => ({ apiKey: FAKE_KEY, apiSecret: FAKE_SECRET, region: 'default' }),
+    }).health();
+    expect(fake.requests.length).toBeGreaterThan(1);
+    for (const r of fake.requests) expect(r.headers['x-region']).toBeUndefined();
+  });
+});
+
 describe('mutation checks on the client', () => {
   it('a client that retries a send after an error is caught by the contract', async () => {
     const broken: string[] = [];
