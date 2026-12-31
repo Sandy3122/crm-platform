@@ -247,7 +247,7 @@ export const STARTER_WORKFLOWS: readonly StarterWorkflow[] = [
 /**
  * Seeds the starter drafts for ONE tenant, inside the caller's tenant transaction. Safe to run again: a draft whose
  * name is already there is left exactly as it is, so a clinic that has edited one never loses its work (the name is
- * unique per tenant, which is also what makes two seeds racing harmless).
+ * unique per tenant, which is also what makes two seeds racing harmless), and one the business deleted is not made again.
  *
  * Every definition is validated against the live catalogue before it is stored, with the same call a person's draft
  * goes through (`validateDefinition`): a starter that the catalogue cannot express fails loudly here rather than
@@ -264,6 +264,12 @@ export async function seedStarterWorkflows(
   let written = 0;
   for (const s of starters) {
     validateDefinition(s.definition, s.triggerEvent, deps.automation);
+    // M15-DEL1 (PADR-107): a starter the business deleted stays deleted (its delete's audit row names the template code)
+    const deleted = await sql`
+      select 1 from platform.audit_log
+       where action = 'workflow.deleted' and entity_type = 'workflow' and data ->> 'starter_template' = ${s.template}
+       limit 1`.execute(tx.db);
+    if (deleted.rows.length > 0) continue;
     const r = await sql<{ id: string }>`
       insert into platform.workflow
         (name, trigger_event, definition, allow_chained, status, version,

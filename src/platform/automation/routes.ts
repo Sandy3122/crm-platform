@@ -28,6 +28,7 @@ import { isUuid } from '../ids.ts';
 import type { Actor } from '../policy/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import { checkDefinition } from './check.ts';
+import { deleteWorkflow } from './deletion.ts';
 import { MAX_STEPS, type WorkflowDefinition } from './engine.ts';
 import {
   archiveWorkflow,
@@ -709,6 +710,40 @@ export function registerWorkflowRoutes(
           req.params.id,
         );
         return { status: 204, body: null };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+    },
+  );
+
+  // M15-DEL1 (PADR-107): delete an automation. A draft or an archived one goes at once; a published one is archived first (its
+  // waiting runs end as `workflow_deleted`, counted in the answer). Built-in ones answer 409 `built_in`; one still in use 409
+  // `in_use` with the counts. Its runs stay in the reports under its name.
+  app.delete<{ Params: { id: string } }>(
+    '/v1/workflows/:id',
+    {
+      schema: {
+        response: {
+          200: { type: 'object', required: ['ended_runs'], properties: { ended_runs: { type: 'integer' } } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async (p) => {
+        if (!isUuid(req.params.id)) throw new ProblemError('not_found');
+        const actor = actorOf(p);
+        const out = await deleteWorkflow(
+          {
+            tx: p.tx,
+            clock,
+            registry,
+            actor: { actorType: actor.kind, actorId: actor.id },
+            correlationId: String(req.id),
+          },
+          { access: p.access, actor },
+          req.params.id,
+        );
+        return { status: 200, body: { ended_runs: out.endedRuns } };
       });
       if (r.replayed) reply.header('idempotent-replayed', 'true');
       return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
