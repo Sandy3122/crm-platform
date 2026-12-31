@@ -799,3 +799,49 @@ Gallabox support told the owner that accounts on its UAE servers must send `x-re
 - [x] Tests: `test/gallabox-client.test.ts` (the header for `ae`, none for `default` or an older pair) and `test/whatsapp-settings-api.test.ts` (saved and read back, the next Gallabox call carries the header; another business's connection answers 404; a viewer gets 403).
 - [ ] Not covered: the restore tool's key file (`src/platform/restore/release-connections.ts`) has no region yet; a restored UAE connection needs the region set again on its card.
 
+
+## M15-DEL1: Delete for settings, phase 1 (PADR-107, owner 2026-12-31)
+Status: built on branch `m15-delete`, waiting for review, the migration review and the owner's `db:commit` · Migration: yes
+(`current.sql`, schema 110) · Changes `infra/`: no. (Named DEL1: the name M15-D1 is already the Terraform folders task above.)
+
+What it does, in plain words: a business admin can rename, delete, or "move and delete" a Location, and delete an automation.
+Nothing current uses the item: it is erased. Something does: the answer is 409 `in_use` with counts per kind; "move and delete"
+moves every current record to a replacement and then erases the item, in one transaction. History keeps the old name.
+
+Built:
+- One helper, `src/platform/deletion/index.ts`: `usageOf`, `deleteIfUnused`, `moveAndDelete`. Each kind declares its references
+  once with a role: `move`, `repoint` (text inside a draft, a saved view, a form map), `block`, `remove` (`listed`: shown first),
+  `history` (label column + NULL reference). Lock the item first, count again inside the lock, 15 s statement timeout, 10,000
+  moved rows at most (`too_many_to_move`), batches of 1,000, feed entries with origin `settings_move`, no business event. Foreign
+  keys stay NO ACTION: an undeclared reference fails as `in_use` (kind `other`). Phase 2 kinds plug in the same way.
+- Routes: `PATCH /v1/locations/{id}` (name, time zone; If-Match), `GET /v1/locations/{id}/usage`, `DELETE /v1/locations/{id}`,
+  `POST /v1/locations/{id}/move-and-delete` (`replacement_location_id`, `grant_same_access`), `DELETE /v1/workflows/{id}`.
+  Permissions: `locations.manage`, `workflows.manage` (+ `workflows.publish` to archive a published one).
+- Problem codes: `in_use`, `target_invalid`, `last_location`, `built_in`, `too_many_to_move` (oasdiff line for the owner).
+- Starter seeding skips a starter the business deleted (its template code is in the delete's audit row).
+
+Location references (`src/app/deletion.ts`; a test compares it with every foreign key to `platform.location`):
+- move: contacts, leads (`inquiry.inquiry`, `platform.inquiry`), deals, tasks, conversations, lead sources, Facebook pages and
+  page requests, ad result rules, booking resources and their hours, past or cancelled bookings (keep the old name in
+  `booking.location_name`); repoint: draft automations, saved views, form field maps.
+- block: future bookings, published automations naming it, the Unite binding (`location_booking_connection`,
+  `unite_window_state`, `sync_attention_item`), the WhatsApp channel (`connection_location`), a booking resource name that
+  already exists at the replacement; the last Location.
+- remove: access rights at the Location (listed; re-granted at the replacement on request through `assignRole`), locale,
+  hours, closures, booking rule, notification-type Locations, contact time windows, ad result switches, report rollups (a full
+  rebuild is queued after a move).
+- history: sent messages (`message_attempt.location_name`). No foreign key, kept as old ids: referral adjustments, queued
+  deliveries, operator access requests.
+
+Automation references: notification types (block), runs (history: `workflow_run.workflow_name`, id NULL; the automation
+report shows the name with an empty id; the run list leaves them out), versions (go with it), built-in = `built_in`.
+
+Open, for the owner:
+- Published automation versions are append-only for crm_app (`tools/checks/db-catalog.ts` APPEND_ONLY). Until that list
+  moves `platform.workflow_version` to NO_UPDATE and the migration grants DELETE, an automation that was ever published
+  answers 409 `in_use` (`published_versions`). Drafts never published delete now. The code deletes versions once the grant
+  exists.
+- `test/http-operator-access-locations.test.ts` asserts no Problem code contains "location"; `last_location` (PADR-107)
+  contradicts it. Needs the test-writer.
+
+Tests: `test/deletion-locations.test.ts` (10), `test/deletion-workflows.test.ts` (5).
