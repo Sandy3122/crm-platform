@@ -170,12 +170,17 @@ const WHATSAPP_BODY = {
     },
   },
 } as const;
-const patternCheckSchema = obj({
-  valid: BOOL,
-  problem: NULL_S,
-  found: { type: 'array', items: S },
-  warnings: { type: 'array', items: S },
-});
+/** `warnings` is left out when the pattern is refused or has nothing to warn about (the contract does not require it) */
+const patternCheckSchema = {
+  type: 'object',
+  required: ['valid', 'problem', 'found'],
+  properties: {
+    valid: BOOL,
+    problem: NULL_S,
+    found: { type: 'array', items: S },
+    warnings: { type: 'array', items: S },
+  },
+} as const;
 const writtenSchema = obj({ id: S, version: INT, warnings: WARNINGS });
 /** a website's write answer: also the warnings of its saved pattern (review L6) */
 const websiteWrittenSchema = obj({
@@ -582,7 +587,7 @@ export function registerTrackingRoutes(
           problem: null,
           found: req.body.sample === undefined ? [] : siteIdsIn(c.compiled, req.body.sample),
           // review L6: a weak pattern is allowed with a warning
-          warnings: [...c.compiled.warnings],
+          ...(c.compiled.warnings.length > 0 ? { warnings: [...c.compiled.warnings] } : {}),
         };
       }),
   );
