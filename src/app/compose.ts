@@ -69,6 +69,7 @@ import {
   registerFormSubmissionRoute,
   registerIntegrationPermissions,
   registerIntegrationRoutes,
+  registerLeadLogRoutes,
   registerLeadSourceRoutes,
   registerMetaPageRoutes,
   registerPublicFormRoutes,
@@ -107,6 +108,7 @@ import { createInviteService, type InviteService } from '../platform/identity/in
 import type { SignupService } from '../platform/identity/signup.ts';
 import { deleteUnmappedOfContacts, moveUnmappedToSurvivor } from '../platform/inbound/form-map-store.ts';
 import { registerHostedAnswersPurge } from '../platform/inbound/hosted-purge.ts';
+import { createIntakeCounter } from '../platform/inbound/intake-count.ts';
 import {
   clearLeadSourceTestValues,
   registerLeadSourceTestValuesKind,
@@ -823,6 +825,8 @@ export function composeApi(deps: {
   // the incoming webhooks' settings (M16-05 part 05c): sources, their secrets (only in the secret store), the last test, the
   // field map, and the webhook leads that could not be made ("Try again", "Dismiss")
   registerLeadSourceRoutes(server.app, server.pipeline, { db, log, clock, registry, secrets: deps.secrets });
+  // M15-L3/L4 (PADR-106): the lead log, its detail, send again and dismiss
+  registerLeadLogRoutes(server.app, server.pipeline, { clock, registry });
   // Meta lead ads Pages (M5-04): connect, pause, resume, reconnect, remove as asynchronous requests; the Page token only
   // in the secret store
   registerMetaPageRoutes(server.app, server.pipeline, {
@@ -836,6 +840,19 @@ export function composeApi(deps: {
   // the public hosted form (M5-07): no token, the key and the Origin; the tenant from the key's form (router read).
   // Its own rate limiter (as the webhook receivers): rotating sources there cannot evict sign-in or pipeline buckets.
   // The platform's metrics count drops per form id and reason.
+  // M15-L2 (PADR-106): refused and dropped lead attempts, counted in memory and written every 30 seconds; written once more on close
+  const intake = createIntakeCounter({
+    db,
+    clock,
+    registry,
+    onError: (tenantId) =>
+      log.warn('inbound.intake_count_failed', {
+        ref_type: 'tenant',
+        ref_id: tenantId,
+        reason_code: 'write_failed',
+      }),
+  });
+  server.app.addHook('onClose', async () => intake.close());
   registerPublicFormRoutes(server.app, {
     db,
     log,
@@ -843,6 +860,7 @@ export function composeApi(deps: {
     registry,
     limiter: new RateLimiter(clock, config.http.rateLimit),
     metrics,
+    intake,
   });
   // the tracking script's settings (M16-04): no token, the website key and the Origin; the tenant from the key's website.
   // Its own rate limiter: a flood of page views cannot evict the forms', sign-in or pipeline buckets.
@@ -856,6 +874,7 @@ export function composeApi(deps: {
     limiter: new RateLimiter(clock, config.http.rateLimit),
     metrics,
     secrets: deps.secrets,
+    intake,
   });
   registerPublicWebsiteRoutes(server.app, {
     db,
