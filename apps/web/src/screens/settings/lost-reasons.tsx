@@ -6,6 +6,7 @@ import type { components } from '@/api/schema.gen';
 import { entityLabel } from '@/nav/labels';
 import { lower, t } from '@/records/t';
 import { type ChoiceKind, ChoiceList, type ChoiceRow, readRows } from './choice-list';
+import { settingDeletion } from './setting-delete';
 
 type Reason = components['schemas']['InquiryLostReason'] & ChoiceRow;
 
@@ -23,6 +24,7 @@ const kind = (): ChoiceKind<Reason> => ({
   things: t('settings.lostReasons.things', 'lost reasons'),
   icon: CircleSlash,
   iconName: 'CircleSlash',
+  deletion: settingDeletion('inquiry-lost-reasons'),
   fetch: () => readRows(() => api().GET('/v1/inquiry-lost-reasons')) as Promise<Reason[]>,
   create: (body, h) =>
     api().POST('/v1/inquiry-lost-reasons', {

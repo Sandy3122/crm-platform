@@ -13,6 +13,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/lead-settings/lost-reasons': () => import('./lost-reasons.tsx'),
   '/settings/customisation/custom-fields': () => import('./custom-fields.tsx'),
   '/settings/customisation/words': () => import('./words.tsx'),
+  '/settings/customisation/tags': () => import('./tags.tsx'),
   '/settings/account/profile': () => import('./profile.tsx'),
   '/settings/account/second-factor': () => import('./second-factor.tsx'),
   '/settings/account/sign-in-policy': () => import('./sign-in-policy.tsx'),
