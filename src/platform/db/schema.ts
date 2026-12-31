@@ -374,6 +374,8 @@ export interface AdResultTable {
   target: ColumnType<string, string, never>;
   event: AdRuleEventColumn;
   stage_id: string | null;
+  /** M15-DEL2 (PADR-107): the deleted stage's name (null while the stage exists) */
+  stage_label: ColumnType<string | null, string | null | undefined, string | null>;
   rule_id: string | null;
   occurred_at: Timestamp;
   event_id: string | null;
@@ -2448,7 +2450,9 @@ export interface InquiryFirstTouchTable {
   inquiry_id: ColumnType<string, string, never>;
   provenance: ColumnType<string, string, never>;
   source_category: ColumnType<SourceCategory, SourceCategory, never>;
-  source_id: ColumnType<string | null, string | null, never>;
+  /** null once the source was deleted (M15-DEL2, PADR-107); `source_label` then keeps its name (a guard trigger) */
+  source_id: ColumnType<string | null, string | null, null>;
+  source_label: ColumnType<string | null, string | null | undefined, string | null>;
   campaign_id: ColumnType<string | null, string | null, never>;
   adset_id: ColumnType<string | null, string | null, never>;
   ad_id: ColumnType<string | null, string | null, never>;
@@ -2608,11 +2612,16 @@ export interface InquiryStageChangeTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
   inquiry_id: ColumnType<string, string, never>;
-  from_stage_id: ColumnType<string | null, string | null, never>;
-  to_stage_id: ColumnType<string, string, never>;
+  /** M15-DEL2 (PADR-107): null once the stage was deleted; `from_stage_label` then keeps its name */
+  from_stage_id: ColumnType<string | null, string | null, null>;
+  /** null once the stage was deleted (M15-DEL2); `to_stage_label` then keeps its name */
+  to_stage_id: ColumnType<string | null, string, null>;
+  from_stage_label: ColumnType<string | null, string | null | undefined, string | null>;
+  to_stage_label: ColumnType<string | null, string | null | undefined, string | null>;
   outcome: ColumnType<InquiryOutcome, InquiryOutcome, never>;
   outcome_reason: ColumnType<InquiryOutcomeReason | null, InquiryOutcomeReason | null, never>;
-  lost_reason_id: ColumnType<string | null, string | null, never>;
+  lost_reason_id: ColumnType<string | null, string | null, null>;
+  lost_reason_label: ColumnType<string | null, string | null | undefined, string | null>;
   rule_version: ColumnType<number | null, number | null, never>;
   rule_value: ColumnType<number | null, number | null, never>;
   origin: ColumnType<FeedOrigin, FeedOrigin, never>;
@@ -2626,8 +2635,12 @@ export interface InquiryReferrerChangeTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
   inquiry_id: ColumnType<string, string, never>;
-  from_referrer_id: ColumnType<string | null, string | null, never>;
-  to_referrer_id: ColumnType<string | null, string | null, never>;
+  /** null once the Referrer was deleted (M15-DEL2, PADR-107); `from_referrer_party` then says who it was */
+  from_referrer_id: ColumnType<string | null, string | null, null>;
+  to_referrer_id: ColumnType<string | null, string | null, null>;
+  /** `contact:<id>` or `company:<id>` of a deleted Referrer, never a name: the name is read live */
+  from_referrer_party: ColumnType<string | null, string | null | undefined, string | null>;
+  to_referrer_party: ColumnType<string | null, string | null | undefined, string | null>;
   origin: ColumnType<FeedOrigin, FeedOrigin, never>;
   membership_id: ColumnType<string | null, string | null, never>;
   changed_at: ColumnType<Date, Date | string, never>;
@@ -2711,8 +2724,11 @@ export interface BulkJobTable {
   tenant_id: TenantId;
   id: ColumnType<string, string | undefined, never>;
   state: BulkJobState;
-  stage_id: ColumnType<string, string, never>;
-  lost_reason_id: ColumnType<string | null, string | null | undefined, never>;
+  /** null once the stage was deleted (M15-DEL2, PADR-107; only a finished job): `stage_label` keeps its name */
+  stage_id: ColumnType<string | null, string, null>;
+  lost_reason_id: ColumnType<string | null, string | null | undefined, null>;
+  stage_label: ColumnType<string | null, string | null | undefined, string | null>;
+  lost_reason_label: ColumnType<string | null, string | null | undefined, string | null>;
   ids: ColumnType<string[], string[], never>;
   planned: ColumnType<number, number, never>;
   changed: ColumnType<number, number | undefined, number>;
@@ -2869,6 +2885,8 @@ export interface DealTable {
   updated_at: Timestamp;
   /** M9-11: the one product this Deal names, if any (composite key to deal.product) */
   product_id: Generated<string | null>;
+  /** M15-DEL2 (PADR-107): a won Deal keeps the deleted product's name (null otherwise) */
+  product_name: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface DealPartyTable {

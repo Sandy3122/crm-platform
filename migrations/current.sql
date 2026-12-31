@@ -85,6 +85,125 @@ create or replace view platform.rv_workflow_run_fact with (security_invoker = tr
     from platform.workflow_run;
 
 -- ============================================================================================================================
+-- M15-DEL2 (PADR-107 phase 2): stages, sources, lost reasons, Referrers, products, contact tags, custom fields and options.
+-- The same rules as above: labels (nullable text, no backfill), DROP NOT NULL on history references, DELETE grants on the
+-- settings tables, column UPDATE grants for exactly the history columns the helper writes, count indexes. Custom fields are
+-- never erased (PADR-004: `purged` keeps the key reserved), so platform.field_definition gets no DELETE.
+--  * Stage history: inquiry.stage_change.{from_stage_label, to_stage_label, lost_reason_label}; to_stage_id DROP NOT NULL.
+--    A finished bulk change keeps the names too (inquiry.bulk_job.{stage_label, lost_reason_label}; stage_id DROP NOT NULL).
+--  * Ad results sent keep the stage's name (adresult.ad_result.stage_label).
+--  * The first touch keeps the source's name (inquiry.first_touch.source_label). The first touch is written once: a guard
+--    trigger lets an update only empty source_id and write the label once, nothing else (crm_app has only those two columns).
+--  * A Referrer's history keeps WHO it was, never a name: `contact:<id>` or `company:<id>`, read live
+--    (inquiry.referrer_change.{from_referrer_party, to_referrer_party}); erasing that person still removes the name.
+--  * A won Deal keeps the product's name (deal.deal.product_name).
+--  * Stage-transition reports skip the moves of a settings delete (origin `settings_move`): rv_activity_origin.
+
+-- ---- history labels --------------------------------------------------------------------------------------------------------
+alter table inquiry.stage_change add column if not exists from_stage_label text;
+alter table inquiry.stage_change add column if not exists to_stage_label text;
+alter table inquiry.stage_change add column if not exists lost_reason_label text;
+alter table inquiry.stage_change alter column to_stage_id drop not null;
+alter table inquiry.bulk_job add column if not exists stage_label text;
+alter table inquiry.bulk_job add column if not exists lost_reason_label text;
+alter table inquiry.bulk_job alter column stage_id drop not null;
+alter table adresult.ad_result add column if not exists stage_label text;
+alter table inquiry.first_touch add column if not exists source_label text;
+alter table inquiry.referrer_change add column if not exists from_referrer_party text;
+alter table inquiry.referrer_change add column if not exists to_referrer_party text;
+alter table deal.deal add column if not exists product_name text;
+
+do $m15_del2_checks$
+declare
+  c record;
+begin
+  for c in
+    select * from (values
+      ('inquiry.stage_change', 'stage_change_from_stage_label_len', 'length(from_stage_label) between 1 and 200'),
+      ('inquiry.stage_change', 'stage_change_to_stage_label_len', 'length(to_stage_label) between 1 and 200'),
+      -- a move never leaves a row with neither the stage nor its name
+      ('inquiry.stage_change', 'stage_change_to_stage_known', 'to_stage_id is not null or to_stage_label is not null'),
+      ('inquiry.stage_change', 'stage_change_lost_reason_label_len', 'length(lost_reason_label) between 1 and 200'),
+      ('inquiry.bulk_job', 'bulk_job_stage_label_len', 'length(stage_label) between 1 and 200'),
+      ('inquiry.bulk_job', 'bulk_job_stage_known', 'stage_id is not null or stage_label is not null'),
+      ('inquiry.bulk_job', 'bulk_job_lost_reason_label_len', 'length(lost_reason_label) between 1 and 200'),
+      ('adresult.ad_result', 'ad_result_stage_label_len', 'length(stage_label) between 1 and 200'),
+      ('inquiry.first_touch', 'first_touch_source_label_len', 'length(source_label) between 1 and 200'),
+      ('inquiry.referrer_change', 'referrer_change_from_party_form',
+       $f$from_referrer_party ~ '^(contact|company):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'$f$),
+      ('inquiry.referrer_change', 'referrer_change_to_party_form',
+       $f$to_referrer_party ~ '^(contact|company):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'$f$),
+      ('deal.deal', 'deal_product_name_len', 'length(product_name) between 1 and 200')
+    ) as v(tbl, name, expr)
+  loop
+    if not exists (select 1 from pg_constraint where conname = c.name and conrelid = c.tbl::regclass) then
+      execute format('alter table %s add constraint %I check (%s) not valid', c.tbl, c.name, c.expr);
+    end if;
+    execute format('alter table %s validate constraint %I', c.tbl, c.name);
+  end loop;
+end
+$m15_del2_checks$;
+
+-- ---- the first touch is written once: only the source reference may be emptied, and its name written once -----------------
+create or replace function inquiry.first_touch_guard() returns trigger
+  language plpgsql set search_path = pg_catalog as $$
+begin
+  if new.source_id is not null and new.source_id is distinct from old.source_id then
+    raise exception 'a first touch''s source is only ever emptied' using errcode = '23514';
+  end if;
+  if old.source_label is not null and new.source_label is distinct from old.source_label then
+    raise exception 'a first touch keeps the name it was given' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+create or replace trigger first_touch_guard before update on inquiry.first_touch
+  for each row execute function inquiry.first_touch_guard();
+
+-- ---- grants ----------------------------------------------------------------------------------------------------------------
+grant delete on inquiry.stage, inquiry.source, inquiry.lost_reason, inquiry.referrer, deal.product,
+  contact.tag_definition to crm_app;
+grant update (from_stage_id, to_stage_id, from_stage_label, to_stage_label, lost_reason_id, lost_reason_label)
+  on inquiry.stage_change to crm_app;
+grant update (stage_id, stage_label, lost_reason_id, lost_reason_label) on inquiry.bulk_job to crm_app;
+grant update (stage_label) on adresult.ad_result to crm_app;
+grant update (source_id, source_label) on inquiry.first_touch to crm_app;
+grant update (from_referrer_id, to_referrer_id, from_referrer_party, to_referrer_party) on inquiry.referrer_change to crm_app;
+grant update (product_name) on deal.deal to crm_app;
+
+-- ---- indexes for the counts ------------------------------------------------------------------------------------------------
+create index if not exists bulk_job_stage_idx on inquiry.bulk_job (tenant_id, stage_id) where stage_id is not null;
+create index if not exists bulk_job_lost_reason_idx
+  on inquiry.bulk_job (tenant_id, lost_reason_id) where lost_reason_id is not null;
+create index if not exists platform_inquiry_referrer_idx
+  on platform.inquiry (tenant_id, referrer_id) where referrer_id is not null;
+
+-- ---- stage-transition reports skip the moves of a settings delete ---------------------------------------------------------
+create or replace view platform.rv_activity_origin with (security_invoker = true) as
+  select sc.tenant_id, sc.inquiry_id, i.location_id,
+         date_trunc('month', sc.changed_at at time zone loc.time_zone)::date as activity_month,
+         sc.origin, 'stage_change'::text as kind, sc.id as source_id
+    from inquiry.stage_change sc
+    join inquiry.inquiry i on i.tenant_id = sc.tenant_id and i.id = sc.inquiry_id
+    join platform.location loc on loc.tenant_id = i.tenant_id and loc.id = i.location_id
+   where sc.origin <> 'settings_move'
+  union all
+  select rc.tenant_id, rc.inquiry_id, i.location_id,
+         date_trunc('month', rc.changed_at at time zone loc.time_zone)::date as activity_month,
+         rc.origin, 'referrer_change'::text as kind, rc.id as source_id
+    from inquiry.referrer_change rc
+    join inquiry.inquiry i on i.tenant_id = rc.tenant_id and i.id = rc.inquiry_id
+    join platform.location loc on loc.tenant_id = i.tenant_id and loc.id = i.location_id
+   where rc.origin <> 'settings_move'
+  union all
+  select t.tenant_id, t.inquiry_id, coalesce(t.location_id, ti.location_id) as location_id,
+         date_trunc('month', t.created_at at time zone loc.time_zone)::date as activity_month,
+         t.origin, 'task_created'::text as kind, t.id as source_id
+    from task.task t
+    left join inquiry.inquiry ti on ti.tenant_id = t.tenant_id and ti.id = t.inquiry_id
+    join platform.location loc on loc.tenant_id = t.tenant_id and loc.id = coalesce(t.location_id, ti.location_id);
+
+-- ============================================================================================================================
 -- Schema 110 (SUPPORTED_SCHEMA { min: 108, latest: 110 }): the delete routes run only once `platform.schema_version() >= 110`.
 create or replace function platform.schema_version() returns integer
   language sql stable parallel safe as 'select 110';
