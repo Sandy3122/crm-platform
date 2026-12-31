@@ -906,3 +906,34 @@ Open:
 Tests: `test/deletion-settings.test.ts` (10), `test/deletion-fields.test.ts` (5); DEL1's `test/deletion-workflows.test.ts`
 updated for published automations (5).
 
+
+## M15-DEL-UI: Delete for settings, the staff screens (PADR-107 points 3, 4, 6, 10 and 14, owner 2026-12-31)
+Status: built on branch `m15-delete`, waiting for the `ui-reviewer` · Migration: no · Changes `infra/`: no.
+
+What it does, in plain words: every settings screen of phases 1 and 2 has a Delete button that opens ONE shared dialog. It
+reads what uses the item; nothing does: a plain confirm ("This cannot be undone"); records do: the counts per kind, a
+replacement of the same kind and "Move and delete"; something blocks: the blockers with what to do, and the action is off.
+Warnings never block. Locations can now be added, renamed and given another time zone; there is a new Tags screen.
+
+Built (`apps/web`):
+- `src/records/delete-dialog.tsx` on the shared `ConfirmDialog`; `delete-rules.ts` (pure: usage to view, test
+  `delete-rules.test.ts`); `delete-words.ts` (a line per kind; for a blocker what to do). A 409 `in_use` shows the server's
+  counts; `last_location` and `built_in` show their refusal; 404 leaves Close only. Location: "Give the same staff access at
+  <replacement>" (off by default) and the visibility warning. Automation: "N waiting runs end, so their messages will not be
+  sent". Stage: replacements of the same category only; the first-stage and inactivity roles are warnings.
+- Screens: Locations (add, edit with `If-Match`, delete); Delete next to Rename/Retire on stages, sources, lost reasons
+  (`choice-list.tsx`); Delete next to Deactivate on products; Delete on Referrers (named by type and the start of the id:
+  the list carries no names); custom fields (move values with a choice map, or archive instead) and each choice; automations
+  (in the "More actions" menu, drafts and archived ones too); Tags at `/settings/customisation/tags` (`contacts.manage`).
+- `src/screens/settings/setting-delete.ts`: the usage, delete and move calls of the kinds that share one route shape.
+- Existing browser specs that pinned the old rules were updated (two assertions each, no new test):
+  `tests/settings.spec.ts` (Locations were read-only), `tests/settings-custom-fields.spec.ts` (archived field had no button).
+
+Open, for the owner:
+- Bundle: all JavaScript chunks 739.08 kB gzip against the 730 kB limit (baseline before this task 727.75 kB; this task adds
+  about 11.3 kB: the dialog chunk 4.9 kB, the rest across the screens). The size limit is a release gate: raising it (for
+  example to 750 kB, with phase 3 still to come) is the owner's decision. Until then the size check is red.
+- Not built (phase 3, backend in progress): booking services, resources, resource types, custom roles, invite cancel.
+
+Browser specs to run at the milestone close: `tests/settings.spec.ts`, `tests/settings-custom-fields.spec.ts`,
+`tests/settings-referrers.spec.ts`, `tests/settings-automation-b6.spec.ts`, the products and automations specs.
