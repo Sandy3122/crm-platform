@@ -9,6 +9,7 @@ import { RecordSection } from '@/components/patterns/record-page';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDateTime } from '@/lib/format';
 import { entityLabel } from '@/nav/labels';
+import { deletedName } from '@/records/delete-words';
 import { EmptyPlace, StatusBadge } from '@/records/display';
 import { useCursorList } from '@/records/hooks';
 import { unknownStage, useLocations, useStages } from '@/records/lookups';
@@ -16,13 +17,31 @@ import { RecordList } from '@/records/record-states';
 import { lower, t } from '@/records/t';
 import { type Lead, LeadTab, type StageChange, unknownReason, useLostReasons } from './shared';
 
+/** A stage of a move: its live name, or the kept name of a deleted one ("Qualified (deleted)", PADR-107 point 5). */
+function stageOf(
+  id: string | null,
+  label: string | undefined,
+  deleted: boolean | undefined,
+  nameOf: (id: string | null) => string | undefined,
+): string {
+  if (deleted && label) return deletedName(label);
+  return nameOf(id) ?? unknownStage();
+}
+
 function change(move: StageChange, nameOf: (id: string | null) => string | undefined): string {
-  const to = nameOf(move.to_stage_id) ?? unknownStage();
-  if (!move.from_stage_id) return t('leads.history.started', 'Started in {to}', { to });
+  const to = stageOf(move.to_stage_id, move.to_stage_label, move.to_stage_deleted, nameOf);
+  // the first move has no stage before it; a move whose earlier stage was deleted has its kept name
+  if (!move.from_stage_id && !move.from_stage_deleted)
+    return t('leads.history.started', 'Started in {to}', { to });
   return t('leads.history.moved', '{from} to {to}', {
-    from: nameOf(move.from_stage_id) ?? unknownStage(),
+    from: stageOf(move.from_stage_id, move.from_stage_label, move.from_stage_deleted, nameOf),
     to,
   });
+}
+
+function reasonOf(move: StageChange, nameOf: (id: string) => string | undefined): string | null {
+  if (move.lost_reason_deleted && move.lost_reason_label) return deletedName(move.lost_reason_label);
+  return move.lost_reason_id ? (nameOf(move.lost_reason_id) ?? unknownReason()) : null;
 }
 
 function StageHistory({ lead }: { lead: Lead }) {
@@ -33,7 +52,7 @@ function StageHistory({ lead }: { lead: Lead }) {
   });
   const locations = useLocations();
   const stages = useStages();
-  const hasReason = list.rows.some((m) => m.lost_reason_id);
+  const hasReason = list.rows.some((m) => m.lost_reason_id || m.lost_reason_deleted);
   const reasons = useLostReasons(hasReason);
   const zone = locations.placeFor(lead.location_id);
   const newestFirst = [...list.rows].reverse();
@@ -85,11 +104,7 @@ function StageHistory({ lead }: { lead: Lead }) {
                   <TableCell>
                     <StatusBadge status={move.outcome} />
                   </TableCell>
-                  {hasReason ? (
-                    <TableCell>
-                      {move.lost_reason_id ? (reasons.nameOf(move.lost_reason_id) ?? unknownReason()) : null}
-                    </TableCell>
-                  ) : null}
+                  {hasReason ? <TableCell>{reasonOf(move, reasons.nameOf)}</TableCell> : null}
                 </TableRow>
               ))}
             </TableBody>
