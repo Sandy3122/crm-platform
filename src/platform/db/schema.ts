@@ -605,7 +605,8 @@ export interface WorkItemTable {
 }
 
 export type Origin = 'user' | 'integration' | 'automation' | 'assistant' | 'sync' | 'system';
-export type FeedOrigin = Origin | 'restore' | 'migration' | 'import' | 'parameter_change';
+// M15-DEL1 (PADR-107): `settings_move`, the records a "move and delete" of a setting moved (feed only, no event, no webhook)
+export type FeedOrigin = Origin | 'restore' | 'migration' | 'import' | 'parameter_change' | 'settings_move';
 
 export interface NotificationTypeTable {
   tenant_id: TenantId;
@@ -1536,7 +1537,10 @@ export interface WorkflowRunFactView {
 export interface WorkflowRunTable {
   tenant_id: TenantId;
   id: Generated<string>;
-  workflow_id: string;
+  /** M15-DEL1 (PADR-107): null once the automation was deleted; the run then keeps its name in `workflow_name` */
+  workflow_id: ColumnType<string | null, string, string | null>;
+  /** M15-DEL1: the deleted automation's name, written by the delete helper (null while the automation exists) */
+  workflow_name: ColumnType<string | null, string | null | undefined, string | null>;
   workflow_version: number;
   entity_type: string;
   entity_id: string;
@@ -1778,6 +1782,8 @@ export interface BookingTable {
   version: Generated<number>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
+  /** M15-DEL1 (PADR-107): a past booking moved off a deleted Location keeps that Location's name here (null otherwise) */
+  location_name: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface BookingResourceTable {
@@ -2074,7 +2080,10 @@ export interface MessageAttemptTable {
   tenant_id: TenantId;
   id: string;
   connection_id: ColumnType<string, string, never>;
-  location_id: ColumnType<string | null, string | null | undefined, never>;
+  /** null once the Location was deleted (M15-DEL1, PADR-107): `location_name` then keeps its name */
+  location_id: ColumnType<string | null, string | null | undefined, null>;
+  /** M15-DEL1: the deleted Location's name, written by the delete helper (null while the Location exists) */
+  location_name: ColumnType<string | null, string | null | undefined, string | null>;
   booking_id: ColumnType<string | null, string | null | undefined, never>;
   template_id: ColumnType<string | null, string | null | undefined, never>;
   category: ColumnType<

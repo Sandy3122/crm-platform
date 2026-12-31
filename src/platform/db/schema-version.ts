@@ -122,7 +122,10 @@
 // M15-L (PADR-106): latest moves to 109, min to 108. The lead log reads and writes inbound.inbox's inquiry_id, contact_new and
 // placement and inbound.intake_count (42703 / 42P01 on 108) only after leadLogReady; on 108 it writes as before. min is 108: the
 // schema live on the starter.
-export const SUPPORTED_SCHEMA = { min: 108, latest: 109 } as const;
+// M15-DEL1 (PADR-107): latest moves to 110, min stays 108. The delete routes write the new label columns and NULL a run's
+// workflow id (42703 / 23502 on 109) only after deletionReady; below 110 they answer 503 schema_out_of_range. Nothing else
+// reads them.
+export const SUPPORTED_SCHEMA = { min: 108, latest: 110 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
