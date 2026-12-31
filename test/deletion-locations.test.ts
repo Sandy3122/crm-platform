@@ -239,6 +239,23 @@ describe('move and delete', () => {
   });
 });
 
+describe('the size limit', () => {
+  it('refuses to move more than 10,000 records at once (409 too_many_to_move, the counts), nothing moved', async () => {
+    const w = await world(lab, 'del-cap', { fields: false });
+    const admin = await sessionOf(w, MANAGE);
+    await lab.root.query(
+      `insert into contact.contact (tenant_id, name, location_id, created_at, updated_at)
+       select $1, 'Synthetic bulk ' || g, $2, now(), now() from generate_series(1, 10001) g`,
+      [w.tenant.tenantId, w.loc2],
+    );
+    const r = await move(admin, w.loc2, { replacement_location_id: w.loc1 });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe('too_many_to_move');
+    expect(countOf(r.body, 'contacts')).toBe(10001);
+    expect(await exists(w.loc2)).toBe(true);
+  });
+});
+
 describe('PATCH a Location', () => {
   it('renames with If-Match, refuses without it (428) and refuses a caller without locations.manage', async () => {
     const w = await world(lab, 'del-patch', { fields: false });
