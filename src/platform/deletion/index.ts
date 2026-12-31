@@ -118,7 +118,11 @@ export function defineDeletable(kind: DeletableKind): DeletableKind {
   for (const r of kind.refs) {
     if (!/^[a-z][a-z0-9_]*$/.test(r.kind)) bad(`kind code "${r.kind}"`);
     if (!TABLE.test(r.table) || !COLUMN.test(r.column)) bad(`table ${r.table}`);
-    for (const c of [...(r.text ?? []), ...(r.label ? [r.label] : []), ...(r.keep ?? []).map((k) => k.column)])
+    for (const c of [
+      ...(r.text ?? []),
+      ...(r.label ? [r.label] : []),
+      ...(r.keep ?? []).map((k) => k.column),
+    ])
       if (!COLUMN.test(c)) bad(`column ${c}`);
     if (r.keep && r.role !== 'history') bad(`${r.table}: keep is history`);
     if ((r.role === 'repoint' || r.text) && !(r.text && r.text.length > 0)) bad(`${r.table}: text columns`);
@@ -288,7 +292,8 @@ async function labelHistory(c0: DeletionCtx, kind: DeletableKind, id: string, na
         update ${t(r.table)} as x set ${c(r.label as string)} = coalesce(${sql.ref(`x.${r.label}`)}, ${label}),
                                       ${sql.join([
                                         ...(r.keep ?? []).map(
-                                          (k) => sql`${c(k.column)} = coalesce(${sql.ref(`x.${k.column}`)}, ${k.value(id)})`,
+                                          (k) =>
+                                            sql`${c(k.column)} = coalesce(${sql.ref(`x.${k.column}`)}, ${k.value(id)})`,
                                         ),
                                         sql`${c(r.column)} = null`,
                                       ])}

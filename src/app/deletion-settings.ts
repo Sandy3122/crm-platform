@@ -495,7 +495,12 @@ export const BOOKING_SERVICE_REFS: readonly DeletionRef[] = [
   ...NAMED_IN_TEXT,
   // the Unite mapping names the service: changed on the Unite screen first (PADR-107 point 6)
   { kind: 'booking_system', table: 'platform.unite_visit_type_map', column: 'service_id', role: 'block' },
-  { kind: 'booking_system', table: 'platform.unite_connection', column: 'fallback_service_id', role: 'block' },
+  {
+    kind: 'booking_system',
+    table: 'platform.unite_connection',
+    column: 'fallback_service_id',
+    role: 'block',
+  },
   // its own rows: which resources may do it
   { kind: 'settings', table: 'platform.booking_service_eligibility', column: 'service_id', role: 'remove' },
 ];
@@ -547,7 +552,9 @@ export const BOOKABLE_RESOURCE_REFS: readonly DeletionRef[] = [
 // Not declared, on purpose: platform.resource_occupancy. Every row hangs off a booking resource row or a slot hold of this
 // resource (its own foreign keys), and both of those block above.
 
-export function bookableResourceDeletable(refs: readonly DeletionRef[] = BOOKABLE_RESOURCE_REFS): DeletableKind {
+export function bookableResourceDeletable(
+  refs: readonly DeletionRef[] = BOOKABLE_RESOURCE_REFS,
+): DeletableKind {
   return defineDeletable({
     name: 'bookable_resource',
     table: 'platform.bookable_resource',
