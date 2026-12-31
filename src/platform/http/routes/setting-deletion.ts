@@ -41,6 +41,13 @@ export interface SettingDeletionRoute {
   readonly kind: DeletableKind;
   /** a check beyond the tenant (a person Referrer outside the caller's Contact scope): false answers 404 */
   readonly visible?: (p: PipelineContext, id: string) => Promise<boolean>;
+  /**
+   * Instead of the tenant-wide permission: the kind's own check per item (M15-DEL3: a booking resource fixed to one Location
+   * needs the permission at that Location). The permission must be held somewhere first (403). It answers 404 for an item
+   * the caller may not see and 403 for one it sees but may not change; `write` is a delete or a move (it may refuse more, as
+   * the kind's other writes do). The replacement of a move passes it too.
+   */
+  readonly authorize?: (p: PipelineContext, id: string, write: boolean) => Promise<void>;
 }
 
 export function deletionCtxOf(
@@ -79,9 +86,15 @@ function register(
   const { base, permission, kind } = route;
   const ctxOf = (req: FastifyRequest, p: PipelineContext) => deletionCtxOf(req, p, deps.clock, deps.registry);
   /** a malformed, unknown, another tenant's or hidden id: the same 404 */
-  const known = async (p: PipelineContext, id: string) => {
+  const known = async (p: PipelineContext, id: string, write: boolean) => {
     if (!isUuid(id)) throw new ProblemError('not_found');
     if (route.visible && !(await route.visible(p, id))) throw new ProblemError('not_found');
+    await route.authorize?.(p, id, write);
+  };
+  /** the permission first, before any id or body is looked at: tenant-wide, or somewhere when the kind checks per item */
+  const permitted = async (p: PipelineContext) => {
+    if (!route.authorize) return p.access.require(permission);
+    if (!(await p.access.grants()).hasAny(permission)) throw new ProblemError('forbidden');
   };
 
   app.get<{ Params: { id: string } }>(
@@ -99,8 +112,8 @@ function register(
     },
     async (req, reply) => {
       const body = await pipeline.run(req, async (p) => {
-        await p.access.require(permission);
-        await known(p, req.params.id);
+        await permitted(p);
+        await known(p, req.params.id, false);
         const u = await usageOf(ctxOf(req, p), kind, req.params.id);
         if (!u) throw new ProblemError('not_found');
         return u;
@@ -114,8 +127,8 @@ function register(
     { schema: { response: { 204: { type: 'null' } } } },
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
-        await p.access.require(permission);
-        await known(p, req.params.id);
+        await permitted(p);
+        await known(p, req.params.id, true);
         await deleteIfUnused(ctxOf(req, p), kind, req.params.id);
         return { status: 204, body: null };
       });
@@ -150,7 +163,7 @@ function register(
     },
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
-        await p.access.require(permission);
+        await permitted(p);
         if (req.validationError)
           throw new ProblemError('bad_request', {
             errors: (req.validationError.validation ?? []).map(
@@ -160,9 +173,9 @@ function register(
               }),
             ),
           });
-        await known(p, req.params.id);
+        await known(p, req.params.id, true);
         // a malformed or hidden replacement is just another unknown one
-        await known(p, req.body.replacement_id);
+        await known(p, req.body.replacement_id, true);
         const out = await moveAndDelete(ctxOf(req, p), kind, req.params.id, req.body.replacement_id);
         return { status: 200, body: { moved: out.moved, removed: out.removed } };
       });

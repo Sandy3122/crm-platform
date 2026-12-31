@@ -19,7 +19,21 @@
 //  * product: open and lost Deals move; a won Deal is history and keeps the product's name.
 //  * contact tag: Contacts move as a merge does (the union, no duplicates; PADR-086 point 6).
 // Every kind: draft automations and saved views that name the item are re-pointed; a published automation blocks.
+//
+// M15-DEL3 (phase 3): booking services, booking resources and resource types.
+//  * service: a future booking blocks (only booking actions change a customer's time: they tell the customer); a past or
+//    cancelled booking moves and keeps the old service's name (`booking.service_name`), as a past booking of a deleted
+//    Location does; its eligibility rows go with it; a Unite visit type or fallback that names it blocks (`booking_system`:
+//    change it on the Unite screen first, as a Location's Unite link). A `booking_service.deleted` feed entry.
+//  * resource: every booking it was on blocks, past ones too, and so does every slot hold: their slot records
+//    (platform.resource_occupancy) are the double-booking guard, which the application may never move or delete (proof A8).
+//    A resource nobody ever booked is deleted with its working hours, breaks and time off; the services it may do pass to
+//    the replacement (a removed eligibility row would let ANY resource do a service limited to it). A Unite doctor link
+//    blocks. A resource fixed to one Location needs `scheduling.manage` there. A `bookable_resource.deleted` feed entry.
+//  * resource type: its resources move to the replacement type, and so do the services limited to it (same reason). A
+//    `resource_type.deleted` feed entry.
 import { getContact, heldVisibleTo, mergeTagInto } from '../modules/contact/index.ts';
+import { authorizeResourceDeletion } from '../modules/scheduling/index.ts';
 import { sql } from '../platform/db/index.ts';
 import {
   type DeletableKind,
@@ -67,6 +81,9 @@ const one = async <T>(q: Promise<{ rows: T[] }>) => (await q).rows[0];
 
 // ---- stages ----------------------------------------------------------------------------------------------------------------
 
+const qualifiedOf = (id: string) =>
+  sql<boolean>`(select s.counts_as_qualified from inquiry.stage s where s.id = ${id})`;
+
 export const STAGE_REFS: readonly DeletionRef[] = [
   {
     kind: 'leads',
@@ -85,12 +102,14 @@ export const STAGE_REFS: readonly DeletionRef[] = [
     role: 'block',
     where: running,
   },
+  // a row also keeps whether the stage counted as qualified, so past campaign figures stay true (rv_inquiry_qualified)
   {
     kind: 'stage_history',
     table: 'inquiry.stage_change',
     column: 'from_stage_id',
     role: 'history',
     label: 'from_stage_label',
+    keep: [{ column: 'from_stage_qualified', value: qualifiedOf }],
   },
   {
     kind: 'stage_history',
@@ -98,6 +117,7 @@ export const STAGE_REFS: readonly DeletionRef[] = [
     column: 'to_stage_id',
     role: 'history',
     label: 'to_stage_label',
+    keep: [{ column: 'to_stage_qualified', value: qualifiedOf }],
   },
   {
     kind: 'bulk_changes',
@@ -430,6 +450,142 @@ export function tagDeletable(refs: readonly DeletionRef[] = TAG_REFS): Deletable
   });
 }
 
+// ---- booking services, resources and resource types (M15-DEL3) ------------------------------------------------------------
+
+const toCome = (now: Date) => sql<boolean>`status = 'booked' and starts_at >= ${now}`;
+const pastOrCancelled = (now: Date) => sql<boolean>`not (status = 'booked' and starts_at >= ${now})`;
+/** a booking resource row whose booking is still to come (or, `false`, past or cancelled) */
+const onBookingToCome =
+  (toComeOnly: boolean) =>
+  (now: Date): ReturnType<typeof sql<boolean>> =>
+    sql<boolean>`${toComeOnly ? sql`` : sql`not`} exists (
+      select 1 from platform.booking b where b.id = booking_id and b.status = 'booked' and b.starts_at >= ${now})`;
+
+/**
+ * Moves the eligibility rows of a resource or a resource type to the replacement; a service that already names the
+ * replacement keeps its one row (the other goes). Answers how many rows moved or went.
+ */
+const moveEligibility =
+  (column: 'resource_id' | 'resource_type_id') =>
+  async (c: DeletionCtx, from: string, to: string): Promise<number> => {
+    const col = sql.ref(column);
+    const gone = await sql`
+      delete from platform.booking_service_eligibility e
+       where e.${col} = ${from}
+         and exists (select 1 from platform.booking_service_eligibility o
+                      where o.service_id = e.service_id and o.${col} = ${to})`.execute(c.tx.db);
+    const moved = await sql`
+      update platform.booking_service_eligibility set ${col} = ${to} where ${col} = ${from}`.execute(c.tx.db);
+    return Number(gone.numAffectedRows ?? 0n) + Number(moved.numAffectedRows ?? 0n);
+  };
+
+export const BOOKING_SERVICE_REFS: readonly DeletionRef[] = [
+  { kind: 'future_bookings', table: 'platform.booking', column: 'service_id', role: 'block', where: toCome },
+  // a past or cancelled booking moves and keeps the old service's name as what it was (PADR-107 point 5)
+  {
+    kind: 'past_bookings',
+    table: 'platform.booking',
+    column: 'service_id',
+    role: 'move',
+    where: pastOrCancelled,
+    versioned: true,
+    feed: 'booking',
+    label: 'service_name',
+  },
+  ...NAMED_IN_TEXT,
+  // the Unite mapping names the service: changed on the Unite screen first (PADR-107 point 6)
+  { kind: 'booking_system', table: 'platform.unite_visit_type_map', column: 'service_id', role: 'block' },
+  { kind: 'booking_system', table: 'platform.unite_connection', column: 'fallback_service_id', role: 'block' },
+  // its own rows: which resources may do it
+  { kind: 'settings', table: 'platform.booking_service_eligibility', column: 'service_id', role: 'remove' },
+];
+
+export function bookingServiceDeletable(refs: readonly DeletionRef[] = BOOKING_SERVICE_REFS): DeletableKind {
+  return defineDeletable({
+    name: 'booking_service',
+    table: 'platform.booking_service',
+    nameColumn: 'name',
+    refs,
+    feed: 'booking_service',
+  });
+}
+
+export const BOOKABLE_RESOURCE_REFS: readonly DeletionRef[] = [
+  // the slot records of its bookings and holds are never moved or deleted by the application (proof A8): they block
+  {
+    kind: 'future_bookings',
+    table: 'platform.booking_resource',
+    column: 'resource_id',
+    role: 'block',
+    where: onBookingToCome(true),
+  },
+  {
+    kind: 'past_bookings',
+    table: 'platform.booking_resource',
+    column: 'resource_id',
+    role: 'block',
+    where: onBookingToCome(false),
+  },
+  { kind: 'slot_holds', table: 'platform.slot_reservation', column: 'resource_id', role: 'block' },
+  { kind: 'booking_system', table: 'platform.unite_doctor_map', column: 'resource_id', role: 'block' },
+  // the services it may do pass to the replacement
+  {
+    kind: 'service_eligibility',
+    table: 'platform.booking_service_eligibility',
+    column: 'resource_id',
+    role: 'move',
+    moveWith: moveEligibility('resource_id'),
+  },
+  ...NAMED_IN_TEXT,
+  // its own rows
+  { kind: 'settings', table: 'platform.resource_working_hours', column: 'resource_id', role: 'remove' },
+  { kind: 'settings', table: 'platform.resource_break', column: 'resource_id', role: 'remove' },
+  { kind: 'settings', table: 'platform.resource_time_off', column: 'resource_id', role: 'remove' },
+  // derived from its bookings (none, or the delete is refused above) and rebuilt from them: it goes with it
+  { kind: 'settings', table: 'iam.service_relationship', column: 'resource_id', role: 'remove' },
+];
+// Not declared, on purpose: platform.resource_occupancy. Every row hangs off a booking resource row or a slot hold of this
+// resource (its own foreign keys), and both of those block above.
+
+export function bookableResourceDeletable(refs: readonly DeletionRef[] = BOOKABLE_RESOURCE_REFS): DeletableKind {
+  return defineDeletable({
+    name: 'bookable_resource',
+    table: 'platform.bookable_resource',
+    nameColumn: 'name',
+    refs,
+    feed: 'bookable_resource',
+  });
+}
+
+export const RESOURCE_TYPE_REFS: readonly DeletionRef[] = [
+  {
+    kind: 'booking_resources',
+    table: 'platform.bookable_resource',
+    column: 'resource_type_id',
+    role: 'move',
+    versioned: true,
+    feed: 'bookable_resource',
+  },
+  {
+    kind: 'service_eligibility',
+    table: 'platform.booking_service_eligibility',
+    column: 'resource_type_id',
+    role: 'move',
+    moveWith: moveEligibility('resource_type_id'),
+  },
+  ...NAMED_IN_TEXT,
+];
+
+export function resourceTypeDeletable(refs: readonly DeletionRef[] = RESOURCE_TYPE_REFS): DeletableKind {
+  return defineDeletable({
+    name: 'resource_type',
+    table: 'platform.resource_type',
+    nameColumn: 'name',
+    refs,
+    feed: 'resource_type',
+  });
+}
+
 // ---- the routes ------------------------------------------------------------------------------------------------------------
 
 /** Each kind with its collection path and its existing manage permission (PADR-107 point 11: none is added). */
@@ -446,6 +602,14 @@ export function settingDeletionRoutes(): SettingDeletionRoute[] {
     },
     { base: '/v1/products', permission: 'deals.manage', kind: productDeletable() },
     { base: '/v1/contact-tags', permission: 'contacts.manage', kind: tagDeletable() },
+    { base: '/v1/scheduling/services', permission: 'scheduling.manage', kind: bookingServiceDeletable() },
+    {
+      base: '/v1/scheduling/resources',
+      permission: 'scheduling.manage',
+      kind: bookableResourceDeletable(),
+      authorize: authorizeResourceDeletion,
+    },
+    { base: '/v1/scheduling/resource-types', permission: 'scheduling.manage', kind: resourceTypeDeletable() },
   ];
 }
 

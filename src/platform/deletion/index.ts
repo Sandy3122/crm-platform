@@ -46,6 +46,11 @@ export interface DeletionRef {
   readonly feed?: FeedEntityType;
   /** `history`, or a `move` that keeps the old name (a past booking): the column that keeps the item's name */
   readonly label?: string;
+  /**
+   * `history`: more facts of the item the row keeps, written with the label in the update that empties the reference (a
+   * deleted stage's "counts as qualified", so past campaign figures stay true). The value is a code constant's SQL of the id.
+   */
+  readonly keep?: readonly { readonly column: string; readonly value: (id: string) => Condition }[];
   /** `remove`: shown in the counts and refused by a plain delete (access rights at a Location) */
   readonly listed?: boolean;
   /** the table's own row key when it has no `id` column (`inquiry.first_touch`: `inquiry_id`); batches go by it */
@@ -113,8 +118,9 @@ export function defineDeletable(kind: DeletableKind): DeletableKind {
   for (const r of kind.refs) {
     if (!/^[a-z][a-z0-9_]*$/.test(r.kind)) bad(`kind code "${r.kind}"`);
     if (!TABLE.test(r.table) || !COLUMN.test(r.column)) bad(`table ${r.table}`);
-    for (const c of [...(r.text ?? []), ...(r.label ? [r.label] : [])])
+    for (const c of [...(r.text ?? []), ...(r.label ? [r.label] : []), ...(r.keep ?? []).map((k) => k.column)])
       if (!COLUMN.test(c)) bad(`column ${c}`);
+    if (r.keep && r.role !== 'history') bad(`${r.table}: keep is history`);
     if ((r.role === 'repoint' || r.text) && !(r.text && r.text.length > 0)) bad(`${r.table}: text columns`);
     if (r.role === 'history' && !r.label) bad(`${r.table}: history needs a label column`);
     if (r.feed && !(r.role === 'move' && r.versioned)) bad(`${r.table}: a feed entry needs a versioned move`);
@@ -280,7 +286,12 @@ async function labelHistory(c0: DeletionCtx, kind: DeletableKind, id: string, na
         with b as (select ${c(key)} as k from ${t(r.table)} where ${matches(r, id, now)} order by ${c(key)}
                    limit ${BATCH} for update)
         update ${t(r.table)} as x set ${c(r.label as string)} = coalesce(${sql.ref(`x.${r.label}`)}, ${label}),
-                                      ${c(r.column)} = null
+                                      ${sql.join([
+                                        ...(r.keep ?? []).map(
+                                          (k) => sql`${c(k.column)} = coalesce(${sql.ref(`x.${k.column}`)}, ${k.value(id)})`,
+                                        ),
+                                        sql`${c(r.column)} = null`,
+                                      ])}
           from b where ${sql.ref(`x.${key}`)} = b.k`.execute(c0.tx.db);
       if (Number(u.numAffectedRows ?? 0n) < BATCH) break;
     }
@@ -297,14 +308,15 @@ async function eraseItem(
   await labelHistory(c0, kind, id, name);
   for (const r of kind.refs.filter((x) => x.role === 'remove'))
     await sql`delete from ${t(r.table)} where ${c(r.column)} = ${id}`.execute(c0.tx.db);
-  // the feed's `deleted` entry carries the version after the last one (the row is gone)
+  // the feed's `deleted` entry carries the version after the last one (the row is gone); a table without a version
+  // column (a resource type) is at version 1 for ever, as its feed entries say
   const version = kind.feed
     ? Number(
         (
-          await sql<{ v: number }>`select version + 1 as v from ${t(kind.table)} where id = ${id}`.execute(
-            c0.tx.db,
-          )
-        ).rows[0]?.v ?? 1,
+          await sql<{ v: number }>`
+            select coalesce((to_jsonb(x) ->> 'version')::int, 1) + 1 as v from ${t(kind.table)} as x
+             where x.id = ${id}`.execute(c0.tx.db)
+        ).rows[0]?.v ?? 2,
       )
     : 0;
   try {
@@ -398,6 +410,30 @@ export async function deleteIfUnused(
   id: string,
   audited: Record<string, string | number> = {},
 ): Promise<DeleteOutcome> {
+  return refusedNotLost(() => deleteNow(c0, kind, id, audited));
+}
+
+/**
+ * A guard of the database that refuses a write the delete makes (a check or a trigger, 23514: a row the declarations treat
+ * wrongly) is answered as `in_use` (kind `other`), like a reference nobody declared, never as a 500. The transaction is
+ * rolled back by the caller.
+ */
+async function refusedNotLost<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if ((e as { code?: string }).code === '23514')
+      throw new ProblemError('in_use', { usage: [{ kind: 'other', count: 1, action: 'block' }] });
+    throw e;
+  }
+}
+
+async function deleteNow(
+  c0: DeletionCtx,
+  kind: DeletableKind,
+  id: string,
+  audited: Record<string, string | number>,
+): Promise<DeleteOutcome> {
   const name = await lockItem(c0, kind, id);
   await kind.beforeDelete?.(c0, id);
   const usage = await countRefs(c0, kind, id);
@@ -419,6 +455,15 @@ export interface MoveOutcome extends DeleteOutcome {
  * tenant's replacement answers 404 like an unknown item; the item itself or a retired one 422 `target_invalid`.
  */
 export async function moveAndDelete(
+  c0: DeletionCtx,
+  kind: DeletableKind,
+  id: string,
+  replacementId: string,
+): Promise<MoveOutcome> {
+  return refusedNotLost(() => moveNow(c0, kind, id, replacementId));
+}
+
+async function moveNow(
   c0: DeletionCtx,
   kind: DeletableKind,
   id: string,
