@@ -1871,7 +1871,13 @@ export interface InboxTable {
    * M5-06: what a processed lead made (`created`, `erased`), or `dismissed` by staff (M16-05); null for other entries. A
    * `lead_webhook` entry is never processed without one (CHECK).
    */
-  lead_outcome: Generated<'created' | 'erased' | 'dismissed' | null>;
+  lead_outcome: Generated<'created' | 'erased' | 'dismissed' | 'already_here' | 'linked' | null>;
+  /** M15-L1 (schema 109): the lead it made or joined; read and written only after leadLogReady */
+  inquiry_id: Generated<string | null>;
+  /** M15-L1: the customer was made for this attempt */
+  contact_new: Generated<boolean | null>;
+  /** M15-L1: the field names that arrived, each with where it went (never a value; a personal-looking name is never stored) */
+  placement: ColumnType<unknown, string | null | undefined, string | null>;
   /** M16-05a: SHA-256 of a webhook delivery's body, for the duplicate rule; cleared after 24 hours */
   body_hash: Generated<Buffer | null>;
   payload: Generated<unknown>;
@@ -1879,6 +1885,16 @@ export interface InboxTable {
   processed: Generated<boolean>;
   processed_at: Timestamp | null;
   source: Generated<'webhook' | 'sweep' | 'hosted_form'>;
+}
+
+/** M15-L2 (schema 109): attempts refused or dropped before an inbox row existed, per owner, reason and hour. Counts only. */
+export interface IntakeCountTable {
+  tenant_id: TenantId;
+  owner_kind: 'hosted_form' | 'lead_source';
+  owner_id: string;
+  reason: string;
+  hour: Timestamp;
+  count: number;
 }
 
 export interface WhatsAppConnectionTable {
@@ -3047,6 +3063,7 @@ export interface DB {
   'inbound.route': InboundRouteTable;
   'inbound.parked_notification': ParkedNotificationTable;
   'inbound.inbox': InboxTable;
+  'inbound.intake_count': IntakeCountTable;
   'inbound.whatsapp_connection': WhatsAppConnectionTable;
   'inbound.whatsapp_template': WhatsAppTemplateTable;
   'inbound.whatsapp_conversation': WhatsAppConversationTable;

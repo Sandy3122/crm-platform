@@ -119,7 +119,10 @@
 // columns (42703 on 107) through readWebsiteWhatsapp, which falls back to `marked` there; the new table and identifier columns
 // are used only for a website in `auto` or `site_id` mode, which a 107 database cannot hold. min is 107: the schema live on
 // the starter, and the oldest this build is released against.
-export const SUPPORTED_SCHEMA = { min: 107, latest: 108 } as const;
+// M15-L (PADR-106): latest moves to 109, min to 108. The lead log reads and writes inbound.inbox's inquiry_id, contact_new and
+// placement and inbound.intake_count (42703 / 42P01 on 108) only after leadLogReady; on 108 it writes as before. min is 108: the
+// schema live on the starter.
+export const SUPPORTED_SCHEMA = { min: 108, latest: 109 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
