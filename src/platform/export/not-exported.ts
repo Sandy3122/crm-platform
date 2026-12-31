@@ -57,6 +57,35 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
       'inquiry.first_touch_identifier.same_visitor_lead_id',
     ],
   },
+  {
+    // M15-DEL1..3 (PADR-107), for now: this build still runs on schema 108, which has none of these columns, and the export
+    // names its columns, so carrying them would fail every export there. They join the export in the change that moves
+    // SUPPORTED_SCHEMA.min to 110. Until then a loaded history row whose reference was emptied gets a fallback name (the
+    // database writes "(deleted stage)" or "(deleted automation)" where its check needs one) and the rest show no name.
+    code: 'deleted_setting_names',
+    what:
+      'the names that history keeps of a deleted setting (a stage, lost reason, source, Referrer, product, Location, ' +
+      'booking service or automation), and whether a deleted stage counted as qualified',
+    tables: [],
+    columns: [
+      'inquiry.stage_change.from_stage_label',
+      'inquiry.stage_change.to_stage_label',
+      'inquiry.stage_change.lost_reason_label',
+      'inquiry.stage_change.from_stage_qualified',
+      'inquiry.stage_change.to_stage_qualified',
+      'inquiry.bulk_job.stage_label',
+      'inquiry.bulk_job.lost_reason_label',
+      'adresult.ad_result.stage_label',
+      'inquiry.first_touch.source_label',
+      'inquiry.referrer_change.from_referrer_party',
+      'inquiry.referrer_change.to_referrer_party',
+      'deal.deal.product_name',
+      'platform.booking.location_name',
+      'platform.booking.service_name',
+      'inbound.message_attempt.location_name',
+      'platform.workflow_run.workflow_name',
+    ],
+  },
 ];
 
 /** What the export carries today and did not carry before format `since`. */
