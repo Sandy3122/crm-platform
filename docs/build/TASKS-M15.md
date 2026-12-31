@@ -691,3 +691,14 @@ The owner could not use the New business form: choosing India filled `Asia/Kolka
 - [x] Used in the operator console's New business (`apps/ops`) and the CRM's first-run Location form (`apps/web`, lazy). The `supportedValuesOf` check is gone from `apps/ops/src/lib/business-form.ts`.
 - [x] Static checks: lint, typecheck (root, web, ops), boundaries, check:repo. One small unit test file for the matching and validation (`apps/web/src/lib/time-zones.test.ts`); no browser test (owner, 2026-12-30: no test runs unless asked).
 - [ ] Owner: try New business with India, UAE and a typed search ("india", "calcutta", "GMT+5"), and the first-run Add Location form.
+
+## M15-S6: Today shows no made-up data
+Status: built 2026-12-30 (branch `m15-today-no-samples`, from `m15-unite-live-hosts`) · Owner's rule (2026-12-30): a business must never see invented customers or numbers · No migration, no API change
+
+`apps/web/src/pages/today.tsx` was a static preview: sample customers ("Aisha K.", "Rahul M."), sample counts, a sample pipeline and sample lead sources, with a subtitle that said so. The owner saw it on the live CRM.
+
+- [x] Every hardcoded person, count, pipeline row, source row and list is removed. The six stat cards, the lead pipeline and the lead sources are gone (the Reports screen is where totals belong).
+- [x] What stays: the heading, the first-run checklist (it reads real data) and four sections: Recent conversations, Follow-ups due, New leads, Automation activity. Each has the designed empty state ("Not shown here yet" with one plain sentence) and a link in its header to the screen where that work happens (`/inbox`, `/activities`, `/leads`, `/automations`). Record words come through `entityLabel`, so a business's own words show.
+- [x] No live read was wired on purpose: each section needs names from a second lookup (the conversation list carries no name) and its own permission handling; that is a follow-up, not a small change. No new API route.
+- [x] Strings go through i18n (`today.*`); tokens and logical properties only. No test (a looks and reads change).
+- [ ] Follow-up: wire real reads one section at a time (unread conversations from `/v1/conversations?needs_reply=true`, due activities from `/v1/tasks`, new leads), each with its loading, error and permission-omitted state, and one test each.
