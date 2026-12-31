@@ -5070,3 +5070,173 @@ It answers "what happened to my lead" from what is already stored, adds no perso
 
 ### Classification
 - Build for launch: all of the above. Not needed until measured: concurrent index builds.
+
+## 57. PADR-107 — Delete for settings: an item nothing uses is erased; an item in use is erased after its records move to another one of the same kind; history keeps the old name (AMENDMENT of PADR-029; refines PADR-004, PADR-086, PADR-040/096, PADR-043 and PADR-084)
+
+Status: **AMENDMENT, ACCEPTED by the owner on 2026-12-31** (multiple-choice answers of that day). Delete: "If nothing is connected to
+that location we should have that feasible or if they want to force do it they should change in every place". Past history: "History
+keeps the old name". Scope: "Every gap at once". Plan: "Yes, but deploy all at the end". A custom field with values: "Move values or
+archive". The safety limits of point 6: "Accept all". On the owner-decision list (`docs/status/STAGE17.md`, item 163).
+
+### Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+- `05b` PADR-029, Decision, first bullet: "… "Delete" means one of five operations, chosen per entity and case:" becomes "… For business
+  records (Contacts, Inquiries, Deals, Bookings, Conversations and Messages), "Delete" means one of five operations, chosen per entity
+  and case:".
+- `05b` PADR-029, "Hard delete: only by purge jobs and offboarding (PADR-031)." becomes "Hard delete of business records: only by purge
+  jobs and offboarding (PADR-031). Settings a business admin keeps (the list in `05f` §57) are really deleted by their Delete action, at
+  once when nothing current uses the item, or after its records are moved to another item of the same kind; history keeps the old name."
+- `05e` §4 row 029: "Five deletion operations; …" becomes "Five deletion operations for business records; Delete for settings by `05f`
+  §57; …".
+- `09` blueprint line 269 "Five operations:" becomes "Five operations for business records:"; line 274 adds "Settings: Delete, or move
+  and delete; history keeps the old name (`05f` §57)."; line 277 (Classification) adds "Delete for settings (`05f` §57)".
+- Not changed: PADR-004 Stage 04 (archive, the purge job, field keys never reused, `05a`:164-170); PADR-086 point 1 (still true: the
+  move comes first); `05a` Stage 03 notes at lines 136 and 331.
+
+### Decision
+1. **Scope.** Delete covers these settings only: Locations (add, rename, delete, move); automations, drafts and archived ones too;
+   stages; sources; lost reasons; Referrers; products; custom fields and their options; contact tags, with a tags screen; booking
+   services, resources and resource types; custom roles (create, edit, delete); membership invites (cancel). Customer records are
+   unchanged: Contacts, Inquiries, Deals, Bookings, Conversations and Messages keep PADR-029 (status, merge, erase/anonymise, retention
+   hold), because erasure and retention rules apply to them.
+2. **Nothing current uses the item: Delete erases it.** Its own parts go with it (a Location's hours, closures and settings; a role's
+   permission rows; an automation's versions).
+3. **Records still use it:** the answer is `409 in_use` with counts per kind (for example "42 leads, 3 saved views, 1 published
+   automation"), kinds and counts only, never a customer's name. The admin picks a replacement; **move and delete** moves every current
+   record to it and erases the item in the same action. A role the item plays passes to the replacement, with a warning (the initial
+   stage, the inactivity target, a form's default source, a website's default Location).
+4. **The replacement** is live (not retired, archived or deleted), of the same kind (stages: the same pipeline and category, so a move
+   never reopens or closes a lead), not the item itself, and of the same tenant; another tenant's id answers 404 like an unknown one
+   (`target_invalid` otherwise).
+5. **History keeps the old name.** Current records move, closed ones too. History rows (stage and referrer changes, audit, automation
+   run history for its PADR-084 life, ad results sent (PADR-101), won Deals' product lines, frozen referral periods, the service and
+   resource of past bookings) keep the deleted item's name as text, with the reference set to empty, shown as "<name> (deleted)". Past
+   bookings of a deleted Location move to the replacement (its staff keep seeing them) and keep the old Location's name as where they
+   happened.
+6. **What a settings delete never moves** (shown as "in use" until handled on its own screen): **future bookings** of a Location,
+   service or resource (only booking actions change a customer's place or time, and they tell the customer: reminders stay correct);
+   **published automations** that name the item (edit them first; drafts are re-pointed on a move, otherwise the publish check refuses
+   the missing item); **a Location's Unite connection or WhatsApp channel** (disconnect or move first); **the last Location**
+   (`last_location`); **built-in items** (`built_in`: the tenant's system role, platform-keyed items, the platform notification types of
+   M6-12, which are switched off, never deleted).
+7. **Custom fields and options** keep the PADR-004 lifecycle. A field with no stored values: Delete gives it the `purged` status at
+   once (the row stays as the key's reservation; keys are never reused) and it is hidden everywhere. A field with values offers two
+   choices only (owner: "Move values or archive"): move the values into a live field of the same type, mapping each option, then delete;
+   or archive (values kept). An option in use moves its values to another live option of the same field; the deleted option is hidden
+   from every picker and keeps its label for history and reports (as retired options, `05f` §19).
+8. **Tags** move as a merge does (PADR-086 point 6): each Contact gets the union of its tags, no duplicates. The tags screen lists tags
+   with counts: add, rename, delete.
+9. **Referrers.** Deleting a Referrer removes the Referrer, not the person or business behind it. History reads the name live from the
+   Contact or Company it pointed to (no name is copied, so erasing that person still removes it). Frozen referral periods keep their
+   invoice ids and amounts (PADR-052).
+10. **Locations, roles, automations, invites.** Location access rights never move by themselves (moving would widen who sees data):
+    role assignments held only at the deleted Location are listed and removed with it; the admin may tick "give the same access at
+    <replacement>", checked by `roles.assign` and the escalation rule (PADR-040, PADR-096). Moving records to another Location makes them
+    visible to its staff: the dialog warns with the counts. Moving members to another role passes the escalation rule and the last-admin
+    guard. A published automation is archived first in the same dialog, ending its waiting runs with reason `workflow_deleted`; the
+    dialog says how many (so how many messages will not be sent). Starter seeding never re-creates a starter the business deleted.
+    Invite cancel deletes the pending invite with its e-mail address; the link then answers like an unknown invite.
+11. **A deletion is a business action.** One tenant transaction (`withTenant`): the item row is locked first and its uses counted
+    again inside the lock. Foreign keys stay `NO ACTION`: a use the check missed makes the delete fail with `in_use`; nothing is
+    deleted in cascade and the database never empties a reference. It needs the kind's existing manage permission at the one
+    permission point (`locations.manage`, `workflows.manage`, `inquiry_settings.manage`, `deals.manage` for products,
+    `custom_fields.manage`, `contacts.manage` for tags, `scheduling.manage`, `roles.manage`, `members.manage`); no `settings.manage`
+    exists and none is added. Audit rows `<kind>.deleted` and `<kind>.moved_and_deleted` hold who, kind, id, replacement id, counts and
+    time, no personal data. A move emits no business events and starts no automation (as restore, import, migration and
+    parameter_change, PADR-005/049); moved records' timelines show origin `settings_move`, which stage-transition reports skip.
+12. **Change feed and webhooks** (PADR-043): kinds already in the feed (`referrer`, `booking_service`, `bookable_resource`,
+    `resource_type`) get a `<kind>.deleted` entry with the id only; the existing `deleted` change type is offered to webhooks. Moved
+    records go out as normal `updated` entries, ids only.
+13. **Size.** At launch the move runs inside the request transaction with a short statement timeout and a cap (10,000 moved rows,
+    not measured); above it the answer is `too_many_to_move` with the counts. The batched move is the seam.
+14. **One shared Delete dialog** on every settings screen: counts per kind, the replacement picker, the warnings, and a plain line
+    that there is no undo. Warnings let the business go on (owner's rule of 2026-12-23); blocks are only the safety reasons of point 6
+    and the security rules of points 4, 10 and 11.
+
+### Five layers
+Core platform capability: the delete-with-move mechanism in `src/platform` (one uses registry, where each module declares which of
+its tables point at which settings kind and how to count and move them; the `in_use` answer; lock-recount-move-delete; the history
+label rule; the audit; the `deleted` feed entry). Tenant configuration: the items themselves. Domain logic: each module's rules (what
+counts as a use, what may move, what blocks, the stage category rule, the escalation and Location-access rules). Reusable platform
+capability: the shared Delete dialog in `apps/web`. Vertical module: none; no setting turns Delete on or off.
+
+### Problem/Context
+Most settings screens had no Delete: a business admin could only retire, archive or rename, so lists filled with old items and a name
+could not be used again (keys are unique per tenant). PADR-029 was written for customer records, which carry erasure and retention
+duties and would break per-tenant unique constraints and the single RLS policy with a soft-delete column. A settings item carries
+neither duty; its only risk is the records and history that point at it.
+
+### Alternatives
+1. Keep PADR-029 for settings (retire or archive only). Strongest case: nothing lost, every step undoable, mostly built. Rejected:
+   the owner asked for a real Delete; retired items keep their names reserved and clutter every picker.
+2. A soft-delete column on settings tables. Rejected for PADR-029's own reasons (partial unique indexes, every read filters, nothing
+   erased).
+3. Hard delete with `ON DELETE CASCADE` or `SET NULL`. Strongest case: least code. Rejected: a cascade silently deletes records and
+   history; `SET NULL` on the composite `(tenant_id, id)` keys would also empty `tenant_id` without a column list; a missed reference
+   becomes silent data loss instead of an error; and there is no move.
+4. Delete only when unused, re-point by bulk edit first (as HubSpot does for stages). Rejected: the owner wants the change "in every
+   place" from the Delete itself, and bulk edit does not exist for tags, roles, options or resources.
+5. History follows the move. Rejected by the owner ("History keeps the old name"): past funnels and run logs would stop being true.
+6. Chosen: points 1 to 14.
+
+### Reason
+It gives the owner the Delete asked for, with move and delete, while customer records keep every PADR-029 duty. The database is the
+safety net: a missed reference fails loudly instead of deleting or emptying silently.
+
+### Trade-offs
+No undo (an erased item comes back only with a restore of the business, PADR-021). Reports by current value count moved records
+under the replacement, the past included (the admin's merge); reports reading history keep the old name. Every history read changes
+once to show a label when the reference is empty. A busy Location, service or resource needs its future bookings rebooked or cancelled
+first. A deleted custom field's key stays reserved.
+
+### Risks
+- Long moves on a big tenant lock many rows: the cap, a short statement timeout, the item row locked first and records in id order;
+  batches through the work queue later.
+- Saved views: re-pointed on a move; otherwise a condition on a deleted item finds nothing (fails closed) and is never dropped, since
+  a dropped condition could widen a view used as an automation's audience (PADR-086) to every customer.
+- Partners holding a deleted id get 404 after the `deleted` entry; a large move sends many `updated` entries.
+- Starter re-seeding by name would re-create a deleted starter: the seed skips starters the business deleted.
+- Moving records to another Location widens who sees them: the dialog warns with counts.
+- A reference the registry missed fails with `in_use` (`NO ACTION`); each kind has a test that a use blocks and that a move empties
+  every use.
+- Rolling deploy: the new reads of an empty reference ship with Delete; only the new build deletes.
+- A person resource (a staff member) keeps its name in booking history, as a removed Membership's past actions do; a Referrer's name
+  is never copied.
+- A restore brings back items deleted after the backup, with their references, and emits no business events.
+
+### Operational Impact
+One migration, expand only: label columns on history tables; `DROP NOT NULL` on history references that are NOT NULL today (for
+example `inquiry.stage_change.to_stage_id`); `(tenant_id, <reference>)` indexes where a counted reference has none; `DELETE` grants for
+`crm_app` on the settings tables. No foreign key is re-made and no backfill runs (an empty label with a present id reads the live
+name). The owner commits it (`npm run db:commit`). Proof A1 grant expectations change and the oasdiff gate sees the new problem codes
+(`in_use`, `target_invalid`, `last_location`, `built_in`, `too_many_to_move`) and the `deleted` change type: the owner approves the
+lines. Deployed together at the end (owner, 2026-12-31). The runbook gets one line: there is no undo; a restore is the way back.
+
+### Security/Scalability Impact
+Every lookup of the item and the replacement runs in the tenant transaction; another tenant's id answers 404; the composite
+`(tenant_id, id)` keys mean a record never points at another tenant's replacement; the tenant comes from the session. One permission
+point, no new permission; role moves pass the escalation rule and the last-admin guard; Location access never moves without the tick.
+No personal data in the `in_use` answer, audit, logs, metrics, feed or webhooks. Each count is an indexed `(tenant_id, reference)`
+lookup; moves are capped until batching exists.
+
+### Future Migration Path
+A batched move work kind when a move exceeds the cap (pool, priority, ordering key = the item, expiry, pause, retry, lease, timeout,
+dead-letter owner; no business events), the delete in its last batch. `deleted` feed entries for settings kinds that join the feed
+later. A short undo window or bin, only if businesses ask. Deleting several items at once.
+
+### Sources (read 2026-12-31)
+- Decisions: PADR-029 (`05b`:300-335; `05e` §2.3 lines 29-37, §4 row 029 line 109); blueprint `09`:268-277; PADR-004 Stage 04
+  (`05a`:164-170); `05a`:136 and 331; PADR-086 (`05f` §21), PADR-084 (§18), PADR-085 (§19); PADR-005/049, PADR-040/096, PADR-043,
+  PADR-052.
+- Code: `src/platform/policy/catalogue.ts`, `src/modules/inquiry/permissions.ts`, `src/modules/scheduling/permissions.ts`;
+  `src/modules/contact/tag-routes.ts`, `src/modules/deal/product-routes.ts`, `src/platform/http/routes/custom-fields.ts`;
+  `src/platform/fields/index.ts`; `src/platform/automation/starters.ts`, `lifecycle.ts`; `src/platform/webhooks/subscriptions.ts`;
+  migrations 000023, 000045, 000031/000032.
+- PostgreSQL 18: CREATE TABLE (https://www.postgresql.org/docs/18/sql-createtable.html), "A subset of columns can only be specified
+  for ON DELETE actions"; ALTER TABLE (https://www.postgresql.org/docs/18/sql-altertable.html).
+- Market reference, not a rule: HubSpot, "Set up and customize pipelines"
+  (https://knowledge.hubspot.com/object-settings/set-up-and-customize-pipelines).
+
+### Classification
+Build for launch: points 1 to 14 for the whole scope. Design the seam now: the batched move work kind; `deleted` entries for kinds not
+yet in the feed. Not needed until measured: the batched move itself (trigger: the first move over the cap); an undo window or bin
+(trigger: businesses ask).
