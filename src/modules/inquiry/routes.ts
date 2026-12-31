@@ -235,6 +235,10 @@ const stageChangeSchema = {
     from_stage_label: { type: 'string' },
     to_stage_label: { type: 'string' },
     lost_reason_label: { type: 'string' },
+    // M15-DEL3: true where the reference is empty because the item was deleted (show the label as "<label> (deleted)")
+    from_stage_deleted: { type: 'boolean' },
+    to_stage_deleted: { type: 'boolean' },
+    lost_reason_deleted: { type: 'boolean' },
     outcome: { type: 'string' },
     outcome_reason: { type: ['string', 'null'] },
     lost_reason_id: { type: ['string', 'null'] },
@@ -242,6 +246,9 @@ const stageChangeSchema = {
     changed_at: { type: 'string' },
   },
 } as const;
+/** a history reference emptied by a settings delete: no id, the name kept (undefined on an older database: not deleted) */
+const deletedRef = (id: string | null, label: string | null | undefined) =>
+  id === null && typeof label === 'string';
 const linkSchema = {
   type: 'object',
   required: ['inquiry_id', 'booking_attendee_id', 'method', 'changed'],
@@ -1239,6 +1246,9 @@ export function registerInquiryRoutes(
             ...(h.fromStageLabel !== null ? { from_stage_label: h.fromStageLabel } : {}),
             ...(h.toStageLabel !== null ? { to_stage_label: h.toStageLabel } : {}),
             ...(h.lostReasonLabel !== null ? { lost_reason_label: h.lostReasonLabel } : {}),
+            ...(deletedRef(h.fromStageId, h.fromStageLabel) ? { from_stage_deleted: true } : {}),
+            ...(deletedRef(h.toStageId, h.toStageLabel) ? { to_stage_deleted: true } : {}),
+            ...(deletedRef(h.lostReasonId, h.lostReasonLabel) ? { lost_reason_deleted: true } : {}),
             outcome: h.outcome,
             outcome_reason: h.outcomeReason,
             lost_reason_id: h.lostReasonId,

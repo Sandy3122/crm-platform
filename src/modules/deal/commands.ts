@@ -43,6 +43,8 @@ export interface DealRecord {
   assigneeMembershipId: string | null;
   /** M9-11: the one product this Deal names, or null (a free-text Deal, unchanged behaviour) */
   productId: string | null;
+  /** M15-DEL3 (PADR-107): a won Deal whose product was deleted keeps its name here (productId is then null) */
+  productName: string | null;
   customValues: Record<string, unknown>;
   version: number;
   createdAt: Date;
@@ -81,6 +83,8 @@ export interface DealRow {
   lost_reason: string | null;
   assignee_membership_id: string | null;
   product_id: string | null;
+  /** schema 110; absent (undefined) on an older database */
+  product_name?: string | null;
   custom_values: unknown;
   version: number;
   created_at: Date;
@@ -100,6 +104,7 @@ const toRecord = (r: DealRow): DealRecord => ({
   lostReason: r.lost_reason,
   assigneeMembershipId: r.assignee_membership_id,
   productId: r.product_id ?? null,
+  productName: r.product_name ?? null,
   customValues: (r.custom_values as Record<string, unknown> | null) ?? {},
   version: r.version,
   createdAt: new Date(r.created_at),
