@@ -11,6 +11,7 @@
 
 import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
+import { deletionReady } from '../deletion/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access } from '../policy/index.ts';
 
@@ -57,9 +58,11 @@ export async function readWorkflowRuns(
   const now = deps.clock.now();
   // the 10 s limit holds for this transaction only; a slow statement is cancelled, not left running
   await sql`select pg_catalog.set_config('statement_timeout', ${STATEMENT_LIMIT}, true)`.execute(tx.db);
+  // M15-DEL1 (PADR-107): a deleted automation's runs keep its name (schema 110; before it the view has no such column)
+  const name = (await deletionReady(tx)) ? sql`coalesce(w.name, f.workflow_name)` : sql`w.name`;
   const r = await sql<{
     period: string;
-    workflow_id: string;
+    workflow_id: string | null;
     workflow_name: string | null;
     workflow_version: number;
     state: string;
@@ -69,12 +72,12 @@ export async function readWorkflowRuns(
     runs: number;
   }>`
     select to_char(date_trunc('month', f.created_at at time zone 'UTC'), 'YYYY-MM-DD') as period,
-           f.workflow_id, w.name as workflow_name, f.workflow_version, f.state, f.reason, f.origin, f.chain_depth,
+           f.workflow_id, ${name} as workflow_name, f.workflow_version, f.state, f.reason, f.origin, f.chain_depth,
            count(*)::int as runs
     from platform.rv_workflow_run_fact f
     left join platform.workflow w on w.tenant_id = f.tenant_id and w.id = f.workflow_id
     where f.created_at >= ${monthStart(q.from)} and f.created_at < ${nextMonth(q.to)}
-    group by 1, f.workflow_id, w.name, f.workflow_version, f.state, f.reason, f.origin, f.chain_depth
+    group by 1, f.workflow_id, ${name}, f.workflow_version, f.state, f.reason, f.origin, f.chain_depth
     order by 1, f.workflow_id, f.workflow_version, f.state, f.reason nulls first, f.origin, f.chain_depth
     limit ${WORKFLOW_REPORT_MAX_ROWS + 1}`.execute(tx.db);
   const kept = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - RUN_FACT_MONTHS, 1));
@@ -84,7 +87,8 @@ export async function readWorkflowRuns(
     retainedFrom: kept.toISOString().slice(0, 10),
     rows: r.rows.slice(0, WORKFLOW_REPORT_MAX_ROWS).map((x) => ({
       period: x.period,
-      workflowId: x.workflow_id,
+      // M15-DEL1 (PADR-107): a deleted automation's runs keep its name; their id is gone, answered as ''
+      workflowId: x.workflow_id ?? '',
       workflowName: x.workflow_name,
       workflowVersion: x.workflow_version,
       state: x.state,

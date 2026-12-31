@@ -245,12 +245,14 @@ const runSelect = (tx: TenantTx) =>
       'created_at',
       'updated_at',
       'setup_id',
-    ]);
+    ])
+    // M15-DEL1 (PADR-107): a run of a deleted automation has no workflow id; it stays in the reports (by its name) only
+    .where('workflow_id', 'is not', null);
 
 async function runsWhere(tx: TenantTx, shape: (q: RunQuery) => RunQuery): Promise<RunSummary[]> {
   return (await shape(runSelect(tx)).execute()).map((r) => ({
     id: r.id,
-    workflowId: r.workflow_id,
+    workflowId: r.workflow_id as string,
     workflowVersion: r.workflow_version,
     entityType: r.entity_type,
     entityId: r.entity_id,
