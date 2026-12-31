@@ -401,6 +401,7 @@ export const NAV: NavItem[] = [
             m('nav.customFields', 'Custom fields'),
             'custom_fields.manage',
           ),
+          page('tags', 'tags', m('nav.tags', 'Tags'), 'contacts.manage'),
         ],
       },
       {
