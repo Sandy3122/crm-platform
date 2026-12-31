@@ -62,6 +62,10 @@
   --text-2xl: 22px;
   --text-3xl: 28px;
 
+  /* Page width: the readable width of a settings or integrations page, and the wider one for a page that is mostly a table */
+  --container-page: 72rem;
+  --container-page-wide: 96rem;
+
   /* Density: row / target height */
   --row-height: 44px;
 }

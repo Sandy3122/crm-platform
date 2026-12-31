@@ -127,6 +127,7 @@ export function Component() {
 
   return (
     <SettingsPage
+      wide
       title={t('leadLog.title', 'Lead log')}
       description={t(
         'leadLog.description',
