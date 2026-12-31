@@ -4,6 +4,7 @@ What has changed for partners, newest first. A change of wording is not listed.
 
 ## 2026-12-31
 
+- WhatsApp connections have a Gallabox region. `POST /v1/integrations/whatsapp/connections` takes an optional `region` (`default` or `ae`; the schema `WhatsAppConnectRequest`). `WhatsAppConnection` and `WhatsAppConnectionDetail` carry `region`. New: `PATCH /v1/integrations/whatsapp/connections/{id}` (the schema `WhatsAppConnectionPatch`) changes it and answers 200 with the connection; it needs `integrations.manage`. `ae` is for accounts on Gallabox's UAE servers.
 - New: the lead log. `GET /v1/lead-log` lists every attempt to bring in a lead (website forms, server forms, incoming webhooks, Meta lead ads, and WhatsApp chats that made or joined a lead) and hourly counts of attempts refused or dropped before they were stored, newest first, for at most 90 days at a time (the schemas `LeadLogPage` and `LeadLogRow`). `GET /v1/lead-log/{id}` reads one entry with its timeline, the fields that arrived and where the lead came from (`LeadLogDetail`). Both need `integrations.view`. `POST /v1/lead-log/{id}/send-again` and `POST /v1/lead-log/{id}/dismiss` (`LeadLogSendAgain`, `LeadLogDismiss`) need `integrations.manage`. Ids, codes, counts and times only in the list; a field's value only in the detail, never for a restricted field.
 
 ## 2026-12-30
