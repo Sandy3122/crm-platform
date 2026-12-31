@@ -24,6 +24,7 @@
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addContactPoint } from '../src/modules/contact/index.ts';
+import { uuidv7 } from '../src/platform/ids.ts';
 import { addWebsite, type WebsiteView } from '../src/platform/inbound/websites.ts';
 import { setChatLeads } from '../src/platform/messaging/chat-leads.ts';
 import {
@@ -152,7 +153,8 @@ async function knownPerson(tn: Tenant, digits: string): Promise<string> {
 describe('a new chat makes one lead', () => {
   it('with the website visit it matched by the site id: source, visit, the id, the thread linked, the entry noted', async () => {
     const id = newId();
-    const visit = await siteTap(siteA, id);
+    // no click id, so the standard source rule leaves the source as the website of the visit
+    const visit = await siteTap(siteA, id, rig.visit({ click_ids: {} }));
     rig.clock.advance(2 * MIN);
     const r = await message(A, `${id} Hello, I would like a visit`);
     const person = await contactOfChat(pg, r.chat);
@@ -517,6 +519,8 @@ describe('messages that never make a lead', () => {
       await rig.run();
       for (let k = 0; k < 20; k++) if ((await rig.pool('d').runOnce()).length === 0) break;
     }
+    // the second message is dated after the erasure, as a later one is
+    rig.clock.advance(2 * MIN);
     const again = await rig.receive(A, { from: first.from, text: 'Hello, it is me again' });
     expect(await outcomeOf(again.inboxId)).toBe('erased');
     const chat = await chatOf(pg, A, first.from);
@@ -647,7 +651,7 @@ describe('a form lead gets the website marks of its visit and the label (review 
       return intake.createLead({
         tx,
         registry: rig.app.runtime.registry,
-        correlationId: `form-${digits}`,
+        correlationId: uuidv7(),
         intake: {
           contact: {
             fullName: 'Synthetic Form Person',
