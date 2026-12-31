@@ -837,11 +837,72 @@ Automation references: notification types (block), runs (history: `workflow_run.
 report shows the name with an empty id; the run list leaves them out), versions (go with it), built-in = `built_in`.
 
 Open, for the owner:
-- Published automation versions are append-only for crm_app (`tools/checks/db-catalog.ts` APPEND_ONLY). Until that list
-  moves `platform.workflow_version` to NO_UPDATE and the migration grants DELETE, an automation that was ever published
-  answers 409 `in_use` (`published_versions`). Drafts never published delete now. The code deletes versions once the grant
-  exists.
+- Closed 2026-12-31 (owner: "Yes, let delete remove them"): `platform.workflow_version` is NO_UPDATE (44d16ec9), the
+  migration grants DELETE, and a published automation is archived, its waiting runs ended (`workflow_deleted`), its versions
+  and the automation deleted; runs keep the name.
 - `test/http-operator-access-locations.test.ts` asserts no Problem code contains "location"; `last_location` (PADR-107)
   contradicts it. Needs the test-writer.
 
 Tests: `test/deletion-locations.test.ts` (10), `test/deletion-workflows.test.ts` (5).
+
+## M15-DEL2: Delete for settings, phase 2 (PADR-107, owner 2026-12-31)
+Status: built on branch `m15-delete`, waiting for review, the migration review and the owner's `db:commit` · Migration: yes
+(`current.sql`, still schema 110) · Changes `infra/`: no.
+
+What it does, in plain words: a business admin can delete stages, lost reasons, sources, Referrers, products, contact tags,
+custom fields and field options. Unused: erased (a custom field: `purged`, its key stays taken). Used: 409 `in_use` with
+counts; "move and delete" moves every current record to another item of the same kind first. History keeps the old name.
+
+Built (the phase 1 helper, extended, no second mechanism):
+- Helper (`src/platform/deletion`): a row key for tables without `id`, a kind's own move (`moveWith`), roles that pass to
+  the replacement (`roles` + `afterMove`), `beforeMove`, history labels honour a condition, `historyLabel`, a `deleted` feed
+  entry (`feed`), and small pieces for kinds that are not erased (`beginDeletion`, `countUses`, `repointUses`).
+- Routes: one registrar (`src/platform/http/routes/setting-deletion.ts`) gives each kind `GET {base}/{id}/usage`,
+  `DELETE {base}/{id}`, `POST {base}/{id}/move-and-delete {replacement_id}` for `/v1/inquiry-stages`,
+  `/v1/inquiry-lost-reasons`, `/v1/inquiry-sources`, `/v1/referrers` (`inquiry_settings.manage`), `/v1/products`
+  (`deals.manage`), `/v1/contact-tags` (`contacts.manage`). Fields (`custom_fields.manage`, + the tier permission):
+  `GET|DELETE /v1/custom-field-definitions/{id}[/usage]`, `POST .../{id}/move-values-and-delete {replacement_id, option_map}`,
+  `GET|DELETE .../{id}/options/{option_id}[/usage]`, `POST .../options/{option_id}/move-and-delete`. Tags list:
+  `GET /v1/contact-tags?include_counts=true` (needs `contacts.manage`); rename was already `PUT /v1/contact-tags/{id}`.
+- Audit `<kind>.deleted` / `<kind>.moved_and_deleted` (`inquiry_stage`, `inquiry_lost_reason`, `inquiry_source`, `referrer`,
+  `product`, `contact_tag`, `field_definition`, `field_option`), ids and counts only. No business event.
+
+Classification (`src/app/deletion-settings.ts`; a test compares each list with the foreign keys):
+- Stage: move leads, ad result rules; repoint drafts, saved views; block published automations, running bulk changes;
+  history stage changes (from/to), finished bulk changes, ad results sent. Replacement: live, same category. The initial
+  stage and inactivity target pass on. Each moved lead gets a stage change row with origin `settings_move`; ad result facts
+  and `rv_activity_origin` skip it.
+- Lost reason: move leads; history stage changes, finished bulk changes; block running bulk changes.
+- Source: the first touch is written once, so it is history (`source_label`, a guard trigger allows only emptying the
+  reference). A form names a source category, not a source: there is no form default source to hand over.
+- Referrer: move leads (+ the reporting copy), with a referrer change row (`settings_move`); history keeps `contact:<id>` or
+  `company:<id>` (never a name); referral periods keep their ids (no foreign key); feed `referrer` `deleted`, id only.
+- Product: move open and lost Deals; a won Deal is history (`product_name`).
+- Tag: move as a merge (the union, `mergeTagInto`), contacts get a version and a `settings_move` feed entry.
+- Custom field: no values: `purged` at once. Values: move into a live field of the same entity and type (not unique), each
+  option mapped, or archive. A record holding both fields, or a value the replacement refuses, blocks with a count.
+- Option: values move to another live option of the same field; the option is marked `retired` + `deleted`, keeps its
+  label, and leaves the settings list.
+
+Migration additions (expand only, re-runnable, checked twice on a scratch copy, `check:db` OK): labels on
+`inquiry.stage_change` (3), `inquiry.bulk_job` (2), `adresult.ad_result`, `inquiry.first_touch`, `inquiry.referrer_change`
+(party, 2), `deal.deal.product_name`; DROP NOT NULL on `stage_change.to_stage_id`, `bulk_job.stage_id`; the first-touch guard
+trigger; DELETE on the six settings tables (+ `platform.workflow_version`, DEL1); column UPDATE grants for exactly the
+history columns; count indexes on bulk jobs and `platform.inquiry.referrer_id`; `rv_activity_origin` skips `settings_move`.
+
+Open:
+- Existing tests that pin the old rules and now fail (test-writer; they contradict PADR-107 points 8, 11 and the
+  migration's Operational Impact): `test/contact-tags.test.ts` ("nothing deletes a definition"),
+  `test/contact-tags-api.test.ts` ("there is no delete route", the tag path list), `test/proofs/a1-m6-tables-coverage.test.ts`
+  (tag definition delete "permission denied"), `test/proofs/a1-m9-product.test.ts` ("delete never", the column grants),
+  `test/inquiry-bulk-stage.test.ts` (bulk job column grants; and the Problem code count, from DEL1),
+  `test/custom-field-definitions-api.test.ts` (the Problem code enum, from DEL1).
+- `test/api-docs.test.ts`: 3 failures that are not from this task (the word "Gallabox" in the changelog, `PADR-105` in the
+  published contract, a WhatsApp route the changelog names).
+- `InquiryStageChange.to_stage_id` became nullable: the oasdiff gate will flag it with the new paths (owner approves).
+- Not done: deal and ad result reads do not show `product_name` / `stage_label` yet; referrer history reads do not resolve
+  the party label yet; the shared Delete dialog (UI) for every screen.
+
+Tests: `test/deletion-settings.test.ts` (10), `test/deletion-fields.test.ts` (5); DEL1's `test/deletion-workflows.test.ts`
+updated for published automations (5).
+
