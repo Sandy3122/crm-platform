@@ -5112,7 +5112,7 @@ export interface paths {
         put?: never;
         /**
          * Connect a WhatsApp number (asynchronous)
-         * @description Needs `integrations.manage` for the whole tenant. The key pair (and the number to display) goes to the secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks the keys with a call scoped to the channel and the account (keys that do not own the channel are `keys_refused`), claims the channel, registers the webhook and records `done` with the connection id, or `failed` with one fixed code (`keys_refused`, `channel_unavailable`, `provider_failed`, `invalid_input`). Poll `GET .../requests/{id}`. Without a secret store or a public base URL the request is refused with 503 `database_unavailable` and nothing is stored.
+         * @description Needs `integrations.manage` for the whole tenant. The key pair (and the number to display) goes to the secret store and nowhere else; a request is queued and answered 202 with its status `pending`. The worker checks the keys with a call scoped to the channel and the account, claims the channel, registers the webhook and records `done` with the connection id, or `failed` with one fixed code. The keys check tells three causes apart: the provider refused the key pair (`keys_refused`); the provider does not know the account or the channel, or the keys see only another channel's or account's templates (`not_found`); the provider could not be reached (timeout, server error, rate limit: `provider_failed`, try again). A later step gives `channel_unavailable` (the channel is already connected), `provider_failed` (the webhook could not be registered) or `invalid_input`. Keys that work but see no template naming the channel are not a failure: the number is saved with `waiting_for_template` true and its channel is not claimed (so it can never block another business's channel); the template sync or health check claims it once a template naming the channel is read with the connection's own keys. A message never confirms a channel. Poll `GET .../requests/{id}`. Without a secret store or a public base URL the request is refused with 503 `database_unavailable` and nothing is stored.
          */
         post: operations["connectWhatsApp"];
         delete?: never;
@@ -10295,6 +10295,8 @@ export interface components {
             checklist_confirmed: number;
             checklist_total: number;
             checklist_complete: boolean;
+            /** @description True while the number is saved but its channel is not confirmed: no template naming the channel has been read with the connection's own keys yet. Add one approved template in Gallabox; the next template sync or health check confirms the channel. Messages are received meanwhile. Absent from older servers. */
+            waiting_for_template?: boolean;
         };
         WhatsAppConnectionList: {
             data: components["schemas"]["WhatsAppConnection"][];
@@ -10361,6 +10363,8 @@ export interface components {
             checklist_confirmed: number;
             checklist_total: number;
             checklist_complete: boolean;
+            /** @description True while the number is saved but its channel is not confirmed: no template naming the channel has been read with the connection's own keys yet. Add one approved template in Gallabox; the next template sync or health check confirms the channel. Messages are received meanwhile. Absent from older servers. */
+            waiting_for_template?: boolean;
             checklist: components["schemas"]["WhatsAppChecklistEntry"][];
             latest_request: components["schemas"]["WhatsAppConnectionRequest"] | null;
         };

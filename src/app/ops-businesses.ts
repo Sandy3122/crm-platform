@@ -14,7 +14,7 @@ import { createSandbox } from './sandbox.ts';
 
 function mapped(e: unknown): unknown {
   if (e instanceof ProvisioningRefused) return new BusinessRefused(e.code);
-  if (e instanceof ProvisioningIncomplete) return new BusinessIncomplete(e.tenantId);
+  if (e instanceof ProvisioningIncomplete) return new BusinessIncomplete(e.tenantId, e.step, e.cause);
   return e;
 }
 

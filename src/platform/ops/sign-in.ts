@@ -40,7 +40,7 @@ import {
   PENDING_CREDENTIAL_TTL_MS,
   type SecondFactorKeys,
 } from '../identity/second-factor.ts';
-import type { Mailer } from '../mail/index.ts';
+import { type Mailer, mailErrorCode } from '../mail/index.ts';
 import {
   maySignIn,
   type OperatorRole,
@@ -67,8 +67,8 @@ export interface OpsSignInDeps {
   clock: Clock;
   mailer: Mailer;
   keys: OpsKeys;
-  /** called with an event code when a mail could not be sent (log the code; never the address) */
-  onMailFailure?: (what: 'operator_code' | 'operator_sign_in') => void;
+  /** called with which mail and the sender's error code (mailErrorCode) when a mail could not be sent; never the address */
+  onMailFailure?: (what: 'operator_code' | 'operator_sign_in', mailCode: string) => void;
 }
 
 export type Refused = { status: 'refused' };
@@ -167,7 +167,9 @@ export async function requestOperatorCode(
   });
   // after the answer is decided: mail latency must not tell a known address from an unknown one
   if (outcome.send)
-    void deps.mailer.sendOperatorCode({ to: email, code }).catch(() => deps.onMailFailure?.('operator_code'));
+    void deps.mailer
+      .sendOperatorCode({ to: email, code })
+      .catch((e) => deps.onMailFailure?.('operator_code', mailErrorCode(e)));
   if (outcome.retryAfterSeconds !== null)
     return { status: 'rate_limited', retryAfterSeconds: outcome.retryAfterSeconds };
   return { status: 'accepted' };
@@ -543,7 +545,7 @@ function afterSignIn(deps: OpsSignInDeps, out: Started | Refused | RateLimited |
   if (out.notify)
     void deps.mailer
       .sendOperatorSignIn({ to: out.notify, at: now })
-      .catch(() => deps.onMailFailure?.('operator_sign_in'));
+      .catch((e) => deps.onMailFailure?.('operator_sign_in', mailErrorCode(e)));
   return { status: 'signed_in', session: out.session } as const;
 }
 

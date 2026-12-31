@@ -321,10 +321,11 @@ describe('connect (asynchronous)', () => {
     expect(rows.every((r) => r.secret_ref === null)).toBe(true);
   });
 
-  it('keys that work but do not own the channel are refused before any claim: failed keys_refused, secret removed', async () => {
+  // M15-S5: keys that work but only see another channel's templates answer not_found (the channel is not this account's)
+  it('keys that work but do not own the channel are refused before any claim: failed not_found, secret removed', async () => {
     const before = secrets.live.size;
     const done = await connect(admin, { channel_id: 'chan-not-owned-9' });
-    expect(done).toMatchObject({ status: 'failed', error_code: 'keys_refused', connection_id: null });
+    expect(done).toMatchObject({ status: 'failed', error_code: 'not_found', connection_id: null });
     expect(secrets.live.size).toBe(before);
     const conns = await t.db.withTenant(A.tenantId, (tx) =>
       tx.db.selectFrom('inbound.whatsapp_connection').select('provider_channel_id').execute(),

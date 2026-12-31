@@ -390,6 +390,7 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   // the one outbound send path (M4-07): the API registers the same kind and ports; the worker makes the provider call
   const sendRecipient = sendRecipientKey(config.retention.fingerprintRootKey);
   registerSendPath(runtime, {
+    db,
     clock,
     logger: rootLogger,
     metrics: new MetricsRegistry(),

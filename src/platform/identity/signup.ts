@@ -6,7 +6,7 @@
 import type { Clock } from '../clock/index.ts';
 import { type Database, sql } from '../db/index.ts';
 import { uuidv7 } from '../ids.ts';
-import type { Mailer } from '../mail/index.ts';
+import { type Mailer, mailErrorCode } from '../mail/index.ts';
 import { effectiveSignupDailyCap } from '../settings/index.ts';
 import {
   attemptKeys,
@@ -55,8 +55,8 @@ export interface SignupCodeDeps {
   clock: Clock;
   mailer: Mailer;
   keys: HmacKeys;
-  /** called with no detail when a mail could not be sent (log an event code; never the address) */
-  onMailFailure?: () => void;
+  /** called with the sender's error code (mailErrorCode) when a mail could not be sent; never the address */
+  onMailFailure?: (mailCode: string) => void;
   /** called when a signup limit below refused a signup (M11-18): which one only, never who asked */
   onCapReached?: (cap: SignupCap) => void;
 }
@@ -193,7 +193,9 @@ export async function beginSignupCode(
   });
   if (cap !== null) deps.onCapReached?.(cap);
   if (out.status === 'accepted')
-    void deps.mailer.sendSignupCode({ to: input.email, code }).catch(() => deps.onMailFailure?.());
+    void deps.mailer
+      .sendSignupCode({ to: input.email, code })
+      .catch((e) => deps.onMailFailure?.(mailErrorCode(e)));
   return out;
 }
 

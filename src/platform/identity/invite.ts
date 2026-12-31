@@ -11,7 +11,7 @@ import { audit } from '../audit/index.ts';
 import type { Clock } from '../clock/index.ts';
 import type { Database, TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
-import type { Mailer } from '../mail/index.ts';
+import { type Mailer, mailErrorCode } from '../mail/index.ts';
 import { TENANT_ADMIN_ROLE } from '../policy/admin-role.ts';
 import {
   ensureIdentity,
@@ -35,8 +35,8 @@ export interface InviteDeps {
   keys: IdentityKeys;
   /** where the staff client runs, e.g. https://app.example.com; the link is `${appOrigin}/invite#<token>` */
   appOrigin: string;
-  /** called with no detail when an invite mail could not be sent (log an event code; never the address) */
-  onMailFailure?: () => void;
+  /** called with the sender's error code (mailErrorCode) when an invite mail could not be sent; never the address */
+  onMailFailure?: (mailCode: string) => void;
 }
 
 export interface InviteService {
@@ -114,7 +114,7 @@ export function createInviteService(deps: InviteDeps): InviteService {
       // Promise.resolve().then: a mailer that throws at once is caught the same as one that rejects.
       void Promise.resolve()
         .then(() => mailer.sendInvite({ to: email, link, businessId: tenantId }))
-        .catch(() => deps.onMailFailure?.());
+        .catch((e) => deps.onMailFailure?.(mailErrorCode(e)));
       return { membershipId };
     },
   };

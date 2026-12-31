@@ -83,11 +83,13 @@ export async function provisionTenantForEmailAdmin(
     { name, countryCode, locations, ...(tenantId !== undefined ? { tenantId } : {}) },
     clock,
   );
+  let step: ProvisioningStep = 'audit';
   try {
     if (input.by)
       await auditProvisioning(db, made.tenantId, 'tenant.provisioned', input.by, {
         location_ids: made.locationIds,
       });
+    step = 'admin';
     const adminMembershipId = await ensureEmailAdmin(
       db,
       keys,
@@ -97,16 +99,21 @@ export async function provisionTenantForEmailAdmin(
     return { ...made, adminMembershipId };
   } catch (e) {
     // the tenant exists but a later step failed: say which tenant, so the operator can repair it with --resume
-    throw new ProvisioningIncomplete(made.tenantId, e);
+    throw new ProvisioningIncomplete(made.tenantId, e, step);
   }
 }
+
+/** M15-S4: which later step of making a tenant failed (a fixed word, logged as `step`; never data) */
+export type ProvisioningStep = 'audit' | 'admin' | 'finish' | 'plan' | 'claim' | 'sample_data';
 
 /** The tenant was made but a later (idempotent) step failed; `resumeTenantForEmailAdmin` on `tenantId` repairs it. */
 export class ProvisioningIncomplete extends Error {
   readonly tenantId: string;
-  constructor(tenantId: string, cause: unknown) {
+  readonly step: ProvisioningStep;
+  constructor(tenantId: string, cause: unknown, step: ProvisioningStep = 'finish') {
     super('the tenant was made but a later provisioning step failed', { cause });
     this.tenantId = tenantId;
+    this.step = step;
   }
 }
 
@@ -232,7 +239,7 @@ export async function resumeTenantForEmailAdmin(
     });
     return { adminMembershipId };
   } catch (e) {
-    throw new ProvisioningIncomplete(input.tenantId, e);
+    throw new ProvisioningIncomplete(input.tenantId, e, 'finish');
   }
 }
 
@@ -377,7 +384,7 @@ export async function createBusiness(
         clock,
       });
     } catch (e) {
-      throw new ProvisioningIncomplete(made.tenantId, e);
+      throw new ProvisioningIncomplete(made.tenantId, e, 'plan');
     }
   }
   return made;

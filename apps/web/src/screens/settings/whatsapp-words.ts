@@ -32,8 +32,8 @@ export function errorCodeWords(code: ErrorCode | null, kind: RequestKind = 'conn
     case 'keys_refused':
       return kind === 'connect'
         ? t(
-            'whatsapp.error.keysRefused',
-            'Gallabox refused these keys. Enter the API key and secret again, and check that they belong to this account and channel.',
+            'whatsapp.error.keysRefusedConnect',
+            'Gallabox says the API key or the API secret is not valid. Copy both again from Gallabox and try again.',
           )
         : t(
             'whatsapp.error.keysRefusedLater',
@@ -45,17 +45,27 @@ export function errorCodeWords(code: ErrorCode | null, kind: RequestKind = 'conn
         'This channel is not available. It may not exist in this account or may already be linked to another system.',
       );
     case 'provider_failed':
-      return t(
-        'whatsapp.error.providerFailed',
-        'Gallabox did not answer properly. Nothing was changed. Try again in a few minutes.',
-      );
+      return kind === 'connect'
+        ? t(
+            'whatsapp.error.providerFailedConnect',
+            'Gallabox could not be reached, or it did not finish the connection. Nothing was saved. Try again in a few minutes.',
+          )
+        : t(
+            'whatsapp.error.providerFailed',
+            'Gallabox did not answer properly. Nothing was changed. Try again in a few minutes.',
+          );
     case 'invalid_input':
       return t(
         'whatsapp.error.invalidInput',
         'Some of the details were not accepted. Check them and try again.',
       );
     case 'not_found':
-      return t('whatsapp.error.notFound', 'This connection could not be found. It may have been removed.');
+      return kind === 'connect'
+        ? t(
+            'whatsapp.error.connectNotFound',
+            'The number could not be connected. Check the account ID and the channel ID in Gallabox, and that you can still manage integrations, then try again.',
+          )
+        : t('whatsapp.error.notFound', 'This connection could not be found. It may have been removed.');
     case null:
       return t('whatsapp.error.unknown', 'The request failed. Try again.');
   }

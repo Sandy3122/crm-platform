@@ -43,8 +43,11 @@ export interface MailDeliveryRecorder {
   stop(): void;
 }
 
-/** An error code of the mail sender (SmtpSendError's ETLS, EAUTH, ...) or a fixed word; never a message. */
-function errorCodeOf(e: unknown): string {
+/**
+ * An error code of the mail sender (SmtpSendError's ETLS, EAUTH, ...) or the fixed word 'error'; never a message.
+ * The one way to turn a failed send into a log or record field (M15-S4): it never reads the error's text.
+ */
+export function mailErrorCode(e: unknown): string {
   const code = (e as { code?: unknown } | null)?.code;
   return typeof code === 'string' && ERROR_CODE.test(code) ? code : 'error';
 }
@@ -71,7 +74,7 @@ export function recordingMailer(
       at: deps.clock.now(),
       kind,
       result: error === undefined ? 'sent' : 'failed',
-      errorCode: error === undefined ? null : errorCodeOf(error),
+      errorCode: error === undefined ? null : mailErrorCode(error),
       businessId: businessId !== undefined && isUuid(businessId) ? businessId : null,
       addressHash: mailAddressHash(deps.hmacKey, to),
     });

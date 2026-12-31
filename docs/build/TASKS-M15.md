@@ -702,3 +702,87 @@ Status: built 2026-12-30 (branch `m15-today-no-samples`, from `m15-unite-live-ho
 - [x] No live read was wired on purpose: each section needs names from a second lookup (the conversation list carries no name) and its own permission handling; that is a follow-up, not a small change. No new API route.
 - [x] Strings go through i18n (`today.*`); tokens and logical properties only. No test (a looks and reads change).
 - [ ] Follow-up: wire real reads one section at a time (unread conversations from `/v1/conversations?needs_reply=true`, due activities from `/v1/tasks`, new leads), each with its loading, error and permission-omitted state, and one test each.
+
+## M15-S4: Clearer error logs (owner, 2026-12-30)
+Status: built 2026-12-30 (branch `m15-error-logs-gallabox`, from `m15-unite-live-hosts`) · No migration · No API change
+
+On the live server two failures were logged without their cause. Now every failure line carries a safe cause code, never a message text, an address or a name.
+
+- [x] Mail: `mailErrorCode` (`src/platform/mail/delivery.ts`) is the one way to turn a failed send into a code (the sender's `EAUTH`, `ETLS`, `ESOCKET`, ... or `error`). Every `onMailFailure`
+  callback now gets it, and every `*.mail_failed` line logs it as `cause_code`: `ops.mail_failed` (operator code, sign-in notice, operator invite), `identity.mail_failed`, `signup.mail_failed`,
+  `invite.mail_failed`, `second_factor.mail_failed`.
+- [x] Making a business (`POST /ops/v1/businesses`, `/businesses/test`): `ops.business_create_failed` logs `step` (`activity_log`, `provision`, `invite`, or `provision.<step>` for a
+  half-made tenant: `audit`, `admin`, `plan`, `finish`, `claim`, `sample_data`) and `cause_code` from `causeCodeOf` (`src/platform/ops/activity.ts`): an OpsProblem refusal code, a PostgreSQL
+  SQLSTATE as `pg_<code>`, a system code (`ECONNREFUSED`, ...) or an error class name, read along the error's `cause` chain. `ProvisioningIncomplete` and `BusinessIncomplete` keep the step and the cause.
+- [x] Log allow-list (`src/platform/log/fields.ts`): `cause_code` and `step`.
+- No new tests (log wording; the owner's rule). The existing mail and ops tests still pass a callback with no argument.
+
+## M15-S5: Gallabox connect check (owner, 2026-12-30)
+Status: built 2026-12-30, review fixes H1, H2 (redesigned in round 3), M1, M-3, L1-L5 the same day; final-review fixes 2026-12-31 (H-1, M-1 to M-3, L-1, L-2, L-4 to L-6) (branch `m15-error-logs-gallabox`) · No migration · Contract: additive (one optional response field)
+
+"Connect WhatsApp" answered `keys_refused` for every failure. The owner's real keys get 401 "Invalid apiKey or apiSecret" from Gallabox's template list; Gallabox's team confirmed the
+cause is on their side (owner, 2026-12-30).
+
+- [x] `health()` of the Gallabox client (`src/platform/messaging/gallabox.ts`) gives a `problem` when not ok: `auth_failed` (401/403), `not_found` (404, or the keys see only templates that name
+  another channel or account), `unavailable` (timeout, dropped connection, 5xx, 429, or a list of only unreadable entries), `no_templates` (the keys work, but no template NAMES this channel: none at all, or only templates
+  that name no channel). `ok` needs a template that names the channel (top-level or nested).
+  `ChannelHealth.problem` is optional; other adapters are unchanged.
+- [x] The connect (`checkKeys` in `src/platform/messaging/connection.ts`) maps them to the EXISTING request codes: `keys_refused`, `not_found`, `provider_failed`. A new code would need a
+  migration (the `inbound.connection_request.error_code` check of 000039) and a new value in the `WhatsAppConnectionRequest.error_code` response enum: left for the owner (see below).
+- [x] `parseTemplate` is tolerant: `id` or `_id`, `name` and `language` are needed. The channel and account come from the top-level `channelId` / `accountId`, else from the nested records every
+  listed template carries (`channel.id` / `channel._id`, `channel.accountId`, `account.id`: our fake and the docs example; facts file section 13 item 10, to confirm live). A template that names
+  none is listed as the account's but proves nothing; one that names another channel or account is not ours. A malformed entry is skipped and counted (review H1).
+- [x] **Owner's decision record.** (1) 2026-12-30, asked as multiple choice: "Connect, confirm on 1st message": a connect whose keys see no template is saved and the first WhatsApp
+  message confirms the channel. (2) The review then showed that a message can be forged by anyone who holds a webhook token, and that held messages could stay stuck, so the design was
+  replaced by the template proof below. (3) 2026-12-31, asked again as multiple choice: the owner CONFIRMED the template proof ("Yes, template proof + accept") and ACCEPTED one leftover: a
+  business that already knows another business's opaque Gallabox channel id can tell that the channel is held on this platform (its messages for it are parked and its sends fail
+  `no_connection`); it cannot claim, block or read it. Recorded in `docs/status/STAGE17.md`, owner-decision list item 161.
+- [x] **The channel proof (owner, confirmed 2026-12-31; review H2, redesigned in round 3).** The proof is a template that names the channel, read with the connection's OWN
+  keys. A message never counts as proof (anyone holding a webhook token could forge one). Keys that work but see no such template: the connect is saved and its webhook registered, but the channel
+  is NOT claimed in the global channel route (`gallabox_channel`, the M4-03 ownership claim). The card says "Add one approved template in Gallabox to finish connecting"
+  (`waiting_for_template: true`). The claim is made out of band by `claimProvenChannel` (`connection.ts`), called through the `claimChannel` port by the health check after a good reading and by
+  the template sync (one `health()` call while waiting), both with the connection's own keys. A claim another business holds is refused quietly (an operations log line with codes and the
+  connection id only, at most once an hour per connection, review L-5): the connection keeps waiting, and its card looks the same as when no claim was tried. A waiting connect never touches
+  the global route, so it cannot block another business's channel, and the connect never answers `channel_unavailable` for another tenant. It is not invisible: the accepted leftover above
+  (parked messages, refused sends) tells a business that knows the channel id that it is held here.
+- [x] Messages: a waiting connection's messages are stored and processed in its own tenant as usual. The exception: a `Message.Received` naming a channel that ANOTHER tenant holds is never
+  stored in the tenant: it is PARKED as `wrong_channel` with keyed hashes only, as rule 5 of the webhook says (the router reads the claim before the tenant transaction; review L-4). The held-message
+  gating is gone: resume enqueues what waits on the route and on the previous route of a rotation in progress, so nothing stored under the old design stays stuck.
+- [x] Sends (round 4): a connection whose tenant does not hold its channel's claim never sends while ANOTHER tenant holds it. The send item asks the router (`channelHeldElsewhere`
+  port, `activeChannelClaim`) in its own transaction before the attempt is marked pending, and the attempt FAILS `no_connection` (the existing refusal, no new Problem code); the card keeps
+  "waiting for template". A send request cannot ask the router (it runs inside the caller's transaction), so the refusal is at run time, before any provider call.
+- [x] Same-tenant reconnect (round 4, final review L-1 and L-2; code done, tests written, not run): connecting a channel again while the business's own WAITING connection exists replaces it. The check runs under the
+  tenant-and-channel lock; the old connection is removed only after the new one is fully registered (a failed connect leaves it as it was), as a disconnect does (routes, then the row, under
+  the same lock), but the tenant's channel claim stays for the new connection. Its unprocessed messages are queued again, and the processing hands a removed Gallabox connection's messages to
+  the live connection of the same channel (`connectionOf` in `src/platform/inbound/process.ts`); the replaced row keeps the route of a rotation in progress, so what arrived there finds it
+  too. Its webhook and secret go last, best effort. A live connection whose channel the business holds still refuses (`channel_unavailable`). Removing a connection releases the channel claim
+  only when no other live connection of the business uses the channel, so a live sibling's claim is never stripped.
+- [x] Final review M-2: a claim takes the tenant-and-channel lock, then reads the connection row again `for update` and claims only a live one; a removal (`markRemoved`) takes the same lock.
+  A removal racing a claim leaves no orphan claim (code done; the test holds the lock from a second session so the removal lands between the claim's read and its claim; written, not run).
+- [x] Review L-2: the same-tenant duplicate check and the claim run under a transaction advisory lock on tenant + channel; a failed waiting connect releases only its own routes, never a channel
+  claim it did not make. Review L-5: one helper (`activeChannelClaim(s)` in `src/platform/inbound/index.ts`) for "the active claim of channel X", used by the connect, the claim, the settings
+  card, the health check and the webhook. Review L-1: the move-connections check names `no_templates` (`keys: 'no_templates'`, refusal `keys_no_templates`) and still never moves an unproven channel.
+- [x] Amendment note to the M4-03 audit condition (item 1, "keys that work but do not own the channel are refused before any claim"): the condition stays. No channel is claimed without proof;
+  the proof is a template seen with the connection's own keys, and messages never count as proof. Keys that see only another channel's templates are still refused (`not_found`). The only change
+  is that a connect without proof is saved unclaimed instead of refused. This amendment is an owner decision (confirmed 2026-12-31) and is on the owner-decision list in
+  `docs/status/STAGE17.md` (item 161); no accepted PADR changes.
+- [x] The periodic health check (review M1, then the owner's rule "warn, don't block"; `readHealth` and `applyHealth` in `templates.ts`): an account with no template (`no_templates`) is
+  NEUTRAL while the connection was never proven good (reviews M-3 and H-1; existing columns only): a Gallabox connection is proven only by holding its channel claim, so one that still
+  WAITS is never paused or alerted for `no_templates`, whatever templates it synced; another adapter's connection is proven by a quality, tier or limit baseline. Neutral neither counts toward
+  the pause nor resets a running streak or the unhealthy flag; no alert. Once proven it counts as one error step (templates that were there have gone). A refused key, `not_found`, an outage and an
+  all-malformed list (`unavailable`) count as before.
+- [x] Web: plain words per code for a connect (`whatsapp-words.ts`): wrong keys; account or channel not found, in neutral words because the same code also means the requester lost
+  `integrations.manage` (review L1); Gallabox not reachable. The template list warns when no template of the number is approved; the connection card says when it waits for a template.
+  Message codes appended (`apps/web/build/message-codes.json`).
+- [x] Contract: the connect description names the causes and the waiting connect; `waiting_for_template` (optional boolean) on `WhatsAppConnection` and `WhatsAppConnectionDetail`; types
+  regenerated. Adding an optional response property is not a breaking change for oasdiff.
+- [x] Test: `test/gallabox-connect-check.test.ts` (the three causes and nothing kept; keys whose templates name another channel, top-level or nested, cannot claim it; a forged message naming B's
+  channel never claims and never changes A's card; B connecting with a template later succeeds; A's messages for B's channel are then parked as `wrong_channel` (the parked row is checked); A's health check is refused quietly and A's card is
+  unchanged; the health check, and the template sync, claim a waiting channel once a template naming it appears; a waiting connection cannot send once another business holds the
+  channel; a reconnect replaces a waiting connection and a claimed one still refuses; templates that name no channel and several health checks pause and alert nothing; a removal racing a
+  claim leaves no orphan claim; a replaced connection's unprocessed message is processed on the new connection; a reconnect whose webhook registration fails leaves the waiting
+  connection live and waiting; removing one connection never strips a live sibling's claim). Not run (owner's rule):
+  `npx vitest run test/gallabox-connect-check.test.ts test/gallabox-client.test.ts test/gallabox-connection.test.ts test/whatsapp-settings-api.test.ts test/messaging-templates.test.ts test/move-connections.test.ts test/move-connections-cli.test.ts`
+  (`test/messaging-templates.test.ts`: "an account with no template is neutral" and "after a good reading ... counts as an error step".)
+- [x] For the test-writer: `test/whatsapp-settings-api.test.ts` line 327 expects `not_found` for keys that do not own the channel (commit 22175a42).
+- [ ] Owner's choice: dedicated request codes (for example `account_not_found`, `provider_unreachable`) need a migration of the request check and a response-enum value (oasdiff may warn).

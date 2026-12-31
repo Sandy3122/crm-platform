@@ -23,6 +23,7 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import type { ChecklistItem, ConnectionRequestTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
+import { activeChannelClaims } from '../inbound/index.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
 import { type ConnectClaim, savesDoneIn } from '../tenancy/connect-guard.ts';
@@ -241,6 +242,12 @@ export interface SettingsConnection {
   readonly locationIds: readonly string[];
   readonly checklistConfirmed: number;
   readonly checklistTotal: number;
+  /**
+   * M15-S5: saved without the channel claim: no template naming the channel has been read with its own keys yet, OR the
+   * claim was refused. The two look the same on purpose on the card (the owner's accepted leftover: connection.ts head). Not removed, and this tenant
+   * holds no active claim of its channel.
+   */
+  readonly waitingForTemplate: boolean;
 }
 
 async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: boolean }) {
@@ -280,6 +287,11 @@ async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: 
     .select(['connection_id', 'item'])
     .where('connection_id', 'in', ids)
     .execute();
+  // this tenant's own claims only (RLS): another tenant's claim of the same channel id is never seen here
+  const claimed = await activeChannelClaims(
+    tx,
+    rows.map((r) => r.provider_channel_id ?? ''),
+  );
   return rows.map(
     (r): SettingsConnection => ({
       id: r.id,
@@ -304,6 +316,7 @@ async function settingsRows(tx: TenantTx, where: { id?: string; includeRemoved: 
       locationIds: locs.filter((l) => l.connection_id === r.id).map((l) => l.location_id),
       checklistConfirmed: checks.filter((c) => c.connection_id === r.id).length,
       checklistTotal: CHECKLIST_ITEMS.length,
+      waitingForTemplate: r.status !== 'removed' && !claimed.has(r.provider_channel_id ?? ''),
     }),
   );
 }

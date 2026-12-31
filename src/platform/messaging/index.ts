@@ -9,6 +9,7 @@ export {
   setChatLeads,
 } from './chat-leads.ts';
 export type {
+  ChannelClaimOutcome,
   ConnectDeps,
   ConnectionErrorCode,
   ConnectionView,
@@ -17,6 +18,7 @@ export type {
 } from './connection.ts';
 export {
   ConnectionError,
+  claimProvenChannel,
   connectGallabox,
   connectGallaboxStored,
   connectionAlert,
@@ -169,6 +171,7 @@ export {
 export type {
   ChannelCapabilities,
   ChannelHealth,
+  ChannelHealthProblem,
   ConsentMirror,
   ContactRef,
   MessageStatus,

@@ -132,7 +132,17 @@ export interface ChannelHealth {
   readonly accountStatus: string | undefined;
   /** The provider's daily limit when it states one. */
   readonly broadcastLimit: number | undefined;
+  /**
+   * M15-S5: why the check is not ok, when the adapter can tell: the keys were refused (`auth_failed`), the account or
+   * the channel was not found or does not match the keys (`not_found`), or the provider could not be reached
+   * (`unavailable`: a timeout, a dropped connection, a 5xx, a rate limit or an unreadable list), or the keys work but no
+   * template names this channel (`no_templates`: not healthy, but a connect may go on WITHOUT claiming the channel, and
+   * claims it when a template naming it is seen with the connection's own keys). Absent when ok, or when the adapter cannot say.
+   */
+  readonly problem?: ChannelHealthProblem;
 }
+
+export type ChannelHealthProblem = 'auth_failed' | 'not_found' | 'unavailable' | 'no_templates';
 
 /** What a provider says about its rate limit on any answer (Gallabox: X-RateLimit-* headers). Adapters take an observer for it at construction, so every answer reaches the limiter (PADR-022), not only a 429. */
 export interface RateLimitSnapshot {

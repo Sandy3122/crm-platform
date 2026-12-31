@@ -26,6 +26,11 @@ export const LOG_FIELDS = {
   unite_new_origin: 'string',
   /** the correlation id (a uuid) of the operator activity rows the line belongs to (platform.operator_action) */
   ops_action_id: 'string',
+  // M15-S4: why a step failed, as a code only: a mail sender code (EAUTH, ETLS, ... from mailErrorCode), a PostgreSQL
+  // SQLSTATE, a known error class name or an OpsProblem code. Never an error message (it can hold an address or a name)
+  cause_code: 'string',
+  /** M15-S4: the name of the step that failed (an operator activity step such as 'tenant' or 'invite'), a fixed word */
+  step: 'string',
 } as const;
 
 export type LogFieldName = keyof typeof LOG_FIELDS;

@@ -89,6 +89,8 @@ export type ConnectionMoveRefusal =
   | 'keys_missing'
   /** release: the target's keys or token did not pass their check (ids: which) */
   | 'keys_check_failed'
+  /** M15-S5 (review L-1): the target's keys work, but no template names the channel, so it cannot be claimed (ids: which) */
+  | 'keys_no_templates'
   /** another run of these steps is using the keys right now, or stopped less than two minutes ago */
   | 'busy'
   /** connect-target, confirm-gap: nothing was released */
@@ -359,8 +361,11 @@ export interface PreparedConnection {
   /** the id of the SOURCE's connection */
   id: string;
   what: 'whatsapp' | 'page';
-  /** `stored`: checked before (or a dry run found them); `check_failed`: refused or not reachable, and removed again */
-  keys: 'checked' | 'stored' | 'missing' | 'check_failed' | 'connected';
+  /**
+   * `stored`: checked before (or a dry run found them); `check_failed`: refused or not reachable, and removed again;
+   * `no_templates` (M15-S5): the keys work but no template names the channel, so it is never moved; removed again
+   */
+  keys: 'checked' | 'stored' | 'missing' | 'check_failed' | 'no_templates' | 'connected';
 }
 
 type Kind = PreparedConnection['what'];
@@ -426,19 +431,25 @@ export async function dropPrepared(
   await endFailed(d.db, d.clock, to, what, r.id);
 }
 
-/** Whether the stored keys work for this very number or Page; anything but a clear yes is a no. */
+/**
+ * Whether the stored keys work for this very number or Page; anything but a clear yes is a no. `no_templates` (M15-S5):
+ * the WhatsApp keys work but no template names the channel, so its claim cannot be proven: a no too, with its own reason.
+ */
 async function keysWork(
   d: ConnectionMoveDeps,
   c: SourceWhatsApp | SourcePage,
   ref: string,
   tenantId: string,
-): Promise<boolean> {
+): Promise<'ok' | 'no_templates' | 'failed'> {
   try {
-    if ('pageId' in c) return (await d.pages?.openChannel(ref, tenantId).checkLeadAccess(c.pageId)) === true;
+    if ('pageId' in c)
+      return (await d.pages?.openChannel(ref, tenantId).checkLeadAccess(c.pageId)) === true ? 'ok' : 'failed';
     const target = { accountId: c.accountId, channelId: c.channelId };
-    return (await d.whatsapp?.openChannel(ref, target, tenantId).health())?.ok === true;
+    const h = await d.whatsapp?.openChannel(ref, target, tenantId).health();
+    if (h?.ok === true) return 'ok';
+    return h?.problem === 'no_templates' ? 'no_templates' : 'failed';
   } catch {
-    return false;
+    return 'failed';
   }
 }
 
@@ -456,7 +467,9 @@ export const prepareKeys = (
     'prepare-keys',
     () => prepare(d, i),
     (r) => ({
-      complete: r.every((c) => c.keys !== 'missing' && c.keys !== 'check_failed'),
+      complete: r.every(
+        (c) => c.keys !== 'missing' && c.keys !== 'check_failed' && c.keys !== 'no_templates',
+      ),
       connections: r.map((c) => ({ id: c.id, outcome: c.keys })),
     }),
   );
@@ -526,12 +539,13 @@ async function prepare(
             });
       });
       await secrets.putAt(i.to, secretRef, k.value);
-      if (await keysWork(d, c, secretRef, i.to)) out.push({ id: c.id, what, keys: 'checked' });
+      const works = await keysWork(d, c, secretRef, i.to);
+      if (works === 'ok') out.push({ id: c.id, what, keys: 'checked' });
       else {
         const failed = { id, sourceId: c.id, secretRef, connectionId: null };
         await takeRequest(d, i.to, what, failed);
         await dropPrepared({ db, clock, secrets }, i.to, what, failed);
-        out.push({ id: c.id, what, keys: 'check_failed' });
+        out.push({ id: c.id, what, keys: works === 'no_templates' ? 'no_templates' : 'check_failed' });
       }
     }
   }
@@ -709,6 +723,7 @@ async function requireWorkingKeys(
   const { whatsapp, pages } = await sourceConnections(d.db, i.from, null);
   const missing: string[] = [];
   const refused: string[] = [];
+  const noTemplates: string[] = [];
   for (const [what, list] of [
     ['whatsapp', whatsapp],
     ['page', pages],
@@ -717,12 +732,18 @@ async function requireWorkingKeys(
     for (const c of list) {
       if (left.has(c.id)) continue;
       const ref = requests.findLast((r) => r.sourceId === c.id && r.secretRef !== null)?.secretRef;
-      if (!ref) missing.push(c.id);
-      else if (!(await keysWork(d, c, ref, i.to))) refused.push(c.id);
+      if (!ref) {
+        missing.push(c.id);
+        continue;
+      }
+      const works = await keysWork(d, c, ref, i.to);
+      if (works === 'no_templates') noTemplates.push(c.id);
+      else if (works === 'failed') refused.push(c.id);
     }
   }
   if (missing.length > 0) throw new ConnectionMoveRefused('keys_missing', missing);
   if (refused.length > 0) throw new ConnectionMoveRefused('keys_check_failed', refused);
+  if (noTemplates.length > 0) throw new ConnectionMoveRefused('keys_no_templates', noTemplates);
 }
 
 /** One connection, through the service that owns it. One that somebody else removed meanwhile is released. */

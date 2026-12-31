@@ -58,6 +58,9 @@ import {
 } from './whatsapp-words';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
+/** a warning line (the page's warning tokens): something to know, never a block */
+const WARN =
+  'rounded-[var(--radius-panel)] border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)] bg-[color-mix(in_srgb,var(--color-warning)_8%,transparent)] p-3 text-[length:var(--text-sm)] text-[var(--color-ink)]';
 const ROW =
   'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-line)] py-3 last:border-b-0';
 
@@ -430,22 +433,33 @@ export function TemplatesFor({
       data-section="templates"
     >
       <Read query={query}>
-        {(rows) =>
-          rows.length === 0 ? (
-            <p data-state="empty" className={QUIET}>
-              {t(
-                'whatsapp.templates.empty',
-                'No templates have arrived from WhatsApp yet. They appear after the next sync.',
-              )}
-            </p>
-          ) : (
-            <ul aria-label={title}>
-              {rows.map((tpl) => (
-                <TemplateRow key={tpl.id} template={tpl} whenOf={whenOf} />
-              ))}
-            </ul>
-          )
-        }
+        {(rows) => (
+          <>
+            {/* M15-S5: no approved template is a warning, never a block: the number works, template messages wait */}
+            {rows.some((tpl) => tpl.status === 'APPROVED') ? null : (
+              <p role="status" data-state="no-approved-templates" className={WARN}>
+                {t(
+                  'whatsapp.templates.noneApproved',
+                  'No approved templates were found for this channel. The number is connected and can receive and answer messages. Messages that need a template, such as reminders, wait until a template is approved in Gallabox.',
+                )}
+              </p>
+            )}
+            {rows.length === 0 ? (
+              <p data-state="empty" className={QUIET}>
+                {t(
+                  'whatsapp.templates.empty',
+                  'No templates have arrived from WhatsApp yet. They appear after the next sync.',
+                )}
+              </p>
+            ) : (
+              <ul aria-label={title}>
+                {rows.map((tpl) => (
+                  <TemplateRow key={tpl.id} template={tpl} whenOf={whenOf} />
+                ))}
+              </ul>
+            )}
+          </>
+        )}
       </Read>
     </RecordSection>
   );

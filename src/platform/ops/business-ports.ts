@@ -46,9 +46,12 @@ export class BusinessRefused extends Error {
 /** The business exists but a later step failed; the command's `--resume` (or a repeat, for a test business) repairs it. */
 export class BusinessIncomplete extends Error {
   readonly businessId: string;
-  constructor(businessId: string) {
-    super('the business was made but a later step failed');
+  /** M15-S4: the step that failed, a fixed word (logged as `step`) */
+  readonly step: string;
+  constructor(businessId: string, step = 'finish', cause?: unknown) {
+    super('the business was made but a later step failed', cause === undefined ? undefined : { cause });
     this.businessId = businessId;
+    this.step = step;
     this.name = 'BusinessIncomplete';
   }
 }

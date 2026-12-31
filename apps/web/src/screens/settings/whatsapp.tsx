@@ -364,6 +364,21 @@ function ConnectionCard({
           </p>
         </div>
       ) : null}
+      {connection.waiting_for_template ? (
+        <div role="status" data-state="waiting-template" className={WARN}>
+          <Icon
+            icon={CircleAlert}
+            name="CircleAlert"
+            className="mt-0.5 size-5 shrink-0 text-[var(--color-warning)]"
+          />
+          <p>
+            {t(
+              'whatsapp.waitingTemplate',
+              'Add one approved template in Gallabox to finish connecting. Messages to this number are received meanwhile; the connection is confirmed at the next check after the template appears.',
+            )}
+          </p>
+        </div>
+      ) : null}
       {!connection.checklist_complete ? (
         <div role="status" data-state="checklist-warning" className={WARN}>
           <Icon

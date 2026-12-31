@@ -25,6 +25,7 @@ import type { Database, Selectable, TenantTx } from '../db/index.ts';
 import type { WhatsAppTemplateTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
 import {
+  activeChannelClaim,
   applyMetaCategory,
   canSendTemplate,
   registerTemplate,
@@ -123,6 +124,12 @@ export interface MessagingCheckDeps {
   ownWebhookId?(tx: TenantTx, connectionId: string): Promise<string | undefined>;
   /** Pause the connection's sends; called after the item's commit, never with "resume" */
   pauseConnection(a: { tenantId: string; connectionId: string }): Promise<void>;
+  /**
+   * M15-S5: claim the channel of a connection that waits for its proof (connection.ts `claimProvenChannel`). Called after
+   * the item's commit, and ONLY right after this item read, with the connection's own keys, a template naming the channel.
+   * Absent: nothing is claimed here (a registry built without the connection service).
+   */
+  claimChannel?(a: { tenantId: string; connectionId: string }): Promise<string>;
   /**
    * Rotate the connection's webhook token (a new callback URL registered at the provider). Called OUTSIDE any
    * transaction (it opens its own). 'unavailable' when this process cannot rotate (no public base URL or no secrets).
@@ -510,7 +517,7 @@ export function templateSyncKind(deps: MessagingCheckDeps): WorkKind {
     leaseMs: 180_000,
     timeoutMs: 120_000,
     handler: guardedHandler(deps, 'template_sync', rearm, async (ctx, connectionId) => {
-      const opened = await open(ctx, deps, connectionId, async () => undefined);
+      const opened = await open(ctx, deps, connectionId, waitsForProof);
       if (!opened.go) return opened.outcome;
       const { channel } = opened;
       const log = deps.logger.with({ tenantId: ctx.item.tenantId, correlationId: ctx.item.id });
@@ -543,6 +550,18 @@ export function templateSyncKind(deps: MessagingCheckDeps): WorkKind {
           ref_id: connectionId,
           count: result.read,
         });
+        // M15-S5: a connection that waits for its proof asks its own keys once more whether a template names the channel
+        // (a Template.Status event triggers this sync, so a template added in Gallabox is seen soon); one call, waiting only
+        if (opened.extra && deps.claimChannel) {
+          let proven = false;
+          try {
+            proven = (await channel.health()).ok;
+          } catch (e) {
+            if (!isMessagingError(e)) throw e;
+          }
+          if (proven)
+            await claimAfterProof(deps, log, counter, { tenantId: ctx.item.tenantId, connectionId });
+        }
       }
       return { status: 'done' };
     }),
@@ -666,7 +685,14 @@ type Reading =
   /** a refused key: unhealthy at once */
   | { kind: 'fatal'; code: string }
   /** a rate limit, an outage or an inconclusive reading: one step in the streak */
-  | { kind: 'error'; code: string };
+  | { kind: 'error'; code: string }
+  /**
+   * M15-S5 (owner's rule "warn, don't block", 2026-12-30): the keys work but no template names the channel. While the
+   * connection was never proven good (`provenGood`: a Gallabox connection that still waits for its channel claim, or
+   * another with no quality, tier or limit baseline), never good and never a step: the streak and the unhealthy flag
+   * stay, nothing is paused, no alert, and the card warns. Once proven it counts as one error step (review M-3).
+   */
+  | { kind: 'neutral'; code: 'no_templates' };
 
 /**
  * One health read. The Gallabox adapter answers `ok:false` instead of throwing (it hides the code there), so an
@@ -684,6 +710,9 @@ async function readHealth(channel: MessagingChannel): Promise<Reading> {
     return e.code === 'auth_failed' ? { kind: 'fatal', code: e.code } : { kind: 'error', code: e.code };
   }
   if (h.ok) return { kind: 'good', health: h };
+  // M15-S5: an account that lists no template is neutral (neither good nor a step: see Reading). An unreadable list is
+  // `unavailable` and the follow-up read below makes it a step, as an outage is.
+  if (h.problem === 'no_templates') return { kind: 'neutral', code: 'no_templates' };
   try {
     await channel.listTemplates();
     return { kind: 'error', code: 'unavailable' };
@@ -704,7 +733,7 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
     leaseMs: 120_000,
     timeoutMs: 60_000,
     handler: guardedHandler(deps, 'health', rearm, async (ctx, connectionId) => {
-      const opened = await open(ctx, deps, connectionId, async () => undefined);
+      const opened = await open(ctx, deps, connectionId, waitsForProof);
       if (!opened.go) return opened.outcome;
       const { channel } = opened;
       const tenantId = ctx.item.tenantId;
@@ -718,6 +747,9 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
       );
       counter.inc({ kind: 'health', outcome: reading.kind });
       if (!decided) return { status: 'done' };
+      // M15-S5: a good reading is a template naming the channel, read with the connection's own keys: the proof
+      if (reading.kind === 'good' && opened.extra)
+        await claimAfterProof(deps, log, counter, { tenantId, connectionId });
       // told only after the state is stored
       for (const a of decided.alerts) deps.alert(a);
       if (decided.pause) {
@@ -737,6 +769,82 @@ export function healthKind(deps: MessagingCheckDeps): WorkKind {
       return { status: 'done' };
     }),
   };
+}
+
+/**
+ * M15-S5 (reviews M-3 and H-1): whether the connection was ever proven good, from existing columns only. A Gallabox
+ * connection: its tenant holds the channel's claim (made only on a template naming the channel, read with its own keys);
+ * one that still waits for that proof never was, whatever templates it synced. Any other connection: a baseline from a
+ * good reading (quality, tier or limit).
+ */
+async function provenGood(
+  tx: TenantTx,
+  connectionId: string,
+  s: { quality_rating: string | null; tier: string | null; broadcast_limit: number | null },
+): Promise<boolean> {
+  const c = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['provider', 'provider_channel_id'])
+    .where('id', '=', connectionId)
+    .executeTakeFirst();
+  if (c?.provider === 'gallabox')
+    return !!c.provider_channel_id && (await activeChannelClaim(tx, c.provider_channel_id)) !== undefined;
+  return s.quality_rating !== null || s.tier !== null || s.broadcast_limit !== null;
+}
+
+/**
+ * M15-S5: whether this connection waits for its channel proof: a Gallabox connection whose channel the tenant does not
+ * claim (its own claims only, RLS; the one query is `activeChannelClaim`).
+ */
+async function waitsForProof(tx: TenantTx, connectionId: string): Promise<boolean> {
+  const c = await tx.db
+    .selectFrom('inbound.whatsapp_connection')
+    .select(['provider', 'provider_channel_id'])
+    .where('id', '=', connectionId)
+    .executeTakeFirst();
+  if (c?.provider !== 'gallabox' || !c.provider_channel_id) return false;
+  return (await activeChannelClaim(tx, c.provider_channel_id)) === undefined;
+}
+
+/** M15-S5 (review L-5): when the refused-claim line of each connection was last written, in this process (bounded). */
+const refusalLogged = new Map<string, number>();
+const REFUSAL_LOG_EVERY_MS = 60 * 60_000;
+function refusalLogDue(clock: Clock, connectionId: string): boolean {
+  const now = clock.now().getTime();
+  const last = refusalLogged.get(connectionId);
+  if (last !== undefined && now - last < REFUSAL_LOG_EVERY_MS) return false;
+  if (refusalLogged.size >= 10_000) refusalLogged.clear();
+  refusalLogged.set(connectionId, now);
+  return true;
+}
+
+/** M15-S5: after the commit, the claim of a channel just proven with the connection's own keys; never throws. */
+async function claimAfterProof(
+  deps: MessagingCheckDeps,
+  log: ReturnType<Logger['with']>,
+  counter: Counter,
+  a: { tenantId: string; connectionId: string },
+): Promise<void> {
+  if (!deps.claimChannel) return;
+  try {
+    const outcome = await deps.claimChannel(a);
+    counter.inc({ kind: 'channel_claim', outcome });
+    // refused (another business holds it): a code for operations only; at most once an hour per connection (review
+    // L-5), since every health check and sync of a waiting connection asks again; the counter still counts each one
+    if (outcome === 'claimed' || (outcome === 'refused' && refusalLogDue(deps.clock, a.connectionId)))
+      log.info('messaging.channel_claim', {
+        ref_type: 'messaging_connection',
+        ref_id: a.connectionId,
+        outcome,
+      });
+  } catch (e) {
+    counter.inc({ kind: 'channel_claim', outcome: 'error' });
+    log.warn('messaging.channel_claim_failed', {
+      ref_type: 'messaging_connection',
+      ref_id: a.connectionId,
+      error_code: codeOf(e),
+    });
+  }
 }
 
 /** The connection's health row, locked; made on first use. */
@@ -759,10 +867,22 @@ async function applyHealth(
   tx: TenantTx,
   tenantId: string,
   connectionId: string,
-  reading: Reading,
+  read: Reading,
 ): Promise<HealthDecision> {
   const now = deps.clock.now();
   const s = await lockHealth(deps, tx, connectionId);
+  let reading = read;
+  if (reading.kind === 'neutral' && (await provenGood(tx, connectionId, s)))
+    reading = { kind: 'error', code: 'unavailable' };
+  if (reading.kind === 'neutral') {
+    // M15-S5: only the time of the check changes; the streak, the flag and the readings stay; no alert, no pause
+    await tx.db
+      .updateTable('inbound.connection_health')
+      .set({ last_checked_at: now, updated_at: now })
+      .where('connection_id', '=', connectionId)
+      .execute();
+    return { alerts: [], pause: false };
+  }
   const alerts: MessagingCheckAlert[] = [];
   const ids = { tenantId, connectionId };
   let pause = false;
