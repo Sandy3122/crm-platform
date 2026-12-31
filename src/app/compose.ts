@@ -102,6 +102,7 @@ import { registerFeedPurge } from '../platform/feed/index.ts';
 import { clientUsageWriter, registerClientUsagePurge } from '../platform/http/client-usage-store.ts';
 import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
+import { registerFieldDeletionRoutes } from '../platform/http/routes/field-deletion.ts';
 import { registerLocationDeletionRoutes } from '../platform/http/routes/location-deletion.ts';
 import { registerSettingDeletionRoutes } from '../platform/http/routes/setting-deletion.ts';
 import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
@@ -157,7 +158,7 @@ import { googleOAuthClientOf, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { locationDeletable } from './deletion.ts';
-import { settingDeletionRoutes } from './deletion-settings.ts';
+import { FIELD_OWNERS, NAMED_IN_TEXT, settingDeletionRoutes } from './deletion-settings.ts';
 import { feedRules } from './feed-rules.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 import { googleSendingOn } from './google-ad-senders.ts';
@@ -720,6 +721,13 @@ export function composeApi(deps: {
   registerLocationDeletionRoutes(server.app, server.pipeline, { clock, registry, kind: locationDeletable() });
   // M15-DEL2 (PADR-107): stages, lost reasons, sources, Referrers, products and contact tags: usage, delete, move and delete
   registerSettingDeletionRoutes(server.app, server.pipeline, { clock, registry }, settingDeletionRoutes());
+  // custom fields and options: purge when unused, move the values, or archive (PADR-004 lifecycle)
+  registerFieldDeletionRoutes(server.app, server.pipeline, {
+    clock,
+    registry,
+    owners: FIELD_OWNERS,
+    namedIn: NAMED_IN_TEXT,
+  });
   // the notification types and their cutover controls (M6-12): protected system workflows, changed only here
   registerNotificationRoutes(server.app, server.pipeline, { clock, registry });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
