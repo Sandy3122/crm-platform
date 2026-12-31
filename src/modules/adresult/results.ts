@@ -139,7 +139,7 @@ export function reopenEntries(
   endedAt: Date,
 ): number[] | null {
   if (rule.event !== 'won' && rule.event !== 'stage_entered') return null;
-  const inEvent = (e: { toStageId: string; outcome: string }): boolean =>
+  const inEvent = (e: { toStageId: string | null; outcome: string }): boolean =>
     rule.event === 'won' ? e.outcome === 'won' : e.toStageId === rule.stageId;
   let seen = false;
   let undone = -1;
