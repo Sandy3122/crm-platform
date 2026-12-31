@@ -10,8 +10,8 @@
 --  * platform.workflow_run.workflow_id: DROP NOT NULL (a run of a deleted automation keeps its name, not its id).
 --  * Grants to crm_app: DELETE on the Location and its settings tables and on platform.workflow; the history columns the helper
 --    writes (message_attempt.location_id/location_name); the default Location of a pending Meta page request (a move).
---    platform.workflow_version stays append-only (tools/checks/db-catalog.ts): crm_app cannot delete a published automation's
---    versions, so its delete is refused with the count of versions until the owner changes that list.
+--    DELETE (never UPDATE) on platform.workflow_version: a deleted automation's published versions go with it (owner,
+--    2026-12-31; tools/checks/db-catalog.ts lists it as NO_UPDATE).
 --  * The change feed's origin list grows by `settings_move` (a move writes feed entries, no business event, no webhook).
 --  * (tenant_id, reference) indexes for the counted references that have none.
 --  * platform.rv_workflow_run_fact shows workflow_name (appended), so the automation report keeps a deleted automation's name.
@@ -56,6 +56,7 @@ alter table platform.change_entry validate constraint change_entry_origin_check;
 
 -- ---- grants ----------------------------------------------------------------------------------------------------------------
 grant delete on platform.location, platform.location_locale, inbound.contact_time_window, platform.workflow to crm_app;
+grant delete on platform.workflow_version to crm_app;
 grant update (location_id, location_name) on inbound.message_attempt to crm_app;
 grant update (default_location_id) on inbound.meta_page_request to crm_app;
 

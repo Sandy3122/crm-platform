@@ -2,10 +2,9 @@
 // one is erased at once; a published (active or paused) one is first archived through the lifecycle path in the same
 // transaction, its waiting runs ended with reason `workflow_deleted`. A built-in automation (a notification type's) is never
 // deleted (409 `built_in`), and one a notification type points at blocks. Runs are history: they keep the automation's name
-// and lose its id. Its published versions belong to it and go with it; while the database check keeps
-// platform.workflow_version append-only for crm_app (tools/checks/db-catalog.ts), an automation that has versions is refused
-// with their count (kind `published_versions`), so nothing is half deleted.
-import { sql, type TenantTx } from '../db/index.ts';
+// and lose its id. Its published versions belong to it and go with it (crm_app may delete them, never rewrite them:
+// platform.workflow_version is NO_UPDATE in tools/checks/db-catalog.ts, owner approval 2026-12-31).
+import { sql } from '../db/index.ts';
 import { type DeletableKind, type DeletionCtx, defineDeletable, deleteIfUnused } from '../deletion/index.ts';
 import { ProblemError } from '../http/problems.ts';
 import type { Access, Actor } from '../policy/index.ts';
@@ -15,12 +14,6 @@ import { endWaitingRuns } from './records.ts';
 import { STARTER_WORKFLOWS } from './starters.ts';
 
 export const WORKFLOW_DELETED_REASON = 'workflow_deleted';
-
-async function mayDeleteVersions(tx: TenantTx): Promise<boolean> {
-  const r = await sql<{ ok: boolean }>`
-    select has_table_privilege(current_user, 'platform.workflow_version', 'DELETE') as ok`.execute(tx.db);
-  return r.rows[0]?.ok === true;
-}
 
 function workflowDeletable(deps: { access: Access; actor: Actor }): DeletableKind {
   return defineDeletable({
@@ -46,13 +39,6 @@ function workflowDeletable(deps: { access: Access; actor: Actor }): DeletableKin
       const w = await sql<{ system_type: string | null }>`
         select system_type from platform.workflow where id = ${id}`.execute(c.tx.db);
       if (w.rows[0]?.system_type) throw new ProblemError('built_in');
-      const v = await sql<{ n: number }>`
-        select count(*)::int as n from platform.workflow_version where workflow_id = ${id}`.execute(c.tx.db);
-      const n = v.rows[0]?.n ?? 0;
-      if (n > 0 && !(await mayDeleteVersions(c.tx)))
-        throw new ProblemError('in_use', {
-          usage: [{ kind: 'published_versions', count: n, action: 'block' }],
-        });
     },
     beforeErase: async (c, id) => {
       const w = await sql<{ status: string }>`select status from platform.workflow where id = ${id}`.execute(
@@ -67,9 +53,8 @@ function workflowDeletable(deps: { access: Access; actor: Actor }): DeletableKin
           { clock: c.clock, access: deps.access, actor: deps.actor, correlationId: c.correlationId },
           id,
         );
-      // without the right there are no versions here (beforeDelete refused): no statement that would fail the transaction
-      if (await mayDeleteVersions(c.tx))
-        await sql`delete from platform.workflow_version where workflow_id = ${id}`.execute(c.tx.db);
+      // its versions go with it (they belong to it, as a Location's hours do)
+      await sql`delete from platform.workflow_version where workflow_id = ${id}`.execute(c.tx.db);
       return { ended_runs: ended };
     },
   });

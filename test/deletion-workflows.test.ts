@@ -1,7 +1,7 @@
 // M15-DEL1 (PADR-107): deleting an automation through the one deletion helper, over HTTP with the production wiring. What can
 // hurt: the permission and the isolation, a built-in automation being deleted, a run's history losing the automation's name,
-// half a delete (a published automation's versions are append-only for the application: refused whole, with the count), and a
-// deleted starter coming back on the next seed. Real PostgreSQL 18; synthetic data only.
+// half a delete (a published automation is archived, its waiting runs ended and its versions erased with it), and a deleted
+// starter coming back on the next seed. Real PostgreSQL 18; synthetic data only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { STARTER_WORKFLOWS, seedStarterWorkflows } from '../src/platform/automation/starters.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
@@ -101,16 +101,40 @@ describe('delete an automation', () => {
     expect(await exists(id)).toBe(true);
   });
 
-  it('refuses a published automation whole while its versions are append-only (409 in_use, published_versions)', async () => {
+  it('deletes a published automation: its waiting runs end as workflow_deleted, its versions go, its runs keep the name', async () => {
     const w = await world(h.lab, 'wfdel-pub', { fields: false });
     const admin = await sessionOf(w, MANAGE);
     const id = await w.publish(w.admin, steps(step('s1', 'change_location', P.location(w.loc2))));
+    const name = (await h.lab.root.query('select name from platform.workflow where id = $1', [id])).rows[0]
+      .name;
+    // one run still waiting (a wait step), one finished
+    const runOf = async (state: string) =>
+      (
+        await h.lab.root.query(
+          `insert into platform.workflow_run (tenant_id, workflow_id, workflow_version, entity_type, entity_id, trigger_event_id,
+             trigger_entity_version, origin, chain_depth, state, correlation_id, created_at, updated_at)
+           values ($1, $2, 1, 'inquiry', $3, $3, 1, 'user', 0, $4, $3, now(), now()) returning id`,
+          [w.tenant.tenantId, id, uuidv7(), state],
+        )
+      ).rows[0].id as string;
+    const waiting = await runOf('waiting');
+    const done = await runOf('completed');
     const r = await del(admin, id);
-    expect(r.status).toBe(409);
-    expect(r.body.code).toBe('in_use');
-    expect(r.body.usage).toEqual([{ kind: 'published_versions', count: 1, action: 'block' }]);
-    const still = await h.lab.root.query('select status from platform.workflow where id = $1', [id]);
-    expect(still.rows[0].status).toBe('active');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ended_runs: 1 });
+    expect(await exists(id)).toBe(false);
+    const versions = await h.lab.root.query(
+      'select 1 from platform.workflow_version where workflow_id = $1',
+      [id],
+    );
+    expect(versions.rows).toHaveLength(0);
+    const runs = await h.lab.root.query(
+      'select id, workflow_id, workflow_name, state, reason from platform.workflow_run where id = any($1) order by id',
+      [[waiting, done]],
+    );
+    for (const run of runs.rows) expect(run).toMatchObject({ workflow_id: null, workflow_name: name });
+    expect(runs.rows.find((x: Json) => x.id === waiting)?.reason).toBe('workflow_deleted');
+    expect(runs.rows.find((x: Json) => x.id === done)?.state).toBe('completed');
   });
 
   it('does not seed a deleted starter again', async () => {
