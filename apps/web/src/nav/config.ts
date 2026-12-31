@@ -345,6 +345,7 @@ export const NAV: NavItem[] = [
         path: 'workspace',
         children: [
           page('locations', 'locations', m('nav.locations', 'Locations'), 'locations.view'),
+          page('booking-setup', 'booking-setup', m('nav.bookingSetup', 'Booking setup'), 'scheduling.manage'),
           page(
             'operator-access',
             'operator-access',

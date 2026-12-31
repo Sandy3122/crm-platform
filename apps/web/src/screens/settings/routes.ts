@@ -8,6 +8,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/workspace/usage': () => import('./usage.tsx'),
   '/settings/workspace/billing': () => import('./billing.tsx'),
   '/settings/workspace/locations': () => import('./locations.tsx'),
+  '/settings/workspace/booking-setup': () => import('./booking-setup.tsx'),
   '/settings/lead-settings/stages': () => import('./stages.tsx'),
   '/settings/lead-settings/sources': () => import('./sources.tsx'),
   '/settings/lead-settings/lost-reasons': () => import('./lost-reasons.tsx'),
