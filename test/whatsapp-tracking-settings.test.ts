@@ -214,7 +214,11 @@ describe('leads from new WhatsApp chats', () => {
 
   it('isolation: another business keeps its own setting, both ways; Allow says what the caller may do', async () => {
     const path = '/v1/integrations/whatsapp/chat-leads';
-    const managerB = await rig.member(B.tenantId, ['locations.view', 'integrations.manage']);
+    const managerB = await rig.member(B.tenantId, [
+      'locations.view',
+      'integrations.view',
+      'integrations.manage',
+    ]);
     const viewerB = await rig.member(B.tenantId, ['locations.view', 'integrations.view']);
     // A is off (the case above); B turns its own off and on again: A's stays off, and B's read is B's alone
     expect((await call(managerB, 'PUT', path, { make_leads: false })).status).toBe(200);
