@@ -283,6 +283,15 @@ Tracks every component in `apps/web/src/components/ui/` per COMPONENT_POLICY.md.
 - Gallery: `/_gallery` · Tests: pending
 - Used in: —
 
+### Disclosure
+- Source: project (native `<details>` and `<summary>`, no library)
+- URL: n/a · Version / date pulled: 2026-12-31
+- Licence: n/a (own code; lucide-react ISC/MIT)
+- Dependencies added: none · Bundle cost: ~0.3 KB gzip
+- Adaptations: chevron at the inline end that turns when open (the same in left-to-right and right-to-left), hover state, visible focus, tokens only. The browser's own keyboard path is kept (Tab to the summary, Enter or Space to open).
+- Gallery: pending · Tests: pending
+- Used in: Website tracking (steps for each website builder, "If it does not work")
+
 ## States
 
 Source for all: project (built on ui/ primitives, DESIGN_SYSTEM.md §5) · Licence: n/a (own code; lucide-react ISC/MIT) · Dependencies added: none · Gallery: pending · Tests: pending · Used in: —
