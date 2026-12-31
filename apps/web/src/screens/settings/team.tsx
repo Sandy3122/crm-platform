@@ -214,6 +214,69 @@ function placeLabel(place: Place, names: Map<string, string>): string {
   }
 }
 
+/**
+ * Cancel invite (M15-DEL3, PADR-107 point 10): DELETE /v1/memberships/invites/{id}. The member list does not say whose
+ * invite is still waiting, so the action is on every active person and the server's 404 ("nothing pending") is said in
+ * words. A person who never joined leaves the list with it.
+ */
+function CancelInvite({ member, who }: { member: Member; who: string }) {
+  const [open, setOpen] = useState(false);
+  const write = useWrite<Record<string, never>, unknown>({
+    resource: 'members',
+    recordId: member.id,
+    precondition: 'none',
+    place: () => null,
+    messageFor: (error) =>
+      error.status === 404
+        ? t(
+            'settings.team.cancelInvite.none',
+            'No invite is waiting for this person: they have joined already, or the invite was cancelled before.',
+          )
+        : error.status === 403
+          ? t(
+              'settings.team.cancelInvite.forbidden',
+              'You cannot cancel this invite: you would take away a role you could not give yourself.',
+            )
+          : null,
+    send: (_body, h) =>
+      api().DELETE('/v1/memberships/invites/{id}', {
+        params: { path: { id: member.id }, header: { 'Idempotency-Key': h.idempotencyKey } },
+      }),
+  });
+  return (
+    <>
+      <Button variant="ghost" size="sm" onPress={() => setOpen(true)}>
+        {t('settings.team.cancelInvite', 'Cancel invite')}
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onClose={() => {
+          write.reset();
+          setOpen(false);
+        }}
+        title={t('settings.team.cancelInvite.title', 'Cancel the invite for {who}?', { who })}
+        description={t(
+          'settings.team.cancelInvite.description',
+          'The invite link stops working. If this person never joined, they are taken off the list too.',
+        )}
+        confirmLabel={t('settings.team.cancelInvite.confirm', 'Cancel invite')}
+        pendingLabel={t('settings.team.cancelInvite.pending', 'Cancelling…')}
+        cancelLabel={t('settings.team.cancelInvite.keep', 'Keep invite')}
+        destructive
+        write={write}
+        onConfirm={() =>
+          void write.submit({}).then((done) => {
+            if (done) {
+              setOpen(false);
+              toast(t('settings.team.cancelInvite.done', 'Invite cancelled'));
+            }
+          })
+        }
+      />
+    </>
+  );
+}
+
 function RowActions({ member }: { member: Member }) {
   const editable = useMemo(() => rowsOf(member) !== null, [member]);
   const [editing, setEditing] = useState(false);
@@ -231,6 +294,7 @@ function RowActions({ member }: { member: Member }) {
             : t('settings.team.editRoles', 'Roles')}
         </Button>
       ) : null}
+      {active ? <CancelInvite member={member} who={who} /> : null}
       {active ? (
         <Button variant="ghost" size="sm" onPress={() => setConfirming(true)}>
           {t('settings.team.deactivate', 'Deactivate')}
