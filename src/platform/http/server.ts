@@ -67,6 +67,7 @@ import { registerOperatorAccessLocationRoutes } from './routes/operator-access-l
 import { registerOperatorViewRoutes } from './routes/operator-view.ts';
 import { registerPaymentHookRoutes } from './routes/payment-hooks.ts';
 import { type ReferrerNameLookup, registerReportRoutes } from './routes/reports.ts';
+import { registerRoleAdminRoutes } from './routes/roles.ts';
 import { registerSecondFactorRoutes, type SecondFactorNotices } from './routes/second-factor.ts';
 import { registerServiceClientRoutes, type ServiceTokenEndpoint } from './routes/service-clients.ts';
 import { registerSignInPolicyRoutes } from './routes/sign-in-policy.ts';
@@ -399,6 +400,14 @@ export function buildServer(deps: {
     ...(deps.invites ? { invites: deps.invites } : {}),
     ...(deps.publisherRemoved ? { publisherRemoved: deps.publisherRemoved } : {}),
   });
+  // Custom roles: create, edit, delete and move-and-delete (M15-DEL3, PADR-107)
+  if (deps.registry)
+    registerRoleAdminRoutes(app, {
+      pipeline,
+      clock,
+      registry: deps.registry,
+      ...(deps.permissions ? { permissions: deps.permissions } : {}),
+    });
   // Operator access requests (M10-02, PADR-023): the tenant's admin decides; the request itself is the ops tool's
   registerOperatorAccessRoutes(app, {
     pipeline,

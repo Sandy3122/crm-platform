@@ -56,7 +56,7 @@ const permissionSchema = {
   properties: { key: { type: 'string' }, module: { type: 'string' }, description: { type: 'string' } },
 } as const;
 
-const roleSchema = {
+export const roleSchema = {
   type: 'object',
   required: ['id', 'name', 'permissions', 'member_count', 'is_system', 'for_programs', 'client_allowed'],
   properties: {
@@ -67,6 +67,7 @@ const roleSchema = {
     is_system: { type: 'boolean' },
     for_programs: { type: 'boolean' },
     client_allowed: { type: 'boolean' },
+    etag: { type: 'string' },
   },
 } as const;
 
@@ -158,7 +159,9 @@ const bad = (field: string, code: string): never => {
 };
 
 /** A body that failed the schema: 400 with the schema's own paths and keywords, never what the caller sent. */
-function invalid(err: Error & { validation?: { instancePath: string; keyword: string }[] }): ProblemError {
+export function invalid(
+  err: Error & { validation?: { instancePath: string; keyword: string }[] },
+): ProblemError {
   return new ProblemError('bad_request', {
     errors: (err.validation ?? []).map((v) => ({
       field: v.instancePath.replace(/^\//, '') || 'request',
@@ -220,32 +223,22 @@ export async function requireRoleAssign(access: {
 
 const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 
-export function registerMemberRoutes(
-  app: FastifyInstance,
-  deps: {
-    pipeline: Pipeline;
-    clock: Clock;
-    /** the permission catalogue the pipeline uses (default: the platform's) */
-    permissions?: PermissionCatalogue;
-    /** reads the sign-in e-mail; without it every member's e-mail is null */
-    invites?: InviteService;
-    /**
-     * M6-08: told when a Membership is removed, so the automations that person published - which keep running -
-     * reach the tenant's administrators. Injected, because the platform may not import the Task module; unwired
-     * (a test, a build without automations), the removal itself is unchanged.
-     */
-    publisherRemoved?: MembershipRemovedNotice;
-  },
-): void {
-  const { pipeline, clock, invites } = deps;
-  const catalogue = deps.permissions ?? platformPermissions();
+/** An ETag of a role: a hash of its name and its permissions (a role has no version column). Unquoted. */
+export function roleEtag(name: string, permissions: readonly string[]): string {
+  return createHash('sha256')
+    .update(`${name}|${[...permissions].sort().join(',')}`)
+    .digest()
+    .subarray(0, 16)
+    .toString('base64url');
+}
+
+/** The roles as GET /v1/roles shows them (all of the tenant's, or the one given); the list, the toggle and the role edits share it. */
+export function roleReader(catalogue: PermissionCatalogue) {
   const describe = (key: string) => {
     const def = catalogue.list().find((d) => d.key === key);
     return def ? { key: def.key, module: def.module, description: def.description } : undefined;
   };
-
-  /** The roles as GET /v1/roles shows them (all of the tenant's, or the one given); the list and the toggle share it. */
-  async function rolesOf(tx: TenantTx, roleId?: string) {
+  return async function rolesOf(tx: TenantTx, roleId?: string) {
     let roleQuery = tx.db.selectFrom('iam.role').select(['id', 'name', 'is_system']);
     let heldQuery = tx.db.selectFrom('iam.role_permission').select(['role_id', 'permission']);
     if (roleId !== undefined) {
@@ -277,12 +270,39 @@ export function registerMemberRoutes(
         .sort((a, b) => a.key.localeCompare(b.key)),
       member_count: countOf.get(r.id) ?? 0,
       is_system: r.is_system,
+      // M15-DEL3: what PATCH /v1/roles/{id} compares with If-Match
+      etag: roleEtag(
+        r.name,
+        held.filter((h) => h.role_id === r.id).map((h) => h.permission),
+      ),
       ...roleMarks(
         r,
         held.filter((h) => h.role_id === r.id).map((h) => h.permission),
       ),
     }));
-  }
+  };
+}
+
+export function registerMemberRoutes(
+  app: FastifyInstance,
+  deps: {
+    pipeline: Pipeline;
+    clock: Clock;
+    /** the permission catalogue the pipeline uses (default: the platform's) */
+    permissions?: PermissionCatalogue;
+    /** reads the sign-in e-mail; without it every member's e-mail is null */
+    invites?: InviteService;
+    /**
+     * M6-08: told when a Membership is removed, so the automations that person published - which keep running -
+     * reach the tenant's administrators. Injected, because the platform may not import the Task module; unwired
+     * (a test, a build without automations), the removal itself is unchanged.
+     */
+    publisherRemoved?: MembershipRemovedNotice;
+  },
+): void {
+  const { pipeline, clock, invites } = deps;
+  const catalogue = deps.permissions ?? platformPermissions();
+  const rolesOf = roleReader(catalogue);
 
   app.get('/v1/roles', { schema: { response: { 200: roleListSchema } } }, async (req, reply) => {
     const body = await pipeline.run(req, async ({ tx, access }) => {
@@ -570,6 +590,89 @@ export function registerMemberRoutes(
         if (e instanceof StaleMember) return stale(reply, e.current);
         throw e;
       }
+    },
+  );
+
+  // M15-DEL3 (PADR-107 point 10): cancel a pending invite. The id is the Membership's (what POST /v1/memberships/invites
+  // answers). Needs `members.manage`, a signed-in staff member (as the invite itself). Every unused invite of that Membership
+  // is erased, so its link answers like an unknown one (the same 401). A person who never joined (no invite used, no session
+  // ever) is removed too, by the rules of a removal: the mirror rule for any role given meanwhile (403, audited) and the
+  // last-admin guard (400 `last_admin`); that frees the seat. The address is never read, logged or audited here.
+  app.delete<{ Params: { id: string } }>(
+    '/v1/memberships/invites/:id',
+    { schema: { response: { 204: { type: 'null' } } } },
+    async (req, reply) => {
+      const r = await pipeline.runWrite(req, async ({ tx, access, principal }) => {
+        if (principal.kind !== 'membership') throw new ProblemError('forbidden');
+        await access.require('members.manage');
+        const id = req.params.id;
+        if (!isUuid(id)) throw new ProblemError('not_found');
+        const now = clock.now();
+        await lockTenantAdmins(tx);
+        const cur = await tx.db
+          .selectFrom('iam.membership')
+          .select(['id', 'status'])
+          .where('id', '=', id)
+          .where('kind', '=', 'staff')
+          .forUpdate()
+          .executeTakeFirst();
+        if (!cur || principal.id === cur.id) throw new ProblemError('not_found');
+        const open = await tx.db
+          .selectFrom('iam.membership_invite')
+          .select('id')
+          .where('membership_id', '=', cur.id)
+          .where('used_at', 'is', null)
+          .where('voided_at', 'is', null)
+          .where('expires_at', '>', now)
+          .executeTakeFirst();
+        // nothing pending: the same 404 as an unknown id
+        if (!open) throw new ProblemError('not_found');
+        const joined =
+          (await tx.db
+            .selectFrom('iam.membership_invite')
+            .select('id')
+            .where('membership_id', '=', cur.id)
+            .where('used_at', 'is not', null)
+            .executeTakeFirst()) !== undefined ||
+          (await tx.db
+            .selectFrom('iam.session')
+            .select('id')
+            .where('membership_id', '=', cur.id)
+            .executeTakeFirst()) !== undefined;
+        const removing = !joined && cur.status === 'active';
+        const correlationId = String(req.id);
+        const actor = { kind: principal.kind, id: principal.id };
+        if (removing) {
+          const ctx = { tx, catalogue, actor, actorGrants: await access.grants(), correlationId };
+          const allowed = await takeAwayDecision(ctx, { kind: 'membership', id: cur.id }, null, now);
+          // returned, not thrown: the denial's audit row must commit (nothing else was written)
+          if (!allowed.ok) return { status: 403, body: problemBody('forbidden') as never };
+          if (await wouldRemoveLastAdmin(tx, cur.id, null, now)) bad('id', 'last_admin');
+        }
+        const gone = await tx.db
+          .deleteFrom('iam.membership_invite')
+          .where('membership_id', '=', cur.id)
+          .where('used_at', 'is', null)
+          .executeTakeFirst();
+        if (removing) {
+          await removeMembership(tx, cur.id, now);
+          await deps.publisherRemoved?.(tx, { membershipId: cur.id, correlationId });
+        }
+        await audit(tx, {
+          actorType: actor.kind,
+          actorId: actor.id,
+          action: 'membership.invite_cancelled',
+          entityType: 'membership',
+          entityId: cur.id,
+          correlationId,
+          data: { invites: Number(gone.numDeletedRows ?? 0n), removed: removing },
+        });
+        return { status: 204, body: null };
+      });
+      if (r.replayed) reply.header('idempotent-replayed', 'true');
+      reply.header('cache-control', 'no-store');
+      if (r.status !== 204) return reply.code(r.status).type(PROBLEM_CONTENT_TYPE).send(r.body);
+      return reply.code(204).send();
     },
   );
 }
