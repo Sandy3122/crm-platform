@@ -6109,6 +6109,35 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/memberships/invites/{id}:
+    delete:
+      operationId: cancelInvite
+      tags: [Memberships]
+      summary: Cancel a pending invite
+      description: >
+        Needs `members.manage`, signed in as a staff member. `id` is the Membership the invite was for (as the invite
+        answered). Every unused invite of that Membership is erased, so its link answers like an unknown one (401). A
+        person who never joined is removed too, as `PATCH /v1/members/{id}` with `status: removed` does, by the same
+        rules (403 when the caller could not take away a role given meanwhile; 400 `last_admin`). Nothing pending, an
+        unknown id, another tenant's Membership and the caller's own answer the same 404. The address is never logged or
+        audited.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Cancelled. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/roles:
     get:
       operationId: listRoles
@@ -6129,6 +6158,154 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createRole
+      tags: [Memberships]
+      summary: Create a role
+      description: >
+        Needs `roles.manage`. A new role with a name and the permissions it holds (keys of the catalogue). The escalation rule and its mirror: the caller must hold, for the whole tenant, every permission it gives or takes away, and may not change the permissions of a role it holds itself. A refusal is 403 `forbidden`, audited (`access.escalation_denied`), and nothing changes. A change that would leave the tenant with no active staff member holding `roles.manage` and `members.manage` for the whole tenant answers 400 `bad_request` with errors[] code `last_admin`. Another tenant's role, an unknown id and a malformed id answer the same 404. A name
+        already used is 400 `bad_request` with errors[] code `already_exists`; an unknown permission key, errors[] code
+        `unknown`. The name of the Tenant admin system role is reserved (403).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleCreate' }
+      responses:
+        '201':
+          description: The new role. The ETag header is its `etag`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/roles/{id}:
+    patch:
+      operationId: updateRole
+      tags: [Memberships]
+      summary: Rename a role or change what it holds
+      description: >
+        Needs `roles.manage` and `If-Match` with the role's `etag` (428 without, 412 when stale). `name` renames it;
+        `permissions` is the whole new set. The escalation rule and its mirror: the caller must hold, for the whole tenant, every permission it gives or takes away, and may not change the permissions of a role it holds itself. A refusal is 403 `forbidden`, audited (`access.escalation_denied`), and nothing changes. A change that would leave the tenant with no active staff member holding `roles.manage` and `members.manage` for the whole tenant answers 400 `bad_request` with errors[] code `last_admin`. Another tenant's role, an unknown id and a malformed id answer the same 404. The Tenant admin system role answers 409 `built_in`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RolePatch' }
+      responses:
+        '200':
+          description: The role as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteRole
+      tags: [Memberships]
+      summary: Delete a role nobody holds
+      description: >
+        Needs `roles.manage`. Erases the role and its permissions when nobody holds it; otherwise 409 `in_use` with `usage`: `members` and `service_clients` move (use `move-and-delete`). The Tenant admin system role answers 409 `built_in`. Kinds and counts only, never a name. Another tenant's role answers 404 like an unknown one. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/roles/{id}/usage:
+    get:
+      operationId: getRoleUsage
+      tags: [Memberships]
+      summary: Who holds a role
+      description: >
+        Needs `roles.manage`. The counts `DELETE` and `move-and-delete` work from: `members` and `service_clients` holding the role, at any scope. Another tenant's role answers 404 like an unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/roles/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteRole
+      tags: [Memberships]
+      summary: Give every holder another role, then delete this one
+      description: >
+        Needs `roles.manage`. In one transaction every holder gets `replacement_id` in the same scope (with the same end date) and the role is erased with its permissions. For every holder the caller must be able to take this role away and to give the replacement there, never to itself; a service client is never given the Tenant admin role, a role with a field-visibility permission or one a client may not hold. The escalation rule and its mirror: the caller must hold, for the whole tenant, every permission it gives or takes away, and may not change the permissions of a role it holds itself. A refusal is 403 `forbidden`, audited (`access.escalation_denied`), and nothing changes. A change that would leave the tenant with no active staff member holding `roles.manage` and `members.manage` for the whole tenant answers 400 `bad_request` with errors[] code `last_admin`. Another tenant's role, an unknown id and a malformed id answer the same 404. The Tenant admin system role answers 409 `built_in`; the role itself as its replacement 422 `target_invalid`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/roles/{id}/field-visibility:
     post:
       operationId: setRoleFieldVisibility
@@ -8661,6 +8838,89 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/scheduling/resource-types/{id}:
+    delete:
+      operationId: deleteResourceType
+      tags: [Scheduling]
+      summary: Delete a resource type nothing uses
+      description: >
+        Needs `scheduling.manage` for the whole tenant. Erases the type when nothing current uses it; otherwise 409 `in_use` with `usage`, counts per kind. Its `booking_resources` move to the replacement type, and so do the services limited to it (`service_eligibility`). `draft_automations` and `saved_views` are re-pointed; `published_automations` block. The change feed gets a `resource_type` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/scheduling/resource-types/{id}/usage:
+    get:
+      operationId: getResourceTypeUsage
+      tags: [Scheduling]
+      summary: What uses a resource type
+      description: >
+        Needs `scheduling.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. Another tenant's item answers 404 like an unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/scheduling/resource-types/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteResourceType
+      tags: [Scheduling]
+      summary: Move everything to another resource type, then delete this one
+      description: >
+        Needs `scheduling.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the type is erased. Its `booking_resources` move to the replacement type, and so do the services limited to it (`service_eligibility`). `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the type itself as its replacement is 422 `target_invalid`. The change feed gets a `resource_type` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/scheduling/services:
     get:
       operationId: listBookingServices
@@ -8789,6 +9049,88 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteBookingService
+      tags: [Scheduling]
+      summary: Delete a booking service nothing uses
+      description: >
+        Needs `scheduling.manage` for the whole tenant. Erases the service when nothing current uses it; otherwise 409 `in_use` with `usage`, counts per kind. A booking still to come blocks (`future_bookings`: rebook or cancel it first, so the customer is told). A past or cancelled booking moves (`past_bookings`) and keeps the old service's name in `service_name`. A Unite visit type or fallback that names it blocks (`booking_system`). `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Which resources may do it goes with it. The change feed gets a `booking_service` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/scheduling/services/{id}/usage:
+    get:
+      operationId: getBookingServiceUsage
+      tags: [Scheduling]
+      summary: What uses a booking service
+      description: >
+        Needs `scheduling.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the service can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/scheduling/services/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteBookingService
+      tags: [Scheduling]
+      summary: Move everything to another booking service, then delete this one
+      description: >
+        Needs `scheduling.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the service is erased. A booking still to come blocks (`future_bookings`: rebook or cancel it first, so the customer is told). A past or cancelled booking moves (`past_bookings`) and keeps the old service's name in `service_name`. A Unite visit type or fallback that names it blocks (`booking_system`). `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Which resources may do it goes with it. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the service itself as its replacement is 422 `target_invalid`. The change feed gets a `booking_service` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/scheduling/services/{id}/eligibility:
     get:
       operationId: listServiceEligibility
@@ -9017,6 +9359,88 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteBookableResource
+      tags: [Scheduling]
+      summary: Delete a booking resource nothing uses
+      description: >
+        Needs `scheduling.manage` at the resource's Location (for the whole tenant for a person with no fixed Location). A resource the caller may not see answers 404 like an unknown one; one it sees but may not change, 403. A Location whose bookings belong to an outside system answers 422 `field_owned_by_external_system`. Erases the resource when nothing current uses it; otherwise 409 `in_use` with `usage`, counts per kind. Any booking on it, past ones too, blocks (`future_bookings`, `past_bookings`), and so does a slot hold (`slot_holds`) and a Unite doctor link (`booking_system`): a resource is deleted only when nobody was ever booked on it. The services it may do (`service_eligibility`) pass to the replacement. `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Its working hours, breaks and time off go with it. The change feed gets a `bookable_resource` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/scheduling/resources/{id}/usage:
+    get:
+      operationId: getBookableResourceUsage
+      tags: [Scheduling]
+      summary: What uses a booking resource
+      description: >
+        Needs `scheduling.manage` at the resource's Location (for the whole tenant for a person with no fixed Location). A resource the caller may not see answers 404 like an unknown one; one it sees but may not change, 403. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/scheduling/resources/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteBookableResource
+      tags: [Scheduling]
+      summary: Move everything to another booking resource, then delete this one
+      description: >
+        Needs `scheduling.manage` at the resource's Location (for the whole tenant for a person with no fixed Location). A resource the caller may not see answers 404 like an unknown one; one it sees but may not change, 403. A Location whose bookings belong to an outside system answers 422 `field_owned_by_external_system`. The replacement passes the same check. In one transaction what moves goes to `replacement_id` and the resource is erased. Any booking on it, past ones too, blocks (`future_bookings`, `past_bookings`), and so does a slot hold (`slot_holds`) and a Unite doctor link (`booking_system`): a resource is deleted only when nobody was ever booked on it. The services it may do (`service_eligibility`) pass to the replacement. `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Its working hours, breaks and time off go with it. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the resource itself as its replacement is 422 `target_invalid`. The change feed gets a `bookable_resource` entry with change type `deleted`, the id only. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/scheduling/resources/{id}/working-hours:
     get:
       operationId: listResourceWorkingHours
@@ -15515,6 +15939,8 @@ components:
         channel: { type: string, enum: [main, whatsapp] }
         event: { type: string, enum: [lead_received, stage_entered, visit_booked, visit_attended, won] }
         stage_id: { type: [string, 'null'], format: uuid }
+        stage_label: { type: string, description: 'Only when the stage was deleted (`stage_id` null): the name it had.' }
+        stage_deleted: { type: boolean, description: 'true (only then present) when the stage was deleted.' }
         target: { type: string }
         state: { type: string, enum: [waiting, sending, checking, accepted, tested, refused, not_sent, unknown] }
         reason: { type: [string, 'null'] }
@@ -16031,6 +16457,29 @@ components:
         key: { type: string }
         module: { type: string }
         description: { type: string }
+    RoleCreate:
+      type: object
+      required: [name, permissions]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        permissions:
+          type: array
+          maxItems: 300
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 100 }
+    RolePatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        permissions:
+          type: array
+          description: The whole new set.
+          maxItems: 300
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 100 }
     Role:
       type: object
       required: [id, name, permissions, member_count, is_system, for_programs, client_allowed]
@@ -16038,6 +16487,9 @@ components:
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
+        etag:
+          type: string
+          description: What `PATCH /v1/roles/{id}` takes in `If-Match`; it changes with the name and the permissions.
         permissions:
           type: array
           items: { $ref: '#/components/schemas/Permission' }
@@ -16484,11 +16936,13 @@ components:
           minItems: 1
           maxItems: 20
           description: >
-            `change_type` of the change feed. A receiver that keeps copies should take `merged`, `erased` and
-            `removed_from_scope` too, or it is never told to delete them.
+            `change_type` of the change feed. A receiver that keeps copies should take `merged`, `erased`,
+            `removed_from_scope` and `deleted` too, or it is never told to delete them. `deleted` is a setting a business
+            deleted (a Referrer, a booking service, a booking resource or a resource type), the id only, sent to callers
+            with the type's view permission for the whole tenant.
           items:
             type: string
-            x-extensible-enum: [created, updated, merged, erased, removed_from_scope]
+            x-extensible-enum: [created, updated, merged, erased, removed_from_scope, deleted]
     WebhookKey:
       type: object
       required: [id, public_key, created_at, expires_at]
@@ -17474,6 +17928,9 @@ components:
         from_stage_label: { type: string, description: 'A deleted stage''s name, only when from_stage_id is null because of it.' }
         to_stage_label: { type: string, description: 'A deleted stage''s name, only when to_stage_id is null.' }
         lost_reason_label: { type: string, description: 'A deleted lost reason''s name, only when lost_reason_id is null because of it.' }
+        from_stage_deleted: { type: boolean, description: 'true (only then present) when the from stage was deleted: show `from_stage_label` as deleted.' }
+        to_stage_deleted: { type: boolean, description: 'true (only then present) when the to stage was deleted.' }
+        lost_reason_deleted: { type: boolean, description: 'true (only then present) when the lost reason was deleted.' }
         outcome: { type: string, enum: [open, won, lost] }
         outcome_reason: { type: [string, 'null'], enum: [explicit, inactivity, automation, null] }
         lost_reason_id: { type: [string, 'null'], format: uuid }
@@ -17882,6 +18339,10 @@ components:
         lost_reason: { type: [string, 'null'] }
         assignee_membership_id: { type: [string, 'null'], format: uuid }
         product_id: { type: [string, 'null'], format: uuid, description: 'The one product this Deal names, or null.' }
+        product_name:
+          type: [string, 'null']
+          description: >
+            A deleted product's name, kept on a won Deal whose `product_id` was set to null by the delete. Null otherwise.
         custom_fields: { type: object, additionalProperties: true }
         version: { type: integer }
         created_at: { type: string, format: date-time }
