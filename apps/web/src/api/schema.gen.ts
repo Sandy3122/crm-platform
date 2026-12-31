@@ -390,7 +390,11 @@ export interface paths {
         get: operations["getWorkflow"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete an automation
+         * @description Needs `workflows.manage` (PADR-107); a published (active or paused) automation is archived first in the same call, which also needs `workflows.publish`, and its waiting runs end with reason `workflow_deleted` (`ended_runs` says how many, so how many messages will not be sent). A draft or an archived one is deleted at once. Its runs stay in the reports under its name. A built-in automation (a notification type's) answers 409 `built_in`; one a notification type points at 409 `in_use`. While published versions cannot be erased by the application (the database check keeps them append-only), an automation that was ever published answers 409 `in_use` with kind `published_versions`. A starter automation that was deleted is never seeded again. Another tenant's automation answers 404 like an unknown one.
+         */
+        delete: operations["deleteWorkflow"];
         options?: never;
         head?: never;
         /**
@@ -659,6 +663,54 @@ export interface paths {
         get: operations["getLocation"];
         put?: never;
         post?: never;
+        /**
+         * Delete a Location nothing uses
+         * @description Needs `locations.manage` for the whole tenant (PADR-107). Erases the Location with its own settings (hours, closures, locale, booking rule) when no current record uses it. Otherwise 409 `in_use` with `usage`: counts per kind (`contacts`, `leads`, `deals`, `tasks`, `conversations`, `past_bookings`, `draft_automations`, `saved_views`, `location_access`, ...), never a name; `action` says whether `move-and-delete` moves them (`move`), removes them with it (`remove`) or they must be changed first (`block`: `future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`). The last Location answers 409 `last_location`. History (sent messages) keeps the Location's name. Another tenant's Location answers 404 like an unknown one. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteLocation"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a Location or change its time zone
+         * @description Needs `locations.manage` for the whole tenant and `If-Match`, the ETag of `GET /v1/locations/{id}` (428 without, 412 `precondition_failed` with the current ETag when it changed). JSON Merge Patch of `name` and `time_zone`; the country stays. A name another Location of the business has answers 400 `bad_request` with errors[] field `name` code `taken`; a time zone that is not an IANA zone field `time_zone` code `invalid`. The audit row names the fields that changed, never their values. Another tenant's Location answers 404 like an unknown one. The answer is never cached.
+         */
+        patch: operations["updateLocation"];
+        trace?: never;
+    };
+    "/v1/locations/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a Location
+         * @description Needs `locations.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from (PADR-107), kinds and counts only. An empty list: the Location can be deleted at once (unless it is the last one). Another tenant's Location answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getLocationUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/locations/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another Location, then delete this one
+         * @description Needs `locations.manage` for the whole tenant (PADR-107). In one transaction: every current record (Contacts, leads, Deals, tasks, conversations, lead sources, Facebook pages, ad result rules, booking resources, past bookings) moves to `replacement_location_id`; draft automations, saved views and form maps that name the Location are re-pointed; access rights held only at this Location are removed with it, and given again at the replacement when `grant_same_access` is true (that needs `roles.assign` or `roles.manage` and passes the escalation rule; a refusal is 403 and nothing changes; the caller's own rights are not given again). Past bookings keep the old Location's name as where they happened, sent messages keep it too. Moved records go to the change feed as `updated` entries with origin `settings_move`; no business event is emitted and no automation starts. Refused, with nothing changed: 409 `in_use` with the kinds that never move (`future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`, `booking_resource_same_name`); 409 `too_many_to_move` above 10,000 records; 409 `last_location`. The replacement is the same tenant's (another tenant's or an unknown id answers 404), and not this Location (422 `target_invalid`). Moving records to another Location makes them visible to its staff.
+         */
+        post: operations["moveAndDeleteLocation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8583,6 +8635,8 @@ export interface components {
             /** @description Stable snake_case code. Codes are never renamed or reused; new codes are additive, so clients must handle a code they do not know (the list below is the set known to this version). While a tenant is in maintenance, reads work (GET, HEAD, and the search and preview POSTs) and every other request answers 503 `tenant_maintenance` with a Retry-After header in seconds; sign-out, switching tenant and verifying a second factor stay open. */
             code: string;
             detail?: string;
+            /** @description `in_use` and `too_many_to_move` only (PADR-107): what still uses the item, per kind. */
+            usage?: components["schemas"]["UsageCount"][];
             /**
              * Format: uuid
              * @description record_merged only: the surviving record.
@@ -9419,6 +9473,41 @@ export interface components {
             /** @description IANA time zone, for example Asia/Kolkata. */
             time_zone: string;
         };
+        LocationPatch: {
+            name?: string;
+            /** @description IANA time zone, for example Asia/Dubai. */
+            time_zone?: string;
+        };
+        /** @description One kind of record that uses an item being deleted (PADR-107). Counts only, never a name. */
+        UsageCount: {
+            /** @description A snake_case code: contacts, leads, future_bookings, published_automations, ... */
+            kind: string;
+            count: number;
+            /**
+             * @description `move`: move-and-delete moves them; `remove`: they go with the item; `block`: change them first.
+             * @enum {string}
+             */
+            action: "move" | "remove" | "block";
+        };
+        LocationUsage: {
+            usage: components["schemas"]["UsageCount"][];
+        };
+        LocationMoveAndDelete: {
+            /** Format: uuid */
+            replacement_location_id: string;
+            /** @description Give the access rights held only at the deleted Location again at the replacement. */
+            grant_same_access?: boolean;
+        };
+        LocationMoved: {
+            moved: components["schemas"]["UsageCount"][];
+            removed: components["schemas"]["UsageCount"][];
+            /** @description How many access rights were given again at the replacement. */
+            regranted: number;
+        };
+        WorkflowDeleted: {
+            /** @description Waiting runs ended with reason workflow_deleted. */
+            ended_runs: number;
+        };
         LocationPage: {
             data: components["schemas"]["Location"][];
             next_cursor: string | null;
@@ -9436,7 +9525,7 @@ export interface components {
             /** Format: date-time */
             occurred_at: string;
             /** @enum {string} */
-            origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change";
+            origin: "user" | "integration" | "automation" | "assistant" | "sync" | "system" | "restore" | "migration" | "import" | "parameter_change" | "settings_move";
             /**
              * Format: uuid
              * @description Only on `merged` entries. The id of the record that lives on; null when it is not known or not visible to the client.
@@ -12380,6 +12469,41 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteWorkflow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowDeleted"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     renameWorkflow: {
         parameters: {
             query?: never;
@@ -12899,6 +13023,8 @@ export interface operations {
             /** @description The Location */
             200: {
                 headers: {
+                    /** @description The value a `PATCH` sends in `If-Match` (M15-DEL1). */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -12911,6 +13037,154 @@ export interface operations {
             404: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    deleteLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/merge-patch+json": components["schemas"]["LocationPatch"];
+                "application/json": components["schemas"]["LocationPatch"];
+            };
+        };
+        responses: {
+            /** @description The Location as changed */
+            200: {
+                headers: {
+                    /** @description The new value for the next `If-Match`. */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Location"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            412: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            428: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getLocationUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteLocation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listChanges: {

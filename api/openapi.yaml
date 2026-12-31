@@ -929,6 +929,39 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteWorkflow
+      tags: [Workflows]
+      summary: Delete an automation
+      description: >
+        Needs `workflows.manage` (PADR-107); a published (active or paused) automation is archived first in the same call, which
+        also needs `workflows.publish`, and its waiting runs end with reason `workflow_deleted` (`ended_runs` says how many, so
+        how many messages will not be sent). A draft or an archived one is deleted at once. Its runs stay in the reports under
+        its name. A built-in automation (a notification type's) answers 409 `built_in`; one a notification type points at 409
+        `in_use`. While published versions cannot be erased by the application (the database check keeps them append-only),
+        an automation that was ever published answers 409 `in_use` with kind `published_versions`. A starter automation that
+        was deleted is never seeded again. Another tenant's automation answers 404 like an unknown one.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowDeleted' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/workflows/{id}/warnings:
     get:
       operationId: listWorkflowWarnings
@@ -1405,6 +1438,10 @@ paths:
       responses:
         '200':
           description: The Location
+          headers:
+            ETag:
+              description: The value a `PATCH` sends in `If-Match` (M15-DEL1).
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Location' }
@@ -1414,6 +1451,156 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    patch:
+      operationId: updateLocation
+      tags: [Locations]
+      summary: Rename a Location or change its time zone
+      description: >
+        Needs `locations.manage` for the whole tenant and `If-Match`, the ETag of `GET /v1/locations/{id}` (428 without, 412
+        `precondition_failed` with the current ETag when it changed). JSON Merge Patch of `name` and `time_zone`; the country
+        stays. A name another Location of the business has answers 400 `bad_request` with errors[] field `name` code `taken`; a
+        time zone that is not an IANA zone field `time_zone` code `invalid`. The audit row names the fields that changed, never
+        their values. Another tenant's Location answers 404 like an unknown one. The answer is never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: If-Match
+          in: header
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: '#/components/schemas/LocationPatch' }
+          application/json:
+            schema: { $ref: '#/components/schemas/LocationPatch' }
+      responses:
+        '200':
+          description: The Location as changed
+          headers:
+            ETag:
+              description: The new value for the next `If-Match`.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Location' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '428': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteLocation
+      tags: [Locations]
+      summary: Delete a Location nothing uses
+      description: >
+        Needs `locations.manage` for the whole tenant (PADR-107). Erases the Location with its own settings (hours, closures,
+        locale, booking rule) when no current record uses it. Otherwise 409 `in_use` with `usage`: counts per kind (`contacts`,
+        `leads`, `deals`, `tasks`, `conversations`, `past_bookings`, `draft_automations`, `saved_views`, `location_access`, ...),
+        never a name; `action` says whether `move-and-delete` moves them (`move`), removes them with it (`remove`) or they must be
+        changed first (`block`: `future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`). The last
+        Location answers 409 `last_location`. History (sent messages) keeps the Location's name. Another tenant's Location
+        answers 404 like an unknown one. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/locations/{id}/usage:
+    get:
+      operationId: getLocationUsage
+      tags: [Locations]
+      summary: What uses a Location
+      description: >
+        Needs `locations.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from (PADR-107), kinds and
+        counts only. An empty list: the Location can be deleted at once (unless it is the last one). Another tenant's Location
+        answers 404 like an unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocationUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/locations/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteLocation
+      tags: [Locations]
+      summary: Move everything to another Location, then delete this one
+      description: >
+        Needs `locations.manage` for the whole tenant (PADR-107). In one transaction: every current record (Contacts, leads,
+        Deals, tasks, conversations, lead sources, Facebook pages, ad result rules, booking resources, past bookings) moves to
+        `replacement_location_id`; draft automations, saved views and form maps that name the Location are re-pointed; access
+        rights held only at this Location are removed with it, and given again at the replacement when `grant_same_access` is
+        true (that needs `roles.assign` or `roles.manage` and passes the escalation rule; a refusal is 403 and nothing changes;
+        the caller's own rights are not given again). Past bookings keep the old Location's name as where they happened, sent
+        messages keep it too. Moved records go to the change feed as `updated` entries with origin `settings_move`; no business
+        event is emitted and no automation starts. Refused, with nothing changed: 409 `in_use` with the kinds that never move
+        (`future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`, `booking_resource_same_name`); 409
+        `too_many_to_move` above 10,000 records; 409 `last_location`. The replacement is the same tenant's (another tenant's or
+        an unknown id answers 404), and not this Location (422 `target_invalid`). Moving records to another Location makes them
+        visible to its staff.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LocationMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocationMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/changes:
     get:
       operationId: listChanges
@@ -16214,7 +16401,16 @@ components:
             - shutting_down
             - tenant_maintenance
             - payment_refused
+            - in_use
+            - target_invalid
+            - last_location
+            - built_in
+            - too_many_to_move
         detail: { type: string }
+        usage:
+          type: array
+          description: '`in_use` and `too_many_to_move` only (PADR-107): what still uses the item, per kind.'
+          items: { $ref: '#/components/schemas/UsageCount' }
         merged_into: { type: string, format: uuid, description: 'record_merged only: the surviving record.' }
         errors:
           type: array
@@ -17235,6 +17431,54 @@ components:
           maxLength: 2
           description: ISO 3166-1 alpha-2 code of a country that has a country pack (IN, AE).
         time_zone: { type: string, minLength: 1, maxLength: 64, description: 'IANA time zone, for example Asia/Kolkata.' }
+    LocationPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        time_zone: { type: string, minLength: 1, maxLength: 64, description: 'IANA time zone, for example Asia/Dubai.' }
+    UsageCount:
+      type: object
+      required: [kind, count, action]
+      additionalProperties: false
+      description: One kind of record that uses an item being deleted (PADR-107). Counts only, never a name.
+      properties:
+        kind: { type: string, description: 'A snake_case code: contacts, leads, future_bookings, published_automations, ...' }
+        count: { type: integer, minimum: 1 }
+        action:
+          type: string
+          enum: [move, remove, block]
+          description: '`move`: move-and-delete moves them; `remove`: they go with the item; `block`: change them first.'
+    LocationUsage:
+      type: object
+      required: [usage]
+      additionalProperties: false
+      properties:
+        usage: { type: array, items: { $ref: '#/components/schemas/UsageCount' } }
+    LocationMoveAndDelete:
+      type: object
+      required: [replacement_location_id]
+      additionalProperties: false
+      properties:
+        replacement_location_id: { type: string, format: uuid }
+        grant_same_access:
+          type: boolean
+          description: Give the access rights held only at the deleted Location again at the replacement.
+    LocationMoved:
+      type: object
+      required: [moved, removed, regranted]
+      additionalProperties: false
+      properties:
+        moved: { type: array, items: { $ref: '#/components/schemas/UsageCount' } }
+        removed: { type: array, items: { $ref: '#/components/schemas/UsageCount' } }
+        regranted: { type: integer, description: 'How many access rights were given again at the replacement.' }
+    WorkflowDeleted:
+      type: object
+      required: [ended_runs]
+      additionalProperties: false
+      properties:
+        ended_runs: { type: integer, description: 'Waiting runs ended with reason workflow_deleted.' }
     LocationPage:
       type: object
       required: [data, next_cursor]
@@ -17262,7 +17506,7 @@ components:
         occurred_at: { type: string, format: date-time }
         origin:
           type: string
-          enum: [user, integration, automation, assistant, sync, system, restore, migration, import, parameter_change]
+          enum: [user, integration, automation, assistant, sync, system, restore, migration, import, parameter_change, settings_move]
         merged_into:
           type: [string, 'null']
           format: uuid
