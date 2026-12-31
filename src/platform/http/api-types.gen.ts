@@ -5681,6 +5681,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/lead-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The lead log
+         * @description Needs `integrations.view`. Every attempt to bring in a lead from a website form, a server form, an incoming webhook, a Meta lead ad or a WhatsApp chat (only chats that made or joined a lead), and hourly counts of attempts that were refused or dropped before they were stored (`kind` `count`). Newest first, by page (`next_cursor`). `from` and `to` are at most 90 days apart; without them the last 7 days. Ids, codes, counts and times only: never a name, a phone, an e-mail or an answer. `lead_id` only when the viewer may see that lead (its Location, and a person under a hold only with `retention_hold.view`), otherwise null; the row is shown either way. History is kept 90 days.
+         */
+        get: operations["listLeadLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/lead-log/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One entry of the lead log, with what happened and what arrived
+         * @description Needs `integrations.view`. The row with its timeline (received, each processing try with its code, the next try), when the kept body is deleted (`body_kept_until`, 30 days after it came; null once it is gone), the fields that arrived, field by field (never the raw body as one block), and where the lead came from. `values` are shown to every caller who may read the log (`values_shown`), except for a field that points at a restricted (health or sensitive) Inquiry field. A field name that looks like a phone number or an e-mail address is left out and counted in `hidden_fields`. A lead already made shows its field names and where each went; its values are on the lead. Another tenant's entry, an unknown id and a malformed id answer the same 404.
+         */
+        get: operations["getLeadLogEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/lead-log/{id}/send-again": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Process a lead attempt again
+         * @description Needs `integrations.manage`. A website form, a server form, an incoming webhook delivery or a Meta lead that failed or waits is processed once more with the map as it is now. Pressed twice, it is processed once. `result` is `queued`, `already_live` while a try waits or runs, `already_made` when it became a lead (or was dismissed or erased), `body_gone` when its kept body was deleted at day 30 (dismiss it), or `not_allowed` for an entry that cannot be sent again (a count row, a WhatsApp chat). Another tenant's entry, an unknown id and a malformed id answer the same 404. Audited as `lead_log.sent_again`.
+         */
+        post: operations["sendLeadLogEntryAgain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/lead-log/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss a lead attempt
+         * @description Needs `integrations.manage`. The attempt makes no lead; its kept body is deleted now (it would be deleted at day 30 anyway) and a waiting try is dropped. `result` is `dismissed`, or `not_allowed` when it already became a lead, was dismissed, or cannot be dismissed (a count row, a WhatsApp chat). Same 404 as send again. Audited as `lead_log.dismissed`.
+         */
+        post: operations["dismissLeadLogEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/integrations/lead-sources": {
         parameters: {
             query?: never;
@@ -11214,6 +11294,81 @@ export interface components {
             inbox_id: string;
             /** @enum {string} */
             result: "queued" | "already_queued" | "already_done" | "dismissed";
+        };
+        /** @enum {string} */
+        LeadLogSourceKind: "website_form" | "server_form" | "incoming_webhook" | "meta_lead_ad" | "whatsapp";
+        /** @enum {string} */
+        LeadLogResult: "lead_made" | "lead_linked" | "processing" | "waiting" | "failed" | "refused" | "spam" | "erased" | "dismissed";
+        LeadLogRow: {
+            /** @description The inbox id of an attempt; an opaque id for a count row. */
+            id: string;
+            /** @enum {string} */
+            kind: "attempt" | "count";
+            /** Format: date-time */
+            at: string;
+            source: {
+                kind: components["schemas"]["LeadLogSourceKind"];
+                id: string | null;
+                name: string | null;
+            };
+            result: components["schemas"]["LeadLogResult"];
+            /** @description A code, never free text. */
+            reason: string | null;
+            /** @enum {string|null} */
+            step: "received" | "matching" | "creating" | "mapping" | "provider" | null;
+            /** @description 1 for an attempt. */
+            count: number;
+            lead_id: string | null;
+            customer_new: boolean | null;
+            can_send_again: boolean;
+            can_dismiss: boolean;
+        };
+        LeadLogPage: {
+            data: components["schemas"]["LeadLogRow"][];
+            next_cursor: string | null;
+            /** Format: date-time */
+            as_of: string;
+        };
+        LeadLogDetail: {
+            row: components["schemas"]["LeadLogRow"];
+            timeline: {
+                /** Format: date-time */
+                at: string;
+                step: string;
+                code: string | null;
+            }[];
+            /** Format: date-time */
+            next_try_at: string | null;
+            /** Format: date-time */
+            body_kept_until: string | null;
+            fields: {
+                name: string;
+                placed_as: string | null;
+                reason: string | null;
+                value: string | null;
+            }[];
+            hidden_fields: number;
+            values_shown: boolean;
+            attribution: {
+                utm_source: string | null;
+                utm_medium: string | null;
+                utm_campaign: string | null;
+                utm_term: string | null;
+                utm_content: string | null;
+                /** @description The names of the click ids only, never their values. */
+                click_ids: string[];
+                campaign_name: string | null;
+                ad_set_name: string | null;
+                ad_name: string | null;
+            };
+        };
+        LeadLogSendAgain: {
+            /** @enum {string} */
+            result: "queued" | "already_live" | "already_made" | "body_gone" | "not_allowed";
+        };
+        LeadLogDismiss: {
+            /** @enum {string} */
+            result: "dismissed" | "not_allowed";
         };
         /** @description A secret of the source, without its value. */
         LeadSourceSecret: {
@@ -23184,6 +23339,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookLeadAction"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listLeadLog: {
+        parameters: {
+            query?: {
+                source_kind?: components["schemas"]["LeadLogSourceKind"];
+                source_id?: string;
+                result?: components["schemas"]["LeadLogResult"];
+                from?: string;
+                to?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    getLeadLogEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of a row of the log. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogDetail"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    sendLeadLogEntryAgain: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The `id` of a row of the log. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogSendAgain"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    dismissLeadLogEntry: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The `id` of a row of the log. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was done. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogDismiss"];
                 };
             };
             400: components["responses"]["Problem"];
