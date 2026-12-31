@@ -347,6 +347,38 @@ async function auditDelete(
   });
 }
 
+// ---- pieces for a kind that is not erased (a custom field is purged, an option hidden: PADR-004) ------------------------------
+
+/** The schema gate and the statement timeout every delete starts with. */
+export async function beginDeletion(tx: TenantTx): Promise<void> {
+  if (!(await deletionReady(tx))) throw new ProblemError('schema_out_of_range');
+  await limitStatements(tx);
+}
+
+/** The counts of these declarations for one id (the uses a draft, a saved view or a published automation make). */
+export async function countUses(
+  c0: DeletionCtx,
+  refs: readonly DeletionRef[],
+  id: string,
+): Promise<UsageCount[]> {
+  return countRefs(c0, defineDeletable({ name: 'uses', table: 'platform.none', nameColumn: 'id', refs }), id);
+}
+
+/** Re-points every `repoint` declaration from one id to another (drafts, saved views); answers the counts per kind. */
+export async function repointUses(
+  c0: DeletionCtx,
+  refs: readonly DeletionRef[],
+  from: string,
+  to: string,
+): Promise<UsageCount[]> {
+  const moved = new Map<string, number>();
+  for (const r of refs.filter((x) => x.role === 'repoint')) {
+    const n = await moveRows(c0, r, from, to, '');
+    if (n > 0) moved.set(r.kind, (moved.get(r.kind) ?? 0) + n);
+  }
+  return [...moved].map(([kind, count]) => ({ kind, count, action: 'move' as const }));
+}
+
 // ---- the two commands ------------------------------------------------------------------------------------------------------
 
 export interface DeleteOutcome {
