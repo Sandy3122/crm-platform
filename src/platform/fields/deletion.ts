@@ -320,7 +320,7 @@ async function hideOption(c: DeletionCtx, def: FieldDefinition, optionId: string
 async function lockChoice(c: DeletionCtx, fieldId: string, optionId: string): Promise<FieldDefinition> {
   await beginDeletion(c.tx);
   const def = await lockDefinition(c, fieldId, 'update');
-  if (!def || def.type !== 'choice' || !liveOption(def, optionId)) throw new ProblemError('not_found');
+  if (def?.type !== 'choice' || !liveOption(def, optionId)) throw new ProblemError('not_found');
   if (def.externalOwner !== null) throw new ProblemError('built_in');
   return def;
 }
