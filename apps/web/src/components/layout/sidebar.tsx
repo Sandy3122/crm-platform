@@ -51,7 +51,9 @@ function scrollCurrentIntoView(box: HTMLElement | null) {
 }
 
 export function Sidebar() {
-  const [collapsed, setCollapsed] = useState(false);
+  // On a tablet (768 to 1023) the menu starts as icons, so a page with its own side panel (Settings) keeps room to read;
+  // the button still opens it.
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 1023px)').matches);
   const navRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the address or the width of the menu changes
