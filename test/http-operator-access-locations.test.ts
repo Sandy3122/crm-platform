@@ -84,8 +84,10 @@ describe('the contract and the permission', () => {
     const spec = yaml.load(raw) as { paths: Record<string, Record<string, unknown>> };
     expect(Object.keys(spec.paths[ROUTE] ?? {})).toEqual(expect.arrayContaining(['get', 'post']));
     expect(Object.keys(spec.paths[`${ROUTE}/{id}`] ?? {})).toContain('delete');
-    // the plan: refusal at the request step is a thrown error, so no code with a location name exists anywhere
-    expect(Object.keys(PROBLEMS).filter((c) => /location/.test(c))).toEqual([]);
+    // the plan: refusal at the request step is a thrown error, so no code about a refused operator-access location exists.
+    // `last_location` (PADR-107, "never delete the last Location of a business") is a different feature and is allowed; any
+    // other code with "location" in it still fails here.
+    expect(Object.keys(PROBLEMS).filter((c) => /location/.test(c) && c !== 'last_location')).toEqual([]);
     expect(raw).not.toMatch(/^\s+- \w*location\w*_not_allowed$/m);
   });
 

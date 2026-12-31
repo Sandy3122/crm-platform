@@ -146,6 +146,17 @@ describe('delete', () => {
     expect(countOf(r.body, 'contacts')).toBe(1);
     expect(await exists(w.loc2)).toBe(true);
     expect((await w.row(lead)).location_id).toBe(w.loc2);
+    // counts and kinds only: the answer carries no Location name and no contact name
+    const names = await lab.root.query<{ n: string }>(
+      `select name as n from platform.location where id = $1
+       union all select name from contact.contact where tenant_id = $2 and name is not null`,
+      [w.loc2, w.tenant.tenantId],
+    );
+    expect(names.rows.length).toBeGreaterThan(1);
+    const text = JSON.stringify(r.body);
+    for (const { n } of names.rows) expect(text).not.toContain(n);
+    for (const u of r.body.usage as Json[])
+      expect(Object.keys(u).sort()).toEqual(['action', 'count', 'kind']);
   });
 
   it('never deletes the last Location (409 last_location)', async () => {
@@ -236,6 +247,85 @@ describe('move and delete', () => {
       [staff.id, 'location'],
     );
     expect(held.rows.map((x) => x.location_id)).toEqual([w.loc1]);
+  });
+});
+
+describe('bookings at the Location', () => {
+  it('a coming booking blocks (409 in_use, future_bookings); a past or cancelled one moves and keeps the old name as a label', async () => {
+    const w = await world(lab, 'del-book', { fields: false });
+    const admin = await sessionOf(w, MANAGE);
+    const oldName = (await lab.root.query('select name from platform.location where id = $1', [w.loc2]))
+      .rows[0].name as string;
+    const service = (
+      await lab.root.query(
+        `insert into platform.booking_service (tenant_id, name, duration_minutes, group_capacity)
+         values ($1, 'Synthetic visit', 30, 1) returning id`,
+        [w.tenant.tenantId],
+      )
+    ).rows[0].id as string;
+    const book = async (offsetMs: number, status: 'booked' | 'cancelled' = 'booked') => {
+      const id = uuidv7();
+      const at = new Date(lab.clock.now().getTime() + offsetMs);
+      await lab.root.query(
+        `insert into platform.booking (tenant_id, id, location_id, service_id, starts_at, ends_at, capacity, status, cancel_reason)
+         values ($1, $2, $3, $4, $5, $6, 1, $7, $8)`,
+        [
+          w.tenant.tenantId,
+          id,
+          w.loc2,
+          service,
+          at,
+          new Date(at.getTime() + 1_800_000),
+          status,
+          status === 'cancelled' ? 'synthetic' : null,
+        ],
+      );
+      return id;
+    };
+    const past = await book(-3 * 86_400_000);
+    const coming = await book(2 * 86_400_000);
+    const blocked = await move(admin, w.loc2, { replacement_location_id: w.loc1 });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.code).toBe('in_use');
+    expect(blocked.body.usage).toContainEqual({ kind: 'future_bookings', count: 1, action: 'block' });
+    expect(JSON.stringify(blocked.body)).not.toContain(oldName);
+    expect(await exists(w.loc2)).toBe(true);
+    // nothing moved while it blocked
+    const still = await lab.root.query('select location_id from platform.booking where id = $1', [past]);
+    expect(still.rows[0].location_id).toBe(w.loc2);
+
+    // once the coming booking is cancelled, the move goes through
+    await lab.root.query(
+      `update platform.booking set status = 'cancelled', cancel_reason = 'synthetic' where id = $1`,
+      [coming],
+    );
+    const ok = await move(admin, w.loc2, { replacement_location_id: w.loc1 });
+    expect(ok.status).toBe(200);
+    const rows = await lab.root.query(
+      'select id, location_id, location_name from platform.booking where id = any($1)',
+      [[past, coming]],
+    );
+    expect(rows.rows).toHaveLength(2);
+    for (const row of rows.rows) {
+      expect(row.location_id).toBe(w.loc1);
+      expect(row.location_name).toBe(oldName);
+    }
+  });
+});
+
+describe('access rights without grant_same_access', () => {
+  it('are removed with the Location and not given at the replacement', async () => {
+    const w = await world(lab, 'del-noaccess', { fields: false });
+    const admin = await sessionOf(w, [...MANAGE, 'roles.assign', 'inquiries.view']);
+    const staff = await w.member(['inquiries.view'], w.loc2);
+    const r = await move(admin, w.loc2, { replacement_location_id: w.loc1 });
+    expect(r.status).toBe(200);
+    expect(r.body.regranted ?? 0).toBe(0);
+    const held = await lab.root.query(
+      'select location_id from iam.role_assignment where membership_id = $1 and scope_type = $2',
+      [staff.id, 'location'],
+    );
+    expect(held.rows).toEqual([]);
   });
 });
 
