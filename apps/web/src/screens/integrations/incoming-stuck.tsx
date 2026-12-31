@@ -16,6 +16,7 @@ import { FormSheet } from '@/records/form-sheet';
 import { textLink } from '@/records/link-style';
 import { num, t } from '@/records/t';
 import { targetSummary } from '../settings/lead-forms-target';
+import { LeadLogLink } from '../settings/lead-log-link';
 import {
   dismissEntry,
   type MetaEntry,
@@ -331,6 +332,11 @@ export function StuckLeads({ sourceId }: { sourceId: string | null }) {
           {t('incoming.stuck.webhook.title', 'From incoming webhooks')}
           {webhook.data && sourceId === null ? <Count n={webhook.data.total} /> : null}
         </Heading>
+        <p className={QUIET}>
+          <LeadLogLink
+            filter={{ sourceKind: 'incoming_webhook', ...(sourceId !== null ? { sourceId } : {}) }}
+          />
+        </p>
         <QueryBody
           query={webhook}
           isEmpty={rows.length === 0}

@@ -70,6 +70,7 @@ import {
   requestPendingWords,
   requestStillWaitingWords,
 } from './lead-forms-meta-words';
+import { LeadLogLink } from './lead-log-link';
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const PANEL = 'rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)] p-4';
@@ -695,6 +696,9 @@ export function MetaSection() {
           'Connect the Facebook Pages that run your ads. {Leads} from their forms are added to the CRM.',
           { Leads: entityLabel('inquiry', 'many') },
         )}
+      </p>
+      <p className={QUIET}>
+        <LeadLogLink filter={{ sourceKind: 'meta_lead_ad' }} />
       </p>
       <div role="status" data-live className="sr-only">
         {live}
