@@ -5002,3 +5002,71 @@ same day and change no product choice. On the owner-decision list (`docs/status/
   A page that keeps the browser's own `window.open` and calls it directly is still not seen (as `location.href`).
 - **Warnings, never blocks (owner's rule of 2026-12-23).** The setup page warns when a click was refused because the id did not match the
   pattern (`last_whatsapp_refused_at`, a time only), and when a pattern accepts IDs shorter than 8 signs or IDs of digits alone.
+
+## 56. PADR-106 — The lead log: every attempt to bring in a lead, and what it made, in one list (NEW; M15-L1 to L4)
+
+Status: **PROPOSED, built on the owner's answers of 2026-12-31** (history 90 days; values shown to every reader of the log; Send
+again and Dismiss now; record as PADR-106). On the owner-decision list (`docs/status/STAGE17.md`, item 162).
+
+### Decision
+1. One list, `GET /v1/lead-log`, of every attempt to bring in a lead: website forms, server forms (`POST /v1/form-submissions`, now
+   their own event type), incoming webhooks, Meta lead ads, and WhatsApp chats that made or joined a lead. It is a read of the inbox
+   and its processing items: no copy of any payload.
+2. Each inbox entry notes what it made, in the same update as `lead_outcome`: the lead (`inquiry_id`, no foreign key), whether the
+   customer was new (`contact_new`) and the field NAMES that arrived with where each went (`placement`, at most 200 names and 16 KiB;
+   a name that looks like a phone or an e-mail is counted, never kept). Two more outcomes: `already_here` (a Meta lead whose Lead
+   was already here) and `linked` (a chat that joined the person's open lead).
+3. Attempts refused or dropped before an inbox row existed (spam `honeypot` and `too_fast`, `rate_limited`, `not_identified`, a
+   webhook's `wrong_secret`, `paused`, `too_large`) are counted per form or source, reason and hour in `inbound.intake_count`:
+   ids, codes and counts only. They are added up in memory and written every 30 seconds per business.
+4. History: 90 days on screen; the counts are deleted at 90 days by the existing hosted-answers purge kind; kept bodies are still
+   deleted at day 30, unchanged.
+5. Who sees what: the list and the detail need `integrations.view`; a field's value is shown to every reader of the log (owner,
+   2026-12-31), field by field, never the raw body as one block, never for a field that points at a restricted (health or
+   sensitive) Inquiry field, never for a click id. The lead link only for a viewer who may see the lead (`visibleInquiryIds`).
+6. Send again and Dismiss for website forms, server forms, incoming webhooks and Meta leads, with `integrations.manage`; the entry is
+   locked, so a double press queues one item. Audit rows `lead_log.sent_again` and `lead_log.dismissed`, ids and codes only.
+
+### Five layers
+- Core platform capability: the inbox notes, the counts, the read (`src/platform/inbound/lead-log.ts`, `lead-outcome.ts`,
+  `intake-count.ts`). Tenant configuration: none. Domain logic: the lead's visibility and attribution (inquiry module). Reusable
+  platform capability: none new. Vertical module: none.
+
+### Problem/Context
+A business could not see what became of a lead that a form, a webhook or Meta sent: the only list was the stuck webhook leads, and a
+spam drop or a refusal left nothing but a metric.
+
+### Alternatives
+1. A copy of every payload in a log table. Rejected: a second store of personal data, outside the erasure.
+2. One database write per refused request. Rejected: a bot wave would cost one write per request.
+3. **Chosen:** notes on the inbox entry plus hourly counts.
+
+### Reason
+It answers "what happened to my lead" from what is already stored, adds no personal data, and costs nothing per spam request.
+
+### Trade-offs
+- Up to 30 seconds of counts are lost if the server crashes (accepted). Older entries (before schema 109) show no lead link and no
+  fields. A made lead's values are seen on the lead, not in the log.
+
+### Risks
+- Values of a waiting lead are shown to every reader of the log (owner's choice); restricted fields stay hidden.
+
+### Operational Impact
+- Schema 109, expand only. The new build reads and writes the new columns only after `platform.schema_version() >= 109`
+  (`leadLogReady`), so the rolling deploy works on 108; `SUPPORTED_SCHEMA` is { min 108, latest 109 }.
+- The two indexes are built inside `current.sql`, not concurrently: every deployment holds one small business (owner, 2026-12-31). A
+  guard stops the migration when `inbound.inbox` or `platform.work_item` is over 256 MB, or an index is left invalid.
+
+### Security/Scalability Impact
+- Tenant isolation by RLS on the new table (standard policy); another business's entry answers 404. No value in logs, metrics, the
+  change feed, events, webhooks, audit data or addresses; filters and the cursor are codes and times.
+
+### Future Migration Path
+- Staff, API and import leads ("other ways in") through a published read view of the Inquiry module, when asked.
+
+### Sources (read 2026-12-31)
+- Code: `src/platform/inbound/lead-attention.ts`, `hosted-processing.ts`, `lead-source-processing.ts`, `lead-processing.ts`,
+  `process.ts`, `hosted-purge.ts`; `src/modules/adresult/log.ts` (the pattern). Decisions: PADR-003/019/020, PADR-037, PADR-101.
+
+### Classification
+- Build for launch: all of the above. Not needed until measured: concurrent index builds.
