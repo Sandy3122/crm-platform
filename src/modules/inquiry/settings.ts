@@ -426,7 +426,11 @@ export async function setReferrerStatus(
 export interface StageChangeRecord {
   id: string;
   fromStageId: string | null;
-  toStageId: string;
+  /** null once the stage was deleted (PADR-107): the labels then keep the names */
+  toStageId: string | null;
+  fromStageLabel: string | null;
+  toStageLabel: string | null;
+  lostReasonLabel: string | null;
   outcome: Outcome;
   outcomeReason: 'explicit' | 'inactivity' | 'automation' | null;
   lostReasonId: string | null;
@@ -448,6 +452,9 @@ export async function listStageHistory(tx: TenantTx, inquiryId: string): Promise
     id: r.id,
     fromStageId: r.from_stage_id,
     toStageId: r.to_stage_id,
+    fromStageLabel: r.from_stage_label,
+    toStageLabel: r.to_stage_label,
+    lostReasonLabel: r.lost_reason_label,
     outcome: r.outcome,
     outcomeReason: r.outcome_reason,
     lostReasonId: r.lost_reason_id,

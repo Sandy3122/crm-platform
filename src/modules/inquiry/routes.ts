@@ -230,7 +230,11 @@ const stageChangeSchema = {
   properties: {
     id: { type: 'string' },
     from_stage_id: { type: ['string', 'null'] },
-    to_stage_id: { type: 'string' },
+    to_stage_id: { type: ['string', 'null'] },
+    // PADR-107: a deleted stage's or lost reason's name, only on a row whose reference is empty
+    from_stage_label: { type: 'string' },
+    to_stage_label: { type: 'string' },
+    lost_reason_label: { type: 'string' },
     outcome: { type: 'string' },
     outcome_reason: { type: ['string', 'null'] },
     lost_reason_id: { type: ['string', 'null'] },
@@ -1232,6 +1236,9 @@ export function registerInquiryRoutes(
             id: h.id,
             from_stage_id: h.fromStageId,
             to_stage_id: h.toStageId,
+            ...(h.fromStageLabel !== null ? { from_stage_label: h.fromStageLabel } : {}),
+            ...(h.toStageLabel !== null ? { to_stage_label: h.toStageLabel } : {}),
+            ...(h.lostReasonLabel !== null ? { lost_reason_label: h.lostReasonLabel } : {}),
             outcome: h.outcome,
             outcome_reason: h.outcomeReason,
             lost_reason_id: h.lostReasonId,
