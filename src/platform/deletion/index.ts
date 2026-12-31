@@ -48,6 +48,13 @@ export interface DeletionRef {
   readonly label?: string;
   /** `remove`: shown in the counts and refused by a plain delete (access rights at a Location) */
   readonly listed?: boolean;
+  /** the table's own row key when it has no `id` column (`inquiry.first_touch`: `inquiry_id`); batches go by it */
+  readonly key?: string;
+  /**
+   * `move`: the kind's own move instead of the plain update (a tag's union: each Contact keeps one row per tag, PADR-086
+   * point 6); answers how many rows moved. Counted the plain way.
+   */
+  readonly moveWith?: (c: DeletionCtx, from: string, to: string) => Promise<number>;
 }
 
 export interface DeletionCtx {
@@ -73,6 +80,20 @@ export interface DeletableKind {
   readonly afterMove?: (c: DeletionCtx, id: string, replacementId: string) => Promise<void>;
   /** just before the history labels and the delete, in both paths (end an automation's waiting runs) */
   readonly beforeErase?: (c: DeletionCtx, id: string) => Promise<Record<string, number>>;
+  /**
+   * The roles the item plays that pass to the replacement (the initial stage, the inactivity target): shown in the counts
+   * as `move`, so a plain delete refuses them and "move and delete" hands them over in `afterMove`.
+   */
+  readonly roles?: (c: DeletionCtx, id: string) => Promise<UsageCount[]>;
+  /** before the current rows move (a stage writes the moved leads' stage history with origin `settings_move`) */
+  readonly beforeMove?: (c: DeletionCtx, id: string, replacementId: string) => Promise<void>;
+  /**
+   * The text history keeps instead of the name (a Referrer has none of its own: `contact:<id>` or `company:<id>`, so a
+   * history read finds the name live and erasing that person still removes it).
+   */
+  readonly historyLabel?: (c: DeletionCtx, id: string) => Promise<string>;
+  /** the change feed's type when the kind is in the feed: a `deleted` entry with the id only (PADR-107 point 12) */
+  readonly feed?: FeedEntityType;
 }
 
 /** The most current records one "move and delete" moves (PADR-107 point 2); above it, 409 `too_many_to_move`. */
@@ -97,6 +118,8 @@ export function defineDeletable(kind: DeletableKind): DeletableKind {
     if ((r.role === 'repoint' || r.text) && !(r.text && r.text.length > 0)) bad(`${r.table}: text columns`);
     if (r.role === 'history' && !r.label) bad(`${r.table}: history needs a label column`);
     if (r.feed && !(r.role === 'move' && r.versioned)) bad(`${r.table}: a feed entry needs a versioned move`);
+    if (r.key !== undefined && !COLUMN.test(r.key)) bad(`${r.table}: key ${r.key}`);
+    if (r.moveWith && r.role !== 'move') bad(`${r.table}: moveWith is a move`);
   }
   return kind;
 }
@@ -145,6 +168,7 @@ async function countRefs(c0: DeletionCtx, kind: DeletableKind, id: string): Prom
     const prev = byKind.get(r.kind);
     byKind.set(r.kind, { kind: r.kind, count: (prev?.count ?? 0) + n, action: actionOf(r) });
   }
+  for (const role of (await kind.roles?.(c0, id)) ?? []) if (role.count > 0) byKind.set(role.kind, role);
   return [...byKind.values()];
 }
 
@@ -194,6 +218,7 @@ async function moveRows(
   name: string,
 ): Promise<number> {
   const now = c0.clock.now();
+  if (r.moveWith) return r.moveWith(c0, from, to);
   if (r.role === 'repoint') {
     const sets = [
       ...(r.text ?? []).map((col) => sql`${c(col)} = replace(${c(col)}::text, ${from}, ${to})::jsonb`),
@@ -206,6 +231,7 @@ async function moveRows(
     return Number(u.numAffectedRows ?? 0n);
   }
   let moved = 0;
+  const key = r.key ?? 'id';
   for (;;) {
     const sets = [
       sql`${c(r.column)} = ${to}`,
@@ -214,10 +240,13 @@ async function moveRows(
       ...(r.label ? [sql`${c(r.label)} = coalesce(${sql.ref(`x.${r.label}`)}, ${name})`] : []),
     ];
     const u = await sql<{ id: string; version: number | null }>`
-      with b as (select id from ${t(r.table)} where ${matches(r, from, now)} order by id limit ${BATCH} for update)
+      with b as (select ${c(key)} as k from ${t(r.table)} where ${matches(r, from, now)} order by ${c(key)}
+                 limit ${BATCH} for update)
       update ${t(r.table)} as x set ${sql.join(sets)}
-        from b where x.id = b.id
-      returning x.id, ${r.versioned ? sql`x.version` : sql`null::int`} as version`.execute(c0.tx.db);
+        from b where ${sql.ref(`x.${key}`)} = b.k
+      returning ${sql.ref(`x.${key}`)} as id, ${r.versioned ? sql`x.version` : sql`null::int`} as version`.execute(
+      c0.tx.db,
+    );
     if (u.rows.length === 0) return moved;
     moved += u.rows.length;
     if (r.feed) {
@@ -242,13 +271,17 @@ async function moveRows(
 
 /** History rows: the item's name in the label, the reference NULL (batched). */
 async function labelHistory(c0: DeletionCtx, kind: DeletableKind, id: string, name: string): Promise<void> {
+  const label = kind.historyLabel ? await kind.historyLabel(c0, id) : name;
+  const now = c0.clock.now();
   for (const r of kind.refs.filter((x) => x.role === 'history')) {
+    const key = r.key ?? 'id';
     for (;;) {
       const u = await sql`
-        with b as (select id from ${t(r.table)} where ${c(r.column)} = ${id} order by id limit ${BATCH} for update)
-        update ${t(r.table)} as x set ${c(r.label as string)} = coalesce(${sql.ref(`x.${r.label}`)}, ${name}),
+        with b as (select ${c(key)} as k from ${t(r.table)} where ${matches(r, id, now)} order by ${c(key)}
+                   limit ${BATCH} for update)
+        update ${t(r.table)} as x set ${c(r.label as string)} = coalesce(${sql.ref(`x.${r.label}`)}, ${label}),
                                       ${c(r.column)} = null
-          from b where x.id = b.id`.execute(c0.tx.db);
+          from b where ${sql.ref(`x.${key}`)} = b.k`.execute(c0.tx.db);
       if (Number(u.numAffectedRows ?? 0n) < BATCH) break;
     }
   }
@@ -264,6 +297,16 @@ async function eraseItem(
   await labelHistory(c0, kind, id, name);
   for (const r of kind.refs.filter((x) => x.role === 'remove'))
     await sql`delete from ${t(r.table)} where ${c(r.column)} = ${id}`.execute(c0.tx.db);
+  // the feed's `deleted` entry carries the version after the last one (the row is gone)
+  const version = kind.feed
+    ? Number(
+        (
+          await sql<{ v: number }>`select version + 1 as v from ${t(kind.table)} where id = ${id}`.execute(
+            c0.tx.db,
+          )
+        ).rows[0]?.v ?? 1,
+      )
+    : 0;
   try {
     await sql`delete from ${t(kind.table)} where id = ${id}`.execute(c0.tx.db);
   } catch (e) {
@@ -272,6 +315,14 @@ async function eraseItem(
       throw new ProblemError('in_use', { usage: [{ kind: 'other', count: 1, action: 'block' }] });
     throw e;
   }
+  if (kind.feed)
+    await recordChanges(
+      c0.tx,
+      c0.registry,
+      c0.clock,
+      [{ entityType: kind.feed, entityId: id, entityVersion: version, op: 'deleted', origin: 'user' }],
+      c0.correlationId,
+    );
   return ended;
 }
 
@@ -357,6 +408,7 @@ export async function moveAndDelete(
   if (moving.reduce((n, u) => n + u.count, 0) > MOVE_CAP)
     throw new ProblemError('too_many_to_move', { usage: moving });
 
+  await kind.beforeMove?.(c0, id, replacementId);
   const moved = new Map<string, number>();
   for (const r of kind.refs.filter((x) => x.role === 'move' || x.role === 'repoint')) {
     const n = await moveRows(c0, r, id, replacementId, name);
