@@ -5975,7 +5975,7 @@ paths:
       tags: [Authentication]
       summary: Open a read-only operator session from a one-time hand-off code
       description: >
-        For our own operators only (PADR-102 point 11): the operator console mints a one-time code for one support access the
+        For our own operators only: the operator console mints a one-time code for one support access the
         business approved, or one founder look, and opens this CRM in a new window with the code in the URL fragment; the
         staff client sends it here, so it never appears in a URL the server sees. 201 sets the session cookie: a read-only
         session of that business that ends when the access or the look ends. Such a session reads only: every write,
@@ -11872,7 +11872,7 @@ paths:
       tags: [Integrations]
       summary: Whether a new WhatsApp chat makes a lead
       description: >
-        Needs `integrations.view`. On by default (PADR-105, owner 2026-12-30): a new chat from a number with no open lead
+        Needs `integrations.view`. On by default: a new chat from a number with no open lead
         makes a lead, with the source of the website click it matched or "WhatsApp - source unknown"; a number with an open
         lead gets the chat linked to that lead instead, so there are no duplicates.
       responses:
@@ -13244,7 +13244,7 @@ paths:
         a code is known. Limits: per source address before the key is read, then 20 taps a minute per source and website
         (429 with Retry-After); at most 600 taps stored a minute and 20,000 waiting per website (above them nothing is
         stored, still 204).
-        A website in `site_id` mode (PADR-105) takes `{"site_id": "<the site's own visitor id>", "visit": {...}}` instead
+        A website in `site_id` mode takes `{"site_id": "<the site's own visitor id>", "visit": {...}}` instead
         when a WhatsApp link of the business is clicked: the id must match the website's pattern as a whole, else nothing is
         stored and the answer is still 204. Only the SHA-256 of the website and the id is kept, with the visit, for at most 7
         days and at most 3 visits per id; the customer's message that carries the id joins the newest visit recorded before
@@ -13264,7 +13264,7 @@ paths:
             schema:
               type: string
               maxLength: 16384
-              description: 'JSON text: `{"code": "XXXXX-XXXXX", "visit": {...}}`, or for a website in `site_id` mode `{"site_id": "...", "visit": {...}}` (PADR-105).'
+              description: 'JSON text: `{"code": "XXXXX-XXXXX", "visit": {...}}`, or for a website in `site_id` mode `{"site_id": "...", "visit": {...}}`.'
       responses:
         '204':
           description: Taken (or nothing to keep; the two answer alike).
@@ -13932,7 +13932,7 @@ paths:
       summary: Check a website visitor id pattern, and try it on a sample message
       description: >
         Needs `tracking.manage` tenant-wide (403 before the body is read), at most 30 a minute per person (429). The pattern
-        language of PADR-105: letters, digits, `_`, `-`, `:` and `\.`; `\b`, `\d`, `\w`; sets of those such as `[0-9a-z_]` (never
+        language: letters, digits, `_`, `-`, `:` and `\.`; `\b`, `\d`, `\w`; sets of those such as `[0-9a-z_]` (never
         `[^...]`); counts `{m}`, `{m,n}`, `{m,}` (at most 64) or `?`. Every sign it matches is one of `A-Z a-z 0-9 . _ : -`. No
         other sign, groups, `|`, `*`, `+`, an unescaped `.`, look-arounds or flags; at most 200 characters; a part of varying
         length that has another one after it must be followed directly by a fixed part that shares no sign with it; an id is
@@ -15580,7 +15580,7 @@ components:
         version: { type: integer }
         warnings: { type: array, items: { $ref: '#/components/schemas/TrackingWarning' } }
         pattern_warnings:
-          description: A website's write only (PADR-105, review L6), as `TrackingWebsite.pattern_warnings` after the write.
+          description: A website's write only, as `TrackingWebsite.pattern_warnings` after the write.
           type: array
           maxItems: 2
           items: { $ref: '#/components/schemas/TrackingPatternWarning' }
@@ -15628,7 +15628,7 @@ components:
     TrackingWebsiteWhatsapp:
       type: object
       description: >
-        How the tracking script treats WhatsApp on this website (PADR-105). `marked` (the default): only links marked
+        How the tracking script treats WhatsApp on this website. `marked` (the default): only links marked
         `data-crm-whatsapp` get a reference code. `auto`: every WhatsApp link with a phone number (of `numbers` when any are
         listed) and every `window.open` of one gets the code; share links never change. `site_id`: the website already puts
         its own visitor id in the message; the script reads it from `site_id` when a WhatsApp link is clicked and changes no
@@ -17404,7 +17404,7 @@ components:
         first_touch: { $ref: '#/components/schemas/InquiryFirstTouch' }
         website_match:
           description: >
-            PADR-105: the website's own visitor id the lead came with and the WhatsApp reference code its chat or form used, for
+            The website's own visitor id the lead came with and the WhatsApp reference code its chat or form used, for
             staff to look the person up in the other tracker. Only in `GET /v1/inquiries/{id}` read by a person (a staff
             session); left out of lists, stored replays and answers to API clients, and on an older database.
           oneOf:
@@ -17412,7 +17412,7 @@ components:
             - type: 'null'
         returning:
           description: >
-            PADR-105 (owner, 2026-12-30): New or Returning, decided when the lead was made from a chat, a website form or an
+            New or Returning, decided when the lead was made from a chat, a website form or an
             incoming webhook, inside this business only. null for a lead made before it existed or another way. Present
             exactly where `website_match` is.
           oneOf:
@@ -17749,14 +17749,14 @@ components:
         first_touch: { $ref: '#/components/schemas/ConversationFirstTouch' }
         website_match:
           description: >
-            PADR-105, as on the lead. Only in `GET /v1/conversations/{id}` read by a person who may read the thread's message
+            As on the lead. Only in `GET /v1/conversations/{id}` read by a person who may read the thread's message
             bodies at its Location; left out of lists, stored replays and answers to API clients, and on an older database.
           oneOf:
             - $ref: '#/components/schemas/WebsiteMatch'
             - type: 'null'
         returning:
           description: >
-            PADR-105: the New / Returning label of the chat's lead (null when it has none, or when the caller may not see that
+            The New / Returning label of the chat's lead (null when it has none, or when the caller may not see that
             lead). Present exactly where `website_match` is.
           oneOf:
             - $ref: '#/components/schemas/LeadReturning'
@@ -21200,7 +21200,7 @@ components:
     WebsiteTrackingWhatsapp:
       type: object
       description: >
-        How the script treats WhatsApp links (PADR-105). A script that does not know this part behaves as `marked`.
+        How the script treats WhatsApp links. A script that does not know this part behaves as `marked`.
         `site_id.pattern` is the checked pattern as JavaScript reads it (counts closed); the script tests the id it read
         against `^(?:pattern)$`.
       required: [mode, numbers, site_id]

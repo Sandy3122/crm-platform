@@ -11,8 +11,8 @@ What has changed for partners, newest first. A change of wording is not listed.
 - `ChangeEntry`: records moved by a delete come with the origin `settings_move` (change type `updated`); a deleted Referrer comes as a `referrer` entry with the change type `deleted`, the id only.
 - `InquiryStageChange`: `to_stage_id` is null once that stage was deleted; `from_stage_label`, `to_stage_label` and `lost_reason_label` then keep the deleted item's name.
 - `GET /v1/contact-tags` takes `include_counts`: each `ContactTagDefinition` then carries `contact_count`; it needs `contacts.manage`.
-- WhatsApp connections have a Gallabox region. `POST /v1/integrations/whatsapp/connections` takes an optional `region` (`default` or `ae`; the schema `WhatsAppConnectRequest`). `WhatsAppConnection` and `WhatsAppConnectionDetail` carry `region`. New: `PATCH /v1/integrations/whatsapp/connections/{id}` (the schema `WhatsAppConnectionPatch`) changes it and answers 200 with the connection; it needs `integrations.manage`. `ae` is for accounts on Gallabox's UAE servers.
-- New: the lead log. `GET /v1/lead-log` lists every attempt to bring in a lead (website forms, server forms, incoming webhooks, Meta lead ads, and WhatsApp chats that made or joined a lead) and hourly counts of attempts refused or dropped before they were stored, newest first, for at most 90 days at a time (the schemas `LeadLogPage` and `LeadLogRow`). `GET /v1/lead-log/{id}` reads one entry with its timeline, the fields that arrived and where the lead came from (`LeadLogDetail`). Both need `integrations.view`. `POST /v1/lead-log/{id}/send-again` and `POST /v1/lead-log/{id}/dismiss` (`LeadLogSendAgain`, `LeadLogDismiss`) need `integrations.manage`. Ids, codes, counts and times only in the list; a field's value only in the detail, never for a restricted field.
+- WhatsApp connections have a provider region: a new connection takes an optional `region` (`default` or `ae`; the schema `WhatsAppConnectRequest`). `WhatsAppConnection` and `WhatsAppConnectionDetail` carry `region`, and a connection's region can be changed afterwards (the schema `WhatsAppConnectionPatch`; it answers 200 with the connection and needs `integrations.manage`). `ae` is for accounts on the provider's UAE servers.
+- New: the lead log. A list (`/v1/lead-log`, read) gives every attempt to bring in a lead (website forms, server forms, incoming webhooks, Meta lead ads, and WhatsApp chats that made or joined a lead) and hourly counts of attempts refused or dropped before they were stored, newest first, for at most 90 days at a time (the schemas `LeadLogPage` and `LeadLogRow`). Reading one entry (`/v1/lead-log/{id}`) gives it with its timeline, the fields that arrived and where the lead came from (`LeadLogDetail`). Both need `integrations.view`. Sending an entry again and dismissing it (`/v1/lead-log/{id}/send-again` and `/v1/lead-log/{id}/dismiss`, `LeadLogSendAgain`, `LeadLogDismiss`) need `integrations.manage`. Ids, codes, counts and times only in the list; a field's value only in the detail, never for a restricted field.
 
 ## 2026-12-30
 
@@ -24,7 +24,7 @@ What has changed for partners, newest first. A change of wording is not listed.
 - `TrackingWebsite` carries `last_whatsapp_refused_at`: the last click whose id did not match the website's pattern (never the id).
 - `TrackingPatternChecked` may carry `warnings` (`TrackingPatternWarning`: `short_ids`, `digits_only`) for a valid but weak pattern.
 - `TrackingWebsite` carries `pattern_warnings` for its saved pattern, and `TrackingWritten` carries them after a website's write.
-- `GET /v1/integrations/whatsapp/chat-leads` sends the `Allow` header: `GET, PUT` when the caller may switch it (`integrations.manage`), else `GET`.
+- Reading the WhatsApp chat-lead switch (`/v1/integrations/whatsapp/chat-leads`) sends the `Allow` header: `GET, PUT` when the caller may switch it (`integrations.manage`), else `GET`.
 
 ## 2026-12-26
 
