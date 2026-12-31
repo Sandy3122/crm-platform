@@ -27,6 +27,7 @@ import {
   type DeletionRef,
   defineDeletable,
 } from '../platform/deletion/index.ts';
+import type { FieldOwners } from '../platform/fields/deletion.ts';
 import type { PipelineContext } from '../platform/http/auth.ts';
 import type { SettingDeletionRoute } from '../platform/http/routes/setting-deletion.ts';
 import { enqueueRollupRebuild } from '../platform/reporting/index.ts';
@@ -447,3 +448,11 @@ export function settingDeletionRoutes(): SettingDeletionRoute[] {
     { base: '/v1/contact-tags', permission: 'contacts.manage', kind: tagDeletable() },
   ];
 }
+
+/** Which table holds the custom values of each record type (a custom field's delete moves or counts them, PADR-107 point 7). */
+export const FIELD_OWNERS: FieldOwners = {
+  contact: { table: 'contact.contact', feed: 'contact' },
+  company: { table: 'company.company', feed: 'company' },
+  inquiry: { table: 'inquiry.inquiry', feed: 'inquiry' },
+  deal: { table: 'deal.deal', feed: 'deal' },
+};
