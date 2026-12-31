@@ -5,10 +5,13 @@
 // after archiving); "Required" applies to new and edited records only, existing records are not changed; a choice is
 // never deleted, only retired (stored values stay readable, nobody can pick it again); archiving is one way (saved values are kept but no longer shown on records), and this page
 // does NOT check which workflows, saved views or API clients still use the field, so the dialog warns in words.
+// Delete (PADR-107 point 7) opens the shared Delete dialog: a field no record holds a value in is deleted at once (its code
+// stays taken); a field with values offers two ways only: move the values into another live field of the same type (each
+// choice mapped), then delete, or archive it. A choice in use moves its records to another choice of the same field first.
 
 import { useQuery } from '@tanstack/react-query';
-import { Archive, ListPlus, Pencil, SlidersHorizontal } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Archive, ListPlus, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
@@ -23,8 +26,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { entityLabel } from '@/nav/labels';
 import { ConfirmDialog } from '@/records/confirm-dialog';
+import { DeleteDialog } from '@/records/delete-dialog';
 import { EmptyPlace } from '@/records/display';
-import { SelectField } from '@/records/form-fields';
+import { NONE, SelectField } from '@/records/form-fields';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
 import { RecordList } from '@/records/record-states';
 import { lower, num, t } from '@/records/t';
@@ -413,18 +417,28 @@ function EditForm({ def, onClose }: { def: Def; onClose: () => void }) {
                   'A retired choice stays on the records that have it, but nobody can pick it again.',
                 )}
               </p>
-              {active.map((o) => (
-                <Checkbox
-                  key={o.id}
-                  isSelected={retire.includes(o.id)}
-                  onChange={(on) => {
-                    setRetire((all) => (on ? [...all, o.id] : all.filter((x) => x !== o.id)));
-                    touch();
-                  }}
-                >
-                  {o.label}
-                </Checkbox>
-              ))}
+              <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+                {t(
+                  'settings.fields.deleteChoice.help',
+                  'Records that hold a deleted choice move to another choice first. History keeps its name.',
+                )}
+              </p>
+              <div className="flex flex-col gap-1" tabIndex={-1} data-option-list={def.id}>
+                {active.map((o) => (
+                  <div key={o.id} className="flex items-center justify-between gap-2">
+                    <Checkbox
+                      isSelected={retire.includes(o.id)}
+                      onChange={(on) => {
+                        setRetire((all) => (on ? [...all, o.id] : all.filter((x) => x !== o.id)));
+                        touch();
+                      }}
+                    >
+                      {o.label}
+                    </Checkbox>
+                    <OptionDelete def={def} option={o} live={active} />
+                  </div>
+                ))}
+              </div>
               {active
                 .filter((o) => retire.includes(o.id))
                 .map((o) => (
@@ -456,11 +470,220 @@ function EditForm({ def, onClose }: { def: Def; onClose: () => void }) {
   );
 }
 
-function RowActions({ def }: { def: Def }) {
+/** Delete one choice of a field: its records move to another live choice of the same field first. */
+function OptionDelete({
+  def,
+  option,
+  live,
+}: {
+  def: Def;
+  option: Def['options'][number];
+  live: readonly Def['options'][number][];
+}) {
+  const [open, setOpen] = useState(false);
+  const path = { id: def.id, option_id: option.id };
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        onPress={() => setOpen(true)}
+        aria-label={t('settings.fields.deleteChoice.named', 'Delete choice {name}', { name: option.label })}
+      >
+        <Icon icon={Trash2} name="Trash2" className="size-4" />
+        {t('settings.fields.delete', 'Delete')}
+      </Button>
+      <DeleteDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        name={option.label}
+        thing={t('settings.fields.choiceThing', 'choice')}
+        resource={RESOURCE}
+        usage={{
+          key: [RESOURCE, def.id, option.id],
+          load: () =>
+            api().GET('/v1/custom-field-definitions/{id}/options/{option_id}/usage', { params: { path } }),
+        }}
+        remove={(h) =>
+          api().DELETE('/v1/custom-field-definitions/{id}/options/{option_id}', {
+            params: { path, header: { 'Idempotency-Key': h.idempotencyKey } },
+          })
+        }
+        move={{
+          label: t('settings.fields.deleteChoice.to', 'Give those records the choice'),
+          options: live.filter((o) => o.id !== option.id).map((o) => ({ id: o.id, label: o.label })),
+          send: (to, _extra, h) =>
+            api().POST('/v1/custom-field-definitions/{id}/options/{option_id}/move-and-delete', {
+              params: { path, header: { 'Idempotency-Key': h.idempotencyKey } },
+              body: { replacement_id: to },
+            }),
+        }}
+        fallbackFocus={() => document.querySelector<HTMLElement>(`[data-option-list="${def.id}"]`)}
+      />
+    </>
+  );
+}
+
+/** Each choice of this field mapped to a live choice of the other one; a choice with the same name is picked for you. */
+function OptionMap({
+  from,
+  to,
+  map,
+  onChange,
+}: {
+  from: Def;
+  to: Def | undefined;
+  map: Record<string, string>;
+  onChange: (map: Record<string, string>) => void;
+}) {
+  // a field picked to move into starts from the choices with the same names
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when another field is picked
+  useEffect(() => {
+    if (from.field_type === 'choice') onChange(sameNames(from, to));
+  }, [to?.id]);
+  if (!to || from.field_type !== 'choice') return null;
+  const targets = to.options.filter((o) => !o.retired).map((o) => ({ id: o.id, label: o.label }));
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
+        {t('settings.fields.delete.map', 'Where each choice goes')}
+      </legend>
+      {from.options.map((o) => (
+        <SelectField
+          key={o.id}
+          name={`option_map.${o.id}`}
+          label={t('settings.fields.delete.mapOne', '“{name}” becomes', { name: o.label })}
+          value={map[o.id] ?? NONE}
+          options={targets}
+          placeholder={t('delete.move.pick', 'Pick one')}
+          onChange={(v) => onChange({ ...map, [o.id]: v })}
+        />
+      ))}
+    </fieldset>
+  );
+}
+
+/** the choices of `to` with the same name as those of `from` (letter case aside), as a starting map */
+function sameNames(from: Def, to: Def | undefined): Record<string, string> {
+  if (!to) return {};
+  const byLabel = new Map(to.options.filter((o) => !o.retired).map((o) => [o.label.toLowerCase(), o.id]));
+  return Object.fromEntries(
+    from.options.flatMap((o) => {
+      const hit = byLabel.get(o.label.toLowerCase());
+      return hit ? [[o.id, hit]] : [];
+    }),
+  );
+}
+
+function FieldDelete({
+  def,
+  rows,
+  open,
+  onClose,
+  archive,
+}: {
+  def: Def;
+  rows: readonly Def[];
+  open: boolean;
+  onClose: () => void;
+  archive: ReturnType<typeof usePatch>;
+}) {
+  const [map, setMap] = useState<Record<string, string>>({});
+  const candidates = rows.filter(
+    (r) => r.id !== def.id && r.status === 'active' && r.field_type === def.field_type,
+  );
+  const byId = (id: string) => candidates.find((r) => r.id === id);
+  return (
+    <DeleteDialog
+      open={open}
+      onClose={onClose}
+      name={def.label}
+      thing={t('settings.fields.thing', 'field')}
+      resource={RESOURCE}
+      usage={{
+        key: [RESOURCE, def.id],
+        load: () =>
+          api().GET('/v1/custom-field-definitions/{id}/usage', { params: { path: { id: def.id } } }),
+      }}
+      // a plain delete refuses only stored values (and the blockers); drafts and saved views stop using it
+      refusesDelete={(u) => u.kind === 'stored_values'}
+      remove={(h) =>
+        api().DELETE('/v1/custom-field-definitions/{id}', {
+          params: { path: { id: def.id }, header: { 'Idempotency-Key': h.idempotencyKey } },
+        })
+      }
+      move={{
+        label: t('settings.fields.delete.to', 'Move the values into'),
+        options: candidates.map((r) => ({ id: r.id, label: r.label })),
+        extra: (to) => <OptionMap from={def} to={byId(to)} map={map} onChange={setMap} />,
+        send: (to, _extra, h) =>
+          api().POST('/v1/custom-field-definitions/{id}/move-values-and-delete', {
+            params: { path: { id: def.id }, header: { 'Idempotency-Key': h.idempotencyKey } },
+            body: {
+              replacement_id: to,
+              ...(def.field_type === 'choice'
+                ? { option_map: Object.fromEntries(Object.entries(map).filter(([, v]) => v !== NONE)) }
+                : {}),
+            },
+          }),
+      }}
+      {...(def.status === 'active'
+        ? {
+            instead: {
+              moveLabel: t(
+                'settings.fields.delete.wayMove',
+                'Move the values into another field, then delete',
+              ),
+              choiceLabel: t('settings.fields.delete.wayArchive', 'Archive the field instead'),
+              help: t(
+                'settings.fields.delete.wayArchive.help',
+                'The values are kept but no longer shown on records, and nobody can add or change them.',
+              ),
+              confirmLabel: t('settings.fields.archive.confirm', 'Archive field'),
+              pendingLabel: t('settings.fields.archiving', 'Archiving…'),
+              write: archive,
+              run: async () => {
+                const done = await archive.submit({ status: 'archived' });
+                if (done) toast(t('settings.fields.archived', 'Field archived'));
+                return done !== null;
+              },
+            },
+          }
+        : {})}
+      fallbackFocus={() => document.querySelector<HTMLElement>('h1[tabindex="-1"]')}
+    />
+  );
+}
+
+function RowActions({ def, rows }: { def: Def; rows: readonly Def[] }) {
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const write = usePatch(def);
-  if (def.status === 'archived') return null;
+  const deleteButton = (
+    <Button
+      variant="ghost"
+      size="sm"
+      onPress={() => {
+        write.reset();
+        setDeleting(true);
+      }}
+      aria-label={t('settings.fields.delete.named', 'Delete {name}', { name: def.label })}
+    >
+      <Icon icon={Trash2} name="Trash2" className="size-4" />
+      {t('settings.fields.delete', 'Delete')}
+    </Button>
+  );
+  const deleteDialog = (
+    <FieldDelete def={def} rows={rows} open={deleting} onClose={() => setDeleting(false)} archive={write} />
+  );
+  if (def.status === 'archived')
+    return (
+      <div className="flex items-center justify-end gap-1">
+        {deleteButton}
+        {deleteDialog}
+      </div>
+    );
   return (
     <div className="flex items-center justify-end gap-1">
       <Button
@@ -481,6 +704,8 @@ function RowActions({ def }: { def: Def }) {
         <Icon icon={Archive} name="Archive" className="size-4" />
         {t('settings.fields.archive', 'Archive')}
       </Button>
+      {deleteButton}
+      {deleteDialog}
       <FormSheet
         open={editing}
         onClose={() => setEditing(false)}
@@ -521,9 +746,11 @@ function RowActions({ def }: { def: Def }) {
 
 export function Component() {
   const [entity, setEntity] = useState<Entity>('contact');
+  // a deleted field takes its Delete button with it: focus goes to the page heading
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [creating, setCreating] = useState(false);
   const query = useDefinitions(entity);
-  const rows = query.data ?? [];
+  const rows = useMemo(() => query.data ?? [], [query.data]);
   const columns = useMemo<ColumnDef<Def>[]>(
     () => [
       {
@@ -589,10 +816,10 @@ export function Component() {
         header: () => <span className="sr-only">{t('settings.fields.col.actions', 'Actions')}</span>,
         enableSorting: false,
         meta: { align: 'end' },
-        cell: ({ row }) => <RowActions def={row.original} />,
+        cell: ({ row }) => <RowActions def={row.original} rows={rows} />,
       },
     ],
-    [],
+    [rows],
   );
   const things = lower(entityLabel(entity, 'many'));
   return (
@@ -604,6 +831,7 @@ export function Component() {
         { things },
       )}
       {...(query.status === 'success' ? { count: rows.length } : {})}
+      headingRef={headingRef}
       actions={
         <Button onPress={() => setCreating(true)}>
           <Icon icon={ListPlus} name="ListPlus" className="size-4" />
