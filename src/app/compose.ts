@@ -103,6 +103,7 @@ import { clientUsageWriter, registerClientUsagePurge } from '../platform/http/cl
 import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
 import { registerLocationDeletionRoutes } from '../platform/http/routes/location-deletion.ts';
+import { registerSettingDeletionRoutes } from '../platform/http/routes/setting-deletion.ts';
 import { type ApiServer, buildServer, passkeySite } from '../platform/http/server.ts';
 import type { IdentityProvider } from '../platform/identity/index.ts';
 import { createInviteService, type InviteService } from '../platform/identity/invite.ts';
@@ -156,6 +157,7 @@ import { googleOAuthClientOf, registerAdResults } from './ad-results.ts';
 import { registerBillingNotices } from './billing-notices.ts';
 import { createBookingReplyWiring } from './booking-reply.ts';
 import { locationDeletable } from './deletion.ts';
+import { settingDeletionRoutes } from './deletion-settings.ts';
 import { feedRules } from './feed-rules.ts';
 import { registerFieldIndexBackfill } from './field-index.ts';
 import { googleSendingOn } from './google-ad-senders.ts';
@@ -716,6 +718,8 @@ export function composeApi(deps: {
   });
   // M15-DEL1 (PADR-107): what uses a Location, delete it, or move everything to another one and delete it
   registerLocationDeletionRoutes(server.app, server.pipeline, { clock, registry, kind: locationDeletable() });
+  // M15-DEL2 (PADR-107): stages, lost reasons, sources, Referrers, products and contact tags: usage, delete, move and delete
+  registerSettingDeletionRoutes(server.app, server.pipeline, { clock, registry }, settingDeletionRoutes());
   // the notification types and their cutover controls (M6-12): protected system workflows, changed only here
   registerNotificationRoutes(server.app, server.pipeline, { clock, registry });
   // POST /v1/search (M3-01): Contacts first, through the one search layer. M8-08: the autocomplete; both spend from the
