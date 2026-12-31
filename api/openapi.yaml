@@ -934,7 +934,7 @@ paths:
       tags: [Workflows]
       summary: Delete an automation
       description: >
-        Needs `workflows.manage` (PADR-107); a published (active or paused) automation is archived first in the same call, which
+        Needs `workflows.manage`; a published (active or paused) automation is archived first in the same call, which
         also needs `workflows.publish`, and its waiting runs end with reason `workflow_deleted` (`ended_runs` says how many, so
         how many messages will not be sent). A draft or an archived one is deleted at once. Its runs stay in the reports under
         its name. A built-in automation (a notification type's) answers 409 `built_in`; one a notification type points at 409
@@ -1505,7 +1505,7 @@ paths:
       tags: [Locations]
       summary: Delete a Location nothing uses
       description: >
-        Needs `locations.manage` for the whole tenant (PADR-107). Erases the Location with its own settings (hours, closures,
+        Needs `locations.manage` for the whole tenant. Erases the Location with its own settings (hours, closures,
         locale, booking rule) when no current record uses it. Otherwise 409 `in_use` with `usage`: counts per kind (`contacts`,
         `leads`, `deals`, `tasks`, `conversations`, `past_bookings`, `draft_automations`, `saved_views`, `location_access`, ...),
         never a name; `action` says whether `move-and-delete` moves them (`move`), removes them with it (`remove`) or they must be
@@ -1536,7 +1536,7 @@ paths:
       tags: [Locations]
       summary: What uses a Location
       description: >
-        Needs `locations.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from (PADR-107), kinds and
+        Needs `locations.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and
         counts only. An empty list: the Location can be deleted at once (unless it is the last one). Another tenant's Location
         answers 404 like an unknown one. Never cached.
       parameters:
@@ -1562,7 +1562,7 @@ paths:
       tags: [Locations]
       summary: Move everything to another Location, then delete this one
       description: >
-        Needs `locations.manage` for the whole tenant (PADR-107). In one transaction: every current record (Contacts, leads,
+        Needs `locations.manage` for the whole tenant. In one transaction: every current record (Contacts, leads,
         Deals, tasks, conversations, lead sources, Facebook pages, ad result rules, booking resources, past bookings) moves to
         `replacement_location_id`; draft automations, saved views and form maps that name the Location are re-pointed; access
         rights held only at this Location are removed with it, and given again at the replacement when `grant_same_access` is
@@ -1669,6 +1669,10 @@ paths:
         - name: include_retired
           in: query
           schema: { type: boolean, default: false }
+        - name: include_counts
+          in: query
+          description: Adds `contact_count` to each tag (for the tags screen); needs `contacts.manage` for the whole tenant.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: The tenant's tags
@@ -1715,9 +1719,9 @@ paths:
       tags: [Contacts]
       summary: Rename or retire a tag
       description: >
-        Needs `contacts.manage` for the whole tenant. The label and the retired flag are all that change; nothing
-        deletes a tag, because a deleted one would quietly change what every saved view and published workflow means.
-        A retired tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
+        Needs `contacts.manage` for the whole tenant. The label (a rename) and the retired flag are all that change here;
+        `DELETE` and `move-and-delete` delete a tag, refused while a published automation names it. A retired
+        tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
       parameters:
         - name: id
           in: path
@@ -1744,6 +1748,104 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteContactTag
+      tags: [Contacts]
+      summary: Delete a tag nothing uses
+      description: >
+        Needs `contacts.manage` for the whole tenant. Erases the tag when nothing current uses it. Otherwise
+        409 `in_use` with `usage`, counts per kind: `contacts` move as in a merge (each Contact carries the replacement
+        once: the union, no duplicates); `draft_automations` and `saved_views` are re-pointed; `published_automations`
+        block. Each Contact that changed gets a new version and an `updated` feed entry with origin `settings_move`.
+        Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No
+        business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than
+        this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/contact-tags/{id}/usage:
+    get:
+      operationId: getContactTagUsage
+      tags: [Contacts]
+      summary: What uses a tag
+      description: >
+        Needs `contacts.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from,
+        kinds and counts only. An empty list: the tag can be deleted at once. Another tenant's item answers 404 like an
+        unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/contact-tags/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteContactTag
+      tags: [Contacts]
+      summary: Move everything to another tag, then delete this one
+      description: >
+        Needs `contacts.manage` for the whole tenant. In one transaction every current record moves to
+        `replacement_id` and the tag is erased: `contacts` move as in a merge (each Contact carries the replacement
+        once: the union, no duplicates); `draft_automations` and `saved_views` are re-pointed; `published_automations`
+        block. Each Contact that changed gets a new version and an `updated` feed entry with origin `settings_move`. The
+        replacement is a tag that is not retired; otherwise 422 `target_invalid`. Refused, with nothing changed: 409
+        `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the tag itself as its
+        replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement
+        answers 404 like an unknown one. No business event is emitted and no automation starts. 503
+        `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/contacts:
     get:
       operationId: listContacts
@@ -4538,6 +4640,103 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteProduct
+      tags: [Deals]
+      summary: Delete a product nothing uses
+      description: >
+        Needs `deals.manage` for the whole tenant. Erases the product when nothing current uses it. Otherwise
+        409 `in_use` with `usage`, counts per kind: Open and lost `deals` move; `draft_automations` and `saved_views`
+        are re-pointed; `published_automations` block. A won Deal is history: it keeps the product's name
+        (`product_name`) with the reference set to null. Kinds and counts only, never a name. Another tenant's item or
+        replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503
+        `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/products/{id}/usage:
+    get:
+      operationId: getProductUsage
+      tags: [Deals]
+      summary: What uses a product
+      description: >
+        Needs `deals.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds
+        and counts only. An empty list: the product can be deleted at once. Another tenant's item answers 404 like an
+        unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/products/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteProduct
+      tags: [Deals]
+      summary: Move everything to another product, then delete this one
+      description: >
+        Needs `deals.manage` for the whole tenant. In one transaction every current record moves to
+        `replacement_id` and the product is erased: Open and lost `deals` move; `draft_automations` and `saved_views`
+        are re-pointed; `published_automations` block. A won Deal is history: it keeps the product's name
+        (`product_name`) with the reference set to null. The replacement is an active product; otherwise 422
+        `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409
+        `too_many_to_move` above 10,000 records; the product itself as its replacement is 422 `target_invalid`. Kinds
+        and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business
+        event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this
+        build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/contacts/{id}/deals:
     get:
       operationId: listContactDeals
@@ -4694,6 +4893,106 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteInquiryStage
+      tags: [Inquiry settings]
+      summary: Delete a stage nothing uses
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. Erases the stage when nothing current uses it.
+        Otherwise 409 `in_use` with `usage`, counts per kind: `leads` and `ad_result_rules` move; `draft_automations`
+        and `saved_views` are re-pointed; the stage's roles (`initial_stage`, `inactivity_target`) pass to the
+        replacement; `running_bulk_changes` and `published_automations` block. Stage history, finished bulk changes and
+        ad results sent keep the stage's name (`*_label`) with the reference set to null. Each moved lead gets a stage
+        history row with origin `settings_move`, which stage-transition reports skip. Kinds and counts only, never a
+        name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no
+        automation starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-stages/{id}/usage:
+    get:
+      operationId: getInquiryStageUsage
+      tags: [Inquiry settings]
+      summary: What uses a stage
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the stage can be deleted at once. Another tenant's item
+        answers 404 like an unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-stages/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteInquiryStage
+      tags: [Inquiry settings]
+      summary: Move everything to another stage, then delete this one
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves
+        to `replacement_id` and the stage is erased: `leads` and `ad_result_rules` move; `draft_automations` and
+        `saved_views` are re-pointed; the stage's roles (`initial_stage`, `inactivity_target`) pass to the replacement;
+        `running_bulk_changes` and `published_automations` block. Stage history, finished bulk changes and ad results
+        sent keep the stage's name (`*_label`) with the reference set to null. Each moved lead gets a stage history row
+        with origin `settings_move`, which stage-transition reports skip. The replacement is live and of the same
+        category (so a move never reopens or closes a lead); otherwise 422 `target_invalid`. Refused, with nothing
+        changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the stage
+        itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or
+        replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503
+        `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/inquiry-lost-reasons:
     get:
       operationId: listInquiryLostReasons
@@ -4793,6 +5092,101 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteInquiryLostReason
+      tags: [Inquiry settings]
+      summary: Delete a lost reason nothing uses
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. Erases the lost reason when nothing current
+        uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `leads` move; `draft_automations` and
+        `saved_views` are re-pointed; `running_bulk_changes` and `published_automations` block. Stage history and
+        finished bulk changes keep the lost reason's name. Kinds and counts only, never a name. Another tenant's item or
+        replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503
+        `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-lost-reasons/{id}/usage:
+    get:
+      operationId: getInquiryLostReasonUsage
+      tags: [Inquiry settings]
+      summary: What uses a lost reason
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the lost reason can be deleted at once. Another tenant's item
+        answers 404 like an unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-lost-reasons/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteInquiryLostReason
+      tags: [Inquiry settings]
+      summary: Move everything to another lost reason, then delete this one
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves
+        to `replacement_id` and the lost reason is erased: `leads` move; `draft_automations` and `saved_views` are
+        re-pointed; `running_bulk_changes` and `published_automations` block. Stage history and finished bulk changes
+        keep the lost reason's name. The replacement is a live lost reason; otherwise 422 `target_invalid`. Refused,
+        with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records;
+        the lost reason itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another
+        tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation
+        starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/inquiry-sources:
     get:
       operationId: listInquirySources
@@ -4893,6 +5287,103 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteInquirySource
+      tags: [Inquiry settings]
+      summary: Delete a source nothing uses
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. Erases the source when nothing current uses it.
+        Otherwise 409 `in_use` with `usage`, counts per kind: `draft_automations` and `saved_views` are re-pointed;
+        `published_automations` block. A lead's first touch is written once: it is history and keeps the source's name,
+        so a source used only by first touches is deleted at once. First touches keep the source's name (`source_label`)
+        with the reference set to null. Kinds and counts only, never a name. Another tenant's item or replacement
+        answers 404 like an unknown one. No business event is emitted and no automation starts. 503
+        `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-sources/{id}/usage:
+    get:
+      operationId: getInquirySourceUsage
+      tags: [Inquiry settings]
+      summary: What uses a source
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the source can be deleted at once. Another tenant's item
+        answers 404 like an unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/inquiry-sources/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteInquirySource
+      tags: [Inquiry settings]
+      summary: Move everything to another source, then delete this one
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves
+        to `replacement_id` and the source is erased: `draft_automations` and `saved_views` are re-pointed;
+        `published_automations` block. A lead's first touch is written once: it is history and keeps the source's name,
+        so a source used only by first touches is deleted at once. First touches keep the source's name (`source_label`)
+        with the reference set to null. The replacement is a live source; otherwise 422 `target_invalid`. Refused, with
+        nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the
+        source itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's
+        item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503
+        `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/referrers:
     get:
       operationId: listReferrers
@@ -5000,6 +5491,108 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteReferrer
+      tags: [Inquiry settings]
+      summary: Delete a Referrer nothing uses
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. Erases the Referrer when nothing current uses
+        it. Otherwise 409 `in_use` with `usage`, counts per kind: `leads` move (each with a referrer history row, origin
+        `settings_move`); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. The
+        Contact or Company behind the Referrer stays. Referrer history keeps who it was (`contact:<id>` or
+        `company:<id>`), never a name: the name is read live, so erasing that person still removes it. Frozen referral
+        periods keep their ids and amounts. The change feed gets a `referrer` entry with change type `deleted`, the id
+        only. A person Referrer outside the caller's Contact scope answers 404. Kinds and counts only, never a name.
+        Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no
+        automation starts. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/referrers/{id}/usage:
+    get:
+      operationId: getReferrerUsage
+      tags: [Inquiry settings]
+      summary: What uses a Referrer
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the Referrer can be deleted at once. Another tenant's item
+        answers 404 like an unknown one. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/referrers/{id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteReferrer
+      tags: [Inquiry settings]
+      summary: Move everything to another Referrer, then delete this one
+      description: >
+        Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves
+        to `replacement_id` and the Referrer is erased: `leads` move (each with a referrer history row, origin
+        `settings_move`); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. The
+        Contact or Company behind the Referrer stays. Referrer history keeps who it was (`contact:<id>` or
+        `company:<id>`), never a name: the name is read live, so erasing that person still removes it. Frozen referral
+        periods keep their ids and amounts. The change feed gets a `referrer` entry with change type `deleted`, the id
+        only. A person Referrer outside the caller's Contact scope answers 404. The replacement is an active Referrer;
+        otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409
+        `too_many_to_move` above 10,000 records; the Referrer itself as its replacement is 422 `target_invalid`. Kinds
+        and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business
+        event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this
+        build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMoved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/inquiries/bulk/preview:
     post:
       operationId: previewInquiryBulk
@@ -5784,6 +6377,203 @@ paths:
         '428': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteCustomFieldDefinition
+      tags: [Custom fields]
+      summary: Delete a custom field that holds no values
+      description: >
+        Needs `custom_fields.manage` (checked first) and, for a sensitive or health field, its data permission (403
+        after the 404). a field with no stored values gets the status
+        `purged` at once and is hidden everywhere; its key stays reserved (keys are never reused). A field with stored
+        values answers 409 `in_use` (`stored_values`): move the values (`move-values-and-delete`) or archive it (PATCH
+        `status: archived`); there is no delete with values. A published automation that names it blocks (409 `in_use`,
+        `published_automations`); a draft or a saved view that names it fails closed, as with an archived field. A field
+        another system owns answers 409 `built_in`. Another tenant's field answers 404 like an unknown one.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Purged. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/custom-field-definitions/{id}/usage:
+    get:
+      operationId: getCustomFieldDefinitionUsage
+      tags: [Custom fields]
+      summary: What uses a custom field
+      description: >
+        Needs `custom_fields.manage` and the field's data permission. Counts only: `stored_values` (records holding a
+        value), `draft_automations`, `saved_views`, `published_automations`. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/custom-field-definitions/{id}/move-values-and-delete:
+    post:
+      operationId: moveCustomFieldValuesAndDelete
+      tags: [Custom fields]
+      summary: Move every stored value into another field, then delete this one
+      description: >
+        Needs `custom_fields.manage` and the data permission of both fields. In one transaction every
+        stored value moves into `replacement_id` (a live field of the same record type and field type, not unique), each
+        option in use mapped through `option_map` (this field's option id to a live option of the replacement; an option
+        in use without a mapping is 400 `option_unmapped`), then this field is purged. Moved records get a new version
+        and an `updated` feed entry with origin `settings_move`; drafts and saved views are re-pointed. Refused, with
+        nothing changed: 409 `in_use` (`records_with_both_fields`, `values_not_valid_there`, `published_automations`);
+        409 `too_many_to_move` above 10,000 records; 422 `target_invalid` for a replacement of another type, record
+        type, archived, unique, or this field. Another tenant's field answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomFieldMoveValues' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMovedOnly' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/custom-field-definitions/{id}/options/{option_id}:
+    delete:
+      operationId: deleteCustomFieldOption
+      tags: [Custom fields]
+      summary: Delete an option nothing uses
+      description: >
+        Needs `custom_fields.manage` and the field's data permission. An option that no record holds
+        and no automation or saved view names is hidden from every picker and from the settings list; it keeps its label
+        for history and reports. Otherwise 409 `in_use` with counts. The last live option of a required field is 400
+        `last_live_option`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: option_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/custom-field-definitions/{id}/options/{option_id}/usage:
+    get:
+      operationId: getCustomFieldOptionUsage
+      tags: [Custom fields]
+      summary: What uses an option
+      description: >
+        Needs `custom_fields.manage` and the field's data permission. Counts only. Never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: option_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The counts per kind
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingUsage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/custom-field-definitions/{id}/options/{option_id}/move-and-delete:
+    post:
+      operationId: moveAndDeleteCustomFieldOption
+      tags: [Custom fields]
+      summary: Move an option's values to another option, then delete it
+      description: >
+        Needs `custom_fields.manage` and the field's data permission. Every record holding the option
+        gets `replacement_id` (a live option of the same field, not itself: 422 `target_invalid` otherwise), drafts and
+        saved views are re-pointed, then the option is hidden (it keeps its label for history). A published automation
+        naming it blocks (409 `in_use`); 409 `too_many_to_move` above 10,000 records.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: option_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingMoveAndDelete' }
+      responses:
+        '200':
+          description: Moved and deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingMovedOnly' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/custom-field-settings:
     get:
       operationId: getCustomFieldSettings
@@ -16409,7 +17199,7 @@ components:
         detail: { type: string }
         usage:
           type: array
-          description: '`in_use` and `too_many_to_move` only (PADR-107): what still uses the item, per kind.'
+          description: '`in_use` and `too_many_to_move` only: what still uses the item, per kind.'
           items: { $ref: '#/components/schemas/UsageCount' }
         merged_into: { type: string, format: uuid, description: 'record_merged only: the surviving record.' }
         errors:
@@ -16677,7 +17467,13 @@ components:
       properties:
         id: { type: string, format: uuid }
         from_stage_id: { type: [string, 'null'], format: uuid }
-        to_stage_id: { type: string, format: uuid }
+        to_stage_id:
+          type: [string, 'null']
+          format: uuid
+          description: Null once the stage was deleted; `to_stage_label` then keeps its name.
+        from_stage_label: { type: string, description: 'A deleted stage''s name, only when from_stage_id is null because of it.' }
+        to_stage_label: { type: string, description: 'A deleted stage''s name, only when to_stage_id is null.' }
+        lost_reason_label: { type: string, description: 'A deleted lost reason''s name, only when lost_reason_id is null because of it.' }
         outcome: { type: string, enum: [open, won, lost] }
         outcome_reason: { type: [string, 'null'], enum: [explicit, inactivity, automation, null] }
         lost_reason_id: { type: [string, 'null'], format: uuid }
@@ -17442,7 +18238,7 @@ components:
       type: object
       required: [kind, count, action]
       additionalProperties: false
-      description: One kind of record that uses an item being deleted (PADR-107). Counts only, never a name.
+      description: One kind of record that uses an item being deleted. Counts only, never a name.
       properties:
         kind: { type: string, description: 'A snake_case code: contacts, leads, future_bookings, published_automations, ...' }
         count: { type: integer, minimum: 1 }
@@ -17450,6 +18246,42 @@ components:
           type: string
           enum: [move, remove, block]
           description: '`move`: move-and-delete moves them; `remove`: they go with the item; `block`: change them first.'
+    SettingUsage:
+      type: object
+      required: [usage]
+      additionalProperties: false
+      properties:
+        usage: { type: array, items: { $ref: '#/components/schemas/UsageCount' } }
+    SettingMoveAndDelete:
+      type: object
+      required: [replacement_id]
+      additionalProperties: false
+      properties:
+        replacement_id: { type: string, description: 'The item of the same kind that takes this one''s place.' }
+    SettingMoved:
+      type: object
+      required: [moved, removed]
+      additionalProperties: false
+      properties:
+        moved: { type: array, items: { $ref: '#/components/schemas/UsageCount' } }
+        removed: { type: array, items: { $ref: '#/components/schemas/UsageCount' } }
+    SettingMovedOnly:
+      type: object
+      required: [moved]
+      additionalProperties: false
+      properties:
+        moved: { type: array, items: { $ref: '#/components/schemas/UsageCount' } }
+    CustomFieldMoveValues:
+      type: object
+      required: [replacement_id]
+      additionalProperties: false
+      properties:
+        replacement_id: { type: string }
+        option_map:
+          type: object
+          maxProperties: 100
+          description: A choice field only - this field's option id to a live option id of the replacement.
+          additionalProperties: { type: string }
     LocationUsage:
       type: object
       required: [usage]
@@ -19778,6 +20610,7 @@ components:
         code: { type: string, description: 'Permanent, lower case, digits and underscores.' }
         label: { type: string, maxLength: 60 }
         retired: { type: boolean, description: 'Retired: cannot be added any more; stays on the people who carry it.' }
+        contact_count: { type: integer, description: 'How many Contacts carry it; only with `include_counts`.' }
     ContactTagDefinitionList:
       type: object
       required: [data]

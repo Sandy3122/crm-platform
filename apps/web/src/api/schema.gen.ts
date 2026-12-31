@@ -392,7 +392,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an automation
-         * @description Needs `workflows.manage` (PADR-107); a published (active or paused) automation is archived first in the same call, which also needs `workflows.publish`, and its waiting runs end with reason `workflow_deleted` (`ended_runs` says how many, so how many messages will not be sent). A draft or an archived one is deleted at once. Its runs stay in the reports under its name. A built-in automation (a notification type's) answers 409 `built_in`; one a notification type points at 409 `in_use`. While published versions cannot be erased by the application (the database check keeps them append-only), an automation that was ever published answers 409 `in_use` with kind `published_versions`. A starter automation that was deleted is never seeded again. Another tenant's automation answers 404 like an unknown one.
+         * @description Needs `workflows.manage`; a published (active or paused) automation is archived first in the same call, which also needs `workflows.publish`, and its waiting runs end with reason `workflow_deleted` (`ended_runs` says how many, so how many messages will not be sent). A draft or an archived one is deleted at once. Its runs stay in the reports under its name. A built-in automation (a notification type's) answers 409 `built_in`; one a notification type points at 409 `in_use`. While published versions cannot be erased by the application (the database check keeps them append-only), an automation that was ever published answers 409 `in_use` with kind `published_versions`. A starter automation that was deleted is never seeded again. Another tenant's automation answers 404 like an unknown one.
          */
         delete: operations["deleteWorkflow"];
         options?: never;
@@ -665,7 +665,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a Location nothing uses
-         * @description Needs `locations.manage` for the whole tenant (PADR-107). Erases the Location with its own settings (hours, closures, locale, booking rule) when no current record uses it. Otherwise 409 `in_use` with `usage`: counts per kind (`contacts`, `leads`, `deals`, `tasks`, `conversations`, `past_bookings`, `draft_automations`, `saved_views`, `location_access`, ...), never a name; `action` says whether `move-and-delete` moves them (`move`), removes them with it (`remove`) or they must be changed first (`block`: `future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`). The last Location answers 409 `last_location`. History (sent messages) keeps the Location's name. Another tenant's Location answers 404 like an unknown one. 503 `schema_out_of_range` while the database is older than this build.
+         * @description Needs `locations.manage` for the whole tenant. Erases the Location with its own settings (hours, closures, locale, booking rule) when no current record uses it. Otherwise 409 `in_use` with `usage`: counts per kind (`contacts`, `leads`, `deals`, `tasks`, `conversations`, `past_bookings`, `draft_automations`, `saved_views`, `location_access`, ...), never a name; `action` says whether `move-and-delete` moves them (`move`), removes them with it (`remove`) or they must be changed first (`block`: `future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`). The last Location answers 409 `last_location`. History (sent messages) keeps the Location's name. Another tenant's Location answers 404 like an unknown one. 503 `schema_out_of_range` while the database is older than this build.
          */
         delete: operations["deleteLocation"];
         options?: never;
@@ -686,7 +686,7 @@ export interface paths {
         };
         /**
          * What uses a Location
-         * @description Needs `locations.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from (PADR-107), kinds and counts only. An empty list: the Location can be deleted at once (unless it is the last one). Another tenant's Location answers 404 like an unknown one. Never cached.
+         * @description Needs `locations.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the Location can be deleted at once (unless it is the last one). Another tenant's Location answers 404 like an unknown one. Never cached.
          */
         get: operations["getLocationUsage"];
         put?: never;
@@ -708,7 +708,7 @@ export interface paths {
         put?: never;
         /**
          * Move everything to another Location, then delete this one
-         * @description Needs `locations.manage` for the whole tenant (PADR-107). In one transaction: every current record (Contacts, leads, Deals, tasks, conversations, lead sources, Facebook pages, ad result rules, booking resources, past bookings) moves to `replacement_location_id`; draft automations, saved views and form maps that name the Location are re-pointed; access rights held only at this Location are removed with it, and given again at the replacement when `grant_same_access` is true (that needs `roles.assign` or `roles.manage` and passes the escalation rule; a refusal is 403 and nothing changes; the caller's own rights are not given again). Past bookings keep the old Location's name as where they happened, sent messages keep it too. Moved records go to the change feed as `updated` entries with origin `settings_move`; no business event is emitted and no automation starts. Refused, with nothing changed: 409 `in_use` with the kinds that never move (`future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`, `booking_resource_same_name`); 409 `too_many_to_move` above 10,000 records; 409 `last_location`. The replacement is the same tenant's (another tenant's or an unknown id answers 404), and not this Location (422 `target_invalid`). Moving records to another Location makes them visible to its staff.
+         * @description Needs `locations.manage` for the whole tenant. In one transaction: every current record (Contacts, leads, Deals, tasks, conversations, lead sources, Facebook pages, ad result rules, booking resources, past bookings) moves to `replacement_location_id`; draft automations, saved views and form maps that name the Location are re-pointed; access rights held only at this Location are removed with it, and given again at the replacement when `grant_same_access` is true (that needs `roles.assign` or `roles.manage` and passes the escalation rule; a refusal is 403 and nothing changes; the caller's own rights are not given again). Past bookings keep the old Location's name as where they happened, sent messages keep it too. Moved records go to the change feed as `updated` entries with origin `settings_move`; no business event is emitted and no automation starts. Refused, with nothing changed: 409 `in_use` with the kinds that never move (`future_bookings`, `published_automations`, `booking_system`, `whatsapp_channel`, `booking_resource_same_name`); 409 `too_many_to_move` above 10,000 records; 409 `last_location`. The replacement is the same tenant's (another tenant's or an unknown id answers 404), and not this Location (422 `target_invalid`). Moving records to another Location makes them visible to its staff.
          */
         post: operations["moveAndDeleteLocation"];
         delete?: never;
@@ -781,10 +781,54 @@ export interface paths {
         get?: never;
         /**
          * Rename or retire a tag
-         * @description Needs `contacts.manage` for the whole tenant. The label and the retired flag are all that change; nothing deletes a tag, because a deleted one would quietly change what every saved view and published workflow means. A retired tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
+         * @description Needs `contacts.manage` for the whole tenant. The label (a rename) and the retired flag are all that change here; `DELETE` and `move-and-delete` delete a tag, refused while a published automation names it. A retired tag cannot be added to anybody any more, stays on the people who carry it, and can still be removed.
          */
         put: operations["updateContactTag"];
         post?: never;
+        /**
+         * Delete a tag nothing uses
+         * @description Needs `contacts.manage` for the whole tenant. Erases the tag when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `contacts` move as in a merge (each Contact carries the replacement once: the union, no duplicates); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Each Contact that changed gets a new version and an `updated` feed entry with origin `settings_move`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteContactTag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contact-tags/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a tag
+         * @description Needs `contacts.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the tag can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getContactTagUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contact-tags/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another tag, then delete this one
+         * @description Needs `contacts.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the tag is erased: `contacts` move as in a merge (each Contact carries the replacement once: the union, no duplicates); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. Each Contact that changed gets a new version and an `updated` feed entry with origin `settings_move`. The replacement is a tag that is not retired; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the tag itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteContactTag"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1974,7 +2018,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a product nothing uses
+         * @description Needs `deals.manage` for the whole tenant. Erases the product when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: Open and lost `deals` move; `draft_automations` and `saved_views` are re-pointed; `published_automations` block. A won Deal is history: it keeps the product's name (`product_name`) with the reference set to null. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteProduct"];
         options?: never;
         head?: never;
         /**
@@ -1982,6 +2030,46 @@ export interface paths {
          * @description Needs `deals.manage` for the whole tenant and `If-Match` (428 without, 412 when stale). The name, price, currency and active flag change; the SKU does not. Nothing deletes a product: `active: false` deactivates it, so no Deal can newly name it, and the Deals that already name it keep it. Another tenant's product answers like an unknown id (404).
          */
         patch: operations["updateProduct"];
+        trace?: never;
+    };
+    "/v1/products/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a product
+         * @description Needs `deals.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the product can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getProductUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another product, then delete this one
+         * @description Needs `deals.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the product is erased: Open and lost `deals` move; `draft_automations` and `saved_views` are re-pointed; `published_automations` block. A won Deal is history: it keeps the product's name (`product_name`) with the reference set to null. The replacement is an active product; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the product itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteProduct"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/contacts/{id}/deals": {
@@ -2038,7 +2126,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a stage nothing uses
+         * @description Needs `inquiry_settings.manage` for the whole tenant. Erases the stage when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `leads` and `ad_result_rules` move; `draft_automations` and `saved_views` are re-pointed; the stage's roles (`initial_stage`, `inactivity_target`) pass to the replacement; `running_bulk_changes` and `published_automations` block. Stage history, finished bulk changes and ad results sent keep the stage's name (`*_label`) with the reference set to null. Each moved lead gets a stage history row with origin `settings_move`, which stage-transition reports skip. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteInquiryStage"];
         options?: never;
         head?: never;
         /**
@@ -2046,6 +2138,46 @@ export interface paths {
          * @description Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
          */
         patch: operations["updateInquiryStage"];
+        trace?: never;
+    };
+    "/v1/inquiry-stages/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a stage
+         * @description Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the stage can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getInquiryStageUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiry-stages/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another stage, then delete this one
+         * @description Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the stage is erased: `leads` and `ad_result_rules` move; `draft_automations` and `saved_views` are re-pointed; the stage's roles (`initial_stage`, `inactivity_target`) pass to the replacement; `running_bulk_changes` and `published_automations` block. Stage history, finished bulk changes and ad results sent keep the stage's name (`*_label`) with the reference set to null. Each moved lead gets a stage history row with origin `settings_move`, which stage-transition reports skip. The replacement is live and of the same category (so a move never reopens or closes a lead); otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the stage itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteInquiryStage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/inquiry-lost-reasons": {
@@ -2082,7 +2214,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a lost reason nothing uses
+         * @description Needs `inquiry_settings.manage` for the whole tenant. Erases the lost reason when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `leads` move; `draft_automations` and `saved_views` are re-pointed; `running_bulk_changes` and `published_automations` block. Stage history and finished bulk changes keep the lost reason's name. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteInquiryLostReason"];
         options?: never;
         head?: never;
         /**
@@ -2090,6 +2226,46 @@ export interface paths {
          * @description Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
          */
         patch: operations["updateInquiryLostReason"];
+        trace?: never;
+    };
+    "/v1/inquiry-lost-reasons/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a lost reason
+         * @description Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the lost reason can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getInquiryLostReasonUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiry-lost-reasons/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another lost reason, then delete this one
+         * @description Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the lost reason is erased: `leads` move; `draft_automations` and `saved_views` are re-pointed; `running_bulk_changes` and `published_automations` block. Stage history and finished bulk changes keep the lost reason's name. The replacement is a live lost reason; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the lost reason itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteInquiryLostReason"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/inquiry-sources": {
@@ -2126,7 +2302,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a source nothing uses
+         * @description Needs `inquiry_settings.manage` for the whole tenant. Erases the source when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `draft_automations` and `saved_views` are re-pointed; `published_automations` block. A lead's first touch is written once: it is history and keeps the source's name, so a source used only by first touches is deleted at once. First touches keep the source's name (`source_label`) with the reference set to null. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteInquirySource"];
         options?: never;
         head?: never;
         /**
@@ -2134,6 +2314,46 @@ export interface paths {
          * @description Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). `retired` true retires it (it stays for history).
          */
         patch: operations["updateInquirySource"];
+        trace?: never;
+    };
+    "/v1/inquiry-sources/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a source
+         * @description Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the source can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getInquirySourceUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inquiry-sources/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another source, then delete this one
+         * @description Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the source is erased: `draft_automations` and `saved_views` are re-pointed; `published_automations` block. A lead's first touch is written once: it is history and keeps the source's name, so a source used only by first touches is deleted at once. First touches keep the source's name (`source_label`) with the reference set to null. The replacement is a live source; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the source itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteInquirySource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/referrers": {
@@ -2170,7 +2390,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a Referrer nothing uses
+         * @description Needs `inquiry_settings.manage` for the whole tenant. Erases the Referrer when nothing current uses it. Otherwise 409 `in_use` with `usage`, counts per kind: `leads` move (each with a referrer history row, origin `settings_move`); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. The Contact or Company behind the Referrer stays. Referrer history keeps who it was (`contact:<id>` or `company:<id>`), never a name: the name is read live, so erasing that person still removes it. Frozen referral periods keep their ids and amounts. The change feed gets a `referrer` entry with change type `deleted`, the id only. A person Referrer outside the caller's Contact scope answers 404. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        delete: operations["deleteReferrer"];
         options?: never;
         head?: never;
         /**
@@ -2178,6 +2402,46 @@ export interface paths {
          * @description Needs `inquiry_settings.manage` and `If-Match` (428 without, 412 when stale). A retired Referrer gets no new credit.
          */
         patch: operations["updateReferrer"];
+        trace?: never;
+    };
+    "/v1/referrers/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a Referrer
+         * @description Needs `inquiry_settings.manage` for the whole tenant. The counts `DELETE` and `move-and-delete` work from, kinds and counts only. An empty list: the Referrer can be deleted at once. Another tenant's item answers 404 like an unknown one. Never cached.
+         */
+        get: operations["getReferrerUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrers/{id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move everything to another Referrer, then delete this one
+         * @description Needs `inquiry_settings.manage` for the whole tenant. In one transaction every current record moves to `replacement_id` and the Referrer is erased: `leads` move (each with a referrer history row, origin `settings_move`); `draft_automations` and `saved_views` are re-pointed; `published_automations` block. The Contact or Company behind the Referrer stays. Referrer history keeps who it was (`contact:<id>` or `company:<id>`), never a name: the name is read live, so erasing that person still removes it. Frozen referral periods keep their ids and amounts. The change feed gets a `referrer` entry with change type `deleted`, the id only. A person Referrer outside the caller's Contact scope answers 404. The replacement is an active Referrer; otherwise 422 `target_invalid`. Refused, with nothing changed: 409 `in_use` with the kinds that never move; 409 `too_many_to_move` above 10,000 records; the Referrer itself as its replacement is 422 `target_invalid`. Kinds and counts only, never a name. Another tenant's item or replacement answers 404 like an unknown one. No business event is emitted and no automation starts. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["moveAndDeleteReferrer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/inquiries/bulk/preview": {
@@ -2622,7 +2886,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a custom field that holds no values
+         * @description Needs `custom_fields.manage` (checked first) and, for a sensitive or health field, its data permission (403 after the 404). a field with no stored values gets the status `purged` at once and is hidden everywhere; its key stays reserved (keys are never reused). A field with stored values answers 409 `in_use` (`stored_values`): move the values (`move-values-and-delete`) or archive it (PATCH `status: archived`); there is no delete with values. A published automation that names it blocks (409 `in_use`, `published_automations`); a draft or a saved view that names it fails closed, as with an archived field. A field another system owns answers 409 `built_in`. Another tenant's field answers 404 like an unknown one.
+         */
+        delete: operations["deleteCustomFieldDefinition"];
         options?: never;
         head?: never;
         /**
@@ -2630,6 +2898,106 @@ export interface paths {
          * @description Needs `custom_fields.manage` (checked before the definition is looked up). Changes `label`, `required`, `filterable`, adds options (`add_options`, placed after the existing ones) or retires them (`retire_option_ids`: a retired option stays listed and stored values keep it, but it cannot be chosen again). A required choice field keeps at least one active option: retiring the last one (also together with `required: true`) answers 400 `bad_request` with errors[] code `invalid_definition`, unless `add_options` in the same request adds one. "Required" is checked when a record is created and when a required value is cleared; existing records are not backfilled. A `sensitive` or `health` definition also needs its data permission (403 otherwise, after the 404 for an unknown id). `status: archived` archives the field, alone in its request; archive is one way (there is no restore), the field stays listed and takes no new values, and its stored values are kept but no longer shown on records. Key, type, record type, classification and permission cannot change: 400 `bad_request` with errors[] code `immutable_field`. An archived field cannot be changed: 400 with errors[] code `field_archived`. `If-Match` is required (428 without, 412 when stale, with the current ETag). Another tenant's definition, an unknown and a malformed id all answer the same 404.
          */
         patch: operations["updateCustomFieldDefinition"];
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses a custom field
+         * @description Needs `custom_fields.manage` and the field's data permission. Counts only: `stored_values` (records holding a value), `draft_automations`, `saved_views`, `published_automations`. Never cached.
+         */
+        get: operations["getCustomFieldDefinitionUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/move-values-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move every stored value into another field, then delete this one
+         * @description Needs `custom_fields.manage` and the data permission of both fields. In one transaction every stored value moves into `replacement_id` (a live field of the same record type and field type, not unique), each option in use mapped through `option_map` (this field's option id to a live option of the replacement; an option in use without a mapping is 400 `option_unmapped`), then this field is purged. Moved records get a new version and an `updated` feed entry with origin `settings_move`; drafts and saved views are re-pointed. Refused, with nothing changed: 409 `in_use` (`records_with_both_fields`, `values_not_valid_there`, `published_automations`); 409 `too_many_to_move` above 10,000 records; 422 `target_invalid` for a replacement of another type, record type, archived, unique, or this field. Another tenant's field answers 404.
+         */
+        post: operations["moveCustomFieldValuesAndDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/options/{option_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an option nothing uses
+         * @description Needs `custom_fields.manage` and the field's data permission. An option that no record holds and no automation or saved view names is hidden from every picker and from the settings list; it keeps its label for history and reports. Otherwise 409 `in_use` with counts. The last live option of a required field is 400 `last_live_option`.
+         */
+        delete: operations["deleteCustomFieldOption"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/options/{option_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What uses an option
+         * @description Needs `custom_fields.manage` and the field's data permission. Counts only. Never cached.
+         */
+        get: operations["getCustomFieldOptionUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/custom-field-definitions/{id}/options/{option_id}/move-and-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move an option's values to another option, then delete it
+         * @description Needs `custom_fields.manage` and the field's data permission. Every record holding the option gets `replacement_id` (a live option of the same field, not itself: 422 `target_invalid` otherwise), drafts and saved views are re-pointed, then the option is hidden (it keeps its label for history). A published automation naming it blocks (409 `in_use`); 409 `too_many_to_move` above 10,000 records.
+         */
+        post: operations["moveAndDeleteCustomFieldOption"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/custom-field-settings": {
@@ -8635,7 +9003,7 @@ export interface components {
             /** @description Stable snake_case code. Codes are never renamed or reused; new codes are additive, so clients must handle a code they do not know (the list below is the set known to this version). While a tenant is in maintenance, reads work (GET, HEAD, and the search and preview POSTs) and every other request answers 503 `tenant_maintenance` with a Retry-After header in seconds; sign-out, switching tenant and verifying a second factor stay open. */
             code: string;
             detail?: string;
-            /** @description `in_use` and `too_many_to_move` only (PADR-107): what still uses the item, per kind. */
+            /** @description `in_use` and `too_many_to_move` only: what still uses the item, per kind. */
             usage?: components["schemas"]["UsageCount"][];
             /**
              * Format: uuid
@@ -8848,8 +9216,17 @@ export interface components {
             id: string;
             /** Format: uuid */
             from_stage_id: string | null;
-            /** Format: uuid */
-            to_stage_id: string;
+            /**
+             * Format: uuid
+             * @description Null once the stage was deleted; `to_stage_label` then keeps its name.
+             */
+            to_stage_id: string | null;
+            /** @description A deleted stage's name, only when from_stage_id is null because of it. */
+            from_stage_label?: string;
+            /** @description A deleted stage's name, only when to_stage_id is null. */
+            to_stage_label?: string;
+            /** @description A deleted lost reason's name, only when lost_reason_id is null because of it. */
+            lost_reason_label?: string;
             /** @enum {string} */
             outcome: "open" | "won" | "lost";
             /** @enum {string|null} */
@@ -9478,7 +9855,7 @@ export interface components {
             /** @description IANA time zone, for example Asia/Dubai. */
             time_zone?: string;
         };
-        /** @description One kind of record that uses an item being deleted (PADR-107). Counts only, never a name. */
+        /** @description One kind of record that uses an item being deleted. Counts only, never a name. */
         UsageCount: {
             /** @description A snake_case code: contacts, leads, future_bookings, published_automations, ... */
             kind: string;
@@ -9488,6 +9865,27 @@ export interface components {
              * @enum {string}
              */
             action: "move" | "remove" | "block";
+        };
+        SettingUsage: {
+            usage: components["schemas"]["UsageCount"][];
+        };
+        SettingMoveAndDelete: {
+            /** @description The item of the same kind that takes this one's place. */
+            replacement_id: string;
+        };
+        SettingMoved: {
+            moved: components["schemas"]["UsageCount"][];
+            removed: components["schemas"]["UsageCount"][];
+        };
+        SettingMovedOnly: {
+            moved: components["schemas"]["UsageCount"][];
+        };
+        CustomFieldMoveValues: {
+            replacement_id: string;
+            /** @description A choice field only - this field's option id to a live option id of the replacement. */
+            option_map?: {
+                [key: string]: string;
+            };
         };
         LocationUsage: {
             usage: components["schemas"]["UsageCount"][];
@@ -11172,6 +11570,8 @@ export interface components {
             label: string;
             /** @description Retired: cannot be added any more; stays on the people who carry it. */
             retired: boolean;
+            /** @description How many Contacts carry it; only with `include_counts`. */
+            contact_count?: number;
         };
         ContactTagDefinitionList: {
             data: components["schemas"]["ContactTagDefinition"][];
@@ -13221,6 +13621,8 @@ export interface operations {
         parameters: {
             query?: {
                 include_retired?: boolean;
+                /** @description Adds `contact_count` to each tag (for the tags screen); needs `contacts.manage` for the whole tenant. */
+                include_counts?: boolean;
             };
             header?: never;
             path?: never;
@@ -13317,6 +13719,108 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    deleteContactTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getContactTagUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteContactTag: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listContacts: {
@@ -16168,6 +16672,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteProduct: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateProduct: {
         parameters: {
             query?: never;
@@ -16208,6 +16746,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getProductUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteProduct: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listContactDeals: {
@@ -16328,6 +16934,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteInquiryStage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateInquiryStage: {
         parameters: {
             query?: never;
@@ -16379,6 +17019,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getInquiryStageUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteInquiryStage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listInquiryLostReasons: {
@@ -16450,6 +17158,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteInquiryLostReason: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateInquiryLostReason: {
         parameters: {
             query?: never;
@@ -16494,6 +17236,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getInquiryLostReasonUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteInquiryLostReason: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listInquirySources: {
@@ -16567,6 +17377,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteInquirySource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateInquirySource: {
         parameters: {
             query?: never;
@@ -16611,6 +17455,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getInquirySourceUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteInquirySource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listReferrers: {
@@ -16686,6 +17598,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteReferrer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateReferrer: {
         parameters: {
             query?: never;
@@ -16730,6 +17676,74 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getReferrerUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteReferrer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMoved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     previewInquiryBulk: {
@@ -17485,6 +18499,40 @@ export interface operations {
             500: components["responses"]["Problem"];
         };
     };
+    deleteCustomFieldDefinition: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Purged. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     updateCustomFieldDefinition: {
         parameters: {
             query?: never;
@@ -17527,6 +18575,179 @@ export interface operations {
             428: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getCustomFieldDefinitionUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveCustomFieldValuesAndDelete: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFieldMoveValues"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMovedOnly"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteCustomFieldOption: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                option_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getCustomFieldOptionUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                option_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per kind */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingUsage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    moveAndDeleteCustomFieldOption: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                option_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingMoveAndDelete"];
+            };
+        };
+        responses: {
+            /** @description Moved and deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingMovedOnly"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     getCustomFieldSettings: {
