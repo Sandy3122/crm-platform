@@ -17,7 +17,9 @@
 --  * platform.rv_workflow_run_fact shows workflow_name (appended), so the automation report keeps a deleted automation's name.
 -- Expand only and re-runnable. Schema 109 code never reads or writes the new columns; the delete routes ask
 -- `platform.schema_version() >= 110` first (deletionReady) and answer 503 below it, so SUPPORTED_SCHEMA.min stays 108.
--- Locks: ADD COLUMN without a default and DROP NOT NULL change the catalogue only; each CHECK is added NOT VALID and validated.
+-- Locks: ADD COLUMN without a default and DROP NOT NULL change the catalogue only. Each new CHECK is added NOT VALID and then
+-- validated in this same transaction, so its full lock is held until the commit: that is fine at one small business per
+-- deployment (as 000109), it does not shorten anything.
 -- The indexes are built here, not concurrently: every deployment holds one small business (as 000109).
 set local lock_timeout = '5s';
 
@@ -29,15 +31,18 @@ alter table platform.workflow_run alter column workflow_id drop not null;
 
 do $m15_del_checks$
 begin
-  if not exists (select 1 from pg_constraint where conname = 'message_attempt_location_name_len') then
+  if not exists (select 1 from pg_constraint where conname = 'message_attempt_location_name_len'
+                                               and conrelid = 'inbound.message_attempt'::regclass) then
     alter table inbound.message_attempt add constraint message_attempt_location_name_len
       check (length(location_name) between 1 and 200) not valid;
   end if;
-  if not exists (select 1 from pg_constraint where conname = 'booking_location_name_len') then
+  if not exists (select 1 from pg_constraint where conname = 'booking_location_name_len'
+                                               and conrelid = 'platform.booking'::regclass) then
     alter table platform.booking add constraint booking_location_name_len
       check (length(location_name) between 1 and 200) not valid;
   end if;
-  if not exists (select 1 from pg_constraint where conname = 'workflow_run_workflow_name_len') then
+  if not exists (select 1 from pg_constraint where conname = 'workflow_run_workflow_name_len'
+                                               and conrelid = 'platform.workflow_run'::regclass) then
     alter table platform.workflow_run add constraint workflow_run_workflow_name_len
       check (length(workflow_name) between 1 and 200) not valid;
   end if;
@@ -52,7 +57,7 @@ alter table platform.change_entry drop constraint if exists change_entry_origin_
 alter table platform.change_entry add constraint change_entry_origin_check
   check (origin in ('user', 'integration', 'automation', 'assistant', 'sync', 'system', 'restore', 'migration', 'import',
                     'parameter_change', 'settings_move')) not valid;
-alter table platform.change_entry validate constraint change_entry_origin_check;
+-- left NOT VALID on purpose: it allows more than the validated check it replaces, so every existing row already meets it
 
 -- ---- grants ----------------------------------------------------------------------------------------------------------------
 grant delete on platform.location, platform.location_locale, inbound.contact_time_window, platform.workflow to crm_app;
@@ -151,6 +156,10 @@ begin
   if new.source_id is not null and new.source_id is distinct from old.source_id then
     raise exception 'a first touch''s source is only ever emptied' using errcode = '23514';
   end if;
+  -- an emptied source keeps its name (M15-DEL3 review): never a first touch with neither
+  if new.source_id is null and old.source_id is not null and new.source_label is null then
+    raise exception 'an emptied first-touch source keeps its name' using errcode = '23514';
+  end if;
   if old.source_label is not null and new.source_label is distinct from old.source_label then
     raise exception 'a first touch keeps the name it was given' using errcode = '23514';
   end if;
@@ -202,6 +211,174 @@ create or replace view platform.rv_activity_origin with (security_invoker = true
     from task.task t
     left join inquiry.inquiry ti on ti.tenant_id = t.tenant_id and ti.id = t.inquiry_id
     join platform.location loc on loc.tenant_id = t.tenant_id and loc.id = coalesce(t.location_id, ti.location_id);
+
+-- ============================================================================================================================
+-- M15-DEL3 (PADR-107 phase 3): booking services, booking resources and resource types; custom roles; invite cancel; and the
+-- migration review of phases 1 and 2 (2026-12-31).
+--  * A past or cancelled booking of a deleted service moves to the replacement and keeps the old service's name
+--    (platform.booking.service_name), as a past booking of a deleted Location keeps its name. The service reference is never
+--    emptied, so it keeps its NOT NULL. A booking resource is never erased while any booking or slot hold names it: their slot
+--    records (platform.resource_occupancy) are the double-booking guard, which the application never moves or deletes (A8).
+--  * DELETE for crm_app on platform.booking_service, platform.bookable_resource (resource_type has it since M2) and
+--    iam.membership_invite (a cancelled invite is erased; the address is not on it: it is on the sign-in identity).
+--  * One guard for every history reference the delete writes (review M3): a history id may only become NULL; a kept name or
+--    flag is written once, only while its reference is emptied. Where the reference is a current record's (a booking, a
+--    Deal, an ad result: mode `move`), the id may change, and the kept name is still written once, only with the move.
+--  * A deleted stage's "counts as qualified" is kept on its history rows (inquiry.stage_change.{from,to}_stage_qualified) and
+--    read by platform.rv_inquiry_qualified, so past campaign figures do not change (review M4).
+--  * A restore of a history row whose reference was emptied on a database where its kept name is not exported yet (the export
+--    names its columns and min is 108) gets a fallback name instead of failing its check (review H2).
+--  * A finished Facebook page connect request may change its default Location only (review H1): a Location move re-points it.
+--  * platform.workflow_run: a run always keeps its automation or its name (review L6).
+
+-- ---- labels and flags ------------------------------------------------------------------------------------------------------
+alter table platform.booking add column if not exists service_name text;
+alter table inquiry.stage_change add column if not exists from_stage_qualified boolean;
+alter table inquiry.stage_change add column if not exists to_stage_qualified boolean;
+
+do $m15_del3_checks$
+declare
+  c record;
+begin
+  for c in
+    select * from (values
+      ('platform.booking', 'booking_service_name_len', 'length(service_name) between 1 and 200'),
+      ('platform.workflow_run', 'workflow_run_workflow_known', 'workflow_id is not null or workflow_name is not null')
+    ) as v(tbl, name, expr)
+  loop
+    if not exists (select 1 from pg_constraint where conname = c.name and conrelid = c.tbl::regclass) then
+      execute format('alter table %s add constraint %I check (%s) not valid', c.tbl, c.name, c.expr);
+    end if;
+    execute format('alter table %s validate constraint %I', c.tbl, c.name);
+  end loop;
+end
+$m15_del3_checks$;
+
+-- ---- grants ----------------------------------------------------------------------------------------------------------------
+grant delete on platform.booking_service, platform.bookable_resource, iam.membership_invite to crm_app;
+grant update (service_name) on platform.booking to crm_app;
+grant update (from_stage_qualified, to_stage_qualified) on inquiry.stage_change to crm_app;
+
+-- ---- indexes for the counts ------------------------------------------------------------------------------------------------
+create index if not exists booking_resource_resource_idx on platform.booking_resource (tenant_id, resource_id);
+
+-- ---- history references: emptied only, the kept name written once ---------------------------------------------------------
+-- Arguments: the mode (`history`: the id may only become NULL; `move`: the id may change), then one `id:kept:kept...` entry per
+-- reference. A kept column may change only from NULL, and only in the update that empties (history) or changes (move) its id.
+create or replace function platform.history_ref_guard() returns trigger
+  language plpgsql set search_path = pg_catalog as $$
+declare
+  n jsonb := to_jsonb(new);
+  o jsonb := to_jsonb(old);
+  parts text[];
+  ref text;
+  kept text;
+  changed boolean;
+  emptied boolean;
+begin
+  for i in 1 .. tg_nargs - 1 loop
+    parts := string_to_array(tg_argv[i], ':');
+    ref := parts[1];
+    changed := (n -> ref) is distinct from (o -> ref);
+    emptied := changed and (n ->> ref) is null;
+    if tg_argv[0] = 'history' and changed and not emptied then
+      raise exception 'a history reference is only ever emptied' using errcode = '23514';
+    end if;
+    for j in 2 .. coalesce(array_length(parts, 1), 1) loop
+      kept := parts[j];
+      if (n -> kept) is distinct from (o -> kept)
+         and not ((o ->> kept) is null and (case when tg_argv[0] = 'history' then emptied else changed end)) then
+        raise exception 'a kept name is written once, with its reference' using errcode = '23514';
+      end if;
+    end loop;
+  end loop;
+  return new;
+end
+$$;
+
+create or replace trigger history_ref_guard
+  before update of from_stage_id, from_stage_label, from_stage_qualified, to_stage_id, to_stage_label, to_stage_qualified,
+                   lost_reason_id, lost_reason_label on inquiry.stage_change
+  for each row execute function platform.history_ref_guard('history', 'from_stage_id:from_stage_label:from_stage_qualified',
+    'to_stage_id:to_stage_label:to_stage_qualified', 'lost_reason_id:lost_reason_label');
+create or replace trigger history_ref_guard
+  before update of from_referrer_id, from_referrer_party, to_referrer_id, to_referrer_party on inquiry.referrer_change
+  for each row execute function platform.history_ref_guard('history', 'from_referrer_id:from_referrer_party',
+    'to_referrer_id:to_referrer_party');
+create or replace trigger history_ref_guard
+  before update of stage_id, stage_label, lost_reason_id, lost_reason_label on inquiry.bulk_job
+  for each row execute function platform.history_ref_guard('history', 'stage_id:stage_label', 'lost_reason_id:lost_reason_label');
+create or replace trigger history_ref_guard
+  before update of location_id, location_name on inbound.message_attempt
+  for each row execute function platform.history_ref_guard('history', 'location_id:location_name');
+create or replace trigger history_ref_guard
+  before update of location_id, location_name, service_id, service_name on platform.booking
+  for each row execute function platform.history_ref_guard('move', 'location_id:location_name', 'service_id:service_name');
+create or replace trigger history_ref_guard
+  before update of product_id, product_name on deal.deal
+  for each row execute function platform.history_ref_guard('move', 'product_id:product_name');
+create or replace trigger history_ref_guard
+  before update of stage_id, stage_label on adresult.ad_result
+  for each row execute function platform.history_ref_guard('move', 'stage_id:stage_label');
+
+-- ---- a restored history row keeps a name ----------------------------------------------------------------------------------
+-- Arguments: the reference column, its kept-name column, the name. Only when both are empty (a restore from an export that does
+-- not carry kept names yet); a row written by the application always has one of them.
+create or replace function platform.history_label_fallback() returns trigger
+  language plpgsql set search_path = pg_catalog as $$
+begin
+  if (to_jsonb(new) ->> tg_argv[0]) is null and (to_jsonb(new) ->> tg_argv[1]) is null then
+    new := jsonb_populate_record(new, jsonb_build_object(tg_argv[1], tg_argv[2]));
+  end if;
+  return new;
+end
+$$;
+create or replace trigger history_label_fallback before insert on inquiry.stage_change
+  for each row execute function platform.history_label_fallback('to_stage_id', 'to_stage_label', '(deleted stage)');
+create or replace trigger history_label_fallback before insert on inquiry.bulk_job
+  for each row execute function platform.history_label_fallback('stage_id', 'stage_label', '(deleted stage)');
+create or replace trigger history_label_fallback before insert on platform.workflow_run
+  for each row execute function platform.history_label_fallback('workflow_id', 'workflow_name', '(deleted automation)');
+
+-- ---- past campaign figures keep a deleted stage's "counts as qualified" -----------------------------------------------------
+create or replace view platform.rv_inquiry_qualified with (security_invoker = true) as
+  select i.tenant_id, i.id as inquiry_id
+    from inquiry.inquiry i
+    join inquiry.stage s on s.tenant_id = i.tenant_id and s.id = i.stage_id
+   where s.counts_as_qualified
+  union
+  select c.tenant_id, c.inquiry_id
+    from inquiry.stage_change c
+    left join inquiry.stage s on s.tenant_id = c.tenant_id and s.id = c.to_stage_id
+   where coalesce(s.counts_as_qualified, c.to_stage_qualified, false)
+  union
+  select c.tenant_id, c.inquiry_id
+    from inquiry.stage_change c
+    left join inquiry.stage s on s.tenant_id = c.tenant_id and s.id = c.from_stage_id
+   where coalesce(s.counts_as_qualified, c.from_stage_qualified, false);
+
+-- ---- a finished Facebook page connect request: only its default Location may change (a Location move) ----------------------
+create or replace function inbound.meta_page_request_guard() returns trigger
+  language plpgsql as $$
+begin
+  if old.status <> 'pending' then
+    if (to_jsonb(new) - 'default_location_id') is distinct from (to_jsonb(old) - 'default_location_id') then
+      raise exception 'an ended request cannot be changed' using errcode = '23514';
+    end if;
+    return new;
+  end if;
+  if new.secret_ref is distinct from old.secret_ref and new.secret_ref is not null then
+    raise exception 'a request''s secret reference can only be cleared' using errcode = '23514';
+  end if;
+  if new.connection_id is distinct from old.connection_id and old.connection_id is not null then
+    raise exception 'a request''s connection cannot be changed' using errcode = '23514';
+  end if;
+  if new.work_item_id is distinct from old.work_item_id and old.work_item_id is not null then
+    raise exception 'a request''s work item cannot be changed' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
 
 -- ============================================================================================================================
 -- Schema 110 (SUPPORTED_SCHEMA { min: 108, latest: 110 }): the delete routes run only once `platform.schema_version() >= 110`.
