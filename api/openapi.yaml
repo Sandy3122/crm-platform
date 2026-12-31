@@ -14540,7 +14540,7 @@ components:
           type: array
           maxItems: 2
           items: { $ref: '#/components/schemas/TrackingPatternWarning' }
-          description: What is weak about a valid pattern (a warning, never a refusal). Left out when the pattern is refused.
+          description: What is weak about a valid pattern (a warning, never a refusal). Left out when the pattern is refused or has nothing to warn about.
     TrackingWebsiteList:
       type: object
       required: [data]

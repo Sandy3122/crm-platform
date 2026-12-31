@@ -7283,7 +7283,7 @@ export interface components {
             problem: "empty" | "too_long" | "not_allowed" | "bad_set" | "bad_count" | "too_many_parts" | "parts_not_apart" | "too_short" | "too_wide" | null;
             /** @description The ids in the sample, in the order the inbox tries them; empty without a sample or when refused. */
             found: string[];
-            /** @description What is weak about a valid pattern (a warning, never a refusal). Left out when the pattern is refused. */
+            /** @description What is weak about a valid pattern (a warning, never a refusal). Left out when the pattern is refused or has nothing to warn about. */
             warnings?: components["schemas"]["TrackingPatternWarning"][];
         };
         TrackingWebsiteList: {
