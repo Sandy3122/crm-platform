@@ -63,7 +63,10 @@ export {
   addPermissionToRole,
   assignRole,
   createRole,
+  editRole,
   lockTenantAdmins,
+  moveHoldersDecision,
+  moveRoleAssignments,
   operatorApprovalDecision,
   type RoleCtx,
   type RoleDecision,
@@ -71,5 +74,6 @@ export {
   replaceAssignments,
   roleMarks,
   takeAwayDecision,
+  tenantAdminCount,
   wouldRemoveLastAdmin,
 } from './roles.ts';
