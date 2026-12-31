@@ -76,6 +76,26 @@ export function usageWords(u: UsageCount): string {
         '{count, plural, one {# booking resource} other {# booking resources}}',
         { count },
       );
+    case 'service_eligibility':
+      return t(
+        'delete.kind.serviceEligibility',
+        '{count, plural, one {# service link (which services it may do)} other {# service links (which services it may do)}}',
+        { count },
+      );
+    case 'members':
+      return t(
+        'delete.kind.members',
+        '{count, plural, one {# staff member holds it} other {# staff members hold it}}',
+        {
+          count,
+        },
+      );
+    case 'service_clients':
+      return t(
+        'delete.kind.serviceClients',
+        '{count, plural, one {# API client holds it} other {# API clients hold it}}',
+        { count },
+      );
     case 'stored_values':
       return t(
         'delete.kind.storedValues',
@@ -89,7 +109,10 @@ export function usageWords(u: UsageCount): string {
         { count },
       );
     case 'settings':
-      return t('delete.kind.settings', 'Its own settings: opening hours, closures and the like');
+      return t(
+        'delete.kind.settings',
+        'Its own settings, such as hours, permissions or which services it may do',
+      );
     default:
       return t('delete.kind.other', '{count, plural, one {# other record} other {# other records}}', {
         count,
@@ -107,6 +130,18 @@ export function blockerWords(u: UsageCount): string {
         '{count, plural, one {# future booking} other {# future bookings}}. Rebook or cancel them first: only a booking change tells the customer.',
         { count },
       );
+    case 'past_bookings':
+      return t(
+        'delete.block.pastBookings',
+        '{count, plural, one {# booking was} other {# bookings were}} made on it, past ones too. A resource that was ever booked cannot be deleted, so its bookings stay true. There is no switch to retire it yet: rename it, for example to “Not in use”.',
+        { count },
+      );
+    case 'slot_holds':
+      return t(
+        'delete.block.slotHolds',
+        '{count, plural, one {# time is} other {# times are}} held on it while someone books. Wait a few minutes, then try again.',
+        { count },
+      );
     case 'published_automations':
       return t(
         'delete.block.published',
@@ -116,7 +151,7 @@ export function blockerWords(u: UsageCount): string {
     case 'booking_system':
       return t(
         'delete.block.bookingSystem',
-        'It is connected to the booking system (Unite). Disconnect it under Integrations first.',
+        'It is linked to the booking system (Unite). Change or remove that link on the Unite page under Integrations first.',
       );
     case 'whatsapp_channel':
       return t(
@@ -159,6 +194,11 @@ export function blockerWords(u: UsageCount): string {
         { count },
       );
   }
+}
+
+/** A name kept in history after its setting was deleted (PADR-107 point 5): "Consultation (deleted)". */
+export function deletedName(name: string): string {
+  return t('delete.keptName', '{name} (deleted)', { name });
 }
 
 /** A role the item plays that passes to the replacement (a warning, never a block). */
