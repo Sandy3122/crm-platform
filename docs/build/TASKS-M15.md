@@ -907,6 +907,58 @@ Tests: `test/deletion-settings.test.ts` (10), `test/deletion-fields.test.ts` (5)
 updated for published automations (5).
 
 
+## M15-DEL3: Delete for settings, phase 3 (PADR-107, owner 2026-12-31)
+Status: built on branch `m15-delete`, waiting for review, the migration review and the owner's `db:commit` · Migration: yes
+(`current.sql`, still schema 110) · Changes `infra/`: no.
+
+What it does, in plain words: a business admin can delete booking services, booking resources and resource types, create,
+edit and delete custom roles, and cancel an invite that was not used yet. History screens show the old name of a deleted
+item. The same helper and the same three routes as phases 1 and 2; no second mechanism.
+
+Built:
+- Scheduling (`src/app/deletion-settings.ts`, `scheduling.manage`): `/v1/scheduling/services`, `/v1/scheduling/resources`,
+  `/v1/scheduling/resource-types` each with `GET .../{id}/usage`, `DELETE .../{id}`, `POST .../{id}/move-and-delete`.
+  A resource fixed to a Location needs `scheduling.manage` there (`authorizeResourceDeletion`, a new optional `authorize`
+  on the registrar); the replacement passes the same check. Feed `booking_service`, `bookable_resource`, `resource_type`
+  `deleted`, id only; webhooks offer the `deleted` change type.
+- Service: a booking still to come blocks (`future_bookings`); past and cancelled bookings move to the replacement and keep
+  `service_name` (as Location bookings keep `location_name`); Unite visit type / fallback block (`booking_system`); its own
+  eligibility goes with it.
+- Resource: any booking (past ones too) and any slot hold block: their slot rows are the double-booking guard (proof A8:
+  the app may never move or delete them). Eligibility passes to the replacement (removing it would open a service to every
+  resource); working hours, breaks, time off and relationship links go with it. Resource type: resources and eligibility move.
+- Roles (`src/platform/http/routes/roles.ts`, `roles.manage`): `POST /v1/roles`, `PATCH /v1/roles/{id}` (If-Match on the new
+  `Role.etag`), `GET /v1/roles/{id}/usage`, `DELETE /v1/roles/{id}`, `POST /v1/roles/{id}/move-and-delete`. The escalation
+  rule and its mirror on every change and every holder a move touches (`editRole`, `moveHoldersDecision` in
+  `src/platform/policy/roles.ts`); the last-admin guard; the Tenant admin system role answers 409 `built_in`; the role's
+  permission rows go with it.
+- Invite cancel: `DELETE /v1/memberships/invites/{id}` (`members.manage`, staff session): erases the unused invites (the
+  link then answers like an unknown one) and removes the person who never joined, with the member-removal rules. Audit
+  `membership.invite_cancelled`, ids and counts only.
+- History reads: `Deal.product_name`; `InquiryStageChange.*_deleted`; `AdResult.stage_label` / `stage_deleted`.
+- API docs: the 3 old `test/api-docs.test.ts` failures fixed in the wording (no decision numbers, no provider name).
+
+Migration review fixes (sha1 7c1262e6 review): H1 a finished Facebook page request may change only `default_location_id`
+(and 23514 maps to `in_use`); H2 label columns listed in `NOT_EXPORTED` (`deleted_setting_names`) and a fallback name on
+insert when id and label are both empty; M3 one `platform.history_ref_guard()` on stage changes, referrer changes, bulk jobs,
+message attempts (an id may only be emptied, a label written once) and in move mode on bookings, Deals and ad results; M4
+`stage_change.from/to_stage_qualified`, `rv_inquiry_qualified` uses them; L5-L8 done (`workflow_run_workflow_known` added).
+Phase 3 additions: `booking.service_name`, DELETE on booking services, resources and invites, an index on
+`booking_resource.resource_id`.
+
+Changed from the plan: a service's past bookings move to the replacement (with `service_name`) instead of an emptied
+reference, so no booking reader has to handle a null service. A resource with any booking cannot be deleted (A8), so
+"child rows go with the item" holds only for an unbooked resource.
+
+Open:
+- `test/members-api.test.ts` "no new Problem code" expects 67 codes; DEL1 added 5 (72): test-writer.
+- Invite cancel: the e-mail lives on the global identity, which only `withIdentityRemover` may erase; it is not erased here.
+- Referrer history reads and message-attempt reads: no API read today, nothing changed.
+- Owner: oasdiff (new paths, `deleted` in a webhook enum); `db:commit`.
+
+Tests: `test/deletion-booking.test.ts` (6), `test/deletion-roles.test.ts` (4), `test/deletion-review-fixes.test.ts` (3).
+
+
 ## M15-DEL-UI: Delete for settings, the staff screens (PADR-107 points 3, 4, 6, 10 and 14, owner 2026-12-31)
 Status: built on branch `m15-delete`, waiting for the `ui-reviewer` · Migration: no · Changes `infra/`: no.
 
