@@ -397,6 +397,24 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     return { name: WEBHOOK_NAME, requestUrl: reg.callbackUrl, events };
   }
 
+  // Some Gallabox plans refuse the `Template.Status` event (403 "Action not allowed - Please upgrade your plan", seen
+  // 2026-12-31) while the same keys may register every other event. The keys are already proven by the connect's check,
+  // so on a refusal the webhook is registered once more without the template events: template statuses still arrive by
+  // the template sync, which lists them. Messages and their statuses never depend on the plan.
+  async function withoutPlanLockedEvents<T>(
+    reg: WebhookRegistration,
+    send: (body: ReturnType<typeof webhookBody>) => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await send(webhookBody(reg));
+    } catch (e) {
+      const rest = reg.events.filter((ev) => ev !== 'template_status');
+      const nothingToDrop = rest.length === 0 || rest.length === reg.events.length;
+      if (!(e instanceof MessagingError) || e.code !== 'auth_failed' || nothingToDrop) throw e;
+      return send(webhookBody({ ...reg, events: rest }));
+    }
+  }
+
   const webhookId = (id: string): string => {
     if (id.length === 0 || id.length > 255) throw new MessagingError('not_found');
     return enc(id);
@@ -490,8 +508,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     },
 
     async registerWebhook(reg: WebhookRegistration): Promise<{ providerWebhookId: string }> {
-      const body = webhookBody(reg);
-      const a = await call('POST', '/devapi/webhooks', { body });
+      const a = await withoutPlanLockedEvents(reg, (body) => call('POST', '/devapi/webhooks', { body }));
       const id = isObj(a) ? str(a.id) : undefined;
       if (!id) throw new MessagingError('unavailable');
       return { providerWebhookId: id };
@@ -528,10 +545,11 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     },
 
     async reRegisterWebhook(providerWebhookId: string, reg: WebhookRegistration): Promise<void> {
-      const body = webhookBody(reg);
-      await call('PATCH', `/devapi/webhooks/${webhookId(providerWebhookId)}`, {
-        body: { ...body, disabled: false },
-      });
+      await withoutPlanLockedEvents(reg, (body) =>
+        call('PATCH', `/devapi/webhooks/${webhookId(providerWebhookId)}`, {
+          body: { ...body, disabled: false },
+        }),
+      );
     },
 
     async removeWebhook(providerWebhookId: string): Promise<void> {

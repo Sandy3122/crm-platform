@@ -143,6 +143,27 @@ describe('what goes on the wire', () => {
       'template_status',
     ]);
   });
+  it('a plan that refuses template events still registers the webhook for messages and their statuses', async () => {
+    fake.planLocksTemplateEvents = true;
+    try {
+      const a = await client().registerWebhook({
+        callbackUrl: 'https://crm.example.invalid/w/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        events: ['message_received', 'message_status', 'template_status'],
+      });
+      expect([...(fake.webhooks.get(a.providerWebhookId)?.events ?? [])].sort()).toEqual(
+        ['Message.Received', 'Message.WA.Status.Failed', 'Message.WA.Status.Received'].sort(),
+      );
+      // keys that are really refused stay refused: no second try without the template events helps them
+      await expect(
+        client().registerWebhook({
+          callbackUrl: 'https://crm.example.invalid/w/c',
+          events: ['template_status'],
+        }),
+      ).rejects.toMatchObject({ code: 'auth_failed' });
+    } finally {
+      fake.planLocksTemplateEvents = false;
+    }
+  });
 });
 
 describe('errors are classified by status code and never quote anything', () => {

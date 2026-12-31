@@ -78,6 +78,8 @@ export class GallaboxFake {
   bigNext = false;
   /** the list endpoints answer an object instead of a list */
   listsAsObject = false;
+  /** a plan that refuses the `Template.Status` webhook event (403, as Gallabox answers 2026-12-31) */
+  planLocksTemplateEvents = false;
   /** the records (not the path) of the template list belong to this account */
   recordsAccountId: string | undefined;
   /** where a 'redirect' fault points */
@@ -238,6 +240,11 @@ export class GallaboxFake {
         b.events.length === 0
       )
         return this.#json(res, 400);
+      if (this.planLocksTemplateEvents && (b.events as unknown[]).includes('Template.Status'))
+        return this.#json(res, 403, {
+          status: 'FORBIDDEN',
+          message: 'Action not allowed - Please upgrade your plan',
+        });
       const id = `wh-${++this.#seq}`;
       this.webhooks.set(id, { id, requestUrl: b.requestUrl, events: b.events, disabled: false });
       return this.#json(res, 200, { id, accountId: this.accountId, events: b.events, disabled: false });
