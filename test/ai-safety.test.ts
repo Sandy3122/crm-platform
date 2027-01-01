@@ -405,12 +405,14 @@ describe('when an auto-reply may be tried: the window, free-form only, STOP', ()
     });
   });
 
-  it('a shared or unresolved contact point gets no auto-reply', () => {
+  it('a shared or unresolved contact point gets no auto-reply, and no holding reply either', () => {
     expect(planAutoReply(base({ contactPoint: 'shared' }))).toMatchObject({
       reason: 'contact_point_not_resolved',
+      holdingReply: 'none',
     });
     expect(planAutoReply(base({ contactPoint: 'unresolved' }))).toMatchObject({
       reason: 'contact_point_not_resolved',
+      holdingReply: 'none',
     });
   });
 

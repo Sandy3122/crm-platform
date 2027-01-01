@@ -53,7 +53,12 @@ import { type Delivery, deliveryOf, deliveryStatusesOf } from '../../platform/me
 import type { SendPath } from '../../platform/messaging/send.ts';
 import { fillTemplate, missingVariables } from '../../platform/messaging/template-shape.ts';
 import type { OutboundContent } from '../../platform/messaging/types.ts';
-import { type Grants, loadGrants, type PermissionCatalogue } from '../../platform/policy/index.ts';
+import {
+  type Grants,
+  loadGrants,
+  MESSAGE_BODY_PERMISSIONS,
+  type PermissionCatalogue,
+} from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
 import type { SearchTelemetry } from '../../platform/search/telemetry.ts';
@@ -129,12 +134,9 @@ const STATUSES = ['open', 'closed'] as const;
 const IDENTITY_STATES = ['resolved', 'held_for_staff', 'detached'] as const;
 type Status = (typeof STATUSES)[number];
 
-/** The health tier permissions (src/platform/policy/fields.ts): either one shows message bodies. */
-const BODY_PERMISSIONS = ['health_data.view', 'clinical_record.view'] as const;
-
 /** The one check for message bodies: the health tier permission in the thread's Location (M4 reuses it). */
 export function bodiesVisibleTo(grants: Grants, locationId: string): boolean {
-  return BODY_PERMISSIONS.some((p) => grants.has(p, locationId));
+  return MESSAGE_BODY_PERMISSIONS.some((p) => grants.has(p, locationId));
 }
 
 /**

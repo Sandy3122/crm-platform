@@ -136,6 +136,8 @@ interface World {
   admin: Person;
   agent: Person;
   atOneLocation: Person;
+  /** ai.assistant.manage for the whole business, the message bodies at one Location only */
+  manageOnly: Person;
   client: Record<string, string>;
 }
 
@@ -158,9 +160,20 @@ async function world(label: string): Promise<World> {
   return {
     tenantId: tn.tenantId,
     loc1: tn.locationIds[0] as string,
-    admin: await staff(tn.tenantId, [MANAGE, 'locations.view']),
+    admin: await staff(tn.tenantId, [MANAGE, 'health_data.view', 'locations.view']),
     agent: await staff(tn.tenantId, ['conversations.view', 'locations.view']),
     atOneLocation: await staff(tn.tenantId, [MANAGE], tn.locationIds[0] as string),
+    manageOnly: await (async () => {
+      const m = await staff(tn.tenantId, [MANAGE, 'locations.view']);
+      await grantPermissions(
+        t.db,
+        tn.tenantId,
+        { kind: 'membership', id: m.id },
+        ['health_data.view'],
+        tn.locationIds[0] as string,
+      );
+      return m;
+    })(),
     client: { authorization: `Bearer ${await api.token({ tenantId: tn.tenantId, clientId })}` },
   };
 }
@@ -340,6 +353,55 @@ describe('keys', () => {
     expect(keysSeen.length).toBe(before);
     expect((await keyRows(A.tenantId)).map((r) => r.provider)).not.toContain('gemini');
   });
+
+  it('PADR-110 point 11 note: what lets messages reach a vendor also needs the message bodies for the whole business; reading and turning off do not', async () => {
+    const W = await world('AI set bodies');
+    const m = W.manageOnly;
+    const before = keysSeen.length;
+    const refusedWith = async (r: Promise<{ status: number; json: Json }>) => {
+      const x = await r;
+      return [x.status, x.json?.errors?.[0]?.code];
+    };
+    const no = [403, 'message_bodies_required'];
+    expect(
+      await refusedWith(
+        call(m, 'PUT', '/v1/ai/keys/openai', { key: KEY_GOOD, accept_disclosure: true }, false),
+      ),
+    ).toEqual(no);
+    expect(await refusedWith(call(m, 'PUT', '/v1/ai/settings', { auto_reply_enabled: true }))).toEqual(no);
+    expect(
+      await refusedWith(
+        call(m, 'PUT', '/v1/ai/jobs/summary', { provider: 'openai', model: 'test-model-1', enabled: true }),
+      ),
+    ).toEqual(no);
+    expect(keysSeen.length).toBe(before);
+    expect(await keyRows(W.tenantId)).toEqual([]);
+    // reading, other settings and turning things off stay with ai.assistant.manage
+    expect((await call(m, 'GET', '/v1/ai/settings')).status).toBe(200);
+    expect(
+      (await call(m, 'PUT', '/v1/ai/settings', { auto_reply_enabled: false, ai_enabled: true })).status,
+    ).toBe(200);
+    const off = await call(m, 'PUT', '/v1/ai/jobs/summary', {
+      provider: 'openai',
+      model: 'test-model-1',
+      enabled: false,
+    });
+    expect(off.status).toBe(200);
+    // the same person with the bodies for the whole business may
+    await grantPermissions(t.db, W.tenantId, { kind: 'membership', id: m.id }, ['health_data.view']);
+    expect((await call(m, 'PUT', '/v1/ai/settings', { auto_reply_enabled: true })).status).toBe(200);
+  });
+
+  it('a key shorter than 20 characters is refused (its last 4 would show too much of it)', async () => {
+    const r = await call(
+      A.admin,
+      'PUT',
+      '/v1/ai/keys/gemini',
+      { key: ['short', 'key', '1234'].join('-'), accept_disclosure: true },
+      false,
+    );
+    expect(r.status).toBe(400);
+  });
 });
 
 describe('jobs and the model list', () => {
@@ -489,5 +551,23 @@ describe('the operator console: the platform AI switch and the switch per provid
     const r = await support.call('PUT', '/platform/ai/switches/platform', { on: false, reason: 'other' });
     expect(r.body.code).toBe('role_forbidden');
     expect((await owner.call('GET', '/platform/ai')).body.platformEnabled).toBe(true);
+    expect(
+      (await support.call('PUT', '/platform/ai/auto-reply-limit', { value: 5, reason: 'other' })).body.code,
+    ).toBe('role_forbidden');
+  });
+
+  it("the automatic replies' calls per business and minute: 30 until an owner sets it, then the new value at once", async () => {
+    expect((await owner.call('GET', '/platform/ai')).body.autoReplyPerMinute).toMatchObject({
+      value: 30,
+      defaultValue: 30,
+      changedAt: null,
+    });
+    const set = await owner.call('PUT', '/platform/ai/auto-reply-limit', { value: 7, reason: 'other' });
+    expect(set.status).toBe(200);
+    expect(set.body.autoReplyPerMinute).toMatchObject({ value: 7 });
+    expect((await switches.state()).autoReplyPerMinute).toBe(7);
+    expect(
+      (await owner.call('PUT', '/platform/ai/auto-reply-limit', { value: 0, reason: 'other' })).status,
+    ).toBe(422);
   });
 });

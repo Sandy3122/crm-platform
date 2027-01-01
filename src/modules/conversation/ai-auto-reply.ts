@@ -25,8 +25,10 @@ import {
   type AutoReplyOutcome,
   aiReady,
   autoRepliesSentSince,
+  autoReplyVendorCallsSince,
   composeAutoReply,
   lastAutoReplyHandoff,
+  planAutoReply,
   readAiSettings,
   readAutoReplyStop,
   withDisclosure,
@@ -41,6 +43,7 @@ import { lockSender } from '../../platform/inbound/raw-messages.ts';
 import { aiEmergencyReplyText, aiHoldingReplyText, getLocationLocale } from '../../platform/locale/index.ts';
 import type { Logger } from '../../platform/log/index.ts';
 import type { SendPath } from '../../platform/messaging/send.ts';
+import { activeHold } from '../../platform/retention/index.ts';
 import type { Outcome, WorkKind, WorkRegistry } from '../../platform/work/index.ts';
 import { AI_AUTO_REPLY_KIND } from './ai-auto-reply-queue.ts';
 import { type ChatRead, readChatTurns } from './ai-chat.ts';
@@ -113,12 +116,21 @@ interface RunContext {
   formatLocale: string | undefined;
   emergencyNumber: string | null;
   aiReplyTimes: Date[];
+  /** the day's cap reached: the chat goes to staff with no model call */
+  dayCapped: boolean;
+  /** PADR-110 point 10: the business's automatic replies made the minute's vendor calls already (no model call) */
+  businessBusy: boolean;
 }
 
 type Stop = { stop: string };
 
 /** Every rule before the model is asked. Inside one tenant transaction. */
-async function readRun(tx: TenantTx, conversationId: string, now: Date): Promise<RunContext | Stop> {
+async function readRun(
+  tx: TenantTx,
+  conversationId: string,
+  now: Date,
+  perMinute: number,
+): Promise<RunContext | Stop> {
   if (!(await aiReady(tx))) return { stop: 'skip_schema' };
   const settings = await readAiSettings(tx);
   if (!settings.aiEnabled || !settings.autoReplyEnabled) return { stop: 'skip_off' };
@@ -131,6 +143,9 @@ async function readRun(tx: TenantTx, conversationId: string, now: Date): Promise
   if (chat.status !== 'open' || chat.identity_state === 'detached') return { stop: 'skip_closed' };
   if (settings.autoReplyWhen === 'unassigned' && chat.assignee_membership_id !== null)
     return { stop: 'skip_assigned' };
+  // a retention hold on the customer: nothing of theirs goes to a vendor (the send path would refuse the reply too)
+  if (chat.contact_id !== null && (await activeHold(tx, 'contact', chat.contact_id)))
+    return { stop: 'skip_held' };
   const locale = await getLocationLocale(tx.db, chat.location_id);
   const loc = await tx.db
     .selectFrom('platform.location')
@@ -164,8 +179,10 @@ async function readRun(tx: TenantTx, conversationId: string, now: Date): Promise
   const tenant = await tx.db
     .selectFrom('platform.tenant')
     .select(['name', 'clinic_phone'])
+    .where('id', '=', tx.tenantId)
     .executeTakeFirst();
   const times = await autoRepliesSentSince(tx, conversationId, new Date(now.getTime() - DAY_MS));
+  const calls = await autoReplyVendorCallsSince(tx, new Date(now.getTime() - MINUTE_MS));
   return {
     conversationId,
     locationId: chat.location_id,
@@ -186,11 +203,16 @@ async function readRun(tx: TenantTx, conversationId: string, now: Date): Promise
     formatLocale: locale?.settings.formatLocale,
     emergencyNumber: locale?.settings.emergencyNumber ?? null,
     aiReplyTimes: times,
+    dayCapped: times.length >= settings.replyCapPerDay,
+    businessBusy: calls >= perMinute,
   };
 }
 
-/** The checks again in the send's transaction: the switches, the chat's rule and that no newer message came. */
-async function stillDue(tx: TenantTx, r: RunContext): Promise<string | null> {
+/**
+ * The checks again in the send's transaction: the switches, the chat's rule, a hold, that no newer message came and, before a
+ * send, the customer's STOP (read again: it may have come while the model was asked). The caller took the sender's lock first.
+ */
+async function stillDue(tx: TenantTx, r: RunContext, sending: boolean): Promise<string | null> {
   const s = await readAiSettings(tx);
   if (!s.aiEnabled || !s.autoReplyEnabled) return 'skip_off';
   const chat = await tx.db
@@ -201,9 +223,15 @@ async function stillDue(tx: TenantTx, r: RunContext): Promise<string | null> {
     .executeTakeFirst();
   if (!chat || chat.status !== 'open' || chat.identity_state === 'detached') return 'skip_closed';
   if (s.autoReplyWhen === 'unassigned' && chat.assignee_membership_id !== null) return 'skip_assigned';
+  if (r.contactId !== null && (await activeHold(tx, 'contact', r.contactId))) return 'skip_held';
   const latest = (await readChatTurns(tx, r.conversationId, 1)).latest;
   // a newer message of the customer: the item queued with it answers; one of a person: nothing to do
   if (!latest || latest.id !== r.latestId) return 'skip_superseded';
+  if (sending) {
+    const channel = (await threadChannelsOf(tx, [r.conversationId])).get(r.conversationId);
+    if (!channel || channel.optedOut || (await readAutoReplyStop(tx, r.channel.contactWaId)))
+      return 'skip_opted_out';
+  }
   return null;
 }
 
@@ -287,9 +315,10 @@ export function aiAutoReplyKind(deps: AiAutoReplyDeps): WorkKind {
           ref_id: ctx.item.id,
         });
 
-      // 1. every rule, before the vendor is asked
+      // 1. every rule, before the vendor is asked (the platform's per-business limit is an owner's value, read live)
+      const perMinute = (await ai.switches.state()).autoReplyPerMinute;
       const first = await ctx.inTenant(async (tx) => {
-        const r = await readRun(tx, conversationId, now);
+        const r = await readRun(tx, conversationId, now, perMinute);
         if ('stop' in r && r.stop !== 'missing') {
           await writeAiLog(tx, { job: 'auto_reply', conversationId, outcome: r.stop, at: now });
           await ctx.completeIn(tx);
@@ -310,62 +339,71 @@ export function aiAutoReplyKind(deps: AiAutoReplyDeps): WorkKind {
         meter = rec;
       });
       const prefix = s.disclosure ? (s.disclosureText ? `${s.disclosureText} ` : '') : '';
-      const outcome: AutoReplyOutcome = await composeAutoReply({
-        gateway,
-        tenant: tenantId,
-        ctx: {
-          now,
-          windowExpiresAt: r.channel.windowExpiresAt,
-          category: 'reply',
-          contentKind: 'text',
-          contactPoint: r.contactPoint,
-          optedOut: r.optedOut,
-          history: r.chat.turns,
-          aiReplyTimes: r.aiReplyTimes,
-          replyCap: s.replyCapPerHour,
-          urgentWords: { words: s.urgentWords, includeDefaults: s.urgentIncludeDefaults },
-          personWords: { words: s.handoffWords, includeDefaults: s.handoffIncludeDefaults },
-        },
-        prompt: { businessName: r.businessName, instructions: s.instructions, knowledge: s.knowledge },
-        policy: {
-          // room for the disclosure words in WhatsApp's 4,096 characters
-          maxLength: Math.max(1, Math.min(s.replyMaxLength, 4_096 - prefix.length - 40)),
-          links: s.linkHosts.length > 0 ? { hosts: s.linkHosts } : 'none',
-          allowedPhones: r.businessPhone ? [r.businessPhone] : [],
-          allowedEmails: s.allowedEmails,
-          forbiddenWords: s.forbiddenWords,
-        },
-        // the business's own words are put in front below; the platform's words here
-        disclosure: s.disclosure && !s.disclosureText,
-        formatLocale: r.formatLocale,
-        correlationId: d.correlationId,
-      });
-
-      // the day's cap (the hour's is in the checks above)
-      const dayCapped = outcome.kind === 'send' && r.aiReplyTimes.length >= s.replyCapPerDay;
+      const replyCtx = {
+        now,
+        windowExpiresAt: r.channel.windowExpiresAt,
+        category: 'reply' as const,
+        contentKind: 'text' as const,
+        contactPoint: r.contactPoint,
+        optedOut: r.optedOut,
+        history: r.chat.turns,
+        aiReplyTimes: r.aiReplyTimes,
+        replyCap: s.replyCapPerHour,
+        urgentWords: { words: s.urgentWords, includeDefaults: s.urgentIncludeDefaults },
+        personWords: { words: s.handoffWords, includeDefaults: s.handoffIncludeDefaults },
+      };
       type Plan =
         | { send: 'reply'; text: string }
         | { send: 'holding'; text: string; outcome: string }
         | { send: 'none'; outcome: string };
       let plan: Plan;
-      if (dayCapped) plan = { send: 'holding', text: holdingText(r, 'standard'), outcome: 'handoff_day_cap' };
-      else if (outcome.kind === 'send')
-        plan = {
-          send: 'reply',
-          text: prefix && !outcome.text.startsWith(prefix) ? `${prefix}${outcome.text}` : outcome.text,
-        };
-      else if (outcome.kind === 'no_reply') plan = { send: 'none', outcome: `no_reply_${outcome.reason}` };
-      else if (outcome.errorCode && SWITCHED_OFF.has(outcome.errorCode))
-        // a switch that is off, or no key: nothing at all, and no hand-off (the reply comes back when it is set up)
-        plan = { send: 'none', outcome: outcome.errorCode };
+      // the day's cap and the business's minute limit, before any model call (the rules of safety.ts go first: a STOP, a
+      // closed window or an unresolved number sends nothing at all)
+      const capped = planAutoReply(replyCtx).go
+        ? r.dayCapped
+          ? 'handoff_day_cap'
+          : r.businessBusy
+            ? 'handoff_business_rate'
+            : null
+        : null;
+      if (capped) plan = { send: 'holding', text: holdingText(r, 'standard'), outcome: capped };
       else {
-        const reason =
-          outcome.reason === 'ai_unavailable' ? (outcome.errorCode ?? 'ai_unavailable') : outcome.reason;
-        const name = `handoff_${reason}`.slice(0, 48);
-        plan =
-          outcome.holdingReply === 'none'
-            ? { send: 'none', outcome: name }
-            : { send: 'holding', text: holdingText(r, outcome.holdingReply), outcome: name };
+        const outcome: AutoReplyOutcome = await composeAutoReply({
+          gateway,
+          tenant: tenantId,
+          ctx: replyCtx,
+          prompt: { businessName: r.businessName, instructions: s.instructions, knowledge: s.knowledge },
+          policy: {
+            // room for the disclosure words in WhatsApp's 4,096 characters
+            maxLength: Math.max(1, Math.min(s.replyMaxLength, 4_096 - prefix.length - 40)),
+            links: s.linkHosts.length > 0 ? { hosts: s.linkHosts } : 'none',
+            allowedPhones: r.businessPhone ? [r.businessPhone] : [],
+            allowedEmails: s.allowedEmails,
+            forbiddenWords: s.forbiddenWords,
+          },
+          // the business's own words are put in front below; the platform's words here
+          disclosure: s.disclosure && !s.disclosureText,
+          formatLocale: r.formatLocale,
+          correlationId: d.correlationId,
+        });
+        if (outcome.kind === 'send')
+          plan = {
+            send: 'reply',
+            text: prefix && !outcome.text.startsWith(prefix) ? `${prefix}${outcome.text}` : outcome.text,
+          };
+        else if (outcome.kind === 'no_reply') plan = { send: 'none', outcome: `no_reply_${outcome.reason}` };
+        else if (outcome.errorCode && SWITCHED_OFF.has(outcome.errorCode))
+          // a switch that is off, or no key: nothing at all, and no hand-off (the reply comes back when it is set up)
+          plan = { send: 'none', outcome: outcome.errorCode };
+        else {
+          const reason =
+            outcome.reason === 'ai_unavailable' ? (outcome.errorCode ?? 'ai_unavailable') : outcome.reason;
+          const name = `handoff_${reason}`.slice(0, 48);
+          plan =
+            outcome.holdingReply === 'none'
+              ? { send: 'none', outcome: name }
+              : { send: 'holding', text: holdingText(r, outcome.holdingReply), outcome: name };
+        }
       }
 
       // 3. the switches once more, right before a send (a kill switch stops a queued reply within the minute)
@@ -376,7 +414,10 @@ export function aiAutoReplyKind(deps: AiAutoReplyDeps): WorkKind {
 
       // 4. the send and the completion, in one transaction fenced by the attempt
       const done = await ctx.inTenant(async (tx) => {
-        const again = await stillDue(tx, r);
+        const sending = plan.send !== 'none';
+        // the sender before the Contact and the thread, in the order an erasure and the inbound processor take them
+        if (sending) await lockSender(tx, r.channel.contactWaId);
+        const again = await stillDue(tx, r, sending);
         let result: string;
         if (again !== null) result = again;
         else if (plan.send === 'none') result = plan.outcome;
@@ -390,8 +431,6 @@ export function aiAutoReplyKind(deps: AiAutoReplyDeps): WorkKind {
             origin: 'assistant',
           };
           try {
-            // the sender before the Contact and the thread, in the order an erasure takes them
-            await lockSender(tx, r.channel.contactWaId);
             await recordReply(c, r.conversationId, { body: text, sentAt: now, sentByAi: true }, async () => {
               const sent = await sendPath.requestSend(tx, {
                 category: 'reply',

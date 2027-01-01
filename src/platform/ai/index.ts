@@ -26,20 +26,32 @@ export {
   modelWarning,
 } from './gateway.ts';
 export { AI_DEFAULT_RETRIES, AI_DEFAULT_TIMEOUT_MS, type AiHttpOptions } from './http.ts';
-export { AI_KEY_PURPOSE, checkAiKeyValue, keyLast4 } from './keys.ts';
+export { AI_KEY_MIN_LENGTH, AI_KEY_PURPOSE, checkAiKeyValue, keyLast4 } from './keys.ts';
 export {
   AI_ALL_OFF,
+  AI_AUTO_REPLY_PER_MINUTE_SETTING,
   AI_PLATFORM_SETTING,
   AI_SWITCH_CACHE_MS,
   type AiPlatformState,
   type AiPlatformSwitches,
   type AiPlatformSwitchName,
   aiPlatformSwitchResolver,
+  DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
   memoryAiPlatformSwitches,
   setAiPlatformSwitch,
 } from './platform-switches.ts';
 export { AI_SCHEMA, aiReady, requireAi } from './ready.ts';
-export { type AiLogRow, autoRepliesSentSince, lastAutoReplyHandoff, writeAiLog } from './reply-log.ts';
+export {
+  AI_LOG_PURGE_BATCH,
+  AI_LOG_RETENTION_DAYS,
+  type AiLogRow,
+  aiLogDue,
+  autoRepliesSentSince,
+  autoReplyVendorCallsSince,
+  lastAutoReplyHandoff,
+  purgeAiLog,
+  writeAiLog,
+} from './reply-log.ts';
 export * from './safety.ts';
 export { type AiService, type AiServiceOptions, createAiService } from './service.ts';
 export {

@@ -117,7 +117,13 @@ export function registerConversationAiRoutes(
   };
 
   const businessName = async (p: PipelineContext) =>
-    (await p.tx.db.selectFrom('platform.tenant').select('name').executeTakeFirst())?.name ?? '';
+    (
+      await p.tx.db
+        .selectFrom('platform.tenant')
+        .select('name')
+        .where('id', '=', p.tx.tenantId)
+        .executeTakeFirst()
+    )?.name ?? '';
 
   app.post<{ Params: { id: string }; Body: { language?: string } }>(
     '/v1/conversations/:id/ai/summary',

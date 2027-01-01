@@ -21,6 +21,8 @@ export const PLATFORM_SETTINGS = {
   // never grows past two years (a bigger scan is the token table's job, point 7); the minimum length never drops below 3.
   inbox_search_window_days: { min: 1, max: 730 },
   inbox_search_min_chars: { min: 3, max: 20 },
+  // M15-IX group C (PADR-110 point 10): the automatic replies' vendor calls one business may make in a minute (no row = 30)
+  ai_auto_reply_per_minute: { min: 1, max: 10_000 },
 } as const;
 
 /** PADR-111 point 3: a media link lives 60 minutes and answers 5 fetches until an owner changes them (operator console, live). */

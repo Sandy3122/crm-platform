@@ -19788,7 +19788,7 @@ components:
       required: [key, accept_disclosure]
       additionalProperties: false
       properties:
-        key: { type: string, minLength: 8, maxLength: 512, writeOnly: true }
+        key: { type: string, minLength: 20, maxLength: 512, writeOnly: true }
         accept_disclosure: { type: boolean, const: true }
     AiKeySaved:
       type: object

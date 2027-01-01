@@ -18,6 +18,7 @@ import {
 import {
   autoAssignAlert,
   chatClickIdPurgeAlert,
+  ensureAiLogPurge,
   ensureChatClickIdPurge,
   registerConversationKinds,
 } from '../modules/conversation/index.ts';
@@ -575,6 +576,8 @@ async function armChatClickDeletions(
   const arms = [
     ['conversation.click_id_purge_arm_failed', ensureChatClickIdPurge],
     ['inbound.whatsapp_tap_purge_arm_failed', ensureWhatsAppTapPurge],
+    // M15-IX group C: the AI log past its 13 months
+    ['conversation.ai_log_purge_arm_failed', ensureAiLogPurge],
   ] as const;
   for (const [event, ensure] of arms)
     try {

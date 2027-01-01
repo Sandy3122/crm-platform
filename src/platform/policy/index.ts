@@ -39,7 +39,15 @@ export {
   SCOPE_TYPES,
   type ScopeType,
 } from './catalogue.ts';
-export { ALL_TIERS, type Classification, FieldCatalogue, type FieldDef, visibleTiers } from './fields.ts';
+export {
+  ALL_TIERS,
+  type Classification,
+  FieldCatalogue,
+  type FieldDef,
+  MESSAGE_BODY_PERMISSIONS,
+  messageBodiesEverywhere,
+  visibleTiers,
+} from './fields.ts';
 export {
   type Actor,
   type Grant,

@@ -26,10 +26,17 @@ export type AiPlatformSwitchName = keyof typeof AI_PLATFORM_SETTING;
 export interface AiPlatformState {
   platformOn: boolean;
   providers: Record<AiProvider, boolean>;
+  /** PADR-110 point 10: the automatic replies' vendor calls one business may make in a minute (an owner's value, live) */
+  autoReplyPerMinute: number;
 }
+
+/** The platform value's name, and its value until an owner sets one. */
+export const AI_AUTO_REPLY_PER_MINUTE_SETTING = 'ai_auto_reply_per_minute';
+export const DEFAULT_AI_AUTO_REPLY_PER_MINUTE = 30;
 
 export const AI_ALL_OFF: Readonly<AiPlatformState> = Object.freeze({
   platformOn: false,
+  autoReplyPerMinute: DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
   providers: Object.freeze(Object.fromEntries(AI_PROVIDERS.map((p) => [p, false]))) as Record<
     AiProvider,
     boolean
@@ -49,10 +56,15 @@ async function readRows(tx: PlatformTx): Promise<AiPlatformState> {
   const rows = await tx.db
     .selectFrom('platform.platform_setting')
     .select(['name', 'value_int'])
-    .where('name', 'in', Object.values(AI_PLATFORM_SETTING))
+    .where('name', 'in', [...Object.values(AI_PLATFORM_SETTING), AI_AUTO_REPLY_PER_MINUTE_SETTING])
     .execute();
-  const on = new Set(rows.filter((r) => r.value_int === 1).map((r) => r.name));
+  const on = new Set(
+    rows.filter((r) => r.value_int === 1 && r.name !== AI_AUTO_REPLY_PER_MINUTE_SETTING).map((r) => r.name),
+  );
+  const perMinute = rows.find((r) => r.name === AI_AUTO_REPLY_PER_MINUTE_SETTING)?.value_int;
   return {
+    autoReplyPerMinute:
+      typeof perMinute === 'number' && perMinute >= 1 ? perMinute : DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
     platformOn: on.has(AI_PLATFORM_SETTING.platform),
     providers: Object.fromEntries(AI_PROVIDERS.map((p) => [p, on.has(AI_PLATFORM_SETTING[p])])) as Record<
       AiProvider,
@@ -100,11 +112,14 @@ export function aiPlatformSwitchResolver(o: AiPlatformSwitchOptions): AiPlatform
 export function memoryAiPlatformSwitches(initial?: {
   platformOn?: boolean;
   providers?: Partial<Record<AiProvider, boolean>>;
+  autoReplyPerMinute?: number;
 }): AiPlatformSwitches & {
   set(name: AiPlatformSwitchName, on: boolean): void;
+  setAutoReplyPerMinute(n: number): void;
   failReads(fail: boolean): void;
 } {
   let state: AiPlatformState = {
+    autoReplyPerMinute: initial?.autoReplyPerMinute ?? DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
     platformOn: initial?.platformOn ?? false,
     providers: { ...AI_ALL_OFF.providers, ...initial?.providers },
   };
@@ -112,9 +127,12 @@ export function memoryAiPlatformSwitches(initial?: {
   return {
     async state() {
       if (failing) return AI_ALL_OFF;
-      return { platformOn: state.platformOn, providers: { ...state.providers } };
+      return { ...state, providers: { ...state.providers } };
     },
     invalidate() {},
+    setAutoReplyPerMinute(n) {
+      state = { ...state, autoReplyPerMinute: n };
+    },
     set(name, on) {
       state =
         name === 'platform'
