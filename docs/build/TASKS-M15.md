@@ -1027,8 +1027,10 @@ Browser specs: none new. Screens touched whose specs run at the milestone close:
 
 
 ## M15-DEL-F: Delete follow-ups (PADR-107, owner 2027-01-01)
-Status: built on branch `m15-del-followups` (from `m15-delete` @ 6b0f4647), not pushed, waiting for the owner · Migration: no ·
+Status: built on branch `m15-del-followups` (from `m15-delete` @ 6b0f4647), merged into `m15-delete` (4a74fb10) · Migration: no ·
 Changes `infra/`: no.
+**Deployed 2027-01-01** (image `de8dc3dea63f`, task definitions revision 12). Follow-up (e) was done in schema 111 (M15-S111);
+(d) was skipped there (a restore needs the trigger); (a) stays open.
 
 What it does, in plain words: the People screen shows "Cancel invite" only for a person whose invite is still waiting; the
 review's small points of the delete work are fixed where no migration is needed, and the rest is written down below.
@@ -1089,8 +1091,10 @@ For the owner:
 
 
 ## M15-WA-M: WhatsApp media and other message types (owner, 2027-01-01)
-Status: parser and processing built 2027-01-01 (branch `m15-wa-media`, from `m15-delete` @ 6b0f4647) · No migration written · Contract unchanged ·
-the chat line ("Photo", "Voice note") WAITS for one migration (below)
+Status: parser and processing built 2027-01-01 (branch `m15-wa-media`, from `m15-delete` @ 6b0f4647), merged into `m15-delete` (6be4d458) ·
+No migration of its own · Contract unchanged · the chat line ("Photo", "Voice note") and the saved files came with schema 111 (M15-S111)
+**Deployed 2027-01-01** (image `de8dc3dea63f`, task definitions revision 12). Still unverified: the real Gallabox media payload, until
+the first live photo or voice note.
 
 Why: on 2026-12-31 the live Gallabox connection (UAE) parked 2 incoming items as `unsupported_type` and 1 as `wrong_channel`.
 The owner does not remember what was sent. **Owner's decision (2027-01-01): build media support as a safe default.**
@@ -1171,8 +1175,10 @@ Until then: a photo, video or file WITH a caption shows the caption; without one
 - Confirm the inbound media shape on the first real photo and voice note (see "NOT verified").
 
 ## M15-L5: Lead log gaps (PADR-106, follow-up of M15-L1 to L4)
-Status: built on branch `m15-leadlog-gaps` (from `m15-delete` @ 6b0f4647), tests written, not run (owner rule: tests only when
-asked) · Migration: no · Changes `infra/`: no · API: additive (three response fields; oasdiff approval by the owner).
+Status: built on branch `m15-leadlog-gaps` (from `m15-delete` @ 6b0f4647), merged into `m15-delete` (a0c4f0de) · Migration: no ·
+Changes `infra/`: no · API: additive (three response fields; oasdiff approval by the owner, still owed).
+**Deployed 2027-01-01** (image `de8dc3dea63f`, task definitions revision 12). The Meta ad names it left open came with schema 111
+(M15-S111; owner "Yes, add ad names too").
 
 What it does, in plain words: when a person is erased, the Lead log no longer links their lead. A Meta lead that was already in
 the CRM now links to that lead, like a new one does, for a viewer who may see it. The detail shows the ad campaign, ad set and ad
@@ -1219,7 +1225,9 @@ keep Meta ad names (the schema change above). Reviewers due: `isolation-auditor`
 Browser specs: none new; the Lead log spec runs at the milestone close.
 
 ## M15-IB: three inbox fixes (owner, 2027-01-01)
-Status: built 2027-01-01 (branch `m15-inbox-fixes`, from `m15-delete` @ a0c4f0de) · No migration · Contract unchanged
+Status: built 2027-01-01 (branch `m15-inbox-fixes`, from `m15-delete` @ a0c4f0de), merged into `m15-delete` (3cada196, then
+24d41b50 after the isolation fix) · No migration · Contract unchanged
+**Deployed 2027-01-01** (image `de8dc3dea63f`, task definitions revision 12).
 
 Why: in the live staff inbox a WhatsApp chat said "WhatsApp is not connected for this conversation." on Send, the bubble said
 "From the patient", and the customer's text began with the website's own visitor id (`v_…`).
@@ -1247,9 +1255,19 @@ the visit still joins; a body without a leading id (or with one in the middle) i
 click of the id never cuts this one's text); a loose pattern keeps an ordinary first word; a redelivery joins nothing and is saved once. Command: `npx vitest run test/whatsapp-site-visit.test.ts`.
 Items 1-2 are wording: no tests. Browser spec: `apps/web/tests/inbox.spec.ts` (runs at the milestone close).
 
+Review (2027-01-01): `isolation-auditor` SAFE TO MERGE on the merged `src/platform/inbound/process.ts` (inbox fixes and media
+together), three LOW notes, kept as follow-ups (not done):
+- a. A redelivery's visit join is undone, but the "joined" log line is still written for it (a log that says more than happened).
+- b. Optional test: a redelivered photo queues one `conversation.media_fetch`, not two.
+- c. A redelivered text still does the join work before it is undone (extra work only, nothing is written).
+
 ## M15-S111: schema 111 (WhatsApp media shown in the chat, Meta ad names, two delete follow-ups)
-Status: built on branch `m15-schema111` (from `m15-delete` @ a0c4f0de), tests written, not run (owner rule: tests only when
-asked) · Migration: yes, `migrations/current.sql` (schema 111, expand only; owner's `npm run db:commit`) · Changes `infra/`: no
+Status: built on branch `m15-schema111` (from `m15-delete` @ a0c4f0de), merged into `m15-delete` (22215a33) · Migration: yes,
+committed as `migrations/committed/000111-m15-s111-whatsapp-media-saved-and-shown-meta-ad-names-change.sql` (de8dc3de; the owner
+approved `db:commit` 2027-01-01) · Changes `infra/`: no
+**Deployed 2027-01-01:** image tag `de8dc3dea63f`, task definitions revision 12, migration 000111 ran on the live database,
+services stable, edge checks passed, no errors in the api and worker logs. The owner approved the CSP change (`blob:` for media).
+Touched tests run locally with the owner's OK: 16 files, 340 tests passed.
 (the web app's CSP in `apps/web/index.html` and `apps/web/public/_headers` adds `blob:` for images and media) · API: additive (one new route, four optional `MessageStub` fields; oasdiff approval by the owner).
 
 Owner decisions (2027-01-01): "Add it now, deploy once"; "If we have any images we should show"; "Yes, add ad names too";
@@ -1292,7 +1310,7 @@ Not proven: Gallabox's inbound media shape (the link field `url` / `link` / `pat
 link is a Meta link that needs a token the download answers 401 or 403 and the message is marked `failed` (the line still
 shows). Meta's ad name fields are from the UserLeadGenInfo reference, not tried on Graph v27.
 
-Tests (written, not run): `npx vitest run test/whatsapp-media.test.ts test/media-download.test.ts test/whatsapp-chat-lead.test.ts test/conversation.test.ts
+Tests (run 2027-01-01 with the owner's OK, in the 16 files above): `npx vitest run test/whatsapp-media.test.ts test/media-download.test.ts test/whatsapp-chat-lead.test.ts test/conversation.test.ts
 test/leadads-contract.test.ts test/lead-log-gaps.test.ts test/tracking-intake.test.ts test/lead-log-api.test.ts
 test/http-health.test.ts test/webhook-egress.test.ts test/outbound-boundary.test.ts`.
 
@@ -1305,6 +1323,15 @@ fixed-size placeholder, an error with Try again, a larger download target. Left 
 the route reads the file inside its tenant transaction; during the rollout a schema 110 copy's erasure does not clear the new
 columns (clear afterwards: inbound messages with no provider id and a file name or status).
 
-Owner: `npm run db:commit` for schema 111; approve the additive oasdiff lines (new route `getConversationMessageMedia`,
-`MessageStub.content_kind`, `attachment_name`, `media_status`, `media_mime`). Browser specs: none new; the inbox spec runs at the
-milestone close.
+Owner: `npm run db:commit` for schema 111 (done 2027-01-01); approve the additive oasdiff lines (new route
+`getConversationMessageMedia`, `MessageStub.content_kind`, `attachment_name`, `media_status`, `media_mime`), still owed.
+Browser specs: none new; the inbox spec runs at the milestone close.
+
+Review round 2 (2027-01-01): `migration-reviewer` commit after fixes (fixed, then committed); `ui-reviewer` ship after fixes
+(code only, no screenshots; fixed); `isolation-auditor` SAFE TO MERGE on the merged `process.ts` (its three LOW notes are in
+M15-IB).
+
+Still open after the deploy:
+- The real Gallabox media payload and the real Meta ad name fields are unverified until the first live photo or voice note
+  and the first Meta lead.
+- A UI design review with screenshots of the chat media and the inbox fixes.
