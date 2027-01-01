@@ -532,6 +532,25 @@ describe('the preview text goes to people only (service clients get the kind, ne
     for (const p of byClient.json.people) expect(p.display_name).toBeNull();
     expect(byClient.text).not.toContain('@example.invalid');
   });
+
+  it('availability gives display_name to a staff caller and null to a service client (the rows stay)', async () => {
+    const w = await world('Availability client');
+    expect(
+      (await call(w.admin, 'PUT', `/v1/inbox/availability/${w.agent.id}`, { available: false })).status,
+    ).toBe(200);
+    const byPerson = await call(w.admin, 'GET', '/v1/inbox/availability');
+    expect(byPerson.status).toBe(200);
+    expect(byPerson.json.data).toContainEqual({
+      membership_id: w.agent.id,
+      available: false,
+      display_name: addressOf(w.agent.id),
+    });
+    const asClient = await integration(w, ['conversations.view', 'inbox.manage']);
+    const byClient = await asClient('/v1/inbox/availability');
+    expect(byClient.status).toBe(200);
+    expect(byClient.json.data).toContainEqual({ membership_id: w.agent.id, available: false, display_name: null });
+    expect(byClient.text).not.toContain('@example.invalid');
+  });
 });
 
 describe("a held Contact's chat carries no preview for someone without retention_hold.view", () => {
