@@ -2,6 +2,15 @@
 // person (linked to a Contact, held for staff, or detached by an erasure) and their logged message stubs. No channel
 // logic and no sending (M4). Other modules use these, never the tables.
 
+// M15-IX group C: the AI's automatic reply (the worker passes the one AI gateway and the one send path)
+export {
+  AI_AUTO_REPLY_KIND,
+  type AiAutoReplyDeps,
+  aiAutoReplyKind,
+  aiReplyOrderingKey,
+  hoursAllow,
+  withinHours,
+} from './ai-auto-reply.ts';
 // M15-IX: the automatic sharing of new chats (the worker passes the real alert)
 export { ATTACHMENT_EXPIRE_KIND, attachmentExpireKind, startsAsType } from './attachments.ts';
 export { AUTO_ASSIGN_KIND, autoAssignAlert, autoAssignConversation } from './auto-assign.ts';

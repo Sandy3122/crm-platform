@@ -153,7 +153,8 @@ async function readRun(tx: TenantTx, conversationId: string, now: Date): Promise
       .where('conversation_id', '=', conversationId)
       .where('direction', '=', 'outbound')
       .where('sent_by_ai', '=', false)
-      .where('created_at', '>', handoff)
+      // sent_at, not created_at: both times come from the platform clock (created_at is the database's own time)
+      .where('sent_at', '>', handoff)
       .limit(1)
       .executeTakeFirst();
     if (!staff) return { stop: 'skip_handed_off' };
