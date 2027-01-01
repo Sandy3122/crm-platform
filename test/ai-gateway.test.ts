@@ -778,6 +778,7 @@ describe('the platform switches on PostgreSQL: live, fail closed', () => {
     const live = new TestClock('2027-01-01T10:00:00Z');
     const r = aiPlatformSwitchResolver({ db: t.db, clock: live, cacheMs: 120_000 });
     expect(await r.state()).toEqual({
+      autoReplyPerMinute: 30,
       platformOn: false,
       providers: { anthropic: false, openai: false, gemini: false, openrouter: false },
     });
@@ -791,6 +792,7 @@ describe('the platform switches on PostgreSQL: live, fail closed', () => {
     expect((await r.state()).platformOn).toBe(false);
     live.advance(30_001);
     expect(await r.state()).toEqual({
+      autoReplyPerMinute: 30,
       platformOn: true,
       providers: { anthropic: false, openai: false, gemini: true, openrouter: false },
     });
