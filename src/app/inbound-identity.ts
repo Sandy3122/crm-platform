@@ -56,7 +56,6 @@ import type {
   ThreadRequest,
   VisitJoinRequest,
 } from '../platform/inbound/port.ts';
-import { staffBody } from '../platform/inbound/staff-body.ts';
 import { normalizePhone } from '../platform/locale/index.ts';
 import type { Reporting } from '../platform/reporting/index.ts';
 import { createChatLead } from './chat-lead.ts';
@@ -275,7 +274,7 @@ async function recordKeyword(clock: Clock, req: KeywordRequest): Promise<Keyword
  */
 async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<MessageRecorded | undefined> {
   const r = await recordInboundMessage(ctxOf(clock, req), req.conversationId, {
-    body: await staffBody(req.tx, req.body), // M15-IB: without the website's visitor id at its start
+    body: req.body,
     providerMessageId: req.providerMessageId,
     sentAt: req.sentAt,
   });
