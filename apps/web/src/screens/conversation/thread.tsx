@@ -37,6 +37,7 @@ import {
   useThread,
 } from './data';
 import { unknownSender } from './list';
+import { MessageMedia } from './media';
 import {
   deliveryWords,
   detachedWords,
@@ -167,6 +168,7 @@ function MessageItem({
         </span>
         <time dateTime={message.sent_at}>{formatDateTime(message.sent_at, place)}</time>
       </p>
+      <MessageMedia message={message} />
       {typeof message.body === 'string' && message.body !== '' ? (
         <p className="whitespace-pre-wrap break-words text-[length:var(--text-base)] text-[color:var(--color-ink)]">
           {message.body}
