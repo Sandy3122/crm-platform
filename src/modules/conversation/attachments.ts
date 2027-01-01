@@ -7,19 +7,28 @@
 //  * Type and size are checked before the file is stored, against WhatsApp's own limits for each kind (Meta's "supported media
 //    types", as M15-S111's MEDIA_TYPES): photos JPEG or PNG up to 5 MB; videos MP4 or 3GPP up to 16 MB; audio AAC, AMR, MP3, MP4
 //    or OGG up to 16 MB; documents (text, PDF, Word, Excel, PowerPoint) up to 16 MB. WhatsApp allows documents up to 100 MB; ours
-//    stop at 16 MB because the files helper holds a file in memory to decrypt it (PADR-111 Future Migration Path). A photo and a
-//    PDF must also start as one (their magic bytes), so a page cannot be passed off as a photo. No SVG, HTML, script or archive.
-//  * An upload is its uploader's: only they can send it (another person's answers 404). It waits at most a day: the business's
-//    next upload deletes older unsent ones (the row, and the file by the media_delete item). A customer's erasure deletes the unsent uploads of their chats.
+//    stop at 16 MB because the files helper holds a file in memory to decrypt it (PADR-111 Future Migration Path). Every type
+//    must also start as one (its magic bytes, `startsAsType`), so a page cannot be passed off as a photo; a text file has no NUL
+//    byte and is valid UTF-8. No SVG, HTML, script or archive.
+//  * An upload is its uploader's: only they can send it (another person's answers 404). It waits at most a day: the upload
+//    queues one `conversation.attachment_expire` item for a day later, which deletes the row if it is still unsent and queues
+//    the file's media_delete; the business's next upload also deletes older unsent ones the same way. A customer's erasure
+//    deletes the unsent uploads of their chats.
+//  * No file without a row: a failure after the file was written (the row, the audit, the commit) deletes the file again (here
+//    and in the route, around the whole transaction).
 //  * Nothing here logs; the audit holds ids, the kind and the size only (never a file name).
 import { audit } from '../../platform/audit/index.ts';
+import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
 import type { AttachmentKind } from '../../platform/db/schema.ts';
 import type { Files } from '../../platform/files/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { enqueue, type WorkKind, type WorkRegistry } from '../../platform/work/index.ts';
 import type { ConversationCtx } from './commands.ts';
 import { enqueueMediaDelete, mediaKeyOf } from './media.ts';
+
+export const ATTACHMENT_EXPIRE_KIND = 'conversation.attachment_expire';
 
 const MB = 1024 * 1024;
 /** the largest upload the route reads (the biggest kind's limit) */
@@ -54,12 +63,51 @@ export const UPLOAD_TYPES: Readonly<Record<string, { kind: AttachmentKind; max: 
   },
 };
 
-/** The first bytes a file of these types always starts with. */
-const MAGIC: Readonly<Record<string, readonly number[]>> = {
-  'image/jpeg': [0xff, 0xd8, 0xff],
-  'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-  'application/pdf': [0x25, 0x50, 0x44, 0x46, 0x2d],
+const at = (body: Buffer, offset: number, bytes: readonly number[]): boolean =>
+  body.length >= offset + bytes.length && bytes.every((b, i) => body[offset + i] === b);
+const ascii = (t: string): number[] => [...t].map((ch) => ch.charCodeAt(0));
+
+const OLE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]; // the old Office formats (doc, xls, ppt)
+const ZIP = [0x50, 0x4b, 0x03, 0x04]; // the new ones (docx, xlsx, pptx) are zip files
+const ftyp = (b: Buffer) => at(b, 4, ascii('ftyp')); // MP4 and 3GPP
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** How a file of each allowed type always starts (its magic bytes); a text file: no NUL byte and valid UTF-8. */
+const STARTS: Readonly<Record<string, (b: Buffer) => boolean>> = {
+  'image/jpeg': (b) => at(b, 0, [0xff, 0xd8, 0xff]),
+  'image/png': (b) => at(b, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  'application/pdf': (b) => at(b, 0, ascii('%PDF-')),
+  'video/mp4': ftyp,
+  'video/3gpp': ftyp,
+  'audio/mp4': ftyp,
+  'audio/ogg': (b) => at(b, 0, ascii('OggS')),
+  // an ID3 tag, or straight away an MPEG audio frame (11 bits of frame sync)
+  'audio/mpeg': (b) =>
+    at(b, 0, ascii('ID3')) || (b.length >= 2 && b[0] === 0xff && ((b[1] ?? 0) & 0xe0) === 0xe0),
+  'audio/amr': (b) => at(b, 0, ascii('#!AMR')),
+  // ADTS: MPEG-4 (0xFFF1) or MPEG-2 (0xFFF9), no CRC
+  'audio/aac': (b) => at(b, 0, [0xff, 0xf1]) || at(b, 0, [0xff, 0xf9]),
+  'application/msword': (b) => at(b, 0, OLE),
+  'application/vnd.ms-excel': (b) => at(b, 0, OLE),
+  'application/vnd.ms-powerpoint': (b) => at(b, 0, OLE),
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': (b) => at(b, 0, ZIP),
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': (b) => at(b, 0, ZIP),
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': (b) => at(b, 0, ZIP),
+  'text/plain': (b) => {
+    if (b.includes(0)) return false;
+    try {
+      utf8.decode(b);
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };
+
+/** Whether the bytes start as the declared type; false for a type that is not allowed. */
+export function startsAsType(mime: string, body: Buffer): boolean {
+  return STARTS[mime]?.(body) ?? false;
+}
 
 const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
@@ -119,8 +167,7 @@ export async function storeAttachment(
   if (a.mime === undefined || rule === undefined) return bad('content-type', 'type_not_allowed');
   if (a.body.byteLength === 0) return bad('body', 'empty');
   if (a.body.byteLength > rule.max) return bad('body', 'too_big');
-  const magic = MAGIC[a.mime];
-  if (magic && !magic.every((b, i) => a.body[i] === b)) return bad('content-type', 'type_mismatch');
+  if (!startsAsType(a.mime, a.body)) return bad('content-type', 'type_mismatch');
   const now = c.clock.now();
   await purgeOld(c, now);
   const id = uuidv7(now.getTime());
@@ -145,6 +192,15 @@ export async function storeAttachment(
       entityType: 'conversation',
       entityId: a.conversationId,
       data: { attachment_id: id, kind: rule.kind, bytes: a.body.byteLength },
+    });
+    // the end of an unsent upload, a day from now (ids only); nothing happens if it was sent or deleted before
+    await enqueue(c.tx, c.registry, c.clock, {
+      kind: ATTACHMENT_EXPIRE_KIND,
+      correlationId: c.actor.correlationId,
+      refType: 'attachment',
+      refId: id,
+      dedupeKey: id,
+      notBefore: new Date(now.getTime() + UPLOAD_KEEP_MS),
     });
   } catch (e) {
     await files.delete(c.tx.tenantId, key);
@@ -185,5 +241,41 @@ export async function takeAttachment(
     mime: r.mime,
     bytes: r.bytes,
     createdAt: new Date(r.created_at),
+  };
+}
+
+/**
+ * `conversation.attachment_expire` (PADR-049): the end of one unsent upload, a day after it was made. Deletes the row if it is
+ * still there (a sent upload's row is gone: the message owns the file) and, in the same transaction, queues the file's
+ * media_delete. Idempotent: a second run finds no row. Ids only.
+ */
+export function attachmentExpireKind(deps: { clock: Clock; registry: () => WorkRegistry }): WorkKind {
+  return {
+    name: ATTACHMENT_EXPIRE_KIND,
+    pool: 'd', // clean-up, with the media deletion
+    priority: 3,
+    orderingKey: 'none',
+    expiry: { kind: 'never', reason: 'an unsent file must go however late' },
+    pause: { maintenance: 'hold', suspended: 'run' },
+    retry: { maxAttempts: 10, baseDelayMs: 10_000, maxDelayMs: 600_000 },
+    leaseMs: 60_000,
+    timeoutMs: 30_000,
+    deadLetterOwner: 'platform_operations',
+    handler: async (ctx) => {
+      const d = await ctx.details();
+      if (d.refType !== 'attachment' || !d.refId || !isUuid(d.refId))
+        return { status: 'dead', errorCode: 'bad_work_item' };
+      const id = d.refId;
+      return ctx.inTenant(async (tx) => {
+        const gone = await tx.db
+          .deleteFrom('conversation.attachment')
+          .where('id', '=', id)
+          .returning('id')
+          .executeTakeFirst();
+        if (gone) await enqueueMediaDelete(tx, deps.registry(), deps.clock, id, d.correlationId);
+        await ctx.completeIn(tx);
+        return { status: 'done' } as const;
+      });
+    },
   };
 }

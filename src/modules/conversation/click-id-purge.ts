@@ -30,6 +30,7 @@ import {
   type WorkKind,
   type WorkRegistry,
 } from '../../platform/work/index.ts';
+import { attachmentExpireKind } from './attachments.ts';
 import { type AutoAssignAlert, autoAssignKind } from './auto-assign.ts';
 import { mediaDeleteKind, mediaFetchKind } from './media.ts';
 
@@ -254,6 +255,8 @@ export function registerConversationKinds(
     mediaFetchKind({ clock: deps.clock, files: deps.media?.files, download: deps.media?.download }),
   );
   registry.register(mediaDeleteKind({ files: deps.media?.files }));
+  // M15-IX group B: the end of an unsent upload, a day after it was made (the API queues it, the worker runs it)
+  registry.register(attachmentExpireKind({ clock: deps.clock, registry: () => registry }));
   registry.register(
     autoAssignKind({
       clock: deps.clock,
