@@ -2,6 +2,12 @@
 
 What has changed for partners, newest first. A change of wording is not listed.
 
+## 2027-01-02
+
+- `ConversationTemplateList`: each template may carry `meta_category` (WhatsApp's own category), and once the template sync has read it, `body` (its text with each variable as `{{name}}`), `variables` (the variable names), `header` (`none`, `text`, `image`, `video`, `document` or `other`), `sample` (a provider's sample template) and `unsupported` (`media_header`, `header_variable`, `buttons` or `layout`: what a reply cannot fill yet).
+- `POST /v1/conversations/{id}/reply` with a template the sync has read: `body_values` needs one non-empty value for each of the template's `variables`, keyed by the variable's name. Each missing one is a 400 `bad_request` entry with the field `body_values.<name>` and the code `required`; a template with `unsupported` set is refused with `template_name`/`template_not_supported`. Only the template's own variables are sent. The thread records the template's text with the values filled in, and a thread that nobody and no team has is given to the staff member who sent it.
+- `MessageStub` may carry `delivery_error` (why a failed staff reply failed, as a code) and `delivery_failure_code` (WhatsApp's error code, for example 131047 or 132000), with `delivery_status` `failed` only.
+
 ## 2027-01-01
 
 - New: the inbox search. `POST /v1/conversations/search` (`searchConversations`; the schemas `ConversationSearchRequest`, `ConversationSearchPage` and `ConversationSearchHit`) finds threads by the Contact's name or phone, the thread's WhatsApp number, or, for a staff member, message text of the last 180 days; the words go in the body, at least 3 characters (`text`/`too_short` otherwise). A hit carries the list row (`conversation`), `matched_on` and, for a staff member's message match, a `snippet` of at most 80 characters. A service client never matches message text. It needs `conversations.view` and spends from the search rate.
