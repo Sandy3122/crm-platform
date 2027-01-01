@@ -25,6 +25,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/data/lead-log': () => import('./lead-log.tsx'),
   '/settings/lead-settings/referrers': () => import('./referrers.tsx'),
   '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
+  '/settings/inbox/setup': () => import('./inbox.tsx'),
 };
 
 // Pages that came out of Settings into the side menu (M16-07a); the files stay here, the routes answer at the new
