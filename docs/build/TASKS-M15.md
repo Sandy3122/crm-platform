@@ -1367,3 +1367,28 @@ owner's decision.
 Tests: `test/messaging-templates-fixes.test.ts` (item 7, two new tests), `test/messaging-templates.test.ts`,
 `test/m4-simulated-day.test.ts`, `test/m11-exit-signup-to-first-message.test.ts`, `test/move-connections.test.ts`; browser
 spec `apps/web/tests/whatsapp.spec.ts` (wording only, runs at the milestone close).
+
+## M15-TPL-E: staff can change a template's CRM category at any time (owner, 2027-01-01)
+
+Status: built on branch `m15-tpl-edit`, not merged. The migration is in `migrations/current.sql`, not committed (the
+owner's `db:commit`, after `migration-reviewer`).
+
+The owner decided on 2027-01-01 to fix the "Not done" of M15-TPL in today's deploy.
+
+What changed:
+- Migration: `inbound.whatsapp_template_category_guard` (`create or replace`) no longer refuses a platform-category change
+  on a template that is not waiting. It still refuses putting the waiting flag back to true. The effective category is
+  still the generated column of 000010 (the stricter of the CRM's and WhatsApp's), so a template WhatsApp calls MARKETING
+  is never effective transactional. Safe for a rolling deploy: the old code only changes waiting rows.
+- `settleTemplateCategory` takes `onlyAwaiting` (default true, the sync keeps it so a later sync never undoes a staff
+  choice); the staff action (`setTemplatePlatformCategory`, `POST /v1/integrations/whatsapp/templates/{id}/platform-category`)
+  writes any template. It still audits (`integration.whatsapp.template_category_set`) and queues the sync; nothing is
+  re-sent; sends read the effective category when they go out, so a change to marketing needs opt-in from then on.
+  The 400 `not_awaiting_category` is no longer answered (the screen keeps its words for an old server during the deploy).
+- Screen: the "Category in the CRM (optional)" picker shows on every template, starting at the current category. A
+  warning shows when staff pick Transactional on a template WhatsApp calls Marketing (it is then held, not sent).
+- OpenAPI: description only; types regenerated.
+
+Tests: the four existing tests that asserted the old rule (three in `test/whatsapp-settings-api.test.ts`, one in
+`test/proofs/a10-recategorization.test.ts`) and the new criterion tests need the test-writer (the builder does not edit
+`test/`); drafts are with the orchestrator.
