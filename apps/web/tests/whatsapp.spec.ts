@@ -344,7 +344,7 @@ test.describe('templates', () => {
     const rows = section(page, 'templates').getByRole('listitem');
     await expect(rows).toHaveCount(4);
     const row = (name: string) => rows.filter({ hasText: name });
-    await expect(row('test_waiting')).toContainText('Waiting for you to set its category');
+    await expect(row('test_waiting')).toContainText('Its category is taken from WhatsApp at the next check');
     await expect(row('test_waiting')).toContainText('2 sends are waiting on this template, for 2 bookings');
     await expect(row('test_waiting').locator('[data-blocked]')).toHaveAttribute('data-blocked', 'awaiting_platform_category');
     await expect(row('test_rejected')).toContainText('WhatsApp has not approved this template');
@@ -359,20 +359,20 @@ test.describe('templates', () => {
     await expect(row).toContainText('WhatsApp’s category replaced yours');
     await expect(row.locator('[data-blocked="recategorized_to_marketing"]')).toContainText('moved this template to Marketing');
     await expect(row.locator('[data-affected]')).toContainText('5 sends are waiting on this template, for 3 bookings');
-    await expect(row.getByRole('button', { name: 'Set platform category' })).toHaveCount(0); // not waiting for one
+    await expect(row.getByRole('button', { name: 'Set category' })).toHaveCount(0); // not waiting for one
   });
 
-  test('a template waiting for its category: Set platform category is off until one is chosen, then sends it', async ({ browser }) => {
+  test('a template waiting for its category: Set category is off until one is chosen, then sends it', async ({ browser }) => {
     const w = world({ templates: [waiting] });
     const page = await visit(browser, w);
     const row = section(page, 'templates').getByRole('listitem').first();
-    const set = row.getByRole('button', { name: 'Set platform category' });
+    const set = row.getByRole('button', { name: 'Set category' });
     await expect(set).toBeDisabled();
-    await row.getByRole('button', { name: /Platform category/ }).click();
+    await row.getByRole('button', { name: /Category in the CRM/ }).click();
     await page.getByRole('option', { name: 'Marketing' }).click();
     await set.click();
     expectWrite(w.sent[0], { method: 'POST', path: `/v1/integrations/whatsapp/templates/${waiting.id}/platform-category`, body: { platform_category: 'marketing' } });
-    await expect(row.getByRole('button', { name: 'Set platform category' })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Set category' })).toHaveCount(0);
     await expect(row).toContainText('Can be sent');
   });
 

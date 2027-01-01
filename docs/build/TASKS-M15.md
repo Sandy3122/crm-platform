@@ -1335,3 +1335,35 @@ Still open after the deploy:
 - The real Gallabox media payload and the real Meta ad name fields are unverified until the first live photo or voice note
   and the first Meta lead.
 - A UI design review with screenshots of the chat media and the inbox fixes.
+
+## M15-TPL: an approved WhatsApp template can be used at once (owner, 2027-01-01)
+
+Status: built on branch `m15-tpl-auto`, not merged.
+
+The owner's words: "whatever templates got approved we should be able to use it, why do we need another setup here?"
+Live, Integrations → WhatsApp showed all 20 Gallabox templates as "Disabled" and "Blocked", "Waiting for you to set its
+category". "Disabled" was our placeholder, not Gallabox's answer: the sync registered every new template as DISABLED and
+MARKETING and applied the real status only after staff picked a category. That was an extra step the owner's standing rule
+(2026-12-23, "do not restrict") does not want.
+
+What changed:
+- The template sync (`applyTemplates`) registers a new template with Gallabox's real status and category at once. Its
+  platform category comes from WhatsApp's: UTILITY and AUTHENTICATION are transactional; MARKETING and anything unknown are
+  marketing. It does not wait for staff. An APPROVED template is sendable right after the sync.
+- A template an earlier sync left waiting settles on the next sync by the same rule, through one shared write
+  (`settleTemplateCategory` in `src/platform/inbound`), which the staff action uses too. No migration.
+- The move of a clinic's connections keeps the category staff gave each template in the old clinic (passed into the sync);
+  only a template with no such choice takes WhatsApp's.
+- Unchanged safety: the effective category is still the stricter of the two; a marketing template still needs marketing
+  opt-in; opt-out and the 24-hour window are unchanged; only APPROVED is sendable; a template Meta makes stricter is still
+  held and alerts once.
+- Screen: the "Waiting for you to set its category" wording is gone; the category picker (shown while a template still waits)
+  is worded as optional. The API shape is unchanged (description only).
+
+Not done: staff cannot change the category of a template that is already settled. The database trigger of committed
+migration 000039 allows a platform-category change only while the template waits; loosening it needs a migration and the
+owner's decision.
+
+Tests: `test/messaging-templates-fixes.test.ts` (item 7, two new tests), `test/messaging-templates.test.ts`,
+`test/m4-simulated-day.test.ts`, `test/m11-exit-signup-to-first-message.test.ts`, `test/move-connections.test.ts`; browser
+spec `apps/web/tests/whatsapp.spec.ts` (wording only, runs at the milestone close).
