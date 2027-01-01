@@ -170,7 +170,11 @@ describe('tools/ops/backfill-role-templates.ts', () => {
         .where('permission', '=', 'inbox.manage')
         .execute(),
     );
-    const gains = (name: string) => ['tracking.manage', ...AD, ...(name === 'Clinic admin' ? ['inbox.manage'] : [])];
+    const gains = (name: string) => [
+      'tracking.manage',
+      ...AD,
+      ...(name === 'Clinic admin' ? ['inbox.manage'] : []),
+    ];
     const holding = () =>
       t.db.withTenant(tn.tenantId, async (tx) =>
         (
