@@ -2,8 +2,8 @@
 // ai.reply_log, and the new column conversation.message_stub.sent_by_ai. Each: row level security forced with exactly the
 // standard policy, a tenant id that defaults from the context and leads the primary key; each tenant reads only its own rows
 // (both hold rows, so nothing passes by seeing nothing); a write naming another tenant is refused; a row of B cannot point at
-// A's person or chat (composite foreign keys), next to the same statement accepted in B; the AI log is never changed or deleted
-// by the application role. Real PostgreSQL 18, synthetic data.
+// A's person or chat (composite foreign keys), next to the same statement accepted in B; the AI log is never changed by the
+// application role (its purge item deletes old rows: B's delete of A's rows deletes nothing). Real PostgreSQL 18, synthetic data.
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from '../../src/platform/db/index.ts';
@@ -12,11 +12,10 @@ import { createTestDb, makeTenant, type TestDb } from '../support/db.ts';
 
 const TABLES = ['ai.provider_key', 'ai.job_config', 'ai.settings', 'ai.reply_log'] as const;
 const AT = new Date('2027-01-02T09:00:00Z');
-/** the tables the application role may not delete from, with a column it may update (the AI log: neither) */
-const NO_DELETE: Record<string, string | null> = {
+/** the tables the application role may not delete from, with a column it may update */
+const NO_DELETE: Record<string, string> = {
   'ai.job_config': 'enabled',
   'ai.settings': 'ai_enabled',
-  'ai.reply_log': null,
 };
 
 let t: TestDb;
@@ -136,8 +135,7 @@ describe('the new tables are tenant tables like the others', () => {
     },
   );
 
-  it('the AI log is never changed or deleted by the application role; a key keeps its reference', async () => {
-    expect(await pgCode(app(A, sql`delete from ai.reply_log`))).toBe('42501');
+  it('the AI log is never changed by the application role; a key keeps its reference', async () => {
     expect(await pgCode(app(A, sql`update ai.reply_log set outcome = 'sent'`))).toBe('42501');
     expect(await pgCode(app(A, sql`update ai.provider_key set secret_ref = ${ref()}`))).toBe('42501');
     expect(await pgCode(app(A, sql`update ai.provider_key set tenant_id = ${B.tenantId}`))).toBe('42501');
@@ -162,14 +160,12 @@ describe('isolation between two businesses', () => {
       expect(await count(B)).toBeGreaterThan(0);
       expect(await other(B, A)).toBe(0);
       expect(await other(A, B)).toBe(0);
-      const column = table in NO_DELETE ? NO_DELETE[table] : undefined;
-      if (column !== null) {
-        const change = column
-          ? sql`update ${sql.table(table)} set ${sql.ref(column)} = ${sql.ref(column)}
-                 where tenant_id = ${A.tenantId} returning 1`
-          : sql`delete from ${sql.table(table)} where tenant_id = ${A.tenantId} returning 1`;
-        expect((await app(B, change)).length).toBe(0);
-      }
+      const column = NO_DELETE[table];
+      const change = column
+        ? sql`update ${sql.table(table)} set ${sql.ref(column)} = ${sql.ref(column)}
+               where tenant_id = ${A.tenantId} returning 1`
+        : sql`delete from ${sql.table(table)} where tenant_id = ${A.tenantId} returning 1`;
+      expect((await app(B, change)).length).toBe(0);
       const total = (
         await pg.query(`select count(*)::int as n from ${table} where tenant_id = $1`, [A.tenantId])
       ).rows[0].n;

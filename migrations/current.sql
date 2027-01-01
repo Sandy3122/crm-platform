@@ -205,7 +205,7 @@ create or replace function platform.schema_version() returns integer
 --  * ai.settings: one row per business: its AI kill switch, the auto-reply switch and rules (when, hours, caps, hand-off words,
 --    allowed links and addresses), the approved instructions and knowledge text, and the customer disclosure.
 --  * ai.reply_log: the metering and outcome record of each AI call and each auto-reply run: ids, codes, counts and times. NEVER
---    a prompt, an answer or a message text.
+--    a prompt, an answer or a message text. Kept 13 months (a purge item deletes older rows).
 --  * conversation.message_stub.sent_by_ai: the "Sent by AI" marker of an outbound message the assistant sent (PADR-110 point 8).
 -- The build asks `platform.schema_version() >= 116` (aiReady) before it reads or writes any of these; below it the new routes
 -- answer 503 schema_out_of_range and no auto-reply is queued, so SUPPORTED_SCHEMA.min stays 108.
@@ -358,8 +358,9 @@ grant update (ai_enabled, disclosure, disclosure_text, auto_reply_enabled, auto_
   hours_days, reply_cap_per_hour, reply_cap_per_day, reply_max_length, instructions, knowledge, link_hosts, allowed_emails,
   urgent_words, urgent_include_defaults, handoff_words, handoff_include_defaults, forbidden_words, version, changed_at, changed_by)
   on ai.settings to crm_app;
--- the log is written once and read (the caps, the counts); never changed
-grant select, insert on ai.reply_log to crm_app;
+-- the log is written once and read (the caps, the counts); never changed (no UPDATE). DELETE: the purge item deletes rows past
+-- 13 months (conversation.ai_log_purge), like platform.mail_delivery's recorder (a NO_UPDATE table of tools/checks/db-catalog.ts)
+grant select, insert, delete on ai.reply_log to crm_app;
 
 -- Schema 116 (SUPPORTED_SCHEMA { min: 108, latest: 116 }).
 create or replace function platform.schema_version() returns integer
