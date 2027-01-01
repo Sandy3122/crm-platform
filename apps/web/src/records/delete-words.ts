@@ -196,10 +196,8 @@ export function blockerWords(u: UsageCount): string {
   }
 }
 
-/** A name kept in history after its setting was deleted (PADR-107 point 5): "Consultation (deleted)". */
-export function deletedName(name: string): string {
-  return t('delete.keptName', '{name} (deleted)', { name });
-}
+/** A name kept in history after its setting was deleted (PADR-107 point 5): in kept-name.ts, shared with history screens. */
+export { deletedName } from './kept-name';
 
 /** A role the item plays that passes to the replacement (a warning, never a block). */
 export function roleWords(u: UsageCount, replacement: string | null): string {

@@ -5506,5 +5506,7 @@
   "settings.team.cancelInvite.pending": "48w",
   "settings.team.cancelInvite.title": "48x",
   "settings.booking.after": "48y",
-  "settings.booking.before": "48z"
+  "settings.booking.before": "48z",
+  "delete.keptName.automation": "490",
+  "delete.keptName.stage": "491"
 }
