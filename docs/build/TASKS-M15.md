@@ -1471,3 +1471,47 @@ Tests the test-writer owes (these are red or missing until then):
 - New: removing a Membership clears it from its open chats (team kept, closed chats untouched, no auto-assign item queued).
 - Browser: `apps/web/tests/inbox.spec.ts` and `apps/web/tests/support/inbox.ts` mock `GET /v1/members` for "Assign to…";
   they need `GET /v1/conversations/{id}/assignable` instead.
+
+## M15-IX group B: internal notes, quick replies, sending photos and files (backend and API)
+
+Status: built on branch `m15-ix-b` (backend-builder, 2027-01-01/02), not merged. One migration in `migrations/current.sql`,
+schema 115 (`SUPPORTED_SCHEMA` 108..115; every new route answers 503 `schema_out_of_range` below 115). Not committed with
+`graphile-migrate commit` (the owner's step, after migration-reviewer). No new Problem code.
+
+What was built:
+- IX-8 internal notes. Tables `conversation.note` (text 1-4000, author Membership, edited and deleted marks; a deleted note
+  stays deleted, a trigger guards it) and `conversation.note_mention`. Routes: `GET/POST /v1/conversations/{id}/notes`,
+  `PUT/DELETE /v1/conversations/{id}/notes/{note_id}` (the author only), `POST /v1/conversations/{id}/mentions/read`. Reading
+  needs what reading the chat needs; writing needs `conversations.manage` at its Location and a staff member. A service client
+  and an operator's support view get notes without `body`. A mention must name an active staff member who may see the chat's
+  Location (400 `mention_cannot_view` on `mention_ids`). The Mentions folder and its count now work; list rows carry
+  `mentioned`. Audit rows hold ids and counts only (`conversation.note_added/edited/deleted`, `conversation.notes_read`).
+  No notice is sent to the mentioned person: the platform has no in-app notice path yet (a follow-up).
+- IX-9 quick replies. Table `conversation.quick_reply` (shortcut unique per business and Location, optional Location, plain
+  text). `GET/POST /v1/quick-replies`, `PUT/DELETE /v1/quick-replies/{id}`. Listing needs `conversations.view` (or
+  `inbox.manage`); managing needs `inbox.manage`. Plain text only: there is no shared variable helper for free text.
+- IX-10 photos and files (PADR-111). `POST /v1/conversations/{id}/attachments` takes the raw bytes with their own
+  Content-Type (WhatsApp's types; 5 MB photos, 16 MB others; a photo and a PDF must start as one). Stored encrypted through
+  the files helper at `conversation-media/<upload id>`; table `conversation.attachment` until sent (older than a day: deleted
+  by the next upload, the file by the media_delete item). `POST .../reply` takes `attachment_id` (caption in `text`) and sends
+  it through the one send path as the new content kind `media`, refused `outside_window` like text. The send item makes a
+  short-lived link at run time (`inbound.media_link`, hashed token; 60 minutes and 5 fetches, both live ops-console settings
+  `PUT /platform/settings/media-links`). Public `GET /v1/media-links/{token}`: the same 404 for unknown, expired or used up;
+  no-store, nosniff, sandbox CSP, rate limited; the token is never logged. The token carries the business id (16 bytes) and
+  32 random bytes, so the route opens that business's transaction and finds the link under row-level security.
+- Gallabox media payload from the public API collection behind https://api-docs.gallabox.com/ (Postman collection
+  17087523/Tzz7QJTJ), read 2027-01-01: `whatsapp: { type, <type>: { caption?, path, mimeType } }`; audio has no caption.
+  Never called live.
+- Erasure: note texts cleared and mentions deleted; unsent uploads deleted with their files; media links of cleared files
+  deleted. Removing a Membership deletes its mentions. Export: notes, mentions and quick replies are on the not-exported
+  list until `SUPPORTED_SCHEMA.min` reaches 115 (like group A); uploads and media links are not business records.
+
+Tests: `test/inbox-notes.test.ts` (6), `test/inbox-quick-replies.test.ts` (3), `test/inbox-media-send.test.ts` (6), all new;
+the A1 contract world seeds a note and a quick reply per business.
+
+Not done (follow-ups):
+- A notice to the person mentioned (needs an in-app notice system).
+- The staff app screens (notes panel, "@" picker, quick replies in Settings and "/" in the composer, the attach button).
+- `test/api-docs-routes.test.ts` still fails for group A's `PUT/DELETE /v1/conversations/{id}/pin` (a client gets 403 on a
+  published route). Moving them out of the partner reference needs a changelog point naming them, which the guide check then
+  refuses (they are no longer published); the tooling needs a decision.
