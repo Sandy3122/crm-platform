@@ -6,11 +6,14 @@
 // People are listed by their sign-in address: availability carries it for a staff caller; a team's member picker reads
 // GET /v1/members (needs `members.manage`), and without it a team shows how many people it has and says who may change it.
 // A team is deleted through the one Delete dialog (PADR-107): an automatic-sharing rule that names it blocks the delete.
+// Quick replies (group B, schema 115): the canned texts the message box offers with "/"; per Location or for all of them
+// (`inbox.manage` changes them; a quick reply is deleted through the same Delete dialog). Below schema 115 the section says
+// "not available yet" in calm words, never an error.
 import { useQueryClient } from '@tanstack/react-query';
-import { Trash2 } from 'lucide-react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { type FormEvent, type RefObject, useId, useRef, useState } from 'react';
 import { api } from '@/api/client';
-import { apiErrorFrom } from '@/api/errors';
+import { ApiError, apiErrorFrom } from '@/api/errors';
 import { LoadingState } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -20,6 +23,7 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { DeleteDialog } from '@/records/delete-dialog';
 import { useLocations } from '@/records/lookups';
@@ -42,14 +46,22 @@ import {
   useInboxSettings,
   useTeams,
 } from '../conversation/inbox-data';
-import { refusalWords } from '../conversation/words';
+import {
+  createQuickReply,
+  notReady,
+  type QuickReply,
+  updateQuickReply,
+  useQuickReplies,
+} from '../conversation/notes-data';
+import { cleanShortcut, SHORTCUT_OK } from '../conversation/notes-rules';
+import { notYetWords, refusalWords } from '../conversation/words';
 import { SettingsPage } from './frame';
 
 type Result = { response: Response; error?: unknown };
 const ERROR = 'text-[length:var(--text-sm)] text-[color:var(--color-danger)]';
 
 /** One write at a time per section; a refusal is kept for the section to show; the inbox reads are read again after it. */
-function useRun() {
+function useRun(words: (error: unknown) => string = refusalWords) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -60,7 +72,7 @@ function useRun() {
     try {
       const result = await call();
       if (!result.response.ok) {
-        setMessage(refusalWords(await apiErrorFrom(result.response, result.error)));
+        setMessage(words(await apiErrorFrom(result.response, result.error)));
         return false;
       }
       await Promise.all([
@@ -70,7 +82,7 @@ function useRun() {
       if (done) toast(done);
       return true;
     } catch (error) {
-      setMessage(refusalWords(error));
+      setMessage(words(error));
       return false;
     } finally {
       setBusy(false);
@@ -501,13 +513,248 @@ function ChatTagsPanel() {
   );
 }
 
+const ALL = '__all__';
+
+/** A quick reply's refusal in words: the shortcut is the thing that is usually wrong. */
+function quickWords(error: unknown): string {
+  if (error instanceof ApiError) {
+    const f = error.fieldErrors[0];
+    if (f?.code === 'already_used')
+      return t('settings.inbox.quick.used', 'That shortcut is already used here. Pick another.');
+    if (f?.field === 'shortcut')
+      return t(
+        'settings.inbox.quick.badShortcut',
+        'A shortcut uses lowercase letters, digits, - and _ (up to 32), and starts with a letter or digit.',
+      );
+    if (f?.field === 'body')
+      return t('settings.inbox.quick.badBody', 'Write the text of the quick reply (up to 4096 characters).');
+  }
+  return refusalWords(error);
+}
+
+/** The fields of a quick reply: new, or one being changed (then `reply` holds the current values). */
+function QuickForm({
+  reply,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  reply?: QuickReply;
+  busy: boolean;
+  onSave: (v: { shortcut: string; body: string; location_id: string | null }) => Promise<boolean>;
+  onCancel?: () => void;
+}) {
+  const locations = useLocations();
+  const [shortcut, setShortcut] = useState(reply?.shortcut ?? '');
+  const [body, setBody] = useState(reply?.body ?? '');
+  const [place, setPlace] = useState(reply?.location_id ?? ALL);
+  const clean = cleanShortcut(shortcut);
+  const valid = SHORTCUT_OK.test(clean) && body.trim() !== '';
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!valid) return;
+    const ok = await onSave({ shortcut: clean, body, location_id: place === ALL ? null : place });
+    if (ok && !reply) {
+      setShortcut('');
+      setBody('');
+    }
+  };
+  return (
+    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2">
+      <div className="grid gap-2 sm:grid-cols-[12rem_1fr]">
+        <Field
+          label={t('settings.inbox.quick.shortcut', 'Shortcut')}
+          description={t('settings.inbox.quick.shortcutHelp', 'Typed after / in a chat')}
+          value={shortcut}
+          onChange={setShortcut}
+          maxLength={33}
+        >
+          <Input dir="ltr" autoCapitalize="none" spellCheck={false} />
+        </Field>
+        <Field
+          label={t('settings.inbox.quick.text', 'Text')}
+          value={body}
+          onChange={setBody}
+          maxLength={4096}
+        >
+          <Textarea dir="auto" rows={3} />
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <Select
+          className="w-56"
+          label={t('settings.inbox.quick.place', 'For')}
+          selectedKey={place}
+          isDisabled={busy}
+          onSelectionChange={(key) => setPlace(String(key))}
+        >
+          <SelectItem id={ALL}>{t('settings.inbox.quick.allPlaces', 'All Locations')}</SelectItem>
+          {[...locations.byId.values()].map((l) => (
+            <SelectItem key={l.id} id={l.id}>
+              {l.name}
+            </SelectItem>
+          ))}
+        </Select>
+        <Button type="submit" size="sm" isDisabled={busy || !valid}>
+          {reply ? t('settings.inbox.quick.save', 'Save') : t('settings.inbox.quick.add', 'Add quick reply')}
+        </Button>
+        {onCancel ? (
+          <Button size="sm" variant="outline" isDisabled={busy} onPress={onCancel}>
+            {t('settings.inbox.quick.cancel', 'Cancel')}
+          </Button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+function QuickRow({
+  reply,
+  busy,
+  run,
+  focusAfter,
+}: {
+  reply: QuickReply;
+  busy: boolean;
+  run: ReturnType<typeof useRun>['run'];
+  focusAfter: RefObject<HTMLElement | null>;
+}) {
+  const locations = useLocations();
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const edit = useRef<HTMLButtonElement>(null);
+  const place =
+    reply.location_id === null
+      ? t('settings.inbox.quick.allPlaces', 'All Locations')
+      : (locations.nameOf(reply.location_id) ??
+        t('settings.inbox.sharing.unknownLocation', 'A Location outside your access'));
+  return (
+    <li className="flex flex-col gap-2 border-t border-[var(--color-line)] pt-3 first:border-t-0 first:pt-0">
+      {editing ? (
+        <QuickForm
+          reply={reply}
+          busy={busy}
+          onCancel={() => {
+            setEditing(false);
+            queueMicrotask(() => edit.current?.focus());
+          }}
+          onSave={async (v) => {
+            const ok = await run(
+              () => updateQuickReply(reply.id, v),
+              t('settings.inbox.quick.saved', 'Quick reply saved.'),
+            );
+            if (ok) setEditing(false);
+            return ok;
+          }}
+        />
+      ) : (
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="flex flex-wrap items-center gap-2 text-[length:var(--text-sm)] font-medium text-[color:var(--color-ink)]">
+              <span dir="ltr">/{reply.shortcut}</span>
+              <Badge variant="secondary">{place}</Badge>
+            </p>
+            <p
+              dir="auto"
+              className="line-clamp-3 whitespace-pre-wrap break-words text-[length:var(--text-sm)] text-[color:var(--color-muted)]"
+            >
+              {reply.body}
+            </p>
+          </div>
+          <Button
+            ref={edit}
+            size="sm"
+            variant="outline"
+            isDisabled={busy}
+            aria-label={t('settings.inbox.quick.edit', 'Edit /{shortcut}', { shortcut: reply.shortcut })}
+            onPress={() => setEditing(true)}
+          >
+            <Icon icon={Pencil} name="Pencil" className="size-4" />
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            isDisabled={busy}
+            aria-label={t('settings.inbox.quick.delete', 'Delete /{shortcut}', { shortcut: reply.shortcut })}
+            onPress={() => setDeleting(true)}
+          >
+            <Icon icon={Trash2} name="Trash2" className="size-4" />
+          </Button>
+        </div>
+      )}
+      <DeleteDialog
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        name={`/${reply.shortcut}`}
+        thing={t('settings.inbox.quick.thing', 'quick reply')}
+        resource={INBOX_ROOT}
+        remove={(h) =>
+          api().DELETE('/v1/quick-replies/{id}', {
+            params: { path: { id: reply.id }, header: { 'Idempotency-Key': h.idempotencyKey } },
+          })
+        }
+        fallbackFocus={() => focusAfter.current}
+      />
+    </li>
+  );
+}
+
+function QuickRepliesPanel() {
+  const list = useQuickReplies(true);
+  const { busy, message, run } = useRun(quickWords);
+  const top = useRef<HTMLHeadingElement>(null);
+  return (
+    <section aria-labelledby="quick-h" className={`${PANEL} flex flex-col gap-3`} data-part="quick-replies">
+      <div>
+        <h2 id="quick-h" ref={top} tabIndex={-1} className={`${HEADING} outline-none`}>
+          {t('settings.inbox.quick.title', 'Quick replies')}
+        </h2>
+        <p className={QUIET}>
+          {t(
+            'settings.inbox.quick.help',
+            'Ready-made texts for the message box. In a chat, type / and the shortcut, or press the quick reply button. The text is put in the box to change before it is sent.',
+          )}
+        </p>
+      </div>
+      {list.isError && notReady(list.error) ? (
+        <p role="status" className={QUIET}>
+          {notYetWords()}
+        </p>
+      ) : (
+        <>
+          <QuickForm
+            busy={busy}
+            onSave={(v) =>
+              run(() => createQuickReply(v), t('settings.inbox.quick.added', 'Quick reply added.'))
+            }
+          />
+          <Problem message={message} />
+          {list.status === 'pending' ? (
+            <LoadingState variant="list" rows={2} />
+          ) : list.status === 'error' ? (
+            <SectionProblem error={list.error} onRetry={() => void list.refetch()} />
+          ) : list.data.length === 0 ? (
+            <p className={QUIET}>{t('settings.inbox.quick.none', 'No quick replies yet.')}</p>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {list.data.map((r) => (
+                <QuickRow key={`${r.id}:${r.version}`} reply={r} busy={busy} run={run} focusAfter={top} />
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function Component() {
   return (
     <SettingsPage
       title={t('settings.inbox.title', 'Inbox setup')}
       description={t(
         'settings.inbox.description',
-        'Teams, automatic sharing of new chats, chat tags and what the chat list shows.',
+        'Teams, automatic sharing of new chats, chat tags, quick replies and what the chat list shows.',
       )}
     >
       <div className="flex flex-col gap-4">
@@ -516,6 +763,7 @@ export function Component() {
         <SharingPanel />
         <TeamsPanel />
         <ChatTagsPanel />
+        <QuickRepliesPanel />
       </div>
     </SettingsPage>
   );

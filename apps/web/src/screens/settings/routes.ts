@@ -9,7 +9,7 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/workspace/billing': () => import('./billing.tsx'),
   '/settings/workspace/locations': () => import('./locations.tsx'),
   '/settings/workspace/booking-setup': () => import('./booking-setup.tsx'),
-  '/settings/lead-settings/stages': () => import('./stages.tsx'),
+  '/settings/lead-settings/stages': () => import('./small-pages').then((m) => ({ Component: m.Stages })),
   '/settings/lead-settings/sources': () => import('./small-pages').then((m) => ({ Component: m.Sources })),
   '/settings/lead-settings/lost-reasons': () =>
     import('./small-pages').then((m) => ({ Component: m.LostReasons })),
@@ -20,11 +20,13 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/account/second-factor': () => import('./second-factor.tsx'),
   '/settings/account/sign-in-policy': () => import('./sign-in-policy.tsx'),
   '/settings/account/ip-restrictions': () => import('./ip-restrictions.tsx'),
-  '/settings/data/saved-views': () => import('./saved-views.tsx'),
+  '/settings/data/saved-views': () => import('./small-pages').then((m) => ({ Component: m.SavedViews })),
   '/settings/data/held-records': () => import('./held-records.tsx'),
-  '/settings/data/erasure-review': () => import('./erasure-review.tsx'),
+  '/settings/data/erasure-review': () =>
+    import('./small-pages').then((m) => ({ Component: m.ErasureReview })),
   '/settings/data/lead-log': () => import('./lead-log.tsx'),
-  '/settings/lead-settings/referrers': () => import('./referrers.tsx'),
+  '/settings/lead-settings/referrers': () =>
+    import('./small-pages').then((m) => ({ Component: m.Referrers })),
   '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
   '/settings/inbox/setup': () => import('./inbox.tsx'),
 };
