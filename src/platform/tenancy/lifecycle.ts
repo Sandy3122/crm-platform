@@ -25,7 +25,7 @@ import { isUuid, uuidv7 } from '../ids.ts';
 import { waitingMessages } from '../inbound/old-clinic.ts';
 import { createLogger } from '../log/index.ts';
 import type { LifecycleNoticeKind, Mailer } from '../mail/index.ts';
-import { SEND_KIND } from '../messaging/send.ts';
+import { SEND_KIND, SEND_MEDIA_KIND } from '../messaging/send.ts';
 import { platformPermissions, tenantWideHolders } from '../policy/index.ts';
 import { type ErasureCopy, erasuresMissing, erasuresOf } from '../retention/copied.ts';
 import { enqueue, type WorkKind, type WorkRegistry } from '../work/index.ts';
@@ -653,10 +653,12 @@ export async function previewImpact(
       select
         (select count(*) from platform.work_item w
           where w.state in ('ready', 'claimed') and w.not_before <= ${horizon}
-            and ((w.kind = ${SEND_KIND} and w.runs_when_suspended) or w.kind = ${WORKFLOW_TIMER_KIND}))::text
+            and ((w.kind in (${SEND_KIND}, ${SEND_MEDIA_KIND}) and w.runs_when_suspended) or w.kind = ${WORKFLOW_TIMER_KIND}))::text
           as reminders,
         (select count(*) from platform.work_item w
-          where w.state in ('ready', 'claimed') and w.kind = ${SEND_KIND})::text as sends`.execute(tx.db);
+          where w.state in ('ready', 'claimed') and w.kind in (${SEND_KIND}, ${SEND_MEDIA_KIND}))::text as sends`.execute(
+      tx.db,
+    );
     const row = r.rows[0];
     return {
       remindersDueNext7Days: Number(row?.reminders ?? 0),

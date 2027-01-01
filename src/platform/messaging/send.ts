@@ -100,6 +100,14 @@ import {
 } from './types.ts';
 
 export const SEND_KIND = 'messaging.send';
+/**
+ * M15-IX group B (migration review M-1, the rolling deploy): a staff file (content kind `media`) is its own kind, so a worker of
+ * an older release, which knows only `messaging.send` and would take a file for a template, never claims it. The same handler,
+ * the same declarations, the same one send path, gates and holds; only the name differs.
+ */
+export const SEND_MEDIA_KIND = 'messaging.send_media';
+/** The send kinds: every queued send is one of them. */
+export const SEND_KINDS: readonly string[] = [SEND_KIND, SEND_MEDIA_KIND];
 export const SEND_SWEEP_KIND = 'messaging.send_sweep';
 
 /** reply: an answer inside the window; transactional: a booked-visit message, never deferred; deferrable: marketing. */
@@ -982,7 +990,7 @@ export function createSendPath(deps: SendDeps): SendPath {
         expiresAt: dropAfter,
       });
       const itemId = await enqueue(tx, deps.registry, deps.clock, {
-        kind: SEND_KIND,
+        kind: req.content.kind === 'media' ? SEND_MEDIA_KIND : SEND_KIND,
         correlationId: req.correlationId ?? attemptId,
         refType: 'message_attempt',
         refId: attemptId,
@@ -1270,6 +1278,11 @@ export function sendKind(deps: SendDeps): WorkKind {
     deadLetterOwner: 'clinic_needs_attention',
     handler: (ctx) => runSend(deps, counter, ctx),
   };
+}
+
+/** The send of a staff file (SEND_MEDIA_KIND): the send kind under its own name (the same handler and declarations). */
+export function sendMediaKind(deps: SendDeps): WorkKind {
+  return { ...sendKind(deps), name: SEND_MEDIA_KIND };
 }
 
 type Prepared =
