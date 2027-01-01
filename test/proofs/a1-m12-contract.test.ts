@@ -23,8 +23,10 @@ import {
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const gets = operations.filter((o) => o.method === 'GET' && o.secured);
-// a notification type is named by a code every clinic has, so it is a setting of the caller's own clinic, not a record
-const isDetail = (o: Operation) => o.path.includes('{') && !o.path.startsWith('/v1/notification-types/');
+// a notification type is named by a code every clinic has, so it is a setting of the caller's own clinic, not a record; so is an
+// AI provider (M15-IX group C: the business's own key for it)
+const isDetail = (o: Operation) =>
+  o.path.includes('{') && !o.path.startsWith('/v1/notification-types/') && !o.path.startsWith('/v1/ai/');
 const detail = gets.filter(isDetail);
 const lists = gets.filter((o) => !isDetail(o));
 
@@ -131,6 +133,9 @@ const CLIENT_GETS: Record<string, 403 | 404> = {
   '/v1/billing/online': 403,
   // M17-22: platform notices are for the people who work in the business
   '/v1/notices': 403,
+  // M15-IX group C: the business's AI set-up is for a staff member's own session
+  '/v1/ai/settings': 403,
+  '/v1/ai/keys/{provider}/models': 403,
   // a bulk job is shown to the one who started it, here the administrator
   '/v1/inquiries/bulk-jobs/{id}': 404,
   '/v1/inquiries/bulk-jobs/{id}/items': 404,
@@ -142,6 +147,11 @@ const NOT_THERE = new Set([
   '/v1/ad-results/connections/google/accounts',
   '/v1/ad-results/connections/google/accounts/{id}/conversion-actions',
 ]);
+/**
+ * 400 for the administrator: the model list is read from the AI provider with the business's key, and the world sets up no AI
+ * (no live vendor in a test; the operator's AI switch is off). Its working answer: test/ai-settings-api.test.ts, with a fake one.
+ */
+const AI_NOT_SET_UP = new Set(['/v1/ai/keys/{provider}/models']);
 type Who = keyof typeof callers;
 const onOwnClinic = (who: Who, path: string) =>
   NOT_THERE.has(path)
@@ -150,7 +160,9 @@ const onOwnClinic = (who: Who, path: string) =>
       ? 403
       : who === 'client'
         ? (CLIENT_GETS[path] ?? 200)
-        : 200;
+        : AI_NOT_SET_UP.has(path)
+          ? 400
+          : 200;
 
 const validator = createContractValidator();
 /** The caller's own clinic answers: the status in the table, a body the contract allows, and no id of the other clinic. */
@@ -264,6 +276,12 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
     '/v1/conversations/counts': [
       'test/inbox-assign.test.ts',
       'counts never cross businesses or Locations, and follow the folders',
+    ],
+    // M15-IX group C: the AI set-up has no id of a record (provider and job codes); the case compares two businesses
+    '/v1/ai/settings': ['test/ai-settings-api.test.ts', "isolation: another business's AI set-up"],
+    '/v1/ai/keys/{provider}/models': [
+      'test/ai-settings-api.test.ts',
+      "isolation: another business's AI set-up",
     ],
     // no case elsewhere: compared below, in this file
     '/v1/notification-types/{code}/backfill': [import.meta.filename, 'has no id and no other test'],

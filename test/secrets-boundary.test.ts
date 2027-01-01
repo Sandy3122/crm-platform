@@ -20,7 +20,9 @@ const ALLOWED = (rel: string) =>
   rel === 'src/platform/adresults/google-oauth.ts' ||
   rel === 'src/platform/adresults/meta.ts' ||
   rel === 'src/platform/webhooks/signing.ts' ||
-  rel === 'src/platform/billing/provider-keys.ts';
+  rel === 'src/platform/billing/provider-keys.ts' ||
+  // M15-IX-11 (PADR-110 point 1): a business's AI key, read by the one AI gateway only
+  rel === 'src/platform/ai/keys.ts';
 
 function revealCallers(files: Record<string, string>): string[] {
   return Object.entries(files)
@@ -38,7 +40,7 @@ describe('M12-06c: who may remove everything of a tenant', () => {
 });
 
 describe('who may reveal a secret', () => {
-  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client, the Google sign-in client, the Meta Conversions API adapter, the webhook signer and the payment provider key reader call `.reveal(`', () => {
+  it('only src/platform/secrets, the Unite HTTP client, the Gallabox client, the Meta Graph client, the Google sign-in client, the Meta Conversions API adapter, the webhook signer, the payment provider key reader and the AI key reader call `.reveal(`', () => {
     const files = Object.fromEntries(
       walk(path.join(ROOT, 'src')).map((f) => [path.relative(ROOT, f), readFileSync(f, 'utf8')]),
     );
@@ -59,6 +61,11 @@ describe('who may reveal a secret', () => {
     );
     expect(revealCallers({ 'src/platform/billing/online.ts': 'await secrets.reveal(ref)' })).toEqual([
       'src/platform/billing/online.ts',
+    ]);
+    // the AI gateway reads a business's key in one file (M15-IX-11); no other AI file may reveal a secret
+    expect(revealCallers({ 'src/platform/ai/keys.ts': 'await secrets.reveal(ref, tenantId)' })).toEqual([]);
+    expect(revealCallers({ 'src/platform/ai/gateway.ts': 'await secrets.reveal(ref)' })).toEqual([
+      'src/platform/ai/gateway.ts',
     ]);
     // the Meta Graph client is the fourth place (M5-02); no other lead ads file may reveal a secret
     expect(revealCallers({ 'src/platform/leadads/graph.ts': 'await secrets.reveal(ref)' })).toEqual([]);

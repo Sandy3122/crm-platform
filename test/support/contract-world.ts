@@ -813,6 +813,9 @@ async function fill(
       ['/v1/deals/', { id: deal }],
       ['/v1/locations/', { id: location }],
       ['/v1/notification-types/', { code: 'reminder' }],
+      // M15-IX group C: a provider and a job are codes every business has (its own AI set-up), not records
+      ['/v1/ai/keys/', { provider: 'openai' }],
+      ['/v1/ai/jobs/', { job: 'summary' }],
       ['/v1/workflows/', { id: workflow, version: '1', run_id: run }],
       ['/v1/exports/', { id: exported, name: 'manifest.json' }],
       ['/v1/service-clients/', { id: client.id }],

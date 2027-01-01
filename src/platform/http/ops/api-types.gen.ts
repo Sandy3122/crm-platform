@@ -806,6 +806,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The platform-wide AI switch and the switch of each AI provider
+         * @description M15-IX group C (PADR-110 points 2 and 8). No setting is off: AI is off for every business until an owner turns the platform switch and a provider on. Each business still needs its own key and its own job switches.
+         */
+        get: operations["opsAiSwitches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/platform/ai/switches/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn the platform-wide AI switch or one provider on or off (live, no restart)
+         * @description M15-IX group C (PADR-110 points 2 and 8). Owner only, with a reason. `platform` is the kill switch of every AI call of every business; a provider name switches that provider. The API applies a change at once, the workers within 30 seconds, so queued automatic replies stop within the minute.
+         */
+        put: operations["opsSetAiSwitch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/settings/unite-hosts/{environment}": {
         parameters: {
             query?: never;
@@ -2292,6 +2332,24 @@ export interface components {
         MediaLinksChange: {
             minutes: number;
             fetches: number;
+            reason: string;
+            ticket?: string;
+        };
+        /** @description The AI switches in force (no console value = off) and when an owner last changed each. */
+        AiSwitches: {
+            platformEnabled: boolean;
+            /** Format: date-time */
+            platformChangedAt: string | null;
+            providers: {
+                /** @enum {string} */
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+                enabled: boolean;
+                /** Format: date-time */
+                changedAt: string | null;
+            }[];
+        };
+        AiSwitchChange: {
+            on: boolean;
             reason: string;
             ticket?: string;
         };
@@ -4233,6 +4291,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InboxSearchSettings"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsAiSwitches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The switches in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSwitches"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetAiSwitch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path: {
+                name: "platform" | "anthropic" | "openai" | "gemini" | "openrouter";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiSwitchChange"];
+            };
+        };
+        responses: {
+            /** @description The switches in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSwitches"];
                 };
             };
             401: components["responses"]["Problem"];

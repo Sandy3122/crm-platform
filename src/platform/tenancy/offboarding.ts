@@ -70,6 +70,8 @@ export const SETUP_REQUESTS = 'setup_requests';
 export const WEBHOOK_KEYS = 'webhook_keys';
 /** M16 C0: the outside step that removes the token of every connection to Meta and Google, secret first, then the reference. */
 export const AD_RESULT_CONNECTIONS = 'ad_result_connections';
+/** M15-IX group C: the outside step that removes a business's own AI keys, the secret first, then the row. */
+export const AI_KEYS = 'ai_keys';
 /** M12-06c: named when the secret store fails at the last call, the one that removes everything it holds for the tenant. */
 export const SECRET_STORE = 'secret_store';
 /**
@@ -83,6 +85,8 @@ const NAMES_A_SECRET: ReadonlyMap<string, string> = new Map([
   ['adresult.connection', AD_RESULT_CONNECTIONS],
   // M16-14c: a Google pick in progress (secret_ref); the same outside step removes it
   ['adresult.google_sign_in', AD_RESULT_CONNECTIONS],
+  // M15-IX group C: an AI key always names one, so the table must already be empty
+  ['ai.provider_key', AI_KEYS],
 ]);
 /** Looked at again just before the tombstone: a worker that stood still can write these after their table was emptied. */
 const WRITTEN_LATE = [
@@ -93,6 +97,7 @@ const WRITTEN_LATE = [
   ['platform.webhook_key', WEBHOOK_KEYS],
   ['adresult.connection', AD_RESULT_CONNECTIONS],
   ['adresult.google_sign_in', AD_RESULT_CONNECTIONS],
+  ['ai.provider_key', AI_KEYS],
 ] as const;
 
 export type OffboardingRefusal =
@@ -1035,8 +1040,10 @@ export async function deleteTenant(
   await event('offboarding.identities_pending', { pending: report.identitiesPending });
 
   // a setup request or a connection that came in after its table was emptied: a new run removes it, with its secret
+  // a table the database does not have yet (an older schema during a rolling deployment) holds nothing
   for (const [table, system] of WRITTEN_LATE)
-    if ((await rowsWithoutSecret(db, a.tenantId, table)) !== 0) return outsideFailed(system);
+    if (order.includes(table) && (await rowsWithoutSecret(db, a.tenantId, table)) !== 0)
+      return outsideFailed(system);
 
   // everything the store still holds for the tenant. Only here, when no row names a secret any more: a half-made connection found
   // above needs its keys to be removed at its provider

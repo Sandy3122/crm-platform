@@ -29,6 +29,7 @@
 // the thread's connection, and resolving a hold by picking the Contact that uses the number (the API never lists
 // candidates). Every write answers ids only; no text or number in a URL, an error, a log or the idempotency store.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { AiService } from '../../platform/ai/index.ts';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
@@ -68,6 +69,7 @@ import {
   runSearch,
 } from '../contact/index.ts';
 import { leadLabelsForViewer } from '../inquiry/index.ts';
+import { registerConversationAiRoutes } from './ai-routes.ts';
 import { type AttachmentRecord, takeAttachment } from './attachments.ts';
 import {
   type AssigneeCheck,
@@ -260,6 +262,8 @@ const messageSchema = {
     attachment_name: { type: ['string', 'null'] },
     media_status: { type: ['string', 'null'] },
     media_mime: { type: ['string', 'null'] },
+    // M15-IX group C: the assistant sent it (only ever true; left out otherwise)
+    sent_by_ai: { type: 'boolean' },
   },
 } as const;
 
@@ -464,6 +468,8 @@ const presentMessage = (m: MessageStubRecord, withBody: boolean, delivery: Deliv
         media_mime: m.mediaStatus === 'stored' ? m.mediaMime : null,
       }
     : {}),
+  // M15-IX group C (PADR-110 point 8): the "Sent by AI" marker for staff; only on a message the assistant sent
+  ...(m.sentByAi ? { sent_by_ai: true } : {}),
 });
 
 interface FirstTouchBody {
@@ -516,10 +522,12 @@ export interface ConversationRouteDeps {
    * the name the "Assign to…" picker shows. Absent, the picker's people carry `display_name: null`.
    */
   staffEmails?: (tenantId: string, membershipIds: readonly string[]) => Promise<Map<string, string | null>>;
-  /** M15-IX-5: the server's one rate limiter (the search bucket and slots every search route spends from) */
-  limiter?: RateLimiter;
+  /** M15-IX-5 and group C: the server's one rate limiter (the search bucket and slots every search route spends from; the AI actions cost the business money at its vendor) */
+  limiter?: RateLimiter | undefined;
   /** M15-IX-5: the search telemetry every search route shares (latency, timeouts, result ranges; never the words) */
   searchTelemetry?: SearchTelemetry;
+  /** M15-IX group C: the process's AI (the one gateway) for the inbox's AI actions; absent, they answer 503 */
+  ai?: AiService | undefined;
 }
 
 /** Shown in the page (a photo, a voice note, a video); every other stored type is a download. */
@@ -1759,5 +1767,12 @@ export function registerConversationRoutes(
     noteReadersOf,
     bodiesVisibleTo,
     files: deps.files,
+  });
+  // M15-IX group C: a summary, a reply draft and an assist, through the one AI gateway (nothing sent, nothing stored)
+  registerConversationAiRoutes(app, pipeline, {
+    visible,
+    bodiesVisibleTo,
+    ai: deps.ai,
+    limiter: deps.limiter,
   });
 }

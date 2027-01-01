@@ -38,6 +38,7 @@ import {
   registerTaskAutomation,
   registerTaskKinds,
 } from '../modules/task/index.ts';
+import { createAiService } from '../platform/ai/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import { ensureUsageDailyNotice } from '../platform/automation/usage-notice.ts';
 import { ensureBillingRenewalSweep, listDecisionDue } from '../platform/billing/index.ts';
@@ -168,6 +169,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   const log = rootLogger.with({ tenantId: 'platform', correlationId: 'worker-process' });
   const secrets = d.secrets;
   const runtime = buildRuntime(clock);
+  // M15-IX group C (PADR-110): the one AI gateway of this process (the business's keys, settings and the operator's switches)
+  const ai = createAiService({ db, clock, secrets, logger: rootLogger });
   // the inbox processor's identity port: the contact and conversation modules, joined here (the API sets the same one)
   // M15-S7: a new chat makes a lead through the same lead intake (late-bound: the lead wiring is set below)
   runtime.inbound.port = createInboundIdentity({
@@ -287,6 +290,10 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     // M15-IX: the automatic sharing of new chats asks the one permission point who may see a Location
     permissions: buildPermissionCatalogue(),
     autoAssignAlert: autoAssignAlert(rootLogger, new MetricsRegistry()),
+    // M15-IX group C: the AI's automatic reply, through the one AI gateway and the ONE send path (set below)
+    ai: () => ai,
+    sendPath: () => runtime.messaging.send,
+    logger: rootLogger,
   });
   // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
   // without the key: one that may be from before an erasure waits (M12-02f)

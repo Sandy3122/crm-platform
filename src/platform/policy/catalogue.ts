@@ -168,5 +168,11 @@ export function platformPermissions(): PermissionCatalogue {
   // M17-14 (PADR-097 amendment 1 point 5): pay a due bundle on the provider's page and switch automatic renewal on or off;
   // Tenant admin only through the sync. No card data passes through the CRM: the provider's own page takes it
   p('billing.pay', 'Pay a due bundle online and switch automatic renewal on or off');
+  // M15-IX group C (PADR-110): the business's own AI keys, the model of each job, the job switches and the auto-reply rules.
+  // Counts for the whole business only. Clinic admin gets it (a new wave of TEMPLATE_TOP_UPS); the Tenant admin through the sync
+  p(
+    'ai.assistant.manage',
+    "Set up the AI assistant: the business's AI keys, the model of each job and the automatic replies",
+  );
   return c;
 }

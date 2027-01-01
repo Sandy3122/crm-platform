@@ -194,6 +194,11 @@ tags:
       system and the Scheduling and Bookings routes refuse changes there with 422 `field_owned_by_external_system`.
       Another tenant's connection, Location, visit type or service, an unknown id and a malformed id answer the same
       404.
+  - name: AI assistant
+    description: >
+      The business's own AI set-up (M15-IX group C): a key per AI provider (kept in the secret store, never shown again), the
+      provider, model and switch of each job, and the automatic reply's rules. Needs `ai.assistant.manage` for the whole
+      business in a staff member's own session. Every value applies at once, with no restart. A warning never stops a save.
   - name: Tracking
     description: >
       What the business keeps of a website visit: its websites (each with a public key for the script on its pages),
@@ -4645,6 +4650,309 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/ai/summary:
+    post:
+      operationId: aiConversationSummary
+      tags: [Conversations]
+      summary: An AI summary of a chat, for staff
+      description: >
+        M15-IX group C. A staff member's own session with `conversations.view` in the chat's Location (another business's
+        or Location's chat answers 404) and the right to read its texts (`health_data.view` or `clinical_record.view`
+        there; else 403). The newest 40 texts go to the business's own AI provider through the one AI gateway; the answer
+        comes back here only and nothing is stored but the AI log (ids, codes, token counts). Nothing is sent to the
+        customer. Without the AI set up (the platform's or the business's switch, the job switched on, a key) or when the
+        vendor fails: 400 with `errors[0].field` `ai` and the code (`platform_off`, `business_off`, `job_off`,
+        `no_job_config`, `provider_off`, `no_key`, `key_refused`, `quota_exhausted`, `rate_limited`, `timeout`, ...).
+        `language` (BCP 47, default `en`) is the summary's language. No Idempotency-Key: an answer is never stored.
+        Rate limited per person and per business. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiSummaryRequest' }
+      responses:
+        '200':
+          description: The summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiAnswer' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/ai/reply-draft:
+    post:
+      operationId: aiConversationReplyDraft
+      tags: [Conversations]
+      summary: An AI suggestion for the next reply, for the reply box
+      description: >
+        M15-IX group C. Who and what as for the summary. The business's approved instructions and knowledge text
+        (`PUT /v1/ai/settings`) guide it. The suggestion is only returned: the staff member reads, changes and sends it with
+        `POST /v1/conversations/{id}/reply`. Nothing is sent or stored.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: The suggested reply.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiAnswer' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/ai/assist:
+    post:
+      operationId: aiConversationAssist
+      tags: [Conversations]
+      summary: AI help with a staff member's own text (rewrite, shorten, translate, ...)
+      description: >
+        M15-IX group C. Who as for the summary. Only the text given is sent (not the chat). `instruction`: `rewrite`,
+        `shorten`, `translate` (needs `language`, BCP 47), `friendlier`, `formal` or `fix` (spelling and grammar). The
+        changed text is only returned. Errors as for the summary.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiAssistRequest' }
+      responses:
+        '200':
+          description: The changed text.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiAnswer' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ai/settings:
+    get:
+      operationId: getAiSettings
+      tags: [AI assistant]
+      summary: The business's AI set-up
+      description: >
+        Needs `ai.assistant.manage` for the whole business, in a staff member's own session. The platform's switches (the
+        operator's), every provider with whether the platform allows it and the saved key (its last 4 characters and its
+        check, never the key), each job's provider, model and switch with warnings (`no_key`, `key_invalid`,
+        `provider_off`, `model_not_listed`), and the settings of the automatic reply, with warnings (`platform_off`,
+        `ai_off`, `disclosure_off`, `no_instructions`, `urgent_defaults_off`, `handoff_defaults_off`). A warning never
+        stops a save.
+      responses:
+        '200':
+          description: The AI set-up.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiSetup' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: changeAiSettings
+      tags: [AI assistant]
+      summary: Change the business's AI and automatic reply settings
+      description: >
+        Needs `ai.assistant.manage`. Only what the body names changes. `ai_enabled` is the business's own AI switch (off
+        stops every AI call). The automatic reply (`auto_reply_enabled`, off by default) answers a customer's text by
+        itself: only chats nobody has (`auto_reply_when` `unassigned`) or every chat (`always`); `hours_mode` `always`,
+        `within` or `outside` the hours (`hours_start`/`hours_end` in minutes of the day, `hours_days` 1 = Monday, in the
+        Location's time zone); at most `reply_cap_per_hour` (1-10) and `reply_cap_per_day` replies per chat. An urgent
+        message or one asking for a person (the platform's words unless switched off, and the business's own) hands the
+        chat to staff with a holding reply, and AI stays quiet on it until a person writes. `instructions` and `knowledge`
+        are the only facts it may use; a reply carries no link, phone or e-mail but the business's own (`link_hosts`,
+        `allowed_emails`). `disclosure` (on by default) puts "Automated assistant:" or `disclosure_text` in front.
+        400 with the field and a code for a value outside its limits.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiSettingsChange' }
+      responses:
+        '200':
+          description: The settings and their warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiSettingsSaved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ai/keys/{provider}:
+    put:
+      operationId: saveAiKey
+      tags: [AI assistant]
+      summary: Save or replace the business's key for one AI provider
+      description: >
+        Needs `ai.assistant.manage`, a staff member's own session, and `accept_disclosure` true (the admin accepts that
+        chat texts go to this provider). The key is checked once against the provider's model list through the one AI
+        gateway, then kept in the secret store only: it is never returned, logged or shown again (only its last 4
+        characters). `status`: `ok`, `invalid` (the provider refused it) or `unchecked` (the provider could not be asked;
+        `check_code` says why). A key that did not pass is still saved, with the warning. No Idempotency-Key: the
+        idempotency store would keep a fingerprint of the key; saving the same key again is harmless. 404 for an unknown
+        provider.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiKeyNew' }
+      responses:
+        '200':
+          description: The saved key (last 4 characters and the check).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiKeySaved' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeAiKey
+      tags: [AI assistant]
+      summary: Remove the business's key for one AI provider
+      description: >
+        Needs `ai.assistant.manage`. The key is removed from the secret store; the jobs using this provider stop (their
+        calls answer `no_key`). 404 when no key is saved.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ai/keys/{provider}/models:
+    get:
+      operationId: listAiModels
+      tags: [AI assistant]
+      summary: The provider's model list, read with the saved key
+      description: >
+        Needs `ai.assistant.manage`. For the model picker of a job. 400 with `errors[0].field` `ai` and the code when the
+        list cannot be read (`no_key`, `provider_off`, `key_refused`, ...). 404 for an unknown provider. Rate limited.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+      responses:
+        '200':
+          description: The models.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiModelList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/ai/jobs/{job}:
+    put:
+      operationId: saveAiJob
+      tags: [AI assistant]
+      summary: The provider, model and switch of one AI job
+      description: >
+        Needs `ai.assistant.manage`. Jobs: `summary`, `reply_draft`, `assist`, `auto_reply`. A model the provider's list
+        does not name is saved with the warning `model_not_listed` (the list is read with the saved key; without it no
+        verdict, `model_listed` null). Other warnings: `no_key`, `key_invalid`, `provider_off`. 404 for an unknown job.
+      parameters:
+        - name: job
+          in: path
+          required: true
+          schema: { type: string, enum: [summary, reply_draft, assist, auto_reply] }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiJobChange' }
+      responses:
+        '200':
+          description: The job's set-up and its warnings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiJob' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
@@ -19442,6 +19750,179 @@ components:
         mime: { type: string, maxLength: 100 }
         bytes: { type: integer, minimum: 1, maximum: 16777216 }
         created_at: { type: string, format: date-time }
+    AiAnswer:
+      type: object
+      description: An AI answer for the staff member who asked. Never stored, never sent to the customer.
+      required: [text, provider, model]
+      additionalProperties: false
+      properties:
+        text: { type: string }
+        provider: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+        model: { type: string, maxLength: 200 }
+    AiSummaryRequest:
+      type: [object, 'null']
+      additionalProperties: false
+      properties:
+        language: { type: string, minLength: 2, maxLength: 35, description: 'BCP 47; default `en`.' }
+    AiAssistRequest:
+      type: object
+      required: [instruction, text]
+      additionalProperties: false
+      properties:
+        instruction: { type: string, enum: [rewrite, shorten, translate, friendlier, formal, fix] }
+        text: { type: string, minLength: 1, maxLength: 4096 }
+        language: { type: string, minLength: 2, maxLength: 35, description: 'BCP 47; needed for `translate`.' }
+    AiKeyState:
+      type: object
+      description: A saved key. Never the key itself.
+      required: [last4, status, check_code, checked_at, saved_at]
+      additionalProperties: false
+      properties:
+        last4: { type: string, maxLength: 4 }
+        status: { type: string, enum: [ok, invalid, unchecked] }
+        check_code: { type: [string, 'null'], maxLength: 40 }
+        checked_at: { type: [string, 'null'], format: date-time }
+        saved_at: { type: string, format: date-time }
+    AiKeyNew:
+      type: object
+      required: [key, accept_disclosure]
+      additionalProperties: false
+      properties:
+        key: { type: string, minLength: 8, maxLength: 512, writeOnly: true }
+        accept_disclosure: { type: boolean, const: true }
+    AiKeySaved:
+      type: object
+      required: [provider, last4, status, check_code, checked_at, saved_at, models]
+      additionalProperties: false
+      properties:
+        provider: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+        last4: { type: string, maxLength: 4 }
+        status: { type: string, enum: [ok, invalid, unchecked] }
+        check_code: { type: [string, 'null'], maxLength: 40 }
+        checked_at: { type: [string, 'null'], format: date-time }
+        saved_at: { type: string, format: date-time }
+        models: { type: [integer, 'null'], description: How many models the provider listed with the key; null when the check did not pass. }
+    AiModelList:
+      type: object
+      required: [provider, models]
+      additionalProperties: false
+      properties:
+        provider: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+        models:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            additionalProperties: false
+            properties:
+              id: { type: string, maxLength: 200 }
+              name: { type: [string, 'null'] }
+    AiJobChange:
+      type: object
+      required: [provider, model, enabled]
+      additionalProperties: false
+      properties:
+        provider: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+        model: { type: string, minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$' }
+        enabled: { type: boolean }
+    AiJob:
+      type: object
+      required: [job, provider, model, enabled, model_listed, warnings]
+      additionalProperties: false
+      properties:
+        job: { type: string, enum: [summary, reply_draft, assist, auto_reply] }
+        provider: { type: [string, 'null'], enum: [anthropic, openai, gemini, openrouter, null] }
+        model: { type: [string, 'null'], maxLength: 200 }
+        enabled: { type: boolean }
+        model_listed: { type: [boolean, 'null'] }
+        warnings: { type: array, items: { type: string } }
+    AiSettings:
+      type: object
+      required:
+        [ai_enabled, disclosure, disclosure_text, auto_reply_enabled, auto_reply_when, hours_mode, hours_start, hours_end,
+         hours_days, reply_cap_per_hour, reply_cap_per_day, reply_max_length, instructions, knowledge, link_hosts,
+         allowed_emails, urgent_words, urgent_include_defaults, handoff_words, handoff_include_defaults, forbidden_words,
+         version, changed_at]
+      additionalProperties: false
+      properties:
+        ai_enabled: { type: boolean }
+        disclosure: { type: boolean }
+        disclosure_text: { type: [string, 'null'], maxLength: 100 }
+        auto_reply_enabled: { type: boolean }
+        auto_reply_when: { type: string, enum: [unassigned, always] }
+        hours_mode: { type: string, enum: [always, within, outside] }
+        hours_start: { type: integer, minimum: 0, maximum: 1439 }
+        hours_end: { type: integer, minimum: 1, maximum: 1440 }
+        hours_days: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+        reply_cap_per_hour: { type: integer, minimum: 1, maximum: 10 }
+        reply_cap_per_day: { type: integer, minimum: 1, maximum: 100 }
+        reply_max_length: { type: integer, minimum: 1, maximum: 4096 }
+        instructions: { type: string, maxLength: 8000 }
+        knowledge: { type: string, maxLength: 20000 }
+        link_hosts: { type: array, items: { type: string } }
+        allowed_emails: { type: array, items: { type: string } }
+        urgent_words: { type: array, items: { type: string } }
+        urgent_include_defaults: { type: boolean }
+        handoff_words: { type: array, items: { type: string } }
+        handoff_include_defaults: { type: boolean }
+        forbidden_words: { type: array, items: { type: string } }
+        version: { type: integer, description: 0 until the first save. }
+        changed_at: { type: [string, 'null'], format: date-time }
+    AiSettingsChange:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        ai_enabled: { type: boolean }
+        disclosure: { type: boolean }
+        disclosure_text: { type: [string, 'null'], maxLength: 100 }
+        auto_reply_enabled: { type: boolean }
+        auto_reply_when: { type: string, enum: [unassigned, always] }
+        hours_mode: { type: string, enum: [always, within, outside] }
+        hours_start: { type: integer, minimum: 0, maximum: 1439 }
+        hours_end: { type: integer, minimum: 1, maximum: 1440 }
+        hours_days: { type: array, minItems: 1, maxItems: 7, items: { type: integer, minimum: 1, maximum: 7 } }
+        reply_cap_per_hour: { type: integer, minimum: 1, maximum: 10 }
+        reply_cap_per_day: { type: integer, minimum: 1, maximum: 100 }
+        reply_max_length: { type: integer, minimum: 1, maximum: 4096 }
+        instructions: { type: string, maxLength: 8000 }
+        knowledge: { type: string, maxLength: 20000 }
+        link_hosts: { type: array, maxItems: 20, items: { type: string, maxLength: 253 } }
+        allowed_emails: { type: array, maxItems: 20, items: { type: string, maxLength: 254 } }
+        urgent_words: { type: array, maxItems: 50, items: { type: string, maxLength: 60 } }
+        urgent_include_defaults: { type: boolean }
+        handoff_words: { type: array, maxItems: 50, items: { type: string, maxLength: 60 } }
+        handoff_include_defaults: { type: boolean }
+        forbidden_words: { type: array, maxItems: 50, items: { type: string, maxLength: 60 } }
+    AiSettingsSaved:
+      type: object
+      required: [settings, warnings]
+      additionalProperties: false
+      properties:
+        settings: { $ref: '#/components/schemas/AiSettings' }
+        warnings: { type: array, items: { type: string } }
+    AiSetup:
+      type: object
+      required: [platform_enabled, providers, jobs, settings, warnings]
+      additionalProperties: false
+      properties:
+        platform_enabled: { type: boolean, description: "The operator's platform-wide AI switch." }
+        providers:
+          type: array
+          items:
+            type: object
+            required: [provider, allowed, key]
+            additionalProperties: false
+            properties:
+              provider: { type: string, enum: [anthropic, openai, gemini, openrouter] }
+              allowed: { type: boolean, description: Whether the operator has this provider switched on. }
+              key:
+                oneOf:
+                  - $ref: '#/components/schemas/AiKeyState'
+                  - type: 'null'
+        jobs: { type: array, items: { $ref: '#/components/schemas/AiJob' } }
+        settings: { $ref: '#/components/schemas/AiSettings' }
+        warnings: { type: array, items: { type: string } }
     QuickReply:
       type: object
       required: [id, location_id, shortcut, body, version, created_at, updated_at]
@@ -19638,6 +20119,11 @@ components:
           type: [string, 'null']
           maxLength: 100
           description: The stored file's type, with `media_status` `stored`; otherwise null. Same visibility rule as `body`.
+        sent_by_ai:
+          type: boolean
+          description: >
+            True for a message the business's AI assistant sent by itself (an automatic reply or its holding reply): the
+            "Sent by AI" mark. Omitted for every other message.
     MessageStubPage:
       type: object
       required: [data, next_cursor]
