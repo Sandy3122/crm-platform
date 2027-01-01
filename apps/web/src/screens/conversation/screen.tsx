@@ -5,6 +5,8 @@
 //
 // Privacy (PADR-070 §7): the chosen conversation is React state (an id and the name of the row, in memory); the address is
 // always /inbox, the page title is the fixed one, and nothing of a message, a name or a number is stored by the browser.
+// M15-IX-5: the search words are React state of this screen only (never the address, a query key, the title or storage); the
+// screen is emptied when the session ends, so they go with a tenant switch, a lock or a logout.
 import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { Lock, WifiOff, X } from 'lucide-react';
 import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'react';
@@ -26,9 +28,10 @@ import { useMediaQuery } from '../calendar/clock';
 import { CustomerPanel, customerPanelTitle } from './customer-panel';
 import { type Conversation, type Filter, isRefused, useConversations, useMyMembership } from './data';
 import { FolderColumn } from './folders';
-import type { Folder } from './inbox-data';
-import { ConversationList } from './list';
+import { useInboxSearch } from './inbox-search';
+import { ConversationList, SearchBox, SearchResults } from './list';
 import { Thread } from './thread';
+import { type InboxFilters, NO_FILTERS } from './views';
 
 function subscribeOnline(onChange: () => void) {
   window.addEventListener('online', onChange);
@@ -73,21 +76,25 @@ function nameFromLists(
 }
 
 function Inbox() {
-  const [filter, setFilter] = useState<Filter>('all');
-  // the folder of the left column and the chat tag chosen there (M15-IX); ids in memory only, never in the address
-  const [folder, setFolder] = useState<Folder>('all');
-  const [tagId, setTagId] = useState<string | null>(null);
+  // the tab of the list pane, and the folder, chat tag and team of the left column (M15-IX); ids in memory only, never in the
+  // address. A saved view (M15-IX-6) sets all four at once.
+  const [narrow, setNarrow] = useState<InboxFilters>(NO_FILTERS);
+  const { filter, folder, tagId, teamId } = narrow;
+  const setFilter = useCallback((next: Filter) => setNarrow((n) => ({ ...n, filter: next })), []);
+  // the search words (M15-IX-5): React state only
+  const [words, setWords] = useState('');
+  const search = useInboxSearch(words);
   // the id of the open conversation; the name is read from the current rows on every render (a picked patient arrives there)
   const [chosen, setChosen] = useState<{ id: string; name: string | null } | null>(null);
   const queryClient = useQueryClient();
-  const list = useConversations(filter, folder, tagId);
+  const list = useConversations(filter, folder, tagId, teamId);
   // a tab is a live view: opening it reads it again, even when it was read a moment ago
   const changeFilter = useCallback(
     (next: Filter) => {
       void queryClient.invalidateQueries({ queryKey: ['conversations', 'list', next], refetchType: 'none' });
       setFilter(next);
     },
-    [queryClient],
+    [queryClient, setFilter],
   );
   const me = useMyMembership();
   const online = useSyncExternalStore(subscribeOnline, isOnline, () => true);
@@ -151,7 +158,7 @@ function Inbox() {
         <div
           className={cn('min-w-0 flex-col md:flex md:flex-row', chosen ? 'hidden' : 'flex w-full md:w-auto')}
         >
-          <FolderColumn folder={folder} tagId={tagId} onFolder={setFolder} onTag={setTagId} />
+          <FolderColumn current={narrow} me={me.data ?? null} onChange={setNarrow} />
           <section
             data-pane="list"
             aria-label={t('inbox.pane.list', 'Conversation list')}
@@ -159,14 +166,19 @@ function Inbox() {
               'flex min-h-0 min-w-0 flex-1 flex-col md:w-80 md:flex-none md:shrink-0 md:border-e md:border-[var(--color-line)] lg:w-96',
             )}
           >
-            <ConversationList
-              list={list}
-              filter={filter}
-              onFilter={changeFilter}
-              selectedId={chosen?.id ?? null}
-              onChoose={choose}
-              narrowed={folder !== 'all' || tagId !== null}
-            />
+            <SearchBox value={words} onChange={setWords} />
+            {search.active ? (
+              <SearchResults search={search} selectedId={chosen?.id ?? null} onChoose={choose} />
+            ) : (
+              <ConversationList
+                list={list}
+                filter={filter}
+                onFilter={changeFilter}
+                selectedId={chosen?.id ?? null}
+                onChoose={choose}
+                narrowed={folder !== 'all' || tagId !== null || teamId !== null}
+              />
+            )}
           </section>
         </div>
         <section
