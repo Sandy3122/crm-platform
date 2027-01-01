@@ -5400,6 +5400,15 @@ off"; search by "Name, phone and message text"; "Yes, show counts"; then "Accept
    row-level security), written by the one search layer.
 8. **Folders show counts**, capped at 999+, for the chats the viewer may open (their `conversations.view` Locations, the held rule
    of point 2). "Mentions" is 0 until internal notes with @mentions exist.
+9. **Narrowed after the isolation review (2027-01-01).** Preview text and message-text matches go to staff (a Membership) only;
+   a service client gets the message kind, never text, and never a person's display name. When the business turns previews off,
+   message text is searched only for a caller who may read message bodies (point 3). A match on name, phone or WhatsApp number
+   needs a Contact the caller may see (`contacts.view`), so a number cannot be guessed digit by digit.
+10. **Where the first version lives.** The bounded scan of point 6 is in the conversation module
+   (`src/modules/conversation/search.ts`) and reads the Contact name and phone in the same tenant transaction, as the list
+   already does. This is a recorded exception to "one search layer" for the scan only: it holds no index, no cache and no copy of
+   text. The measured next step of point 7 (the token table) is written and read by the one search layer in `src/platform/search`,
+   and the scan moves there with it.
 
 ### Five layers
 Core platform capability: the one search layer, the audit, the ops-console settings. Reusable platform capability: the preview,
