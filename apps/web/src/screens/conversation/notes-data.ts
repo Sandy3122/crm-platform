@@ -48,10 +48,6 @@ export const editNote = (id: string, noteId: string, body: string) =>
     params: { path: { id, note_id: noteId }, header: newKey() },
     body: { body },
   });
-export const deleteNote = (id: string, noteId: string) =>
-  api().DELETE('/v1/conversations/{id}/notes/{note_id}', {
-    params: { path: { id, note_id: noteId }, header: newKey() },
-  });
 export const readMentions = (id: string) =>
   api().POST('/v1/conversations/{id}/mentions/read', { params: { path: { id }, header: newKey() } });
 
@@ -61,7 +57,7 @@ export const uploadAttachment = (id: string, file: File) =>
     params: { path: { id }, header: newKey() },
     body: file as unknown as string,
     bodySerializer: (b: unknown) => b as BodyInit,
-    headers: { 'Content-Type': file.type },
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
   });
 
 const quickKey = [INBOX_ROOT, 'quick-replies'] as const;

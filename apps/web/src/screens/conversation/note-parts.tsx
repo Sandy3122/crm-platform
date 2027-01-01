@@ -1,10 +1,12 @@
 // The pieces of the inbox notes (M15-IX group B): a note in the thread and the list that "@" and "/" open under the message box.
 // A note is internal: a tinted, dashed bubble with the words "Internal note" and a note icon, so it is never taken for a
-// message to the customer (colour is not the only sign). Only its author can edit or delete it. Note text is the staff's own
-// words: shown with dir="auto", never put in a key, an address, a title or browser storage.
+// message to the customer (colour is not the only sign). Only its author can edit or delete it; a delete asks through the one
+// confirm dialog. Note text is the staff's own words: shown with dir="auto", never put in a key, an address, a title or
+// browser storage.
 import { useQueryClient } from '@tanstack/react-query';
 import { StickyNote } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { api } from '@/api/client';
 import { apiErrorFrom } from '@/api/errors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,8 +14,10 @@ import { Icon } from '@/components/ui/icon';
 import { Textarea } from '@/components/ui/textarea';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { ConfirmDialog } from '@/records/confirm-dialog';
 import { t } from '@/records/t';
-import { deleteNote, editNote, type Note } from './notes-data';
+import { useWrite } from '@/records/write';
+import { editNote, type Note } from './notes-data';
 import { splitMentions } from './notes-rules';
 import { refusalWords } from './words';
 
@@ -40,36 +44,63 @@ export function NoteItem({
   onGone: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<'view' | 'edit' | 'delete'>('view');
+  const [mode, setMode] = useState<'view' | 'edit'>('view');
+  const [deleting, setDeleting] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const editButton = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const errorId = useId();
+  const helpId = useId();
   const body = note.body ?? '';
+  const when = formatDateTime(note.created_at, place);
 
-  const run = async (call: () => Promise<{ response: Response; error?: unknown }>, done: () => void) => {
-    if (busy) return;
+  // the form of an edit is in view when it opens (a long thread may have it below the fold)
+  useEffect(() => {
+    if (mode === 'edit') form.current?.scrollIntoView({ block: 'nearest' });
+  }, [mode]);
+
+  const remove = useWrite<Record<string, never>, unknown>({
+    resource: 'conversations',
+    also: [['conversations', 'notes', conversationId]],
+    precondition: 'none',
+    goneOn404: true,
+    place: () => null,
+    send: (_body, h) =>
+      api().DELETE('/v1/conversations/{id}/notes/{note_id}', {
+        params: {
+          path: { id: conversationId, note_id: note.id },
+          header: { 'Idempotency-Key': h.idempotencyKey },
+        },
+      }),
+  });
+
+  function backToView() {
+    setMode('view');
+    setProblem(null);
+    // the button that opened the form is back: focus returns to it
+    queueMicrotask(() => editButton.current?.focus());
+  }
+  const save = async () => {
+    const next = draft.trim();
+    if (busy || !next) return;
+    if (next === body.trim()) return backToView();
     setBusy(true);
     setProblem(null);
     try {
-      const r = await call();
+      const r = await editNote(conversationId, note.id, next);
       if (!r.response.ok) {
         setProblem(refusalWords(await apiErrorFrom(r.response, r.error)));
         return;
       }
       await queryClient.invalidateQueries({ queryKey: ['conversations', 'notes', conversationId] });
-      done();
+      backToView();
     } catch (error) {
       setProblem(refusalWords(error));
     } finally {
       setBusy(false);
     }
-  };
-  const backToView = () => {
-    setMode('view');
-    // the button that opened the form is back: focus returns to it
-    queueMicrotask(() => editButton.current?.focus());
   };
 
   return (
@@ -77,11 +108,11 @@ export function NoteItem({
       data-note
       className={cn(
         'flex flex-col gap-1 self-stretch rounded-[var(--radius-panel)] border border-dashed px-3 py-2',
-        'border-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_10%,var(--color-surface))]',
+        'border-[var(--color-note)] bg-[var(--color-note-surface)]',
       )}
     >
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
-        <Icon icon={StickyNote} name="StickyNote" className="size-3.5 text-[color:var(--color-warning)]" />
+        <Icon icon={StickyNote} name="StickyNote" className="size-3.5 text-[color:var(--color-note)]" />
         <span className="font-medium text-[color:var(--color-ink)]">
           {t('inbox.note.label', 'Internal note')}
         </span>
@@ -92,20 +123,22 @@ export function NoteItem({
               ? t('inbox.note.by', 'by {name}', { name: author })
               : t('inbox.note.byColleague', 'by a colleague')}
         </span>
-        <time dateTime={note.created_at}>{formatDateTime(note.created_at, place)}</time>
+        <time dateTime={note.created_at}>{when}</time>
         {note.edited_at ? <span>{t('inbox.note.edited', '(edited)')}</span> : null}
         {note.mention_unread ? (
-          <Badge variant="warning">{t('inbox.note.mentionsYou', 'Mentions you')}</Badge>
+          // a solid surface under the words: the tint of the note would lower the contrast of a tinted badge
+          <Badge variant="outline" className="bg-[var(--color-surface)]">
+            {t('inbox.note.mentionsYou', 'Mentions you')}
+          </Badge>
         ) : null}
       </p>
       {mode === 'edit' ? (
         <form
+          ref={form}
           className="flex flex-col gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (draft.trim() && draft.trim() !== body.trim())
-              void run(() => editNote(conversationId, note.id, draft.trim()), backToView);
-            else backToView();
+            void save();
           }}
         >
           <Textarea
@@ -115,9 +148,18 @@ export function NoteItem({
             maxLength={4000}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                backToView();
+              }
+            }}
             aria-label={t('inbox.note.editLabel', 'Edit the note')}
-            aria-describedby={problem ? errorId : undefined}
+            aria-describedby={problem ? `${helpId} ${errorId}` : helpId}
           />
+          <p id={helpId} className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
+            {t('inbox.note.editHelp', "Mentions can't be changed when editing.")}
+          </p>
           <div className="flex gap-2">
             <Button type="submit" size="sm" isDisabled={busy || draft.trim() === ''}>
               {t('inbox.note.save', 'Save')}
@@ -145,29 +187,13 @@ export function NoteItem({
           )}
         </p>
       )}
-      {mode === 'delete' ? (
-        <fieldset className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0">
-          <legend className="float-start me-2 text-[length:var(--text-sm)] text-[color:var(--color-ink)]">
-            {t('inbox.note.deleteAsk', 'Delete this note?')}
-          </legend>
-          <Button
-            size="sm"
-            variant="destructive"
-            isDisabled={busy}
-            onPress={() => void run(() => deleteNote(conversationId, note.id), onGone)}
-          >
-            {t('inbox.note.delete', 'Delete')}
-          </Button>
-          <Button size="sm" variant="outline" isDisabled={busy} autoFocus onPress={backToView}>
-            {t('inbox.note.cancel', 'Cancel')}
-          </Button>
-        </fieldset>
-      ) : mine && mode === 'view' ? (
+      {mine && mode === 'view' ? (
         <div className="flex gap-1">
           <Button
             ref={editButton}
             size="sm"
             variant="ghost"
+            aria-label={t('inbox.note.editOf', 'Edit your note from {time}', { time: when })}
             onPress={() => {
               setDraft(body);
               setMode('edit');
@@ -175,7 +201,15 @@ export function NoteItem({
           >
             {t('inbox.note.edit', 'Edit')}
           </Button>
-          <Button size="sm" variant="ghost" onPress={() => setMode('delete')}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t('inbox.note.deleteOf', 'Delete your note from {time}', { time: when })}
+            onPress={() => {
+              remove.reset();
+              setDeleting(true);
+            }}
+          >
             {t('inbox.note.delete', 'Delete')}
           </Button>
         </div>
@@ -189,6 +223,24 @@ export function NoteItem({
           {problem}
         </p>
       ) : null}
+      <ConfirmDialog
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={t('inbox.note.deleteTitle', 'Delete this note?')}
+        description={t('inbox.note.deleteText', 'Your team will no longer see it. This cannot be undone.')}
+        confirmLabel={t('inbox.note.delete', 'Delete')}
+        pendingLabel={t('inbox.note.deleting', 'Deleting…')}
+        destructive
+        write={remove}
+        fallbackFocus={() => editButton.current}
+        onConfirm={() =>
+          void remove.submit({}).then((saved) => {
+            if (!saved) return;
+            setDeleting(false);
+            onGone();
+          })
+        }
+      />
     </li>
   );
 }
@@ -196,14 +248,14 @@ export function NoteItem({
 export interface Suggestion {
   id: string;
   label: string;
-  /** a second line (a quick reply's text, cut short) */
+  /** a second line (a quick reply's text; a long text is cut by the line itself) */
   hint?: string;
 }
 
 /**
  * The list "@" and "/" open under the message box. The box keeps the focus and owns the keys;
- * this is its listbox: options by id, the active one named by the box's aria-activedescendant. Pressing an option (mouse or
- * touch) picks it without taking the focus from the box.
+ * this is its listbox: options by id, the active one named by the box's aria-activedescendant and kept in view. Pressing an
+ * option (mouse or touch) picks it without taking the focus from the box.
  */
 export function SuggestList({
   listId,
@@ -223,6 +275,11 @@ export function SuggestList({
   onPick: (index: number) => void;
   optionId: (index: number) => string;
 }) {
+  // the arrow keys move the active option: it scrolls into view inside the list (never the page)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the active option's place matters
+  useEffect(() => {
+    document.getElementById(optionId(active))?.scrollIntoView({ block: 'nearest' });
+  }, [active, options.length]);
   if (options.length === 0)
     return empty ? (
       <p role="status" className="px-3 py-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
@@ -238,7 +295,7 @@ export function SuggestList({
       className="max-h-48 overflow-y-auto border-b border-[var(--color-line)] py-1"
     >
       {options.map((o, i) => (
-        // the keys belong to the box (the box); a press picks without taking the focus from it
+        // the keys belong to the box; a press picks without taking the focus from it
         <div
           key={o.id}
           id={optionId(i)}
