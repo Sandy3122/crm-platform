@@ -25,6 +25,7 @@ import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { ConversationChannel, ConversationIdentityState } from '../../platform/db/schema.ts';
 import type { EventBus } from '../../platform/events/index.ts';
+import { type Files, FilesError } from '../../platform/files/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
@@ -71,6 +72,7 @@ import {
   StaleConversationVersion,
   updateConversation,
 } from './commands.ts';
+import { storedMediaOf } from './media.ts';
 import { chatMarksOf } from './visit.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -176,6 +178,11 @@ const messageSchema = {
     created_at: { type: 'string' },
     // M4-08 fix pass: a staff reply's delivery state (omitted for inbound messages and without a linked attempt)
     delivery_status: { type: 'string' },
+    // M15-S111 (schema 111): the kind of a message that is not text; its file's name and saved media with the body rule
+    content_kind: { type: 'string' },
+    attachment_name: { type: ['string', 'null'] },
+    media_status: { type: ['string', 'null'] },
+    media_mime: { type: ['string', 'null'] },
   },
 } as const;
 
@@ -349,6 +356,15 @@ const presentMessage = (m: MessageStubRecord, withBody: boolean, delivery: Deliv
   sent_at: iso(m.sentAt),
   created_at: iso(m.createdAt),
   ...(m.direction === 'outbound' && delivery !== undefined ? { delivery_status: delivery } : {}),
+  // M15-S111: the kind is not personal; a file's name is the customer's words and the media is their content (the body rule)
+  ...(m.contentKind !== null ? { content_kind: m.contentKind } : {}),
+  ...(m.contentKind !== null && withBody
+    ? {
+        attachment_name: m.attachmentName,
+        media_status: m.mediaStatus,
+        media_mime: m.mediaStatus === 'stored' ? m.mediaMime : null,
+      }
+    : {}),
 });
 
 interface FirstTouchBody {
@@ -394,7 +410,12 @@ export interface ConversationRouteDeps {
   /** M16-06: a Lead filled from a thread it is linked to sends `inquiry.click_ids_filled` and marks its reports */
   bus?: EventBus;
   reporting?: Reporting;
+  /** M15-S111: the one files helper, for a message's saved media; absent, that route answers 503 */
+  files?: Files | undefined;
 }
+
+/** Shown in the page (a photo, a voice note, a video); every other stored type is a download. */
+const INLINE_TYPE = /^(image|audio|video)\//;
 
 export function registerConversationRoutes(
   app: FastifyInstance,
@@ -895,6 +916,47 @@ export function registerConversationRoutes(
           next_cursor: rows.length > limit && last ? encodeMessageCursor(last, order) : null,
         };
       }),
+  );
+
+  // M15-S111: the saved photo, voice note, video or file of one message. The thread as GET /v1/conversations/{id} (another
+  // tenant's, another Location's, a held one: 404), then the body rule (health_data.view or clinical_record.view in the thread's
+  // Location): without it the same 404, so the route never says a file exists. Never cached; audited with ids only.
+  app.get<{ Params: { id: string; messageId: string } }>(
+    '/v1/conversations/:id/messages/:messageId/media',
+    async (req, reply) => {
+      const out = await pipeline.run(req, async (p) => {
+        const rec = await visible(p, req, req.params.id);
+        if (!bodiesVisibleTo(await p.access.grants(), rec.locationId) || !isUuid(req.params.messageId))
+          throw new ProblemError('not_found');
+        const media = await storedMediaOf(p.tx, rec.id, req.params.messageId);
+        if (!media) throw new ProblemError('not_found');
+        if (!deps.files) throw new ProblemError('database_unavailable');
+        let bytes: Buffer;
+        try {
+          // the tenant is the session's, never taken from the message or the path
+          bytes = await deps.files.get(p.principal.tenantId, media.key);
+        } catch (e) {
+          if (e instanceof FilesError && e.code === 'not_found') throw new ProblemError('not_found');
+          throw new ProblemError('internal_error');
+        }
+        await audit(p.tx, {
+          ...actorOf(req, p),
+          action: 'conversation.media_read',
+          entityType: 'conversation',
+          entityId: rec.id,
+          data: { message_id: req.params.messageId },
+        });
+        return { bytes, mime: media.mime };
+      });
+      return reply
+        .header('cache-control', 'private, no-store')
+        .header('content-type', out.mime)
+        .header('content-disposition', INLINE_TYPE.test(out.mime) ? 'inline' : 'attachment')
+        .header('x-content-type-options', 'nosniff')
+        .header('content-security-policy', "default-src 'none'; sandbox")
+        .header('cross-origin-resource-policy', 'same-origin')
+        .send(out.bytes);
+    },
   );
 
   app.post<{
