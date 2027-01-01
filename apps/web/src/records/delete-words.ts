@@ -133,7 +133,7 @@ export function blockerWords(u: UsageCount): string {
     case 'past_bookings':
       return t(
         'delete.block.pastBookings',
-        '{count, plural, one {# booking was} other {# bookings were}} made on it, past ones too. A resource that was ever booked cannot be deleted, so its bookings stay true. There is no switch to retire it yet: rename it, for example to “Not in use”.',
+        '{count, plural, one {# booking was} other {# bookings were}} made on it, past ones too. A resource that was ever booked cannot be deleted, so its bookings stay true. To stop using it, rename it, for example to “Not in use”.',
         { count },
       );
     case 'slot_holds':
