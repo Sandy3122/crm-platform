@@ -3066,3 +3066,4 @@ GET /v1/conversations/{id}/templates added the optional property `data/items/met
 GET /v1/conversations/{id}/templates added the optional property `data/items/sample` to the response with the `200` status
 GET /v1/conversations/{id}/templates added the optional property `data/items/unsupported` to the response with the `200` status
 GET /v1/conversations/{id}/templates added the optional property `data/items/variables` to the response with the `200` status
+GET /v1/conversations/{id}/messages added the optional property `data/items/sent_by_ai` to the response with the `200` status
