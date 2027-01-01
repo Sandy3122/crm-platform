@@ -351,6 +351,8 @@ export function composeRuntime(
     metrics: new MetricsRegistry(),
     ...(send?.secrets ? { secrets: send.secrets } : {}),
     ...(send?.recipientKey ? { recipientKey: send.recipientKey } : {}),
+    // M15-IX group B (PADR-111): the start of the media links (the API only queues; the worker mints them)
+    ...(send?.publicBaseUrl ? { publicBaseUrl: send.publicBaseUrl } : {}),
   });
   // the connection checks (M4-06): template sync, health, reconcile and the webhook rotation; the API enqueues them (a
   // new connection, a Template.Status event), the worker runs them with the same ports

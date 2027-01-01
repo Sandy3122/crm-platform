@@ -61,6 +61,7 @@ import {
   tenantDefaultPreference,
 } from '../platform/messaging/contact-time.ts';
 import { gallaboxChannelFromSecret } from '../platform/messaging/gallabox.ts';
+import { mintMediaLink } from '../platform/messaging/media-link.ts';
 import {
   type ConsentCategory,
   createSendPath,
@@ -361,6 +362,11 @@ export interface SendPortOptions {
   stepStillValid?: SendDeps['stepStillValid'];
   /** M15-S5: the database, for the router's read of a channel claim (`SendDeps.channelHeldElsewhere`); absent = not asked */
   db?: Database;
+  /**
+   * M15-IX group B (PADR-111): the platform's public https address (config `http.publicBaseUrl`), the start of the short-lived
+   * link a provider fetches a staff file through. Absent: a file send fails `media_link_unavailable` before the call.
+   */
+  publicBaseUrl?: string;
 }
 
 /** The real ports of the send path. */
@@ -450,8 +456,16 @@ export function createSendDeps(o: SendPortOptions): SendDeps {
     ...(o.recipientKey !== undefined ? { recipientKey: o.recipientKey } : {}),
     ...(o.stepStillValid !== undefined ? { stepStillValid: o.stepStillValid } : {}),
     ...(o.db !== undefined ? { channelHeldElsewhere: channelHeldElsewherePort(o.db) } : {}),
+    ...(o.publicBaseUrl !== undefined
+      ? { mediaLinks: mediaLinksPort(o.clock, o.publicBaseUrl.replace(/\/+$/, '')) }
+      : {}),
   };
 }
+
+/** M15-IX group B (PADR-111): the one media link helper, in the send item's transaction. */
+const mediaLinksPort = (clock: Clock, baseUrl: string): NonNullable<SendDeps['mediaLinks']> => ({
+  mint: (tx, a) => mintMediaLink(tx, clock, { fileKey: a.fileKey, mime: a.mime, baseUrl }),
+});
 
 /** M15-S5: another tenant holds the channel's active claim; the router's own transaction, through the one claim helper. */
 const channelHeldElsewherePort =
