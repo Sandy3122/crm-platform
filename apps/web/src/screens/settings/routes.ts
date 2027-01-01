@@ -43,11 +43,12 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
 // addresses. The old addresses are redirected by nav/legacy.ts.
 export const movedRoutes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/team/people': () => import('./team.tsx'),
-  '/team/roles': () => import('./roles.tsx'),
-  '/team/field-visibility': () => import('./field-visibility.tsx'),
-  '/products': () => import('./products.tsx'),
+  '/team/roles': () => import('./small-pages').then((m) => ({ Component: m.Roles })),
+  '/team/field-visibility': () => import('./small-pages').then((m) => ({ Component: m.FieldVisibility })),
+  '/products': () => import('./small-pages').then((m) => ({ Component: m.Products })),
   '/automations/workflows': () => import('../automations/page.tsx'),
-  '/automations/standard-messages': () => import('./notification-types.tsx'),
+  '/automations/standard-messages': () =>
+    import('./small-pages').then((m) => ({ Component: m.NotificationTypes })),
   '/developers/webhooks': () => import('./webhooks.tsx'),
   '/developers/api-clients': () => import('./api-usage.tsx'),
 };
@@ -62,5 +63,5 @@ export const integrationRoutes: Record<string, NonNullable<RouteObject['lazy']>>
   '/integrations/website-tracking': () => import('./website-tracking.tsx'),
   '/integrations/lead-forms': () => import('./lead-forms.tsx'),
   '/integrations/incoming': () => import('../integrations/incoming.tsx'),
-  '/integrations/attention': () => import('./attention.tsx'),
+  '/integrations/attention': () => import('./small-pages').then((m) => ({ Component: m.Attention })),
 };
