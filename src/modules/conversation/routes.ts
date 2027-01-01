@@ -11,13 +11,16 @@
 // Message bodies are health data (a real column, not a custom field): the ONE check is `bodiesVisibleTo`, using the
 // same tier permissions the field registry maps health to. Without them the `body` key is omitted (not null); every
 // read that includes bodies writes one audit row `conversation.messages_read` (ids and a count). Bodies are never a
-// filter, never in a URL, a log, an error or the idempotency store.
+// filter, never in a URL, a log, an error or the idempotency store. The one exception is a list row's preview (below).
 //
-// M15-IX group A (owner 2027-01-01, PADR-109 being drafted): folders (unassigned, mine, mentions, pinned, open, resolved), a filter
-// by team and by chat tag, and on every row of the list the team, the caller's pin, the chat's tags and the last message's
-// preview. PADR-109 reverses M4-08's "a row never carries message text": the preview is read live from the newest message, on
-// by default; the business's switch (inbox.message_preview) turns it off, and then no preview is sent at all. Its text follows
-// the body rule (bodiesVisibleTo) of the thread's Location; without it, only the kind ("photo", "voice", ...).
+// M15-IX group A (owner 2027-01-01, PADR-109): folders (unassigned, mine, mentions, pinned, open, resolved), a filter by team
+// and by chat tag, and on every row of a list the team, the caller's pin, the chat's tags and the last message's preview.
+// PADR-109 reverses M4-08's "a row never carries message text": the preview is read live from the newest message and never
+// stored, on by default; the business's switch (inbox.message_preview) turns it off, and then no preview is sent at all. The
+// owner decided (2027-01-01) that its text is shown to EVERYONE who may see the chat in the list (`conversations.view` in its
+// Location, holds as for the row), not only to a reader of bodies. A list page that carries preview text writes one audit row
+// `conversation.previews_read` (the chats' ids and a count, never the text). Lists only: the read of one thread carries no
+// preview, and its full messages keep the body rule above. The text is never in a URL, a log, a page title or an error.
 // Shared inbox (M4-08; PADR-014, 028, 035, 048): list filters (mine, unassigned, held, needs reply) and inbox fields on
 // every thread (assignee, last message time and direction, the 24-hour window, opt-out, needs reply, the Contact's
 // name with `contacts.view` only), messages newest first on request, assign and unassign, resolve and reopen (If-Match),
@@ -28,6 +31,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
+import type { TenantTx } from '../../platform/db/index.ts';
 import type { ConversationChannel, ConversationIdentityState } from '../../platform/db/schema.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import { type Files, FilesError } from '../../platform/files/index.ts';
@@ -59,6 +63,7 @@ import {
 } from '../contact/index.ts';
 import { leadLabelsForViewer } from '../inquiry/index.ts';
 import {
+  type AssigneeCheck,
   assignConversation,
   CHANNELS,
   type ConversationCtx,
@@ -448,6 +453,11 @@ export interface ConversationRouteDeps {
   reporting?: Reporting;
   /** M15-S111: the one files helper, for a message's saved media; absent, that route answers 503 */
   files?: Files | undefined;
+  /**
+   * M15-IX: the sign-in address of staff Memberships (the identity helper's `signInEmails`, read after the tenant transaction),
+   * the name the "Assign to…" picker shows. Absent, the picker's people carry `display_name: null`.
+   */
+  staffEmails?: (tenantId: string, membershipIds: readonly string[]) => Promise<Map<string, string | null>>;
 }
 
 /** Shown in the page (a photo, a voice note, a video); every other stored type is a download. */
@@ -558,11 +568,8 @@ export function registerConversationRoutes(
     const me = p.principal.kind === 'membership' ? p.principal.id : null;
     const pins = inbox && me !== null ? await pinnedOf(p.tx, me, ids) : undefined;
     const tags = inbox ? await tagsOf(p.tx, ids) : undefined;
-    const locationOf = new Map(rows.map((r) => [r.id, r.locationId]));
-    const previews =
-      inbox && (await previewOn(p.tx))
-        ? await previewsOf(p.tx, ids, (id) => bodiesVisibleTo(grants, locationOf.get(id) ?? ''))
-        : undefined;
+    // PADR-109 (owner 2027-01-01): a list row's preview text for everyone who sees the row; lists only (withNames)
+    const previews = inbox && withNames && (await previewOn(p.tx)) ? await previewsOf(p.tx, ids) : undefined;
     const out = new Map<string, InboxFacts>();
     for (const r of rows) {
       let contactName: string | undefined;
@@ -614,14 +621,26 @@ export function registerConversationRoutes(
     };
   }
 
-  /** A list's rows (with the Contact's name where readable), or one thread's read (`withNames` false). */
+  /**
+   * A list's rows (with the Contact's name where readable and the preview), or one thread's read (`withNames` false). A list
+   * page that carries preview text writes ONE audit row `conversation.previews_read`: the chats' ids and their count.
+   */
   const presentAll = async (
     p: PipelineContext,
+    req: FastifyRequest,
     rows: ConversationRecord[],
     withNames = true,
     contacts = new Map<string, ContactRecord | undefined>(),
   ) => {
     const facts = await factsOf(p, rows, contacts, withNames);
+    const shown = rows.flatMap((r) => (facts.get(r.id)?.inbox?.preview?.text !== undefined ? [r.id] : []));
+    if (shown.length > 0)
+      await audit(p.tx, {
+        ...actorOf(req, p),
+        action: 'conversation.previews_read',
+        entityType: 'conversation',
+        data: { conversation_ids: shown, count: shown.length },
+      });
     return rows.map((r) => present(r, facts.get(r.id)));
   };
 
@@ -758,7 +777,7 @@ export function registerConversationRoutes(
         const last = page.at(-1);
         const contacts = new Map<string, ContactRecord | undefined>();
         return {
-          data: await presentAll(p, await seeable(p, req, page, contacts), true, contacts),
+          data: await presentAll(p, req, await seeable(p, req, page, contacts), true, contacts),
           next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,
         };
       }),
@@ -866,7 +885,7 @@ export function registerConversationRoutes(
       pipeline.run(req, async (p) => {
         const rec = await visible(p, req, req.params.id);
         reply.header('etag', `"${rec.version}"`);
-        const [out] = await presentAll(p, [rec], false);
+        const [out] = await presentAll(p, req, [rec], false);
         // the click-to-WhatsApp ad's headline: kept with the thread's identifiers (erasable), shown only to staff who
         // work the thread (`conversations.manage` in its Location), never to a reader with conversations.view alone
         const grants = await p.access.grants();
@@ -1090,6 +1109,15 @@ export function registerConversationRoutes(
   // ---- shared inbox actions (M4-08) --------------------------------------------------------------------------------
 
   /** A thread the caller may see AND change: 404 like an unknown one, then 403 without `conversations.manage` there. */
+  /** May this Membership see threads of this Location: its own grants, asked of the one permission point (fix pass, item 4). */
+  const mayViewIn =
+    (tx: TenantTx): AssigneeCheck =>
+    async (assignee, locationId) =>
+      (await loadGrants(tx, deps.permissions, { kind: 'membership', id: assignee }, clock.now())).has(
+        'conversations.view',
+        locationId,
+      );
+
   async function manageable(
     p: PipelineContext,
     req: FastifyRequest,
@@ -1150,11 +1178,7 @@ export function registerConversationRoutes(
     // the assignee must be able to see the thread: `conversations.view` in its Location, asked of the one permission
     // point for that Membership's own grants (fix pass, item 4); a team needs a member who may (M15-IX)
     async (c, cur, v, target) => {
-      const mayView = async (assignee: string, locationId: string) =>
-        (await loadGrants(c.tx, deps.permissions, { kind: 'membership', id: assignee }, clock.now())).has(
-          'conversations.view',
-          locationId,
-        );
+      const mayView = mayViewIn(c.tx);
       if (target.teamId === undefined)
         return assignConversation(c, cur.id, target.membershipId as string, v, mayView);
       if (!(await inboxReady(c.tx))) throw new ProblemError('schema_out_of_range');
@@ -1398,7 +1422,7 @@ export function registerConversationRoutes(
         if (await activeHold(p.tx, 'contact', rec.id)) await auditHeldList(p, req, page.length, rec.id);
         return {
           body: {
-            data: await presentAll(p, page),
+            data: await presentAll(p, req, page),
             next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,
           },
         };
@@ -1415,5 +1439,13 @@ export function registerConversationRoutes(
   );
 
   // M15-IX group A: teams, pins, counts, chat tags, the preview switch, automatic sharing and availability
-  registerInboxRoutes(app, pipeline, { clock, ctxOf, visible, locationsOf });
+  registerInboxRoutes(app, pipeline, {
+    clock,
+    ctxOf,
+    visible,
+    locationsOf,
+    manageable,
+    mayViewIn,
+    ...(deps.staffEmails ? { staffEmails: deps.staffEmails } : {}),
+  });
 }

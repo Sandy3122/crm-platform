@@ -15,7 +15,8 @@
 //  * The preview (PADR-109 reverses the M4-08 rule "a row never carries message text"): read live from the newest message row
 //    by arrival (the index message_stub (tenant_id, conversation_id, created_at, id)); nothing is copied. A message that is not
 //    text is its kind ("photo", "voice", "file", ...), never a file's name. The business switches it off with the tenant
-//    parameter `inbox.message_preview` (on by default); off, no preview at all is sent.
+//    parameter `inbox.message_preview` (on by default); off, no preview at all is sent. Its text goes to everyone who may see
+//    the chat in a list (owner, 2027-01-01); the route audits a page that carries it (ids and a count).
 //  * Counts: the chats the person may see (their `conversations.view` Locations; a held Contact's chats are left out unless the
 //    person holds `retention_hold.view` for the whole business), each capped at COUNT_CAP. "Mentions" is 0 until notes exist.
 
@@ -42,6 +43,7 @@ import {
   log,
 } from './commands.ts';
 import { mediaReady } from './media.ts';
+import { inboxReady } from './ready.ts';
 
 const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
@@ -86,6 +88,39 @@ async function activeStaff(tx: TenantTx, membershipId: string, lock = false): Pr
     .where('kind', '=', 'staff');
   if (lock) q = q.forShare();
   return (await q.executeTakeFirst()) !== undefined;
+}
+
+/** At most this many staff Memberships are checked for one "Assign to…" picker. */
+export const ASSIGNABLE_MAX = 500;
+
+/**
+ * Who may be given one chat (the "Assign to…" and "Share with a team…" pickers): the active staff Memberships of the business
+ * (never an operator) that may see the chat's Location, asked of the one permission point through `mayView`, and the teams with
+ * at least one of them. Ids and team names only; the route adds the people's names after the transaction.
+ */
+export async function assignableFor(
+  tx: TenantTx,
+  locationId: string,
+  mayView: AssigneeCheck,
+  withTeams: boolean,
+): Promise<{ people: string[]; teams: { id: string; name: string }[] }> {
+  const staff = await tx.db
+    .selectFrom('iam.membership')
+    .select('id')
+    .where('status', '=', 'active')
+    .where('kind', '=', 'staff')
+    .orderBy('id')
+    .limit(ASSIGNABLE_MAX)
+    .execute();
+  const people: string[] = [];
+  for (const m of staff) if (await mayView(m.id, locationId)) people.push(m.id);
+  const may = new Set(people);
+  const teams = withTeams
+    ? (await listTeams(tx))
+        .filter((t) => t.memberIds.some((id) => may.has(id)))
+        .map((t) => ({ id: t.id, name: t.name }))
+    : [];
+  return { people, teams };
 }
 
 // ---- teams ----------------------------------------------------------------------------------------------------------------------
@@ -293,6 +328,43 @@ export async function assignConversationTeam(
     ...(person !== null ? { assignee_membership_id: person } : {}),
   });
   return (await getConversation(c.tx, cur.id)) as ConversationRecord;
+}
+
+// ---- a person who leaves -------------------------------------------------------------------------------------------------------
+
+/** The audit action of a chat given back to its team's queue when its person's Membership ended (ids only). */
+export const RELEASED_ACTION = 'conversation.released_on_removal';
+
+/**
+ * PADR-108 point 8: when a Membership ends, its OPEN chats go back to their team's queue: the person is cleared, the team is
+ * kept, and nothing shares them again by itself (no work is queued). Each chat gets a new version (a feed entry, ids only) and
+ * an audit row `conversation.released_on_removal` with the Membership's id. Runs inside the transaction that ends the
+ * Membership; below schema 114 it does nothing. A closed chat keeps its person (the record of who had it); reopened, it counts
+ * as unassigned because that Membership is no longer active. Answers how many chats were given back.
+ */
+export async function releaseChatsOf(c: ConversationCtx, membershipId: string): Promise<number> {
+  if (!isUuid(membershipId) || !(await inboxReady(c.tx))) return 0;
+  const rows = await c.tx.db
+    .selectFrom('conversation.conversation')
+    .select(['id', 'version', 'assignee_team_id'])
+    .where('assignee_membership_id', '=', membershipId)
+    .where('status', '=', 'open')
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+  for (const r of rows) {
+    const version = r.version + 1;
+    await c.tx.db
+      .updateTable('conversation.conversation')
+      .set({ assignee_membership_id: null, version, updated_at: c.clock.now() })
+      .where('id', '=', r.id)
+      .execute();
+    await log(c, RELEASED_ACTION, r.id, version, 'updated', {
+      membership_id: membershipId,
+      ...(r.assignee_team_id !== null ? { team_id: r.assignee_team_id } : {}),
+    });
+  }
+  return rows.length;
 }
 
 // ---- pins -----------------------------------------------------------------------------------------------------------------------
@@ -560,15 +632,11 @@ function oneLine(text: string): string {
 }
 
 /**
- * The previews of a page of threads, from the newest message of each by arrival (one query, the arrival index). `withText`
- * says per thread whether the caller may read its message text (the body rule of the thread's Location); without it only
- * the kind is given. The caller asks previewOn first.
+ * The previews of a page of threads, from the newest message of each by arrival (one query, the arrival index): the kind,
+ * and for a text its first words. The caller has checked that the person sees every thread of the page (a list row) and
+ * asks previewOn first.
  */
-export async function previewsOf(
-  tx: TenantTx,
-  ids: string[],
-  withText: (conversationId: string) => boolean,
-): Promise<Map<string, Preview>> {
+export async function previewsOf(tx: TenantTx, ids: string[]): Promise<Map<string, Preview>> {
   const list = ids.filter(isUuid);
   const out = new Map<string, Preview>();
   if (list.length === 0) return out;
@@ -585,8 +653,7 @@ export async function previewsOf(
      order by conversation_id, created_at desc, id desc`.execute(tx.db);
   for (const r of rows.rows) {
     const kind = r.content_kind === null ? 'text' : (KIND_OF[r.content_kind] ?? 'other');
-    const text =
-      kind === 'text' && r.body !== null && withText(r.conversation_id) ? oneLine(r.body) : undefined;
+    const text = kind === 'text' && r.body !== null ? oneLine(r.body) : undefined;
     out.set(r.conversation_id, text !== undefined && text.length > 0 ? { kind, text } : { kind });
   }
   return out;
