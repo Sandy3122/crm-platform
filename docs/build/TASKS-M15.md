@@ -1024,3 +1024,52 @@ Open:
 
 Browser specs: none new. Screens touched whose specs run at the milestone close: `tests/settings.spec.ts`,
 `tests/invite.spec.ts`, the team and roles specs, `tests/ads-results.spec.ts`, the lead history spec.
+
+
+## M15-L5: Lead log gaps (PADR-106, follow-up of M15-L1 to L4)
+Status: built on branch `m15-leadlog-gaps` (from `m15-delete` @ 6b0f4647), tests written, not run (owner rule: tests only when
+asked) · Migration: no · Changes `infra/`: no · API: additive (three response fields; oasdiff approval by the owner).
+
+What it does, in plain words: when a person is erased, the Lead log no longer links their lead. A Meta lead that was already in
+the CRM now links to that lead, like a new one does, for a viewer who may see it. The detail shows the ad campaign, ad set and ad
+of a lead where the lead keeps them.
+
+1. **Erasure vs `inbox.inquiry_id`.** Cause: the inbox entry kept `inquiry_id` (no foreign key) and `contact_new` after the
+   person was erased, so the log still linked the erased person's (anonymised) lead. Fix: `clearLeadLogLinks` in
+   `src/platform/inbound/lead-outcome.ts` empties `inquiry_id` and `contact_new` of the entries that name the erased leads; the
+   Inquiry module's erasure hook (`inquiryErasureHook`) calls it in the erasure's transaction, as the M1-13 hook clears a
+   conversation's `inquiry_id`. The outcome and the field NAMES stay (they say nothing about the person; the kept body was already
+   deleted when the lead was made). The update uses the column grant of schema 109; on 108 it does nothing. Counted as
+   `lead_log_links` in the erasure's counts. No index on `inquiry_id` (the update reads the log's partial index by tenant; an
+   erasure is rare and one business is small): an index would need a migration, only if measured.
+2. **The Meta "already here" link.** Cause: the intake answered `already_here` without the lead it found
+   (`hasLeadOfMetaLead` gave only yes or no), so `recordLeadOutcome` wrote no `inquiry_id`. Fix: `leadOfMetaLead` (Inquiry module)
+   gives the lead's id; the intake answers `{ outcome: 'already_here', inquiryId }` (`src/platform/inbound/port.ts`,
+   `src/app/lead-intake.ts`); Meta processing (`lead-processing.ts`) notes it. The route already shows `lead_id` only to a viewer
+   who may see the lead (`visibleLeads`, the rule of `visibleInquiryIds`). Entries noted before this build stay without a link.
+3. **Campaign names.** Cause: the detail's `campaign_name`, `ad_set_name` and `ad_name` were always null, and a Meta lead ad
+   showed "No campaign or ad information came with it" though its lead keeps the ad ids. No campaign NAME is kept anywhere
+   (the Meta lead read asks for ids only, `src/platform/leadads/graph.ts`). Fix: `LeadLogDetail.attribution` adds
+   `campaign_id`, `ad_set_id` and `ad_id` from the made lead's first touch (`leadAttributionOf`), only for a viewer who may see
+   the lead; the sheet shows the name where there is one, else the id, under the same labels (no new message). A website lead's
+   campaign name was already shown (`utm_campaign`, "Campaign").
+   NOT built (needs a schema change, owner's decision): real Meta campaign, ad set and ad NAMES. What it needs: add
+   `campaign_name,adset_name,ad_name` to the fields of the existing Meta lead read (`LEAD_FIELDS` in `graph.ts`, no new call),
+   carry them in `Lead` and the intake's attribution, and keep them on the lead: three nullable text columns on
+   `inquiry.first_touch` (`campaign_name`, `adset_name`, `ad_name`, each at most 400 characters, written once by the intake like
+   the ids), a `grant insert` on them, and schema gating (`SUPPORTED_SCHEMA`). Then `leadAttributionOf` returns them and the
+   log shows names. Older leads keep ids only.
+
+Files: `src/platform/inbound/lead-outcome.ts`, `src/platform/inbound/lead-processing.ts`, `src/platform/inbound/port.ts`,
+`src/platform/inbound/lead-log.ts`, `src/app/lead-intake.ts`, `src/modules/inquiry/commands.ts`, `src/modules/inquiry/index.ts`,
+`src/modules/inquiry/lead-log-read.ts`, `src/modules/integration/lead-log-routes.ts`, `api/openapi.yaml`, the two generated type
+files, `docs/api/CHANGELOG.md`, `apps/web/src/screens/settings/lead-log-sheet.tsx`.
+
+Tests (synthetic data, real PostgreSQL 18): `test/lead-log-gaps.test.ts` (erasure clears the link and keeps another person's;
+"already here" links for a viewer at the lead's Location and not for a viewer elsewhere; the ad ids in the detail), and one added
+check in `test/tracking-intake.test.ts` (the intake's `already_here` carries the lead). Command:
+`npx vitest run test/lead-log-gaps.test.ts test/tracking-intake.test.ts test/lead-log-api.test.ts`.
+
+Owner: approve the additive oasdiff lines (`LeadLogDetail.attribution`: `campaign_id`, `ad_set_id`, `ad_id`); decide whether to
+keep Meta ad names (the schema change above). Reviewers due: `isolation-auditor` (erasure path, a route's answer).
+Browser specs: none new; the Lead log spec runs at the milestone close.
