@@ -7,6 +7,10 @@
 //    configuration, not one Location's). Reading teams and chat tags needs `conversations.view` somewhere (the assign menu and
 //    the tag picker draw them). Adding a tag to a chat needs `conversations.manage` at its Location; pinning is a person's
 //    own and needs only that they see the chat.
+//  * Who a chat can be given to (`GET /v1/conversations/{id}/assignable`, the "Assign to…" and "Share with a team…" pickers):
+//    needs what assigning needs, `conversations.manage` at the chat's Location (not `members.manage`). It lists only the people
+//    who may see that Location (the one permission point) and the teams with one of them: ids, a person's sign-in address as
+//    the name shown (read after the transaction, no-store, never logged) and team names.
 //  * Ids only in paths; names and labels travel in the body and are never logged. Another business's team, tag, Location or
 //    person answers 404 like an unknown one. Every write takes Idempotency-Key. Below schema 114: 503 schema_out_of_range.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -21,10 +25,11 @@ import {
   setAutoAssignRule,
   setAvailability,
 } from './auto-assign.ts';
-import type { ConversationCtx, ConversationRecord } from './commands.ts';
+import type { AssigneeCheck, ConversationCtx, ConversationRecord } from './commands.ts';
 import {
   addConversationTag,
   addTeamMember,
+  assignableFor,
   type ChatTagRecord,
   COUNT_CAP,
   createChatTag,
@@ -45,7 +50,7 @@ import {
   unpinConversation,
   updateChatTag,
 } from './inbox.ts';
-import { requireInbox } from './ready.ts';
+import { inboxReady, requireInbox } from './ready.ts';
 
 export const MANAGE = 'inbox.manage';
 
@@ -54,6 +59,11 @@ export interface InboxRouteHelpers {
   ctxOf: (req: FastifyRequest, p: PipelineContext) => ConversationCtx;
   visible: (p: PipelineContext, req: FastifyRequest, id: string) => Promise<ConversationRecord>;
   locationsOf: (p: PipelineContext) => Promise<'all' | string[]>;
+  /** the thread as `visible`, and `conversations.manage` at its Location (403 without) */
+  manageable: (p: PipelineContext, req: FastifyRequest, id: string) => Promise<ConversationRecord>;
+  /** the assign route's check: may this Membership see threads of this Location */
+  mayViewIn: (tx: PipelineContext['tx']) => AssigneeCheck;
+  staffEmails?: (tenantId: string, membershipIds: readonly string[]) => Promise<Map<string, string | null>>;
 }
 
 const iso = (d: Date) => d.toISOString();
@@ -122,6 +132,29 @@ const availabilitySchema = {
 const NOTHING = { not: {} } as const;
 const NAME = { type: 'string', minLength: 1, maxLength: 60 } as const;
 
+const assignableSchema = {
+  type: 'object',
+  required: ['people', 'teams'],
+  properties: {
+    people: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'display_name'],
+        properties: { id: { type: 'string' }, display_name: { type: ['string', 'null'] } },
+      },
+    },
+    teams: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'name'],
+        properties: { id: { type: 'string' }, name: { type: 'string' } },
+      },
+    },
+  },
+} as const;
+
 const presentTeam = (t: TeamRecord) => ({
   id: t.id,
   name: t.name,
@@ -145,6 +178,27 @@ export function registerInboxRoutes(app: FastifyInstance, pipeline: Pipeline, h:
     if (!g.hasAny('conversations.view') && !g.has(MANAGE)) throw new ProblemError('forbidden');
   };
   const memberOf = (p: PipelineContext) => (p.principal.kind === 'membership' ? p.principal.id : null);
+
+  // ---- who a chat can be given to ---------------------------------------------------------------------------------------------
+
+  app.get<{ Params: { id: string } }>(
+    '/v1/conversations/:id/assignable',
+    { schema: { response: { 200: assignableSchema } } },
+    async (req, reply) => {
+      const { tenantId, people, teams } = await pipeline.run(req, async (p) => {
+        const cur = await h.manageable(p, req, req.params.id);
+        // below schema 114 there are no teams yet: the people only
+        const found = await assignableFor(p.tx, cur.locationId, h.mayViewIn(p.tx), await inboxReady(p.tx));
+        return { tenantId: p.principal.tenantId, ...found };
+      });
+      // after the tenant transaction (the identity helper opens its own); the addresses go into this body only
+      const names = h.staffEmails ? await h.staffEmails(tenantId, people) : new Map<string, string | null>();
+      return reply.header('cache-control', 'no-store').send({
+        people: people.map((id) => ({ id, display_name: names.get(id) ?? null })),
+        teams,
+      });
+    },
+  );
 
   // ---- teams --------------------------------------------------------------------------------------------------------------
 

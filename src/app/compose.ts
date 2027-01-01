@@ -38,6 +38,7 @@ import {
   registerConversationKinds,
   registerConversationPermissions,
   registerConversationRoutes,
+  releaseChatsOf,
   siteVisitorIdsOfContacts,
   unresolvedIdentityQueue,
 } from '../modules/conversation/index.ts';
@@ -434,8 +435,22 @@ export function composeRuntime(
   // M6-07: the engine's notices (a breaker warning or trip, the allowance warnings) become admin-alert Tasks, so a
   // runaway or throttled workflow is something a person is actually told about
   runtime.notices.notify = engineNoticeTasks({ clock, registry });
-  // M6-08: and the member route's own notice, for the automations a removed publisher leaves running
-  runtime.notices.publisherRemoved = publisherRemovedNotices({ clock, registry });
+  // M6-08: and the member route's own notice, for the automations a removed publisher leaves running. The same one hook,
+  // in the removal's transaction, gives the person's open chats back to their team's queue (PADR-108 point 8, M15-IX)
+  const publisherNotices = publisherRemovedNotices({ clock, registry });
+  runtime.notices.publisherRemoved = async (tx, a) => {
+    await publisherNotices(tx, a);
+    await releaseChatsOf(
+      {
+        tx,
+        clock,
+        registry,
+        actor: { actorType: 'system', actorId: null, correlationId: a.correlationId },
+        origin: 'system',
+      },
+      a.membershipId,
+    );
+  };
   // M11-04: the usage notices; the API only queues them (the engine's crossing, the daily sweep), the worker sends
   registerUsageNotices(runtime, { clock });
   // M11-06: the renewal reminders; the API only registers them (the worker arms and sends)
@@ -781,6 +796,8 @@ export function composeApi(deps: {
     ...(runtime.messaging.send ? { sendPath: runtime.messaging.send } : {}),
     // M15-S111: a message's saved photo, voice note or file
     files,
+    // M15-IX: the names the "Assign to…" picker shows (the staff's sign-in addresses, the identity helper's one read)
+    ...(invites ? { staffEmails: (tenantId, ids) => invites.signInEmails(tenantId, ids) } : {}),
   });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
