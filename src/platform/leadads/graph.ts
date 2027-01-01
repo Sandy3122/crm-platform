@@ -46,6 +46,14 @@ const POINTER_FIELDS = 'id,created_time,form_id,ad_id';
 // name for the Lead Ad", "Ad Set name for the Lead Ad", "Ad name for the Lead Ad"); read in the same call, no new one
 const LEAD_FIELDS =
   'id,created_time,form_id,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,is_organic,field_data,custom_disclaimer_responses';
+/**
+ * The same read without the three names (the fields before M15-S111). The names must never stop a lead coming in: when the
+ * read with them is refused as a permission error (Graph #10, #200-#299) or an invalid request (#100, e.g. a field that
+ * does not exist on this version), it is asked once more without them and the lead comes in with its ids only.
+ */
+const LEAD_FIELDS_IDS_ONLY =
+  'id,created_time,form_id,ad_id,adset_id,campaign_id,is_organic,field_data,custom_disclaimer_responses';
+const NAMES_REFUSED: ReadonlySet<LeadAdsErrorCode> = new Set(['permission_missing', 'invalid_request']);
 /** the longest ad name kept (inquiry.first_touch's check, schema 111); a longer one is left out, never cut */
 const MAX_AD_NAME = 400;
 
@@ -64,6 +72,11 @@ export interface GraphOptions {
   /** A list stops after this many pages: leads report `complete: false`, forms are refused as unavailable. */
   readonly maxPages?: number;
   readonly onUsage?: UsageObserver;
+  /**
+   * M15-S111: told the error code (ours, never Graph's text) when a lead read with the ad names was refused and was asked
+   * again without them; the caller logs it. An observer that throws changes nothing.
+   */
+  readonly onAdNamesRefused?: (code: LeadAdsErrorCode) => void;
 }
 
 type Obj = Record<string, unknown>;
@@ -356,7 +369,19 @@ export function createGraphLeadAds(opts: GraphOptions): LeadAdsChannel {
 
   return {
     async readLead(leadId) {
-      return parseLead(await call('GET', checkId(leadId), { query: { fields: LEAD_FIELDS } }));
+      const id = checkId(leadId);
+      try {
+        return parseLead(await call('GET', id, { query: { fields: LEAD_FIELDS } }));
+      } catch (e) {
+        if (!(e instanceof LeadAdsError) || !NAMES_REFUSED.has(e.code)) throw e;
+        try {
+          opts.onAdNamesRefused?.(e.code);
+        } catch {
+          // an observer never changes the read
+        }
+        // once, without the names; a second refusal is the answer
+        return parseLead(await call('GET', id, { query: { fields: LEAD_FIELDS_IDS_ONLY } }));
+      }
     },
     async listForms(pageId, o) {
       const { items, complete } = await pages(
