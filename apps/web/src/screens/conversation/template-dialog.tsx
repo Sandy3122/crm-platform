@@ -410,10 +410,10 @@ function SendStep({
                     <DropdownMenu>
                       <Button variant="ghost" size="sm" className="self-start" isDisabled={pending}>
                         <Icon icon={UserRound} name="UserRound" className="size-4" />
-                        {t('inbox.template.pick', 'Pick from contact')}
+                        {t('inbox.template.pick', 'Fill from profile')}
                       </Button>
                       <DropdownMenuContent
-                        aria-label={t('inbox.template.pickFor', 'Contact field for {name}', {
+                        aria-label={t('inbox.template.pickFor', 'Profile field for {name}', {
                           name: `{{${v}}}`,
                         })}
                         onAction={(key) => {
