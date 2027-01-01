@@ -152,6 +152,7 @@ const assignableSchema = {
         properties: { id: { type: 'string' }, name: { type: 'string' } },
       },
     },
+    truncated: { type: 'boolean' },
   },
 } as const;
 
@@ -185,17 +186,20 @@ export function registerInboxRoutes(app: FastifyInstance, pipeline: Pipeline, h:
     '/v1/conversations/:id/assignable',
     { schema: { response: { 200: assignableSchema } } },
     async (req, reply) => {
-      const { tenantId, people, teams } = await pipeline.run(req, async (p) => {
+      const { tenantId, staff, people, teams, truncated } = await pipeline.run(req, async (p) => {
         const cur = await h.manageable(p, req, req.params.id);
         // below schema 114 there are no teams yet: the people only
         const found = await assignableFor(p.tx, cur.locationId, h.mayViewIn(p.tx), await inboxReady(p.tx));
-        return { tenantId: p.principal.tenantId, ...found };
+        return { tenantId: p.principal.tenantId, staff: p.principal.kind === 'membership', ...found };
       });
-      // after the tenant transaction (the identity helper opens its own); the addresses go into this body only
-      const names = h.staffEmails ? await h.staffEmails(tenantId, people) : new Map<string, string | null>();
+      // after the tenant transaction (the identity helper opens its own); the addresses go into this body only, and only
+      // to a staff member: a service client (an API integration) gets the ids, never a person's e-mail address
+      const names =
+        staff && h.staffEmails ? await h.staffEmails(tenantId, people) : new Map<string, string | null>();
       return reply.header('cache-control', 'no-store').send({
         people: people.map((id) => ({ id, display_name: names.get(id) ?? null })),
         teams,
+        truncated,
       });
     },
   );

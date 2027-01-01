@@ -568,8 +568,13 @@ export function registerConversationRoutes(
     const me = p.principal.kind === 'membership' ? p.principal.id : null;
     const pins = inbox && me !== null ? await pinnedOf(p.tx, me, ids) : undefined;
     const tags = inbox ? await tagsOf(p.tx, ids) : undefined;
-    // PADR-109 (owner 2027-01-01): a list row's preview text for everyone who sees the row; lists only (withNames)
-    const previews = inbox && withNames && (await previewOn(p.tx)) ? await previewsOf(p.tx, ids) : undefined;
+    // PADR-109 (owner 2027-01-01): a list row's preview text for every STAFF member who sees the row; lists only (withNames).
+    // A service client (an API integration) never read message text before and does not now: it gets the kind only.
+    const found = inbox && withNames && (await previewOn(p.tx)) ? await previewsOf(p.tx, ids) : undefined;
+    const previews =
+      found && p.principal.kind !== 'membership'
+        ? new Map([...found].map(([id, v]) => [id, { kind: v.kind }]))
+        : found;
     const out = new Map<string, InboxFacts>();
     for (const r of rows) {
       let contactName: string | undefined;
