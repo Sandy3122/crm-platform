@@ -290,3 +290,43 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
 
   return { kind: 'unrecognised', reason: 'unknown_shape' };
 }
+
+/** M15-S111: the message types whose media we save (a location, a contact card and a reply carry no file). */
+const MEDIA_TYPES: ReadonlySet<string> = new Set(['image', 'sticker', 'audio', 'video', 'document']);
+const MEDIA_LINK_MAX = 2048;
+
+/** Where a received photo, voice note, video, sticker or file can be fetched from, read only by the media work. */
+export interface GallaboxMediaRef {
+  readonly providerMessageId: string;
+  /** an absolute https address, or undefined when the body carries none we can use */
+  readonly url: string | undefined;
+  /** the type the sender's side declared (`mime_type`, or Gallabox's `mimeType`); checked again against the file */
+  readonly declaredMime: string | undefined;
+}
+
+const httpsLink = (v: unknown): string | undefined => {
+  const s = str(v, MEDIA_LINK_MAX);
+  return s !== undefined && /^https:\/\/[^\s]+$/i.test(s) ? s : undefined;
+};
+
+/**
+ * M15-S111: the media link of a stored `Message.Received` body. Read from the raw inbox entry by the media work ONLY, at the
+ * moment it fetches the file; never copied into an event, a row, a work item or a log. Meta's message object has `url` (a
+ * signed link that needs Meta's access token, which Gallabox holds, not us) and `id`; Gallabox's own media objects use `path`
+ * (its send bodies) and may use `link`. NOT verified for an inbound message (docs/build/TASKS-M15.md M15-S111): the first
+ * absolute https address among `url`, `link` and `path` is used, with no credentials; a relative `path` or none gives
+ * `url: undefined` and the message is marked "could not be loaded".
+ */
+export function gallaboxMediaOf(body: unknown): GallaboxMediaRef | undefined {
+  if (!isObj(body) || !isObj(body.whatsapp)) return undefined;
+  const providerMessageId = str(body.id);
+  const type = str(body.whatsapp.type);
+  if (!providerMessageId || type === undefined || !MEDIA_TYPES.has(type)) return undefined;
+  const media = isObj(body.whatsapp[type]) ? (body.whatsapp[type] as Obj) : {};
+  const mime = str(media.mime_type, 200) ?? str(media.mimeType, 200);
+  return {
+    providerMessageId,
+    url: httpsLink(media.url) ?? httpsLink(media.link) ?? httpsLink(media.path),
+    declaredMime: mime,
+  };
+}
