@@ -87,12 +87,15 @@ describe('writes', () => {
   // the preview of "also fill older leads" (M16-03b) stores nothing, like the bulk preview;
   // a tap on a website's WhatsApp button is a browser beacon, and its code is stored once (whatsapp-tap-route.test.ts)
   const WITHOUT_KEY =
-    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|tracking\/websites\/pattern-check$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$|ad-results\/connections\/google\/sign-in$)|^PUT \/v1\/ad-results\/connections\/google\/account$|^DELETE \/v1\/ad-results\/connections\/google\/pick$/;
+    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|tracking\/websites\/pattern-check$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$|ad-results\/connections\/google\/sign-in$)|^PUT \/v1\/ad-results\/connections\/google\/account$|^DELETE \/v1\/ad-results\/connections\/google\/pick$|^POST \/v1\/conversations\/\{id\}\/ai\/(summary|reply-draft|assist)$|^PUT \/v1\/ai\/keys\/\{provider\}$/;
   // M15-S7: `POST /v1/tracking/websites/pattern-check` is the test box of a pattern: a read that stores, audits and logs nothing
   // M16-14a: `POST /v1/ad-results/connections/google/sign-in` is a sign-in step: its state is single-use, and a stored answer would keep the state for a day
   // M16-14c: saving the picked Google account repeats into a newer version (412) and cancelling a pick twice changes nothing; a stored
   // answer would hold account names for a day (test/ad-google-lists.test.ts)
   // M16-08e: `POST /v1/workflows/{id}/try` has no key on purpose: a try changes nothing, like a preview (db-read-only.test.ts)
+  // M15-IX group C: the inbox's AI actions (summary, reply draft, assist) store nothing but the AI log, and a stored answer would
+  // keep the AI's text for a day; saving an AI key has none either, as the stored fingerprint of the body would be one of the key
+  // (saving the same key again is harmless: the same reference, the same row)
 
   it('every write that is not a search, a sign-in step, a website form, an incoming webhook or a WhatsApp tap declares Idempotency-Key', () => {
     const bare = writes.filter((o) => !takes(o, 'idempotency-key')).map((o) => o.name);

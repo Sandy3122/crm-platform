@@ -47,6 +47,7 @@ import {
 } from '../../ai/index.ts';
 import type { Clock } from '../../clock/index.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
+import { IDEMPOTENCY_HEADER, readKey } from '../idempotency.ts';
 import { ProblemError } from '../problems.ts';
 import type { RateLimiter } from '../rate-limit.ts';
 
@@ -413,6 +414,8 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
       };
       // the permission and the body first, then the vendor's list (outside any transaction), then the write
       const who = await pipeline.run(req, async (p) => {
+        // the write's own key check first, as runWrite does it (the vendor's list is read before that write)
+        readKey(req.headers[IDEMPOTENCY_HEADER]);
         const m = await manager(p);
         jobOf();
         if (req.validationError) throw invalid(req.validationError);
