@@ -137,10 +137,53 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
       // a thread whose person was erased or detached cannot be reopened: it has words of its own
       if (opts.detached) return detachedWords();
       return t('inbox.refusal.conversation_closed', 'This conversation is resolved. Reopen it first.');
+    // M15-IX group B: notes, mentions and files
+    case 'mention_cannot_view':
+      return t(
+        'inbox.refusal.mention_cannot_view',
+        'Someone you mentioned cannot see conversations at this location. Remove that mention and try again.',
+      );
+    case 'type_not_allowed':
+      return fileWords('type_not_allowed');
+    case 'type_mismatch':
+      return t(
+        'inbox.refusal.type_mismatch',
+        'This file is not what its type says. Check the file and try again.',
+      );
+    case 'too_big':
+      return fileWords('too_big');
+    case 'caption_not_allowed':
+      return t(
+        'inbox.refusal.caption_not_allowed',
+        'An audio file cannot have a caption. Clear the text and send again.',
+      );
+    case 'empty':
+      return fileWords('empty');
     default:
+      // 413 is a file past the largest size the server reads
+      if (error.status === 413) return fileWords('too_big');
+      if (error.status === 503 && error.code === 'schema_out_of_range') return notYetWords();
       return problemMessage(error);
   }
 }
+
+/** Why a file cannot be sent, in words (the quick check before an upload and the server's own refusal say the same). */
+export function fileWords(code: 'type_not_allowed' | 'too_big' | 'empty'): string {
+  if (code === 'too_big')
+    return t(
+      'inbox.refusal.too_big',
+      'This file is too big. Photos can be up to 5 MB, other files up to 16 MB.',
+    );
+  if (code === 'empty') return t('inbox.refusal.empty_file', 'This file is empty.');
+  return t(
+    'inbox.refusal.type_not_allowed',
+    'This type of file cannot be sent. Photos (JPEG, PNG), video, audio, PDF and Office documents can.',
+  );
+}
+
+/** The feature's data is not set up yet on this server (a rolling update): calm words, not an error. */
+export const notYetWords = (): string =>
+  t('inbox.notYet', 'This is not available yet. It will be after the next update.');
 
 /** A refusal of "Link to a lead" in words: the lead is the customer's own, open, and the caller may see it. */
 export function linkRefusalWords(error: unknown): string {

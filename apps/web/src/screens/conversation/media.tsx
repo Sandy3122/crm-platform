@@ -137,7 +137,11 @@ function Photo({ message, sticker }: { message: Message; sticker: boolean }) {
       ) : (
         <img
           src={url}
-          alt={t('inbox.media.imageAlt', 'Photo sent by the {patient}', { patient: patientWord() })}
+          alt={
+            message.direction === 'outbound'
+              ? t('inbox.media.imageAltOut', 'Photo sent by us')
+              : t('inbox.media.imageAlt', 'Photo sent by the {patient}', { patient: patientWord() })
+          }
           decoding="async"
           className={cn(
             'rounded-[var(--radius-control)] object-contain',
