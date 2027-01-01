@@ -1,6 +1,8 @@
 // M15-IX group B, IX-8 (owner 2027-01-01, "a full Gallabox-style inbox"): internal notes on a chat with @mentions, the
 // Mentions folder and its count, over HTTP on real PostgreSQL. What is tested (AGENTS.md "What we test"): it works; the
-// wrong caller is refused (no manage right, not the author, a service client gets no text); another business answers 404;
+// wrong caller is refused (no manage right, not the author; a service client, a person without the message-body permission and
+// an operator's hand-off session get no text, and the second cannot write or be named; on a held chat only holders can be
+// named); another business answers 404;
 // a person who may not see the chat's Location cannot read it nor be mentioned on it; the audit holds ids and counts only;
 // an erasure clears the note texts and the mentions. Synthetic data only (example.invalid, invented names).
 import { randomBytes } from 'node:crypto';
@@ -14,17 +16,26 @@ import {
   registerConversationPermissions,
   registerConversationRoutes,
 } from '../src/modules/conversation/index.ts';
+import { noteTextShown } from '../src/modules/conversation/notes-routes.ts';
 import { TestClock } from '../src/platform/clock/index.ts';
 import { sql } from '../src/platform/db/index.ts';
 import { feedSequencerKind } from '../src/platform/feed/index.ts';
+import { csrfToken } from '../src/platform/http/auth.ts';
 import { idempotencyExpireKind } from '../src/platform/http/idempotency.ts';
-import { addStaffMember, type IdentityKeys } from '../src/platform/identity/index.ts';
+import {
+  addStaffMember,
+  createEmailCodeProvider,
+  type IdentityKeys,
+} from '../src/platform/identity/index.ts';
 import { uuidv7 } from '../src/platform/ids.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
+import { placeHold } from '../src/platform/retention/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, grantPermissions, makeSession, startApi, withSession } from './support/api.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
-import { testKeys } from './support/identity.ts';
+import { OutboxMailer, testKeys } from './support/identity.ts';
+import { firstSignIn, makeOperator, OPS_HOST, OpsBrowser } from './support/ops.ts';
+import { codeAt } from './support/second-factor.ts';
 import { registerClient, type Tenant } from './support/service-client.ts';
 
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON
@@ -41,6 +52,7 @@ const FULL = [
   'locations.view',
 ];
 const NOTE_TEXT = `Synthetic staff note ${randomBytes(4).toString('hex')}`;
+const mailer = new OutboxMailer();
 
 let t: TestDb;
 let api: ApiHarness;
@@ -55,6 +67,9 @@ beforeAll(async () => {
   api = await startApi(t.db, clock, {
     registry,
     permissions,
+    // the operator console, for a founder look's hand-off session (M17-17)
+    ops: { host: OPS_HOST, identityKeys: keys, mailer },
+    identity: createEmailCodeProvider({ db: t.db, clock, mailer, keys }),
     configure: (server) =>
       registerConversationRoutes(server.app, server.pipeline, { clock, registry, permissions }),
   });
@@ -77,6 +92,9 @@ interface World {
   agent2: Person;
   viewer: Person; // conversations.view only (no manage)
   loc2Only: Person; // FULL at loc2 only
+  noHealth: Person; // sees and manages chats, but not message bodies (no health_data.view)
+  holder: Person; // FULL and retention_hold.view
+  holder2: Person; // FULL and retention_hold.view
 }
 
 async function staff(tenantId: string, perms: string[], locationId?: string): Promise<Person> {
@@ -111,6 +129,14 @@ async function world(label: string): Promise<World> {
     agent2: await staff(tn.tenantId, FULL),
     viewer: await staff(tn.tenantId, ['conversations.view', 'contacts.view', 'locations.view']),
     loc2Only: await staff(tn.tenantId, FULL, loc2),
+    noHealth: await staff(tn.tenantId, [
+      'conversations.view',
+      'conversations.manage',
+      'contacts.view',
+      'locations.view',
+    ]),
+    holder: await staff(tn.tenantId, [...FULL, 'retention_hold.view']),
+    holder2: await staff(tn.tenantId, [...FULL, 'retention_hold.view']),
   };
 }
 
@@ -215,7 +241,7 @@ describe('internal notes and mentions', () => {
     expect(
       (await call(A.agent, 'PUT', `/v1/conversations/${c.id}/notes/${id}`, { body: 'second words' })).status,
     ).toBe(200);
-    const [edited] = (await call(A.viewer, 'GET', `/v1/conversations/${c.id}/notes`)).json.data as Json[];
+    const [edited] = (await call(A.agent2, 'GET', `/v1/conversations/${c.id}/notes`)).json.data as Json[];
     expect(edited).toMatchObject({ id, body: 'second words' });
     expect(edited.edited_at).not.toBeNull();
     expect((await call(A.agent, 'DELETE', `/v1/conversations/${c.id}/notes/${id}`)).status).toBe(204);
@@ -301,5 +327,100 @@ describe('internal notes and mentions', () => {
       ).rows,
     }));
     expect(left).toEqual({ notes: [{ body: null }], mentions: [] });
+  });
+
+  it('a person who sees the chat but not its message bodies gets notes without text, cannot write one, nor be named', async () => {
+    const c = await chat(A, A.loc1);
+    await call(A.agent, 'POST', `/v1/conversations/${c.id}/notes`, { body: NOTE_TEXT });
+    const r = await call(A.noHealth, 'GET', `/v1/conversations/${c.id}/notes`);
+    expect(r.status).toBe(200);
+    expect(r.json.data).toHaveLength(1);
+    expect(r.json.data[0].body).toBeUndefined();
+    expect(r.text).not.toContain(NOTE_TEXT);
+    // a read without texts is not audited as one
+    const reads = await t.db.withTenant(A.tenantId, async (tx) =>
+      sql`select 1 from platform.audit_log where entity_id = ${c.id} and action = 'conversation.notes_read'`.execute(
+        tx.db,
+      ),
+    );
+    expect(reads.rows).toHaveLength(0);
+    expect((await call(A.noHealth, 'POST', `/v1/conversations/${c.id}/notes`, { body: 'x' })).status).toBe(
+      403,
+    );
+    const named = await call(A.agent, 'POST', `/v1/conversations/${c.id}/notes`, {
+      body: 'for the desk',
+      mention_ids: [A.noHealth.id],
+    });
+    expect(named.status).toBe(400);
+    expect(named.json.errors).toEqual([{ field: 'mention_ids', code: 'mention_cannot_view' }]);
+  });
+
+  it("on a held Contact's chat, only people who may see held records can be named", async () => {
+    const c = await chat(A, A.loc1);
+    await t.db.withTenant(A.tenantId, (tx) =>
+      placeHold(
+        { tx, clock, actor: { actorType: 'system', actorId: null, correlationId: uuidv7() } },
+        { entityType: 'contact', recordId: c.contactId, reason: 'dispute', reviewOn: '2027-12-31' },
+      ),
+    );
+    const refused = await call(A.holder, 'POST', `/v1/conversations/${c.id}/notes`, {
+      body: 'held chat',
+      mention_ids: [A.agent2.id],
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.json.errors).toEqual([{ field: 'mention_ids', code: 'mention_cannot_view' }]);
+    const made = await call(A.holder, 'POST', `/v1/conversations/${c.id}/notes`, {
+      body: 'held chat',
+      mention_ids: [A.holder2.id],
+    });
+    expect(made.status).toBe(201);
+  });
+
+  it("an operator's hand-off session (a founder look, principal.view) gets notes without text", async () => {
+    const c = await chat(A, A.loc1);
+    await call(A.agent, 'POST', `/v1/conversations/${c.id}/notes`, { body: NOTE_TEXT });
+    const email = `owner.notes-${++seq}@ops.example.invalid`;
+    await makeOperator(t.db, keys, { email, role: 'owner', at: clock.now() });
+    const br = new OpsBrowser(api.server.app, { ip: `10.72.0.${seq % 250}` });
+    const { secret } = await firstSignIn(
+      br,
+      email,
+      (e) => mailer.operatorCodeFor(e),
+      () => clock.now(),
+    );
+    clock.advance(31_000); // a fresh authenticator code
+    const look = await br.call('POST', `/businesses/${A.tenantId}/looks`, {
+      reason: 'customer_issue',
+      ticket: `OPS-${900 + seq}`,
+      code: codeAt(secret, clock.now()),
+    });
+    expect(look.status, JSON.stringify(look.body)).toBe(201);
+    const opened = await br.call('POST', `/businesses/${A.tenantId}/looks/${look.body.id}/open`);
+    expect(opened.status).toBe(200);
+    const url = opened.body.url as string;
+    const handoff = await fetch(`${api.base}/v1/auth/handoff`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: url.slice(url.indexOf('#') + 1) }),
+    });
+    expect(handoff.status).toBe(201);
+    const cookie = /__Host-crm_session=([^;]+)/.exec(handoff.headers.get('set-cookie') ?? '')?.[1] as string;
+    const r = await fetch(`${api.base}/v1/conversations/${c.id}/notes`, {
+      headers: {
+        cookie: `__Host-crm_session=${cookie}`,
+        'x-csrf-token': csrfToken(cookie.split('.')[2] as string),
+      },
+    });
+    const text = await r.text();
+    expect(r.status, text).toBe(200);
+    const data = JSON.parse(text).data as Json[];
+    expect(data).toHaveLength(1);
+    expect(data[0].body).toBeUndefined();
+    expect(text).not.toContain(NOTE_TEXT);
+    // a look holds no body permission anyway; a hand-off session gets no text even where the body check would pass
+    const view = { kind: 'support' as const, handoffId: uuidv7(), endsAt: clock.now() };
+    const principal = { kind: 'membership' as const, id: uuidv7(), tenantId: A.tenantId, view };
+    expect(noteTextShown(principal as never, true)).toBe(false);
+    expect(noteTextShown({ ...principal, view: undefined } as never, true)).toBe(true);
   });
 });
