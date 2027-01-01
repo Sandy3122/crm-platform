@@ -2028,6 +2028,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{id}/ai/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An AI summary of a chat, for staff
+         * @description M15-IX group C. A staff member's own session with `conversations.view` in the chat's Location (another business's or Location's chat answers 404) and the right to read its texts (`health_data.view` or `clinical_record.view` there; else 403). The newest 40 texts go to the business's own AI provider through the one AI gateway; the answer comes back here only and nothing is stored but the AI log (ids, codes, token counts). Nothing is sent to the customer. Without the AI set up (the platform's or the business's switch, the job switched on, a key) or when the vendor fails: 400 with `errors[0].field` `ai` and the code (`platform_off`, `business_off`, `job_off`, `no_job_config`, `provider_off`, `no_key`, `key_refused`, `quota_exhausted`, `rate_limited`, `timeout`, ...). `language` (BCP 47, default `en`) is the summary's language. No Idempotency-Key: an answer is never stored. Rate limited per person and per business. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        post: operations["aiConversationSummary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/ai/reply-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * An AI suggestion for the next reply, for the reply box
+         * @description M15-IX group C. Who and what as for the summary. The business's approved instructions and knowledge text (`PUT /v1/ai/settings`) guide it. The suggestion is only returned: the staff member reads, changes and sends it with `POST /v1/conversations/{id}/reply`. Nothing is sent or stored.
+         */
+        post: operations["aiConversationReplyDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/ai/assist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * AI help with a staff member's own text (rewrite, shorten, translate, ...)
+         * @description M15-IX group C. Who as for the summary. Only the text given is sent (not the chat). `instruction`: `rewrite`, `shorten`, `translate` (needs `language`, BCP 47), `friendlier`, `formal` or `fix` (spelling and grammar). The changed text is only returned. Errors as for the summary.
+         */
+        post: operations["aiConversationAssist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The business's AI set-up
+         * @description Needs `ai.assistant.manage` for the whole business, in a staff member's own session. The platform's switches (the operator's), every provider with whether the platform allows it and the saved key (its last 4 characters and its check, never the key), each job's provider, model and switch with warnings (`no_key`, `key_invalid`, `provider_off`, `model_not_listed`), and the settings of the automatic reply, with warnings (`platform_off`, `ai_off`, `disclosure_off`, `no_instructions`, `urgent_defaults_off`, `handoff_defaults_off`). A warning never stops a save.
+         */
+        get: operations["getAiSettings"];
+        /**
+         * Change the business's AI and automatic reply settings
+         * @description Needs `ai.assistant.manage`. Only what the body names changes. `ai_enabled` is the business's own AI switch (off stops every AI call). The automatic reply (`auto_reply_enabled`, off by default) answers a customer's text by itself: only chats nobody has (`auto_reply_when` `unassigned`) or every chat (`always`); `hours_mode` `always`, `within` or `outside` the hours (`hours_start`/`hours_end` in minutes of the day, `hours_days` 1 = Monday, in the Location's time zone); at most `reply_cap_per_hour` (1-10) and `reply_cap_per_day` replies per chat. An urgent message or one asking for a person (the platform's words unless switched off, and the business's own) hands the chat to staff with a holding reply, and AI stays quiet on it until a person writes. `instructions` and `knowledge` are the only facts it may use; a reply carries no link, phone or e-mail but the business's own (`link_hosts`, `allowed_emails`). `disclosure` (on by default) puts "Automated assistant:" or `disclosure_text` in front. 400 with the field and a code for a value outside its limits.
+         */
+        put: operations["changeAiSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/keys/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save or replace the business's key for one AI provider
+         * @description Needs `ai.assistant.manage`, a staff member's own session, and `accept_disclosure` true (the admin accepts that chat texts go to this provider). The key is checked once against the provider's model list through the one AI gateway, then kept in the secret store only: it is never returned, logged or shown again (only its last 4 characters). `status`: `ok`, `invalid` (the provider refused it) or `unchecked` (the provider could not be asked; `check_code` says why). A key that did not pass is still saved, with the warning. No Idempotency-Key: the idempotency store would keep a fingerprint of the key; saving the same key again is harmless. 404 for an unknown provider.
+         */
+        put: operations["saveAiKey"];
+        post?: never;
+        /**
+         * Remove the business's key for one AI provider
+         * @description Needs `ai.assistant.manage`. The key is removed from the secret store; the jobs using this provider stop (their calls answer `no_key`). 404 when no key is saved.
+         */
+        delete: operations["removeAiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/keys/{provider}/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The provider's model list, read with the saved key
+         * @description Needs `ai.assistant.manage`. For the model picker of a job. 400 with `errors[0].field` `ai` and the code when the list cannot be read (`no_key`, `provider_off`, `key_refused`, ...). 404 for an unknown provider. Rate limited.
+         */
+        get: operations["listAiModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/jobs/{job}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * The provider, model and switch of one AI job
+         * @description Needs `ai.assistant.manage`. Jobs: `summary`, `reply_draft`, `assist`, `auto_reply`. A model the provider's list does not name is saved with the warning `model_not_listed` (the list is read with the saved key; without it no verdict, `model_listed` null). Other warnings: `no_key`, `key_invalid`, `provider_off`. 404 for an unknown job.
+         */
+        put: operations["saveAiJob"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/quick-replies": {
         parameters: {
             query?: never;
@@ -10358,6 +10506,150 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        /** @description An AI answer for the staff member who asked. Never stored, never sent to the customer. */
+        AiAnswer: {
+            text: string;
+            /** @enum {string} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            model: string;
+        };
+        AiSummaryRequest: {
+            /** @description BCP 47; default `en`. */
+            language?: string;
+        } | null;
+        AiAssistRequest: {
+            /** @enum {string} */
+            instruction: "rewrite" | "shorten" | "translate" | "friendlier" | "formal" | "fix";
+            text: string;
+            /** @description BCP 47; needed for `translate`. */
+            language?: string;
+        };
+        /** @description A saved key. Never the key itself. */
+        AiKeyState: {
+            last4: string;
+            /** @enum {string} */
+            status: "ok" | "invalid" | "unchecked";
+            check_code: string | null;
+            /** Format: date-time */
+            checked_at: string | null;
+            /** Format: date-time */
+            saved_at: string;
+        };
+        AiKeyNew: {
+            key: string;
+            /** @constant */
+            accept_disclosure: true;
+        };
+        AiKeySaved: {
+            /** @enum {string} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            last4: string;
+            /** @enum {string} */
+            status: "ok" | "invalid" | "unchecked";
+            check_code: string | null;
+            /** Format: date-time */
+            checked_at: string | null;
+            /** Format: date-time */
+            saved_at: string;
+            /** @description How many models the provider listed with the key; null when the check did not pass. */
+            models: number | null;
+        };
+        AiModelList: {
+            /** @enum {string} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            models: {
+                id: string;
+                name: string | null;
+            }[];
+        };
+        AiJobChange: {
+            /** @enum {string} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            model: string;
+            enabled: boolean;
+        };
+        AiJob: {
+            /** @enum {string} */
+            job: "summary" | "reply_draft" | "assist" | "auto_reply";
+            /** @enum {string|null} */
+            provider: "anthropic" | "openai" | "gemini" | "openrouter" | null;
+            model: string | null;
+            enabled: boolean;
+            model_listed: boolean | null;
+            warnings: string[];
+        };
+        AiSettings: {
+            ai_enabled: boolean;
+            disclosure: boolean;
+            disclosure_text: string | null;
+            auto_reply_enabled: boolean;
+            /** @enum {string} */
+            auto_reply_when: "unassigned" | "always";
+            /** @enum {string} */
+            hours_mode: "always" | "within" | "outside";
+            hours_start: number;
+            hours_end: number;
+            hours_days: number[];
+            reply_cap_per_hour: number;
+            reply_cap_per_day: number;
+            reply_max_length: number;
+            instructions: string;
+            knowledge: string;
+            link_hosts: string[];
+            allowed_emails: string[];
+            urgent_words: string[];
+            urgent_include_defaults: boolean;
+            handoff_words: string[];
+            handoff_include_defaults: boolean;
+            forbidden_words: string[];
+            /** @description 0 until the first save. */
+            version: number;
+            /** Format: date-time */
+            changed_at: string | null;
+        };
+        AiSettingsChange: {
+            ai_enabled?: boolean;
+            disclosure?: boolean;
+            disclosure_text?: string | null;
+            auto_reply_enabled?: boolean;
+            /** @enum {string} */
+            auto_reply_when?: "unassigned" | "always";
+            /** @enum {string} */
+            hours_mode?: "always" | "within" | "outside";
+            hours_start?: number;
+            hours_end?: number;
+            hours_days?: number[];
+            reply_cap_per_hour?: number;
+            reply_cap_per_day?: number;
+            reply_max_length?: number;
+            instructions?: string;
+            knowledge?: string;
+            link_hosts?: string[];
+            allowed_emails?: string[];
+            urgent_words?: string[];
+            urgent_include_defaults?: boolean;
+            handoff_words?: string[];
+            handoff_include_defaults?: boolean;
+            forbidden_words?: string[];
+        };
+        AiSettingsSaved: {
+            settings: components["schemas"]["AiSettings"];
+            warnings: string[];
+        };
+        AiSetup: {
+            /** @description The operator's platform-wide AI switch. */
+            platform_enabled: boolean;
+            providers: {
+                /** @enum {string} */
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+                /** @description Whether the operator has this provider switched on. */
+                allowed: boolean;
+                key: components["schemas"]["AiKeyState"] | null;
+            }[];
+            jobs: components["schemas"]["AiJob"][];
+            settings: components["schemas"]["AiSettings"];
+            warnings: string[];
+        };
         QuickReply: {
             /** Format: uuid */
             id: string;
@@ -10464,6 +10756,8 @@ export interface components {
             media_status?: "pending" | "stored" | "failed" | "too_big" | null;
             /** @description The stored file's type, with `media_status` `stored`; otherwise null. Same visibility rule as `body`. */
             media_mime?: string | null;
+            /** @description True for a message the business's AI assistant sent by itself (an automatic reply or its holding reply): the "Sent by AI" mark. Omitted for every other message. */
+            sent_by_ai?: boolean;
         };
         MessageStubPage: {
             data: components["schemas"]["ConversationMessage"][];
@@ -17611,6 +17905,329 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    aiConversationSummary: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AiSummaryRequest"];
+            };
+        };
+        responses: {
+            /** @description The summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    aiConversationReplyDraft: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The suggested reply. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    aiConversationAssist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiAssistRequest"];
+            };
+        };
+        responses: {
+            /** @description The changed text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAnswer"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getAiSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The AI set-up. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSetup"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    changeAiSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description The settings and their warnings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettingsSaved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    saveAiKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiKeyNew"];
+            };
+        };
+        responses: {
+            /** @description The saved key (last 4 characters and the check). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiKeySaved"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    removeAiKey: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    listAiModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: "anthropic" | "openai" | "gemini" | "openrouter";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The models. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiModelList"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    saveAiJob: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                job: "summary" | "reply_draft" | "assist" | "auto_reply";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiJobChange"];
+            };
+        };
+        responses: {
+            /** @description The job's set-up and its warnings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiJob"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
