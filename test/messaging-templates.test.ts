@@ -651,7 +651,7 @@ describe('M4-06 criterion 1: a re-categorized template blocks only its own sends
   });
 });
 
-describe('M4-06 criterion 2: a paused, rejected or disabled template blocks only its own sends; unknown values are the strictest; new templates are registered blocked', () => {
+describe('M4-06 criterion 2: a paused, rejected or disabled template blocks only its own sends; unknown values are the strictest; new templates take the provider’s status and category', () => {
   it('PAUSED, REJECTED and DISABLED each block only their own template; the others stay sendable', async () => {
     const w = await newWorld('Templates Status');
     const extra = await inTx(w, async (tx) => {
@@ -703,35 +703,46 @@ describe('M4-06 criterion 2: a paused, rejected or disabled template blocks only
     expect(await sendable(w, w.tpl.spring_checkup_offer)).toBe(false);
   });
 
-  it('a template that exists at the provider but not in the registry is registered as MARKETING and is refused for every send', async () => {
+  // M15-TPL (owner, 2027-01-01): a new template takes WhatsApp's status and category at once, no staff step
+  it('a template that exists at the provider but not in the registry takes its status and category at once; only an approved one is sent', async () => {
     const w = await newWorld('Templates New');
     setProvider(w.simA, 'new_lab_results_notice', { category: 'UTILITY' });
+    setProvider(w.simA, 'new_pending_notice', { category: 'UTILITY', status: 'PENDING' });
     const b = await mkBooking(w, 'Quillon New Test', new Date(clock.now().getTime() + 3 * DAY));
     await start(w, 'sync');
     const row = await inTx(w, (tx) => getTemplate(tx, w.connA, 'new_lab_results_notice', 'en'));
     expect(row).not.toBeNull();
-    const stored = await tmplRow(w, row?.id as string);
-    // the builder may keep it blocked through platform_category or status: both are allowed, so neither is pinned
-    expect(stored).toMatchObject({ meta_category: 'MARKETING', effective_category: 'marketing' });
-    expect(await sendable(w, row?.id as string)).toBe(false);
-    expect(await reminderReq(w, b, 'new_lab_results_notice' as Tpl)).toEqual({
+    expect(await tmplRow(w, row?.id as string)).toMatchObject({
+      meta_category: 'UTILITY',
+      meta_status: 'APPROVED',
+      platform_category: 'transactional',
+      effective_category: 'transactional',
+    });
+    expect(await sendable(w, row?.id as string)).toBe(true);
+    consentGrants.add(`${b.senderKey}|transactional`);
+    expect(await reminderReq(w, b, 'new_lab_results_notice' as Tpl)).toMatchObject({ ok: true });
+    // a template WhatsApp has not approved is refused for every send, marketing consent or not
+    const pending = await inTx(w, (tx) => getTemplate(tx, w.connA, 'new_pending_notice', 'en'));
+    expect(await sendable(w, pending?.id as string)).toBe(false);
+    const b2 = await mkBooking(w, 'Quillon Pending Test', new Date(clock.now().getTime() + 3 * DAY));
+    consentGrants.add(`${b2.senderKey}|transactional`);
+    consentGrants.add(`${b2.senderKey}|marketing`);
+    expect(await reminderReq(w, b2, 'new_pending_notice' as Tpl)).toEqual({
       ok: false,
       code: 'template_not_sendable',
     });
-    // deferrable with consent is refused as well: blocked until staff set the platform category
-    consentGrants.add(`${b.senderKey}|marketing`);
     const deferrable = await inTx(w, (tx) =>
       send.requestSend(tx, {
         category: 'deferrable',
         locationId: w.locA,
-        bookingId: b.bookingId,
-        senderKey: b.senderKey,
-        to: { kind: 'phone', digits: b.digits },
-        content: { kind: 'template', templateName: 'new_lab_results_notice', language: 'en', bodyValues: {} },
+        bookingId: b2.bookingId,
+        senderKey: b2.senderKey,
+        to: { kind: 'phone', digits: b2.digits },
+        content: { kind: 'template', templateName: 'new_pending_notice', language: 'en', bodyValues: {} },
       } as never),
     );
     expect(deferrable).toEqual({ ok: false, code: 'template_not_sendable' });
-    // and no admin alert or task: no booking used it
+    // and no admin alert or task: registering a template is not a change that hurts a send
     expect(await tasksOf(w, 'admin_alert')).toEqual([]);
   });
 

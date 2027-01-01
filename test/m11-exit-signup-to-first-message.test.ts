@@ -239,7 +239,7 @@ describe('M11-17 exit: a new clinic from signup to its first message to a patien
     ).toEqual({ make_leads: false });
   });
 
-  it('step 2: the admin connects WhatsApp, maps the Location and categorizes the template; it becomes sendable', async () => {
+  it('step 2: the admin connects WhatsApp and maps the Location; the approved template is sendable at once', async () => {
     const queued = ok(
       await call(A.cookie, 'POST', `${WA}/connections`, {
         account_id: FAKE_ACCOUNT,
@@ -263,18 +263,14 @@ describe('M11-17 exit: a new clinic from signup to its first message to a patien
       .data as Json[];
     const offer = before.find((x) => x.name === OFFER);
     expect(offer, 'the template was read from the provider').toBeDefined();
-    expect(offer).toMatchObject({ sendable: false, blocked_reason: 'awaiting_platform_category' });
-    ok(
-      await call(A.cookie, 'POST', `${WA}/templates/${offer.id}/platform-category`, {
-        platform_category: 'marketing',
-      }),
-      200,
-    );
-    clock.advance(5 * 60_000);
-    await drain(['b']); // the read the category change queued
-    const after = ok(await call(A.cookie, 'GET', `${WA}/connections/${connId}/templates`), 200)
-      .data as Json[];
-    expect(after.find((x) => x.name === OFFER)).toMatchObject({ sendable: true, blocked_reason: null });
+    // M15-TPL (owner, 2027-01-01): an approved template is sendable at once, its category taken from WhatsApp's
+    expect(offer).toMatchObject({
+      sendable: true,
+      blocked_reason: null,
+      awaiting_platform_category: false,
+      platform_category: 'marketing',
+      effective_category: 'marketing',
+    });
   });
 
   it('step 3: the admin adds the patient; the patient writes in and the thread is in the inbox on that Contact', async () => {

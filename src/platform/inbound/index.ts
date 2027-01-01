@@ -699,6 +699,34 @@ export async function registerTemplate(
   return row.id;
 }
 
+/**
+ * M15-TPL (owner, 2027-01-01: "whatever templates got approved we should be able to use it"): the platform category a
+ * template takes from WhatsApp's own category when nobody chose one. UTILITY and AUTHENTICATION are transactional;
+ * MARKETING, and anything else, is marketing (the stricter). The effective category stays the stricter of the two.
+ */
+export const platformCategoryFor = (metaCategory: string): 'transactional' | 'marketing' =>
+  metaCategory === 'UTILITY' || metaCategory === 'AUTHENTICATION' ? 'transactional' : 'marketing';
+
+/**
+ * The one write that settles a template's platform category: only while it still awaits one (the database trigger
+ * holds the same rule), and the flag is cleared in the same update. The staff action and the template sync both use
+ * it. False when the template was not awaiting (another writer settled it first).
+ */
+export async function settleTemplateCategory(
+  tx: TenantTx,
+  templateId: string,
+  category: 'transactional' | 'marketing',
+  clock: Clock,
+): Promise<boolean> {
+  const r = await tx.db
+    .updateTable('inbound.whatsapp_template')
+    .set({ platform_category: category, awaiting_platform_category: false, updated_at: clock.now() })
+    .where('id', '=', templateId)
+    .where('awaiting_platform_category', '=', true)
+    .executeTakeFirst();
+  return r.numUpdatedRows > 0n;
+}
+
 export async function updateTemplateStatus(
   tx: TenantTx,
   templateId: string,

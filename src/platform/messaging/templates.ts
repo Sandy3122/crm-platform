@@ -7,7 +7,8 @@
 //     made at the provider, never by us. An `UNKNOWN` category is stored as MARKETING, an `UNKNOWN` status as DISABLED.
 //     A template that became stricter (`applyMetaCategory`) calls the task port once, with a change name unique per
 //     change, so the one admin alert is raised for every genuine change. The CRM never relabels a template or a send.
-//     A provider template the registry does not have is registered blocked until staff set its platform category.
+//     A provider template the registry does not have is registered with its real status and category, its platform
+//     category taken from WhatsApp's (M15-TPL); staff may override it while it awaits one.
 //   * health: one `health()` read. A refused key is unhealthy at once; three failed reads in a row (a 429 storm or an
 //     outage) are unhealthy; unhealthy alerts once and pauses the connection's sends once (after the commit); the first
 //     good read clears it with one alert and never resumes the sends (staff's action). A falling quality or tier alerts
@@ -28,7 +29,9 @@ import {
   activeChannelClaim,
   applyMetaCategory,
   canSendTemplate,
+  platformCategoryFor,
   registerTemplate,
+  settleTemplateCategory,
   updateTemplateStatus,
 } from '../inbound/index.ts';
 import type { Counter, Logger, MetricsRegistry } from '../log/index.ts';
@@ -580,13 +583,20 @@ const sendable = (t: {
     effectiveCategory: t.effective_category,
   }).allowed;
 
-/** Writes the provider's list into the registry of one connection. The template sync uses it, and the move (M12-02e). */
+/**
+ * Writes the provider's list into the registry of one connection. The template sync uses it, and the move (M12-02e).
+ * `chosen`: the platform category staff already gave a template (the move passes the old clinic's choices); a template
+ * without one takes WhatsApp's category (M15-TPL).
+ */
 export async function applyTemplates(
   deps: Pick<MessagingCheckDeps, 'clock' | 'affectedBookings' | 'tasks'>,
   tx: TenantTx,
   connectionId: string,
   list: readonly ProviderTemplate[],
+  chosen?: (name: string, language: string) => 'transactional' | 'marketing' | undefined,
 ): Promise<{ read: number; registered: number; stricter: number }> {
+  const platformOf = (p: ProviderTemplate) =>
+    chosen?.(p.name, p.language) ?? platformCategoryFor(categoryOf(p));
   const now = deps.clock.now();
   const rows = await tx.db
     .selectFrom('inbound.whatsapp_template')
@@ -613,55 +623,60 @@ export async function applyTemplates(
     out.read++;
     const row = byKey.get(k);
     if (!row) {
-      // not in the registry: registered as MARKETING and blocked until staff set its platform category
+      // M15-TPL (owner, 2027-01-01): not in the registry: registered with the provider's real status and category, its
+      // platform category taken from WhatsApp's (staff need no extra step). An APPROVED one is sendable at once; any
+      // other status is not. The effective category is the stricter of the two, so a MARKETING one still needs opt-in.
+      const category = categoryOf(p);
       await registerTemplate(
         tx,
         {
           connection_id: connectionId,
           template_name: p.name,
           language: p.language,
-          meta_category: 'MARKETING',
-          meta_status: 'DISABLED',
-          platform_category: 'marketing',
+          meta_category: category,
+          meta_status: statusOf(p),
+          platform_category: platformOf(p),
           provider_template_id: p.providerTemplateId,
           last_synced_at: now,
-          awaiting_platform_category: true,
+          awaiting_platform_category: false,
         },
         deps.clock,
       );
       out.registered++;
       continue;
     }
-    if (!row.awaiting_platform_category) {
-      const wasSendable = sendable(row);
-      const status = statusOf(p);
-      if (row.meta_status !== status) await updateTemplateStatus(tx, row.id, status, deps.clock);
-      const category = categoryOf(p);
-      const change = await applyMetaCategory(tx, row.id, category, deps.clock);
-      const after = await tx.db
-        .selectFrom('inbound.whatsapp_template')
-        .select(['meta_status', 'platform_category', 'effective_category'])
-        .where('id', '=', row.id)
-        .executeTakeFirstOrThrow();
-      // a template that can no longer carry its sends (PAUSED, REJECTED, DISABLED or a stricter category): staff get
-      // one deadline task per affected booking and the admin one alert, once per transition
-      if (change.becameStricter || (wasSendable && !sendable(after))) {
-        const bookings = await deps.affectedBookings(tx, {
-          connectionId,
-          templateName: p.name,
-          language: p.language,
-        });
-        // a name unique to this change: the one admin alert (and, with deadlinePerChange, each deadline task) is keyed
-        // on it, so a flip back and forth is a new change with its own alert and tasks
-        await deps.tasks.deadlineTasks(tx, {
-          templateId: row.id,
-          becameStricter: true,
-          metaCategory: `${status === 'APPROVED' ? category : status}.${now.getTime()}`,
-          deadlinePerChange: true,
-          bookings,
-        });
-        out.stricter++;
-      }
+    // M15-TPL: a template an earlier sync registered blocked (awaiting its category) settles now, by the same rule, through
+    // the one settle write; then it takes the provider's status and category below like any other. It was never sendable
+    // (DISABLED), so settling it raises no alert.
+    const wasSendable = sendable(row);
+    if (row.awaiting_platform_category) await settleTemplateCategory(tx, row.id, platformOf(p), deps.clock);
+    const status = statusOf(p);
+    if (row.meta_status !== status) await updateTemplateStatus(tx, row.id, status, deps.clock);
+    const category = categoryOf(p);
+    const change = await applyMetaCategory(tx, row.id, category, deps.clock);
+    const after = await tx.db
+      .selectFrom('inbound.whatsapp_template')
+      .select(['meta_status', 'platform_category', 'effective_category'])
+      .where('id', '=', row.id)
+      .executeTakeFirstOrThrow();
+    // a template that can no longer carry its sends (PAUSED, REJECTED, DISABLED or a stricter category): staff get
+    // one deadline task per affected booking and the admin one alert, once per transition
+    if (change.becameStricter || (wasSendable && !sendable(after))) {
+      const bookings = await deps.affectedBookings(tx, {
+        connectionId,
+        templateName: p.name,
+        language: p.language,
+      });
+      // a name unique to this change: the one admin alert (and, with deadlinePerChange, each deadline task) is keyed
+      // on it, so a flip back and forth is a new change with its own alert and tasks
+      await deps.tasks.deadlineTasks(tx, {
+        templateId: row.id,
+        becameStricter: true,
+        metaCategory: `${status === 'APPROVED' ? category : status}.${now.getTime()}`,
+        deadlinePerChange: true,
+        bookings,
+      });
+      out.stricter++;
     }
     await tx.db
       .updateTable('inbound.whatsapp_template')

@@ -5542,5 +5542,11 @@
   "inbox.media.playVideo": "49w",
   "inbox.media.retry": "49x",
   "inbox.sendsFrom.choose": "49y",
-  "inbox.sendsFrom.none": "49z"
+  "inbox.sendsFrom.none": "49z",
+  "whatsapp.blocked.awaitingSync": "4a0",
+  "whatsapp.templates.descriptionApproved": "4a1",
+  "whatsapp.templates.overrideHint": "4a2",
+  "whatsapp.templates.overrideLabel": "4a3",
+  "whatsapp.templates.setCategory": "4a4",
+  "whatsapp.why.waitingSync": "4a5"
 }

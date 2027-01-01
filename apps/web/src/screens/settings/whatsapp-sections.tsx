@@ -366,7 +366,10 @@ function TemplateRow({
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
             <span id={labelId} className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
-              {t('whatsapp.templates.setLabel', 'Platform category')}
+              {t('whatsapp.templates.overrideLabel', 'Category in the CRM (optional)')}
+            </span>
+            <span className={QUIET}>
+              {t('whatsapp.templates.overrideHint', 'Taken from WhatsApp. Change it only if you need to.')}
             </span>
             <div className="w-56 max-w-full">
               <Select
@@ -401,7 +404,7 @@ function TemplateRow({
               })
             }
           >
-            {t('whatsapp.templates.set', 'Set platform category')}
+            {t('whatsapp.templates.setCategory', 'Set category')}
           </Button>
         </div>
       ) : null}
@@ -427,8 +430,8 @@ export function TemplatesFor({
     <RecordSection
       title={title}
       description={t(
-        'whatsapp.templates.description',
-        'Templates come from WhatsApp. A template can be sent only when it is approved and its category is settled.',
+        'whatsapp.templates.descriptionApproved',
+        'Templates come from WhatsApp. An approved template can be sent at once, with the category WhatsApp gave it.',
       )}
       data-section="templates"
     >

@@ -5972,7 +5972,7 @@ export interface paths {
         put?: never;
         /**
          * Set a template's platform category
-         * @description Needs `integrations.manage`. Clears `awaiting_platform_category` on a template the sync registered blocked; the next template sync (queued at once) writes the provider's status and category onto it. A template that is not waiting for its category is refused with 400 and errors[] code `not_awaiting_category`.
+         * @description Needs `integrations.manage`. Optional: the template sync takes a new template's status and category from the provider at once (UTILITY and AUTHENTICATION as transactional, anything else as marketing) and settles a template an earlier sync left awaiting its category the same way. While a template still awaits its category, this sets it and clears `awaiting_platform_category`; the next template sync (queued at once) writes the provider's status and category onto it. A template that is not waiting for its category is refused with 400 and errors[] code `not_awaiting_category`.
          */
         post: operations["setWhatsAppTemplatePlatformCategory"];
         delete?: never;

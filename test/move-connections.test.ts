@@ -465,6 +465,13 @@ describe('the way through', () => {
     clock.advance(60 * HOUR);
     const known = await lead(c, { made: true });
     const erased = await lead(c, { made: false });
+    // M15-TPL: staff made the UTILITY reminder marketing (stricter than WhatsApp's); the move must keep that choice
+    await root.query('set session_replication_role = replica');
+    await root.query(
+      "update inbound.whatsapp_template set platform_category = 'marketing' where tenant_id = $1",
+      [c.tenantId],
+    );
+    await root.query('set session_replication_role = origin');
     const exportId = await takeExport(c);
     const late = await lead(c, { made: true }); // processed in the old clinic after the export
     const waiting = await lead(c, { made: false, processed: false }); // came, was never processed
@@ -481,7 +488,7 @@ describe('the way through', () => {
     // changed in the old clinic after the export: the export counts, not the live row
     await root.query('set session_replication_role = replica');
     await root.query(
-      "update inbound.whatsapp_template set platform_category = 'marketing' where tenant_id = $1",
+      "update inbound.whatsapp_template set platform_category = 'transactional' where tenant_id = $1",
       [c.tenantId],
     );
     await root.query('set session_replication_role = origin');
@@ -582,10 +589,17 @@ describe('the way through', () => {
         [to],
       ),
     ).toEqual([
-      expect.objectContaining({ template_name: 'brand_new', waits: true }),
+      // M15-TPL: no purpose in the export, so it took WhatsApp's category and is usable at once
+      {
+        template_name: 'brand_new',
+        platform_category: 'transactional',
+        waits: false,
+        meta_status: 'APPROVED',
+        meta_category: 'UTILITY',
+      },
       {
         template_name: 'reminder',
-        platform_category: 'transactional',
+        platform_category: 'marketing',
         waits: false,
         meta_status: 'APPROVED',
         meta_category: 'UTILITY',
