@@ -319,6 +319,10 @@ export function createLeadIntake(deps: {
         ...(req.attribution.adId ? { adId: req.attribution.adId } : {}),
         ...(req.attribution.adsetId ? { adsetId: req.attribution.adsetId } : {}),
         ...(req.attribution.campaignId ? { campaignId: req.attribution.campaignId } : {}),
+        // M15-S111: the Meta campaign, ad set and ad names, written once with the lead (from schema 111)
+        ...(req.attribution.campaignName ? { campaignName: req.attribution.campaignName } : {}),
+        ...(req.attribution.adsetName ? { adsetName: req.attribution.adsetName } : {}),
+        ...(req.attribution.adName ? { adName: req.attribution.adName } : {}),
         organic: req.attribution.organic,
         provenance: 'captured',
         firstTouchAt: req.submittedAt,
