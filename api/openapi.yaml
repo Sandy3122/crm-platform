@@ -21411,7 +21411,7 @@ components:
         values_shown: { type: boolean }
         attribution:
           type: object
-          required: [utm_source, utm_medium, utm_campaign, utm_term, utm_content, click_ids, campaign_name, ad_set_name, ad_name]
+          required: [utm_source, utm_medium, utm_campaign, utm_term, utm_content, click_ids, campaign_name, ad_set_name, ad_name, campaign_id, ad_set_id, ad_id]
           additionalProperties: false
           properties:
             utm_source: { type: [string, 'null'] }
@@ -21423,6 +21423,9 @@ components:
             campaign_name: { type: [string, 'null'] }
             ad_set_name: { type: [string, 'null'] }
             ad_name: { type: [string, 'null'] }
+            campaign_id: { type: [string, 'null'], description: 'The ad campaign id a made lead keeps (a Meta lead ad or an ad chat). No campaign name is kept, so campaign_name stays null when only the id is known.' }
+            ad_set_id: { type: [string, 'null'], description: 'The ad set id a made lead keeps.' }
+            ad_id: { type: [string, 'null'], description: 'The ad id a made lead keeps.' }
     LeadLogSendAgain:
       type: object
       required: [result]
