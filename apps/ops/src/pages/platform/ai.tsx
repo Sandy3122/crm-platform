@@ -5,10 +5,11 @@
 
 import { type AiSwitches, type AiSwitchName, platform } from '@ops/api/platform';
 import { PageStates } from '@ops/components/page-states';
-import { checkReason, type ReasonProblems, reasonBody } from '@ops/lib/platform';
+import { checkReason, parseWhole, type ReasonProblems, reasonBody } from '@ops/lib/platform';
 import { problemWords } from '@ops/lib/problem-words';
 import { t } from '@ops/lib/t';
 import { type FormEvent, useState } from 'react';
+import { FormField } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -18,7 +19,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { ActionButton, ReasonFields, Result, Section, useFocusInvalid, useLoad, When } from './parts';
+import { Input } from '@/components/ui/input';
+import {
+  ActionButton,
+  ReasonFields,
+  Result,
+  Section,
+  useFocusInvalid,
+  useLoad,
+  When,
+  whenInText,
+} from './parts';
 
 const nameOf = (n: AiSwitchName): string => {
   switch (n) {
@@ -71,6 +82,7 @@ export function AiProviders() {
       {state.kind === 'loading' && <PageStates state={{ kind: 'loading' }} />}
       {state.kind === 'error' && <PageStates state={{ kind: 'error', onRetry: reload }} />}
       {state.kind === 'ready' && <Rows data={state.data} onChanged={reload} />}
+      {state.kind === 'ready' && <AutoReplyLimit data={state.data} onSaved={reload} />}
     </Section>
   );
 }
@@ -213,5 +225,103 @@ function SwitchDialog({
         </DialogFooter>
       </form>
     </DialogContent>
+  );
+}
+
+/** PADR-110 point 10: the automatic replies' AI calls one business may make in a minute. Over it, the chat goes to staff. */
+function AutoReplyLimit({ data, onSaved }: { data: AiSwitches; onSaved: () => void }) {
+  const limit = data.autoReplyPerMinute;
+  const [value, setValue] = useState(String(limit.value));
+  const [reason, setReason] = useState('');
+  const [ticket, setTicket] = useState('');
+  const [problems, setProblems] = useState<ReasonProblems & { value?: boolean }>({});
+  const [result, setResult] = useState<{ tone: 'ok' | 'problem'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const invalid = useFocusInvalid();
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const n = parseWhole(value, limit.min, limit.max);
+    const p = { ...checkReason({ reason, ticket }, false), ...(n === null ? { value: true } : {}) };
+    setProblems(p);
+    if (Object.keys(p).length > 0 || n === null) {
+      invalid.refuse();
+      return;
+    }
+    setBusy(true);
+    setResult(null);
+    try {
+      await platform.setAiAutoReplyLimit(n, reasonBody({ reason, ticket }));
+      setResult({
+        tone: 'ok',
+        text: t('ops.platform.ai.limit.saved', 'Saved. The workers use this limit within 30 seconds.'),
+      });
+      onSaved();
+    } catch (err) {
+      setResult({ tone: 'problem', text: problemWords(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      ref={invalid.ref}
+      aria-label={t('ops.platform.ai.limit.title', 'Automatic replies per minute')}
+      className="flex flex-col gap-4 border-t border-[var(--color-line)] pt-4"
+      onSubmit={submit}
+      noValidate
+    >
+      <h3 className="font-medium">{t('ops.platform.ai.limit.title', 'Automatic replies per minute')}</h3>
+      <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+        {t(
+          'ops.platform.ai.limit.help',
+          'How many AI calls the automatic replies of one business may make in a minute. Over the limit, the customer gets the holding reply and the chat goes to staff. The default is {defaultValue}.',
+          { defaultValue: limit.defaultValue },
+        )}{' '}
+        {limit.changedAt
+          ? t('ops.platform.ai.limit.changed', 'Last changed {date}.', { date: whenInText(limit.changedAt) })
+          : t('ops.platform.ai.limit.neverChanged', 'Never changed.')}
+      </p>
+      <FormField
+        name="ai-auto-reply-limit"
+        label={t('ops.platform.ai.limit.label', 'AI calls per business per minute')}
+        value={value}
+        onChange={(v) => {
+          setValue(v);
+          setProblems((p) => ({ ...p, value: undefined }));
+        }}
+        isRequired
+        validationBehavior="aria"
+        error={
+          problems.value
+            ? t('ops.platform.ai.limit.invalid', 'Enter a whole number from {min} to {max}.', {
+                min: limit.min,
+                max: limit.max,
+              })
+            : undefined
+        }
+        className="max-w-56"
+      >
+        <Input inputMode="numeric" dir="ltr" autoComplete="off" />
+      </FormField>
+      <ReasonFields
+        name="ai-limit"
+        reason={reason}
+        ticket={ticket}
+        onReason={setReason}
+        onTicket={setTicket}
+        problems={problems}
+      />
+      {result && (
+        <Result tone={result.tone} focusKey={result}>
+          {result.text}
+        </Result>
+      )}
+      <div>
+        <ActionButton type="submit" busy={busy}>
+          {t('ops.platform.ai.limit.save', 'Save limit')}
+        </ActionButton>
+      </div>
+    </form>
   );
 }

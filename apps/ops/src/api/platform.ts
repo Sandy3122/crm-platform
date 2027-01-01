@@ -40,6 +40,14 @@ export type AiSwitchName = 'platform' | 'anthropic' | 'openai' | 'gemini' | 'ope
 
 /** The platform-wide AI switch and the switch of each AI provider (M15-IX group C, PADR-110): off until an owner turns them on. */
 export interface AiSwitches {
+  /** the automatic replies' AI calls one business may make in a minute, read live by the workers */
+  autoReplyPerMinute: {
+    value: number;
+    defaultValue: number;
+    min: number;
+    max: number;
+    changedAt: string | null;
+  };
   platformEnabled: boolean;
   platformChangedAt: string | null;
   providers: { provider: Exclude<AiSwitchName, 'platform'>; enabled: boolean; changedAt: string | null }[];
@@ -91,6 +99,8 @@ export const platform = {
       ...why,
     }),
   aiSwitches: () => ops.get<AiSwitches>('/platform/ai'),
+  setAiAutoReplyLimit: (value: number, why: Why) =>
+    ops.request<AiSwitches>('PUT', '/platform/ai/auto-reply-limit', { value, ...why }),
   /** applied at once by the API and within 30 seconds by the workers, so queued automatic replies stop within the minute */
   setAiSwitch: (name: AiSwitchName, on: boolean, why: Why) =>
     ops.request<AiSwitches>('PUT', `/platform/ai/switches/${encodeURIComponent(name)}`, { on, ...why }),

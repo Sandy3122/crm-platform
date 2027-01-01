@@ -5999,5 +5999,6 @@
   "ai.warn.provider_off": "4ml",
   "ai.warn.urgent_defaults_off": "4mm",
   "ai.warnings": "4mn",
-  "ai.working": "4mo"
+  "ai.working": "4mo",
+  "ai.permission.bodies": "4mp"
 }
