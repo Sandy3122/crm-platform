@@ -92,6 +92,7 @@ import {
   taskMergeMover,
 } from '../modules/task/index.ts';
 import { checkMetaToken } from '../platform/adresults/index.ts';
+import { createAiService } from '../platform/ai/index.ts';
 import { assertActionPools } from '../platform/automation/registry.ts';
 import { registerWorkflowRoutes } from '../platform/automation/routes.ts';
 import { scrubBookingTextOfContacts } from '../platform/booking/index.ts';
@@ -103,6 +104,7 @@ import { registerFeedPurge } from '../platform/feed/index.ts';
 import { clientUsageWriter, registerClientUsagePurge } from '../platform/http/client-usage-store.ts';
 import { createJoseVerifier } from '../platform/http/identity.ts';
 import { RateLimiter } from '../platform/http/rate-limit.ts';
+import { registerAiSettingsRoutes } from '../platform/http/routes/ai-settings.ts';
 import { registerFieldDeletionRoutes } from '../platform/http/routes/field-deletion.ts';
 import { registerLocationDeletionRoutes } from '../platform/http/routes/location-deletion.ts';
 import { registerSettingDeletionRoutes } from '../platform/http/routes/setting-deletion.ts';
@@ -566,6 +568,14 @@ export function composeApi(deps: {
     server: config.unite,
     onReadError: (code) => log.warn('unite.hosts_read_failed', { error_code: code }),
   });
+  // M15-IX group C (PADR-110): the one AI gateway of this process, over the business's keys (the secret store), its settings
+  // (the database) and the operator's switches (read live; the console's change applies here at once)
+  const ai = createAiService({
+    db,
+    clock,
+    secrets: deps.secrets,
+    logger: deps.logger ?? createLogger({ clock }),
+  });
   const runtime = composeRuntime(
     db,
     clock,
@@ -674,7 +684,11 @@ export function composeApi(deps: {
             identityKeys: config.identity,
             mailer: deps.mailer,
             // M17-20/21: the Platform pages (settings, maintenance, e-mail)
-            routes: [opsPlatformRoutes(opsPlatformDepsOf(config, deps.secrets, permissions, uniteHosts))],
+            routes: [
+              opsPlatformRoutes(
+                opsPlatformDepsOf(config, deps.secrets, permissions, uniteHosts, ai.switches),
+              ),
+            ],
             // M17-07: "New business" and "New test business" call the commands' functions, then send the admin's invite
             ...(invites && deps.opsBusinesses ? { businesses: deps.opsBusinesses(invites) } : {}),
             // M17-09/10: State and Close account call the commands' functions with the commands' pieces
@@ -803,7 +817,12 @@ export function composeApi(deps: {
     files,
     // M15-IX: the names the "Assign to…" picker shows (the staff's sign-in addresses, the identity helper's one read)
     ...(invites ? { staffEmails: (tenantId, ids) => invites.signInEmails(tenantId, ids) } : {}),
+    // M15-IX group C: the inbox's AI actions (summary, reply draft, assist)
+    ai,
+    limiter: server.limiter,
   });
+  // M15-IX group C: the business's AI set-up (keys, the model of each job, the automatic replies)
+  registerAiSettingsRoutes(server.app, { pipeline: server.pipeline, clock, ai, limiter: server.limiter });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.
   registerDealRoutes(server.app, server.pipeline, { clock, registry, permissions });
