@@ -23,6 +23,8 @@ import type {
   ConversationChannel,
   ConversationIdentityState,
   ConversationStatus,
+  MediaStatus,
+  MessageContentKind,
   MessageDirection,
   SourceCategory,
 } from '../../platform/db/schema.ts';
@@ -36,6 +38,13 @@ import { attemptFailedSql } from '../../platform/messaging/delivery.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 import { chatHasFill, fillFromChat } from '../inquiry/index.ts';
+import {
+  enqueueMediaDelete,
+  enqueueMediaFetch,
+  MEDIA_KINDS,
+  mediaReady,
+  mediaWorkRegistered,
+} from './media.ts';
 import { chatFillOf, type VisitMarks, writeConversationVisit, writeVisitMarks } from './visit.ts';
 
 /**
@@ -128,6 +137,14 @@ export interface MessageStubRecord {
   attemptId: string | null;
   /** when the message was recorded, as ISO 8601 text with the database's microseconds (the arrival cursor) */
   arrivalKey: string;
+  /** M15-S111 (schema 111; null below it): the kind of a message that is not text */
+  contentKind: MessageContentKind | null;
+  /** M15-S111: a file's name, the customer's words (health data like the body); null after an erasure */
+  attachmentName: string | null;
+  /** M15-S111: the saved media; null for none, or after an erasure */
+  mediaStatus: MediaStatus | null;
+  mediaMime: string | null;
+  mediaBytes: number | null;
 }
 
 export class StaleConversationVersion extends Error {
@@ -200,6 +217,12 @@ interface MessageRow {
   created_at: Date;
   attempt_id: string | null;
   arrival_key: string;
+  // M15-S111: present from schema 111 (selectAll)
+  content_kind?: MessageContentKind | null;
+  attachment_name?: string | null;
+  media_status?: MediaStatus | null;
+  media_mime?: string | null;
+  media_bytes?: number | null;
 }
 
 const toMessage = (r: MessageRow): MessageStubRecord => ({
@@ -212,6 +235,11 @@ const toMessage = (r: MessageRow): MessageStubRecord => ({
   createdAt: new Date(r.created_at),
   attemptId: r.attempt_id,
   arrivalKey: r.arrival_key,
+  contentKind: r.content_kind ?? null,
+  attachmentName: r.attachment_name ?? null,
+  mediaStatus: r.media_status ?? null,
+  mediaMime: r.media_mime ?? null,
+  mediaBytes: r.media_bytes ?? null,
 });
 
 /** `created_at` as UTC ISO 8601 text with microseconds: a JS Date would cut it to milliseconds and skip a row. */
@@ -784,6 +812,8 @@ interface InsertOptions {
   reopen?: boolean;
   /** a staff reply's send attempt, set once here (there is no update of the column) */
   attemptId?: string;
+  /** M15-S111: what an inbound message that is not text was (written only on schema 111) */
+  content?: InboundContent;
 }
 
 /** A message written, with the thread's version after it (the version `message.received` carries). */
@@ -812,6 +842,7 @@ async function insertMessage(
     provider_message_id: m.providerId,
     sent_at: m.sentAt,
     attempt_id: o.attemptId ?? null,
+    ...(o.content ? contentColumns(o.content) : {}),
   };
   if (o.skipDuplicate) {
     const inserted = await c.tx.db
@@ -863,6 +894,9 @@ async function insertMessage(
       ...(reopened ? { reopened: 1 } : {}),
     },
   });
+  // M15-S111: a photo, voice note, video or file is fetched and saved after this commit (ids only in the item)
+  if (o.content?.media === true)
+    await enqueueMediaFetch(c.tx, c.registry, c.clock, messageId, c.actor.correlationId);
   const row = await selectMessage(c.tx).where('id', '=', messageId).executeTakeFirstOrThrow();
   return { message: toMessage(row as MessageRow), conversationVersion: version };
 }
@@ -936,7 +970,25 @@ export interface InboundMessageInput {
   body: string | null;
   providerMessageId: string;
   sentAt: Date;
+  /** M15-S111: the kind of a message that is not text, and a file's name (the adapter's `MessageContent`) */
+  content?: { kind: MessageContentKind; fileName?: string };
 }
+
+/** What insertMessage writes for an inbound message that is not text (schema 111 only). */
+interface InboundContent {
+  kind: MessageContentKind;
+  fileName: string | null;
+  /** its file is fetched: media_status pending and a media_fetch item */
+  media: boolean;
+}
+
+const contentColumns = (k: InboundContent) => ({
+  content_kind: k.kind,
+  attachment_name: k.fileName,
+  media_status: k.media ? ('pending' as const) : null,
+});
+
+const FILE_NAME_MAX = 255;
 
 /**
  * The inbox processor's history write (M4-08, through the inbound identity port): one inbound message on its thread,
@@ -962,7 +1014,20 @@ export async function recordInboundMessage(
   });
   const cur = await lockWithContact(c, id);
   if (cur.identity_state === 'detached') return undefined;
-  return insertMessage(c, cur, m, { skipDuplicate: true, reopen: true });
+  const k = input.content;
+  // schema 111 holds the kind, the file name and the media state; on 110 the message is written as before
+  const content: InboundContent | undefined =
+    k !== undefined && (await mediaReady(c.tx))
+      ? {
+          kind: k.kind,
+          fileName:
+            typeof k.fileName === 'string' && k.fileName.length > 0 && k.fileName.length <= FILE_NAME_MAX
+              ? k.fileName
+              : null,
+          media: MEDIA_KINDS.has(k.kind) && mediaWorkRegistered(c.registry),
+        }
+      : undefined;
+  return insertMessage(c, cur, m, { skipDuplicate: true, reopen: true, ...(content ? { content } : {}) });
 }
 
 export interface MessageQuery {
@@ -1179,7 +1244,7 @@ export async function siteVisitorIdsOfContacts(
  * brings bodies back.
  */
 export const conversationErasureHook: ErasureHook = async (c, e) => {
-  const none = { conversations: 0, message_bodies: 0, identifiers: 0, visits: 0 };
+  const none = { conversations: 0, message_bodies: 0, identifiers: 0, visits: 0, media: 0 };
   if (e.erasedIds.length === 0) return none;
   const threads = await c.tx.db
     .selectFrom('conversation.conversation')
@@ -1197,6 +1262,28 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     .where((eb) => eb.or([eb('body', 'is not', null), eb('provider_message_id', 'is not', null)]))
     .returning('id')
     .execute();
+  // M15-S111: a file's name and the saved media go with the person; each stored file is deleted by a work item queued here
+  // (a file cannot be removed inside this transaction). A file still being fetched finds no status and deletes itself.
+  let media = 0;
+  if (await mediaReady(c.tx)) {
+    const cleared = await c.tx.db
+      .updateTable('conversation.message_stub')
+      .set({
+        attachment_name: null,
+        media_status: null,
+        media_mime: null,
+        media_bytes: null,
+        media_key: null,
+      })
+      .where('conversation_id', 'in', ids)
+      .where((eb) => eb.or([eb('attachment_name', 'is not', null), eb('media_status', 'is not', null)]))
+      .returning('id')
+      .execute();
+    // every message that had a file or was fetching one (review 2027-01-01: reading the old key raced with a fetch marking
+    // it stored): a file may exist before its key is written, and deleting a file that is not there is harmless
+    for (const r of cleared) await enqueueMediaDelete(c.tx, c.registry, c.clock, r.id, c.actor.correlationId);
+    media = cleared.length;
+  }
   const gone = await c.tx.db
     .deleteFrom('conversation.conversation_identifier')
     .where('conversation_id', 'in', ids)
@@ -1236,6 +1323,7 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     message_bodies: bodies.length,
     identifiers: gone.length,
     visits: visits.length,
+    media,
   };
 };
 
