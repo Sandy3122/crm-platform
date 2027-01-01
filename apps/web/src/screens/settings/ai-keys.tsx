@@ -3,7 +3,7 @@
 // provider, sent once, and checked by the server (ok or refused). The field is emptied the moment Save is pressed: the key is never
 // in state after the request, never shown again (only its last 4 characters) and never put in an address, a title, storage or a log.
 // Removing a key asks first, through the one confirm dialog.
-import { type FormEvent, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -27,8 +27,8 @@ function KeyForm({ provider, onDone }: { provider: Provider; onDone: (saved: boo
   const [agreed, setAgreed] = useState(false);
   const { busy, message, run } = useAiRun();
   const name = providerName(provider);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  // sent from the button (or Enter in the box), not as a form submit: a browser must not offer to save the key as a password
+  const submit = async () => {
     if (busy || !agreed || value.length < MIN_KEY) return;
     // the key leaves the field and this component's state before the request is made
     const key = value;
@@ -45,12 +45,13 @@ function KeyForm({ provider, onDone }: { provider: Provider; onDone: (saved: boo
     onDone(true);
   };
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3" noValidate>
+    <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
+      <legend className="sr-only">{t('ai.key.form', 'Key for {provider}', { provider: name })}</legend>
       <Field
         label={t('ai.key.label', 'Key')}
         description={t(
           'ai.key.help',
-          'Paste the key from your {provider} account. It is checked once, kept safe on the server and never shown again; only its last 4 characters are.',
+          'Paste the key from your {provider} account. Keys are at least 20 characters. It is checked once, kept safe on the server and never shown again; only its last 4 characters are.',
           { provider: name },
         )}
         type="password"
@@ -60,7 +61,21 @@ function KeyForm({ provider, onDone }: { provider: Provider; onDone: (saved: boo
         onChange={setValue}
         isDisabled={busy}
       >
-        <Input dir="ltr" spellCheck={false} autoCapitalize="none" autoCorrect="off" data-part="ai-key" />
+        <Input
+          dir="ltr"
+          spellCheck={false}
+          autoCapitalize="none"
+          autoCorrect="off"
+          data-part="ai-key"
+          data-1p-ignore
+          data-lpignore="true"
+          data-bwignore
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            void submit();
+          }}
+        />
       </Field>
       <Checkbox isSelected={agreed} onChange={setAgreed} isDisabled={busy} data-part="ai-disclosure">
         {t(
@@ -75,14 +90,18 @@ function KeyForm({ provider, onDone }: { provider: Provider; onDone: (saved: boo
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" isDisabled={busy || !agreed || value.length < MIN_KEY}>
+        <Button
+          size="sm"
+          isDisabled={busy || !agreed || value.length < MIN_KEY}
+          onPress={() => void submit()}
+        >
           {busy ? t('ai.key.saving', 'Checking the key…') : t('ai.key.save', 'Save key')}
         </Button>
         <Button size="sm" variant="outline" isDisabled={busy} onPress={() => onDone(false)}>
           {t('ai.key.cancel', 'Cancel')}
         </Button>
       </div>
-    </form>
+    </fieldset>
   );
 }
 
@@ -155,8 +174,8 @@ function Card({ row, onRemove }: { row: Row; onRemove: (p: Provider) => void }) 
             data-add-key={row.provider}
             aria-label={
               key
-                ? t('ai.key.replaceOf', 'Replace the {provider} key', { provider: name })
-                : t('ai.key.addOf', 'Add a {provider} key', { provider: name })
+                ? t('ai.key.replaceFor', 'Replace key for {provider}', { provider: name })
+                : t('ai.key.addFor', 'Add key for {provider}', { provider: name })
             }
             onPress={() => setEditing(true)}
           >

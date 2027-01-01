@@ -17,4 +17,15 @@ describe('saving AI settings', () => {
     expect(words).toMatch(/can read customer messages/);
     expect(words).not.toContain('message_bodies_required');
   });
+
+  it('Settings never sends a person to Settings, and a refused right is about changing the settings', () => {
+    const words = saveRefusalWords(new ApiError({ status: 403, code: 'forbidden' }));
+    expect(words).toMatch(/permission to change the AI settings/);
+    const setup = new ApiError({
+      status: 400,
+      code: 'bad_request',
+      fieldErrors: [{ field: 'ai', code: 'no_key' }],
+    });
+    expect(saveRefusalWords(setup)).not.toContain('Settings > AI assistant');
+  });
 });

@@ -1,8 +1,8 @@
 // The words of Settings > AI assistant (M15-IX group C): the providers, the jobs and what each warning of the server means.
 // A warning never stops a save (owner, 2026-12-23): it says what will not work yet and lets the business go on.
-import { ApiError } from '@/api/errors';
+import { ApiError, isForbidden, problemMessage } from '@/api/errors';
 import { t } from '@/records/t';
-import { aiCodeWords, aiRefusalWords } from '../conversation/ai-words';
+import { aiCodeWords, aiNotYetWords } from '../conversation/ai-words';
 import type { JobName, Provider } from './ai-data';
 
 export const providerName = (p: Provider): string => {
@@ -138,20 +138,29 @@ const CODE = (code: string): string => {
   }
 };
 
-/** A refused save in words: a value outside its limits names the field; anything else goes through the shared words. */
+/**
+ * A refused save in words, Settings' own: a person here is already in the place that sets the AI up, so no refusal sends them to
+ * "Settings > AI assistant" again, and a missing right is said as a right to change the settings (not to use AI help in a chat).
+ */
 export function saveRefusalWords(error: unknown): string {
-  if (error instanceof ApiError) {
-    const f = error.fieldErrors[0];
-    // PADR-110 audit: saving a key and turning a job or the automatic reply on need the right to read message bodies (403)
-    if (f && f.field === 'permission' && f.code === 'message_bodies_required')
-      return t(
-        'ai.permission.bodies',
-        'Only people who can read customer messages can save a key or turn this on. Turning it off is always allowed.',
-      );
-    if (error.status === 400) {
-      if (f && f.field === 'ai') return aiCodeWords(f.code);
-      if (f) return `${FIELD[f.field]?.() ?? t('ai.field.other', 'A value')} ${CODE(f.code)}`;
-    }
+  if (!(error instanceof ApiError))
+    return t(
+      'form.offline',
+      'We could not reach the server. Check your connection and press the button again.',
+    );
+  const f = error.fieldErrors[0];
+  // PADR-110 audit: saving a key and turning a job or the automatic reply on need the right to read message bodies (403)
+  if (f && f.field === 'permission' && f.code === 'message_bodies_required')
+    return t(
+      'ai.permission.bodies',
+      'Only people who can read customer messages can save a key or turn this on. Turning it off is always allowed.',
+    );
+  if (error.status === 503) return aiNotYetWords();
+  if (isForbidden(error))
+    return t('ai.save.forbidden', 'You do not have permission to change the AI settings.');
+  if (error.status === 400) {
+    if (f && f.field === 'ai') return aiCodeWords(f.code);
+    if (f) return `${FIELD[f.field]?.() ?? t('ai.field.other', 'A value')} ${CODE(f.code)}`;
   }
-  return aiRefusalWords(error);
+  return problemMessage(error);
 }
