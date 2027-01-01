@@ -4,6 +4,8 @@ What has changed for partners, newest first. A change of wording is not listed.
 
 ## 2027-01-01
 
+- New: `GET /v1/conversations/{id}/messages/{messageId}/media` gives the saved photo, voice note, video or file of a WhatsApp message (`getConversationMessageMedia`), with its own type, never cached. It needs `conversations.view` and the right to read message bodies; another business's message, a message with nothing saved, and a caller without that right all answer 404. `MessageStub` may carry `content_kind` (what a received message that is not text was: `image`, `sticker`, `audio`, `voice`, `video`, `document`, `location`, `contacts` or `reply`), and for a caller who may read the bodies `attachment_name` (a file's own name), `media_status` (`pending`, `stored`, `failed` or `too_big`) and `media_mime` (once stored).
+- `LeadLogDetail`: a Meta lead ad's lead brought in from now on fills `campaign_name`, `ad_set_name` and `ad_name` with the names Meta gives.
 - `LeadLogDetail`: `attribution` carries `campaign_id`, `ad_set_id` and `ad_id`, the ad ids a made lead keeps (a Meta lead ad or an ad chat), null when there are none; `campaign_name`, `ad_set_name` and `ad_name` stay null when no name is kept. A Meta lead that was already here (`lead_linked`) now carries the `lead_id` of that lead, for a caller who may see it. An erased person's entries no longer carry a `lead_id` or `customer_new`.
 
 ## 2026-12-31

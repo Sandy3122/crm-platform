@@ -2463,6 +2463,10 @@ export interface InquiryFirstTouchTable {
   captured_at: ColumnType<Date, Date | string, never>;
   /** M16-08f F2a (schema 96): how the person's request came in; written by lead intake only, once; null for every other lead */
   request_channel: ColumnType<RequestChannel | null, RequestChannel | null | undefined, never>;
+  /** M15-S111 (schema 111): the Meta campaign, ad set and ad names of a lead ad's lead, 1-400 characters; written once by lead intake */
+  campaign_name: ColumnType<string | null, string | null | undefined, never>;
+  adset_name: ColumnType<string | null, string | null | undefined, never>;
+  ad_name: ColumnType<string | null, string | null | undefined, never>;
 }
 
 export interface InquiryFirstTouchIdentifierTable {
@@ -2845,7 +2849,29 @@ export interface MessageStubTable {
   created_at: ColumnType<Date, Date | string | undefined, never>;
   /** a staff reply's send attempt (inbound.message_attempt), set once on insert (M4-08 fix pass); null otherwise */
   attempt_id: ColumnType<string | null, string | null | undefined, never>;
+  /** M15-S111 (schema 111): the kind of a message that is not text, set once on insert; read and written only after mediaReady */
+  content_kind: ColumnType<MessageContentKind | null, MessageContentKind | null | undefined, never>;
+  /** M15-S111: a file's name (the customer's words, health data like the body); updated only to null, by the erasure hook */
+  attachment_name: ColumnType<string | null, string | null | undefined, null>;
+  /** M15-S111: the saved media: pending, then stored, failed or too_big (the guard); null after an erasure or for none */
+  media_status: ColumnType<MediaStatus | null, MediaStatus | null | undefined, MediaStatus | null>;
+  media_mime: ColumnType<string | null, string | null | undefined, string | null>;
+  media_bytes: ColumnType<number | null, number | null | undefined, number | null>;
+  /** the files helper's key (ids only), never the provider's link */
+  media_key: ColumnType<string | null, string | null | undefined, string | null>;
 }
+
+export type MessageContentKind =
+  | 'image'
+  | 'voice'
+  | 'audio'
+  | 'video'
+  | 'document'
+  | 'sticker'
+  | 'location'
+  | 'contacts'
+  | 'reply';
+export type MediaStatus = 'pending' | 'stored' | 'failed' | 'too_big';
 
 // M1-14: the Deal module (schema "deal"). inquiry_id and primary_contact_id are set once by the application (no
 // column grant); primary_contact_id changes only through the ON UPDATE CASCADE from inquiry.inquiry (a Contact merge).

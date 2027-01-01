@@ -779,6 +779,8 @@ export function composeApi(deps: {
     bus,
     reporting,
     ...(runtime.messaging.send ? { sendPath: runtime.messaging.send } : {}),
+    // M15-S111: a message's saved photo, voice note or file
+    files,
   });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.

@@ -25,6 +25,13 @@ export interface Lead {
   readonly adId: string | null;
   readonly adsetId: string | null;
   readonly campaignId: string | null;
+  /**
+   * M15-S111: the campaign, ad set and ad NAMES Meta returns with the lead (`campaign_name`, `adset_name`, `ad_name`); absent or
+   * null when not returned. Names the business typed in Ads Manager, not the person's words.
+   */
+  readonly campaignName?: string | null;
+  readonly adsetName?: string | null;
+  readonly adName?: string | null;
   /** true for a lead from an organic (not paid) form; null when not returned. */
   readonly isOrganic: boolean | null;
   readonly answers: readonly LeadAnswer[];

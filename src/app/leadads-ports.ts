@@ -80,7 +80,21 @@ export function registerLeadAdsPagePorts(
   const openChannel =
     secrets && appId !== undefined && graphVersion !== undefined
       ? (secretRef: string, tenantId: string): LeadAdsChannel =>
-          graphLeadAdsFromSecret(secrets, secretRef, { version: graphVersion, appId, clock }, tenantId)
+          graphLeadAdsFromSecret(
+            secrets,
+            secretRef,
+            {
+              version: graphVersion,
+              appId,
+              clock,
+              // M15-S111: a lead read that Meta refused with the ad names was read again without them; the code only
+              onAdNamesRefused: (code) =>
+                d.logger
+                  .with({ tenantId, correlationId: 'meta_lead_read' })
+                  .warn('leadads.ad_names_refused', { error_code: code }),
+            },
+            tenantId,
+          )
       : undefined;
   // the request kind and its hourly sweep (the API enqueues them, the worker runs them)
   registerPageRequestKinds(registry, {

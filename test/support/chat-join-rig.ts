@@ -168,7 +168,13 @@ export const STAFF = [
 /** STAFF with the right to change a lead: what linking a chat to a lead needs to FILL the lead (the link itself needs only STAFF) */
 export const EDITOR = [...STAFF, 'inquiries.manage'];
 
-export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRig> {
+/** M15-S111: the rig's files folder and key (a test that reads saved media writes to the same place with `createFiles`) */
+export const RIG_FILES_KEY = Buffer.alloc(32, 9);
+
+export async function startJoinRig(
+  now = '2026-12-25T09:00:00Z',
+  o: { filesRoot?: string } = {},
+): Promise<JoinRig> {
   const clock = new TestClock(now);
   const logged: string[] = [];
   const t = await createTestDb({ appPoolSize: 12 });
@@ -183,7 +189,12 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
     correlationId: 'chat-join',
   });
   const erasureKey = Buffer.alloc(32, 7);
-  const config = loadConfig({ CRM_ERASURE_FINGERPRINT_KEY: erasureKey.toString('base64') });
+  const config = loadConfig({
+    CRM_ERASURE_FINGERPRINT_KEY: erasureKey.toString('base64'),
+    ...(o.filesRoot
+      ? { NODE_ENV: 'test', FILES_ROOT: o.filesRoot, FILES_ENCRYPTION_KEY: RIG_FILES_KEY.toString('base64') }
+      : {}),
+  });
   // one balancer hop is believed, so a test names the source of a request with X-Forwarded-For
   config.http = { ...config.http, port: 0, trustProxyHops: 1 };
   // API clients: a token endpoint and a bearer verifier on a key of this run

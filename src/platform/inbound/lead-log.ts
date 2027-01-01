@@ -493,7 +493,7 @@ export interface LeadLogAttribution {
   campaign_name: string | null;
   ad_set_name: string | null;
   ad_name: string | null;
-  /** M15-L5c: the ids a made lead's first touch keeps (no campaign name is kept; none is asked of Meta) */
+  /** M15-L5c: the ids a made lead's first touch keeps; M15-S111: the three names above come with a Meta lead ad's lead from schema 111 */
   campaign_id: string | null;
   ad_set_id: string | null;
   ad_id: string | null;

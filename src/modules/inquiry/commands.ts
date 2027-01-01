@@ -40,6 +40,7 @@ import { heldAmong } from '../../platform/retention/index.ts';
 import { deleteSearchRows } from '../../platform/search/index.ts';
 import { lockCompanyShared } from '../company/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
+import { adNameOrNull, adNamesReady } from './ad-names.ts';
 import {
   DENTAL_INACTIVITY_TEMPLATE,
   ensureInactivityParameter,
@@ -509,6 +510,10 @@ export interface CreateInquiryInput {
   campaignId?: string;
   adsetId?: string;
   adId?: string;
+  /** M15-S111: the Meta campaign, ad set and ad names (lead intake only); kept from schema 111, left out below it */
+  campaignName?: string;
+  adsetName?: string;
+  adName?: string;
   formId?: string;
   organic?: boolean;
   waSourceType?: string;
@@ -676,6 +681,7 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
       first_touch_at: input.firstTouchAt ?? now,
       captured_at: now,
       request_channel: input.requestChannel ?? null,
+      ...(await adNameColumns(c.tx, input)),
     })
     .execute();
   const visit = parseVisit(input.visit, now);
@@ -688,6 +694,20 @@ export async function createInquiry(c: InquiryCtx, input: CreateInquiryInput): P
   // only how many: never which name or value (they are typed by a visitor)
   if (visit.dropped > 0) input.visit?.onDropped?.(visit.dropped);
   return (await getInquiry(c.tx, id)) as InquiryRecord;
+}
+
+/** M15-S111: the Meta ad names of a new Lead, as checked values; none on schema 110 (the columns are not there) or when none came. */
+async function adNameColumns(
+  tx: TenantTx,
+  input: CreateInquiryInput,
+): Promise<{ campaign_name?: string | null; adset_name?: string | null; ad_name?: string | null }> {
+  const names = {
+    campaign_name: adNameOrNull(input.campaignName),
+    adset_name: adNameOrNull(input.adsetName),
+    ad_name: adNameOrNull(input.adName),
+  };
+  if (names.campaign_name === null && names.adset_name === null && names.ad_name === null) return {};
+  return (await adNamesReady(tx)) ? names : {};
 }
 
 /**

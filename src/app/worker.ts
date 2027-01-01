@@ -45,7 +45,7 @@ import { systemClock } from '../platform/clock/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import { assertWorkerProductionConfig, loadConfig } from '../platform/config/index.ts';
 import { Database } from '../platform/db/index.ts';
-import { createWebhookEgress } from '../platform/egress/index.ts';
+import { createMediaDownloader, createWebhookEgress } from '../platform/egress/index.ts';
 import { ensureExportFilesExpiry } from '../platform/export/index.ts';
 import { ensureFeedPurge, feedPurgeAlert, registerFeedPurge } from '../platform/feed/index.ts';
 import { fieldIndexBackfillAlert } from '../platform/fields/backfill.ts';
@@ -280,6 +280,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
   registerConversationKinds(runtime.registry, {
     clock,
     clickIdAlert: chatClickIdPurgeAlert(rootLogger, new MetricsRegistry()),
+    // M15-S111: incoming WhatsApp photos, voice notes and files are saved through the one files helper
+    media: { files: filesFromConfig(config), download: createMediaDownloader() },
   });
   // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
   // without the key: one that may be from before an erasure waits (M12-02f)

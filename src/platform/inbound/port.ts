@@ -6,7 +6,9 @@
 // Every call runs INSIDE the processing transaction (the one that also completes the work item): it receives that
 // transaction and never opens its own. A throw rolls back everything of the entry and the item retries.
 // Nothing passed here or returned may be logged: the sender and the profile name are personal data.
+
 import type { TenantTx } from '../db/index.ts';
+import type { MessageContent } from '../messaging/inbound.ts';
 import type { ContactRef } from '../messaging/types.ts';
 import type { WorkRegistry } from '../work/index.ts';
 import type { FormIntake, UnmappedAnswer } from './form-mapping.ts';
@@ -82,6 +84,11 @@ export interface MessageRecordRequest extends InboundCall {
   readonly providerMessageId: string;
   /** When the patient sent it (the time the window runs from), never the processing time. */
   readonly sentAt: Date;
+  /**
+   * M15-S111: what a message that is not text was, and a file's name (personal data: never logged). A photo, voice note,
+   * video, sticker or file is fetched and saved after the commit; its link stays in the raw inbox entry.
+   */
+  readonly content?: MessageContent;
 }
 
 /** A message written on its thread: the thread's version AFTER it (the version `message.received` carries). */
@@ -310,6 +317,10 @@ export interface LeadIntakeRequest extends InboundCall {
     readonly adId: string | null;
     readonly adsetId: string | null;
     readonly campaignId: string | null;
+    /** M15-S111: the names Meta returned with a lead ad's lead (kept on its first touch from schema 111); absent elsewhere */
+    readonly campaignName?: string | null;
+    readonly adsetName?: string | null;
+    readonly adName?: string | null;
     readonly organic: boolean;
   };
   /**

@@ -1648,6 +1648,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{id}/messages/{messageId}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The saved photo, voice note, video or file of a message
+         * @description The file saved from a WhatsApp message that is not text (`media_status` is `stored` on the message). Needs `conversations.view` in the thread's Location and, as for a message body, `health_data.view` (or `clinical_record.view`) there: without it, for another tenant's or another Location's thread, for a message of another thread and for a message with no stored file the answer is the same 404. Served with the stored type (inline for a photo, audio and video, as an attachment otherwise), never cached. Audited (`conversation.media_read`, ids only). 503 `database_unavailable` when this deployment has no file store.
+         */
+        get: operations["getConversationMessageMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{id}/assign": {
         parameters: {
             query?: never;
@@ -9786,6 +9806,20 @@ export interface components {
              * @enum {string}
              */
             delivery_status?: "queued" | "accepted" | "sent" | "delivered" | "read" | "failed";
+            /**
+             * @description What a received message that is not text was (a photo, a voice note, a file, a button reply...). Omitted for text and for messages received before this was kept.
+             * @enum {string}
+             */
+            content_kind?: "image" | "voice" | "audio" | "video" | "document" | "sticker" | "location" | "contacts" | "reply";
+            /** @description The name of a file the customer sent. The customer's words: given with the same rule as `body`, and cleared by an erasure. Given only with `content_kind`. */
+            attachment_name?: string | null;
+            /**
+             * @description The saved photo, voice note, video or file: `pending` (being fetched), `stored` (fetch it from `GET /v1/conversations/{id}/messages/{messageId}/media`), `failed` (it could not be loaded) or `too_big` (over 16 MB). Null for a kind without a file and after an erasure. Same visibility rule as `body`.
+             * @enum {string|null}
+             */
+            media_status?: "pending" | "stored" | "failed" | "too_big" | null;
+            /** @description The stored file's type, with `media_status` `stored`; otherwise null. Same visibility rule as `body`. */
+            media_mime?: string | null;
         };
         MessageStubPage: {
             data: components["schemas"]["ConversationMessage"][];
@@ -16087,6 +16121,35 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    getConversationMessageMedia: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     assignConversation: {

@@ -522,7 +522,7 @@ async function processGallabox(
   // the message on its staff thread (M4-08): the text of a text message, or the caption of a photo, video or file
   // (M15-WA-M: the customer's own words, kept and erased exactly as a text); a button or list reply is a code the keyword
   // rule reads, not a message body. The patient's time; a retried entry adds nothing (provider id). The kind of a message
-  // that is not text ("Photo", "Voice note") has no column yet (needs a migration; M15-WA-M in docs/build/TASKS-M15.md).
+  // that is not text ("Photo", "Voice note") and a file's name are kept with it, and its media is saved (M15-S111).
   // M15-IB: a text is saved without the website's visitor id the join below took a visit by, at its start (staff-body.ts)
   const record = (joinedId?: string) =>
     port.recordMessage({
@@ -534,6 +534,7 @@ async function processGallabox(
           : (event.content?.caption ?? null),
       providerMessageId: event.providerMessageId,
       sentAt,
+      ...(event.content !== undefined ? { content: event.content } : {}),
     });
 
   let joined: JoinedVisit | undefined;

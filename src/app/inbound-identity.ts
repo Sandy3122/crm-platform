@@ -277,6 +277,14 @@ async function recordMessage(clock: Clock, req: MessageRecordRequest): Promise<M
     body: req.body,
     providerMessageId: req.providerMessageId,
     sentAt: req.sentAt,
+    ...(req.content !== undefined
+      ? {
+          content: {
+            kind: req.content.kind,
+            ...(req.content.fileName !== undefined ? { fileName: req.content.fileName } : {}),
+          },
+        }
+      : {}),
   });
   return r === undefined ? undefined : { conversationVersion: r.conversationVersion };
 }

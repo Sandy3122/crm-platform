@@ -16,6 +16,8 @@
 // Alerts, logs and the work item hold ids and counts only, never a click id.
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
+import type { MediaDownloader } from '../../platform/egress/index.ts';
+import type { Files } from '../../platform/files/index.ts';
 import { purgeReferralClickIds, referralClickIdsDue } from '../../platform/inbound/referral-purge.ts';
 import type { Logger, MetricsRegistry } from '../../platform/log/index.ts';
 import { lifecycleLock } from '../../platform/tenancy/lifecycle-lock.ts';
@@ -27,6 +29,7 @@ import {
   type WorkKind,
   type WorkRegistry,
 } from '../../platform/work/index.ts';
+import { mediaDeleteKind, mediaFetchKind } from './media.ts';
 
 export const CHAT_CLICK_ID_PURGE_KIND = 'conversation.purge_click_ids';
 export const CHAT_CLICK_ID_RETENTION_DAYS = 90;
@@ -226,9 +229,21 @@ export function chatClickIdPurgeKind(deps: {
 /** The Conversation module's work kinds; the API (to enqueue) and the worker (to run) both register them. */
 export function registerConversationKinds(
   registry: WorkRegistry,
-  deps: { clock: Clock; clickIdAlert?: ChatClickIdPurgeAlert },
+  deps: {
+    clock: Clock;
+    clickIdAlert?: ChatClickIdPurgeAlert;
+    /**
+     * M15-S111: the files helper and the media download. The API registers the kinds without them (it only queues: an erasure's
+     * file deletion); the worker passes both. Absent there, a fetch marks the message failed and ends dead `files_unavailable`.
+     */
+    media?: { files: Files | undefined; download: MediaDownloader | undefined };
+  },
 ): void {
   registry.register(
     chatClickIdPurgeKind({ clock: deps.clock, registry: () => registry, alert: deps.clickIdAlert }),
   );
+  registry.register(
+    mediaFetchKind({ clock: deps.clock, files: deps.media?.files, download: deps.media?.download }),
+  );
+  registry.register(mediaDeleteKind({ files: deps.media?.files }));
 }

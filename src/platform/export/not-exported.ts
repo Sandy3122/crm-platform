@@ -17,7 +17,7 @@ export interface NotExportedCategory {
 /** The clinic's own records and settings that a deletion destroys and the export does not hold. */
 export const NOT_EXPORTED: readonly NotExportedCategory[] = [
   {
-    // M12-04, and it stays: the raw delivery is blanked within 30 days, and media is never downloaded
+    // M12-04, and it stays: the raw delivery is blanked within 30 days (media saved since M15-S111: `message_media`)
     code: 'message_contents',
     what:
       'pictures and voice notes (their messages are exported without content), the text of a pressed reply button, ' +
@@ -84,6 +84,28 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
       'platform.booking.service_name',
       'inbound.message_attempt.location_name',
       'platform.workflow_run.workflow_name',
+    ],
+  },
+  {
+    // M15-S111, for now: this build still runs on schema 110, which has none of these columns, and the export names its columns,
+    // so carrying them would fail every export there. They join the export in the change that moves SUPPORTED_SCHEMA.min to 111.
+    // The saved photos, voice notes and files themselves are never exported (the files helper, not a table).
+    code: 'message_media',
+    what:
+      'what kind a WhatsApp message that is not text was (a photo, a voice note, a file), the name of a file a customer ' +
+      'sent, the photos, voice notes, videos and files saved from those messages, and the names of the Meta campaign, ad ' +
+      'set and ad a lead came from (their ids are exported)',
+    tables: [],
+    columns: [
+      'conversation.message_stub.content_kind',
+      'conversation.message_stub.attachment_name',
+      'conversation.message_stub.media_status',
+      'conversation.message_stub.media_mime',
+      'conversation.message_stub.media_bytes',
+      'conversation.message_stub.media_key',
+      'inquiry.first_touch.campaign_name',
+      'inquiry.first_touch.adset_name',
+      'inquiry.first_touch.ad_name',
     ],
   },
 ];
