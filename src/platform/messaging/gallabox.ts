@@ -45,6 +45,7 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const DIGITS = /^[1-9][0-9]{6,14}$/;
 const MAX_ANSWER_BYTES = 1_048_576; // no documented answer is larger; a bigger one is refused
 const MAX_TEXT = 4096; // WhatsApp's own limit for a text message body
+const MAX_CAPTION = 1024; // WhatsApp's own limit for a media caption
 /** WhatsApp's own limit for a quick-reply button payload. */
 const BUTTON_PAYLOAD_MAX = 128;
 
@@ -433,6 +434,24 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         const body = request.content.body;
         if (body.trim().length === 0 || body.length > MAX_TEXT) throw new MessagingError('invalid_request');
         whatsapp = { type: 'text', text: { body } };
+      } else if (request.content.kind === 'media') {
+        // M15-IX group B (PADR-111): a session message of type image, video, audio or document. The shape is Gallabox's
+        // published one (collection 17087523/Tzz7QJTJ, "Send Image / Video / Document / Audio Message", read 2027-01-01):
+        // `whatsapp: { type, <type>: { caption?, path, mimeType } }`; audio carries no caption. `path` is our own short-lived
+        // link (https only), never a storage link. Whether Gallabox fetches it at once is confirmed on the first live send.
+        const m = request.content;
+        if (m.link === undefined || !/^https:\/\//.test(m.link) || m.link.length > 2048)
+          throw new MessagingError('invalid_request');
+        if (m.caption !== undefined && (m.media === 'audio' || m.caption.length > MAX_CAPTION))
+          throw new MessagingError('invalid_request');
+        whatsapp = {
+          type: m.media,
+          [m.media]: {
+            ...(m.caption !== undefined && m.caption.trim().length > 0 ? { caption: m.caption } : {}),
+            path: m.link,
+            mimeType: m.mimeType,
+          },
+        };
       } else {
         const t = request.content;
         if (t.templateName.length === 0) throw new MessagingError('invalid_request');
