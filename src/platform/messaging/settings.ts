@@ -23,7 +23,7 @@ import type { Clock } from '../clock/index.ts';
 import { type Database, sql, type TenantTx } from '../db/index.ts';
 import type { ChecklistItem, ConnectionRequestTable } from '../db/schema.ts';
 import { isUuid, uuidv7 } from '../ids.ts';
-import { activeChannelClaims } from '../inbound/index.ts';
+import { activeChannelClaims, settleTemplateCategory } from '../inbound/index.ts';
 import type { Logger } from '../log/index.ts';
 import { createAccess, platformPermissions } from '../policy/index.ts';
 import { type ConnectClaim, savesDoneIn } from '../tenancy/connect-guard.ts';
@@ -577,7 +577,8 @@ export async function getSettingsTemplate(tx: TenantTx, id: string): Promise<Set
 }
 
 /**
- * Staff set the platform category of a template the sync registered blocked (the staff action of PADR-081 item 7):
+ * Staff set the platform category of a template that still awaits one (the staff action of PADR-081 item 7; since
+ * M15-TPL the sync itself settles such a template from WhatsApp's category, so this is an optional override until then):
  * only while it awaits its category (a template the provider has categorized is never relabelled here: PADR-035's
  * misclassification risk; a database trigger holds the same rule). The flag is cleared in the same update, so the next
  * template sync writes the provider's real status and category onto it (until then it stays as the sync registered
@@ -601,13 +602,7 @@ export async function setTemplatePlatformCategory(
     .forUpdate()
     .executeTakeFirst();
   if (!row) return undefined;
-  const changed = await tx.db
-    .updateTable('inbound.whatsapp_template')
-    .set({ platform_category: category, awaiting_platform_category: false, updated_at: clock.now() })
-    .where('id', '=', id)
-    .where('awaiting_platform_category', '=', true)
-    .executeTakeFirst();
-  if (changed.numUpdatedRows === 0n) return 'not_awaiting';
+  if (!(await settleTemplateCategory(tx, id, category, clock))) return 'not_awaiting';
   if (hasMessagingChecks(registry))
     await scheduleTemplateSync(tx, registry, clock, row.connection_id, correlationId, clock.now());
   return getSettingsTemplate(tx, id);
