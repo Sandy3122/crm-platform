@@ -163,7 +163,9 @@ beforeAll(async () => {
 afterAll(async () => t?.dispose());
 
 describe('M6-03 criterion 1: an immutable version', () => {
-  it('publishing a draft makes a workflow_version row that crm_app cannot update or delete', async () => {
+  // PADR-107 (owner approval 2026-12-31): crm_app may DELETE a version, so a deleted automation takes its versions with it;
+  // it still never UPDATEs one, and another business cannot delete it
+  it('publishing a draft makes a workflow_version row that crm_app cannot update, and another tenant cannot delete', async () => {
     const { id } = await inTenant(A, adminA, (tx, access) =>
       createDraft(tx, { access, automation }, clock, {
         name: `immutable-${uuidv7()}`,
@@ -182,13 +184,18 @@ describe('M6-03 criterion 1: an immutable version', () => {
             where workflow_id = ${id} and version = ${version}`.execute(tx.db),
       ),
     ).rejects.toThrow(/permission denied/);
-    await expect(
-      t.db.withTenant(A.tenantId, (tx) =>
-        sql`delete from platform.workflow_version where workflow_id = ${id} and version = ${version}`.execute(
-          tx.db,
-        ),
+    const deleted = await t.db.withTenant(B.tenantId, (tx) =>
+      sql`delete from platform.workflow_version where workflow_id = ${id} and version = ${version}`.execute(
+        tx.db,
       ),
-    ).rejects.toThrow(/permission denied/);
+    );
+    expect(Number(deleted.numAffectedRows ?? 0)).toBe(0);
+    const still = await t.db.withTenant(A.tenantId, (tx) =>
+      sql<{ content_hash: string }>`select content_hash from platform.workflow_version
+          where workflow_id = ${id} and version = ${version}`.execute(tx.db),
+    );
+    expect(still.rows).toHaveLength(1);
+    expect(still.rows[0]?.content_hash).not.toBe('tampered');
   });
 });
 

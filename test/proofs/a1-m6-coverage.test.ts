@@ -36,7 +36,10 @@ const EXPECTED = [
 ];
 // the retention pruner deletes these (PADR-084), so crm_app holds DELETE: isolation is row security alone
 // the pruner deletes old runs and their steps (so B's delete reaches none of A's rows by row security, not by a missing privilege)
-const DELETABLE = ['platform.workflow_run_step', 'platform.workflow_run'];
+// workflow_version: PADR-107 (owner approval 2026-12-31) gives crm_app DELETE, so a deleted automation takes its published
+// versions with it; it still has no UPDATE (NEVER_UPDATED below): a published version is never rewritten
+const DELETABLE = ['platform.workflow_run_step', 'platform.workflow_run', 'platform.workflow_version'];
+const NEVER_UPDATED = ['platform.workflow_version'];
 const clock = new TestClock('2026-11-28T08:00:00Z');
 const catalogue = platformPermissions();
 const keys = testKeys();
@@ -238,12 +241,23 @@ describe('A1 M6 tables (M6-03)', () => {
         sql`delete from ${tbl} where tenant_id = ${A.tenantId}`.execute(db),
       );
       if (DELETABLE.includes(table)) {
-        // the pruner deletes this table: tenant B's attempt reaches none of A's rows (row security)
+        // the pruner (or, for workflow_version, the delete of an automation) deletes this table: tenant B's attempt
+        // reaches none of A's rows (row security)
         expect(Number((await attempt).numAffectedRows ?? 0)).toBe(0);
       } else {
         // never deleted by the application: crm_app has no DELETE privilege at all, a stronger proof than
         // "deleted zero rows of A's"
         await expect(attempt).rejects.toThrow(/permission denied/);
+      }
+      if (NEVER_UPDATED.includes(table)) {
+        // never rewritten, by any tenant: crm_app has no UPDATE privilege at all, not even on its own rows
+        for (const s of [A, B]) {
+          await expect(
+            t.db.withTenant(s.tenantId, ({ db }) =>
+              sql`update ${tbl} set tenant_id = tenant_id where tenant_id = ${A.tenantId}`.execute(db),
+            ),
+          ).rejects.toThrow(/permission denied/);
+        }
       }
       expect((await rowsOf(A)).length).toBe(a.length);
     },
@@ -316,6 +330,7 @@ describe('A1 M6 tables (M6-03)', () => {
       'created_at',
       'updated_at',
       'setup_id', // M16-08a2: which Setup the run is; the id of the Setup only, never its title or text
+      'workflow_name', // PADR-107: the automation's own name (a setting), so the report keeps a deleted automation's name
     ]);
   });
 
