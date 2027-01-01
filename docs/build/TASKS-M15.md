@@ -1512,6 +1512,58 @@ the A1 contract world seeds a note and a quick reply per business.
 Not done (follow-ups):
 - A notice to the person mentioned (needs an in-app notice system).
 - The staff app screens (notes panel, "@" picker, quick replies in Settings and "/" in the composer, the attach button).
-- `test/api-docs-routes.test.ts` still fails for group A's `PUT/DELETE /v1/conversations/{id}/pin` (a client gets 403 on a
-  published route). Moving them out of the partner reference needs a changelog point naming them, which the guide check then
-  refuses (they are no longer published); the tooling needs a decision.
+- (Resolved by the merge of `m15-delete`: the pin routes are on LEFT_OUT in `tools/api-docs/surface.ts`.)
+
+## M15-IX-5 and IX-6: inbox search and saved views in the inbox (owner, 2027-01-01)
+
+Status: built on branch `m15-ix-search` (from `m15-ix-assign` @ c7ba7cb9), not pushed, not merged. No migration: the two new
+platform settings are rows of `platform.platform_setting` (its name check is a pattern), and `conversation` was already a
+saved-view entity type. Schema stays 114.
+
+What changed:
+- IX-5 `POST /v1/conversations/search` (PADR-109 point 5). The words travel in the JSON body only: never in the URL, a log, a
+  metric, an audit row or the change feed. It searches the customer's name, the phone digits (the Contact's phone points and
+  the chat's WhatsApp number) and, for a staff member only, message text of the last 180 days. It is a bounded scan: the
+  caller's `conversations.view` Locations, the statement timeout of search, at least 3 characters, 50 per page with a cursor,
+  ILIKE with the LIKE wildcards escaped (PADR-080). A name or phone match needs `contacts.view` reaching the Contact (the
+  chat's WhatsApp number too, unless the chat has no Contact yet). With the business's message preview off, message text is
+  searched only where the caller may read message bodies. A search stopped at its time limit is the retryable 503. Held
+  customers follow the list's rule; the rows are the list's rows with the list's preview rules. A staff member's text hit
+  carries a snippet of at most 80 characters, built live from the message. A service client matches by name and phone only
+  and never gets text. Each page writes one audit row `conversation.searched` (ids and a count). It spends the search bucket
+  and slot like `/v1/search`, works in maintenance (a read-only POST) and is refused to operator sessions (it writes audit).
+  Too few characters answer the existing `bad_request` with `errors[] text/too_short`.
+- Live limits: the window (1 to 730 days, default 180) and the minimum length (3 to 20, default 3) are platform settings read
+  on every search, set in the operator console (Platform > Settings > Inbox search, `PUT /platform/settings/inbox-search`,
+  owner with `settings.change`, with a reason and ticket like the other settings). No restart.
+- IX-6 saved views: the inbox uses the existing saved-view routes. An inbox view stores the list route's own keys only
+  (`folder`, `team_id`, `tag_id`, `status`, and `mine` / `unassigned` / `held` / `needs_reply` = `true`), so running one is
+  calling `GET /v1/conversations` with them; free text is refused.
+- Screens: a search box (a `search` landmark, labelled field, 300 ms debounce) at the top of the inbox list, with the states
+  too short, searching, no results, results with "Load more", and error. The words live in React state only (never the
+  address, a query key, the page title or browser storage) and go when the session ends. The folder column lists the
+  business's teams as a filter and the saved views (own and shared); pressing a view applies it, "Save view" names the
+  filters applied now, and the owner of a view renames, shares or deletes it from its menu. The save, edit and delete forms of
+  a view are now one shared module (`apps/web/src/records/saved-view-forms.tsx`) used by Leads, Settings and the inbox.
+- OpenAPI additive only (`searchConversations`, `ConversationSearchRequest/Hit/Page`), no new Problem code; types, changelog
+  and `api/published-surface.json` renewed. The ops API gained `opsSetInboxSearch`.
+
+Tests: `test/inbox-search.test.ts` (9, new): finds by name, phone and text with a snippet, skips old text and escapes
+wildcards; without `contacts.view` no name, phone or WhatsApp-number match; a held customer's chat is left out; with the
+preview off a caller without the body permission gets no text match; a caller of another Location and another business get nothing; cursor paging; a service client never matches text
+and gets no snippet or preview text; the minimum is refused and read live from the setting; the audit row has ids and a count
+and no word reaches a log line, the audit, the change feed or the idempotency store; an inbox saved view keeps only the list's
+keys, a shared view is listed for a colleague who cannot change it, and another business's view answers 404. Browser:
+`apps/web/tests/inbox-search.spec.ts` (2, written, not run: milestone close).
+
+Review: `isolation-auditor` (2027-01-01) found no cross-business path; its two medium findings (the WhatsApp number could be
+matched without `contacts.view`; the text search ignored the preview switch) and two low ones (a timeout answered 500; the body
+accepted unknown keys) are fixed, with tests. Left open (low): the search reads the contact module's tables directly instead
+of through `src/platform/search` (the one search layer); to be moved or recorded as an exception in PADR-109.
+
+Not done:
+- The browser spec runs at the milestone close.
+- `ui-reviewer` with screenshots was not run (the app was not started in this session).
+- Known red on the base branch (group A, not this change): `test/proofs/a1-m12-contract.test.ts` needs contract-world rows for
+  `/v1/conversations/counts`, `/v1/conversation-tags`, `/v1/teams` and `/v1/inbox/availability`, and
+  `test/proofs/m17-operator-view-read-only.test.ts` sees the list's `conversation.previews_read` audit as a write on read.

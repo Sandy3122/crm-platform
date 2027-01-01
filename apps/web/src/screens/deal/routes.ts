@@ -6,6 +6,6 @@ import type { RouteObject } from 'react-router';
 export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/deals': () => import('./list.tsx'),
   '/deals/:id': () => import('./detail.tsx'),
-  '/deals/:id/parties': () => import('./parties.tsx'),
-  '/deals/:id/subjects': () => import('./subjects.tsx'),
+  '/deals/:id/parties': () => import('./tabs').then((m) => ({ Component: m.Parties })),
+  '/deals/:id/subjects': () => import('./tabs').then((m) => ({ Component: m.Subjects })),
 };

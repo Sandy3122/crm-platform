@@ -294,6 +294,22 @@ export async function getConversation(tx: TenantTx, id: string): Promise<Convers
   return r ? toRecord(r as Row) : undefined;
 }
 
+/** The threads with these ids, in the order of `ids` (M15-IX-5, a search page); an unknown one (another business's) is left out. */
+export async function getConversations(tx: TenantTx, ids: readonly string[]): Promise<ConversationRecord[]> {
+  const list = ids.filter(isUuid);
+  if (list.length === 0) return [];
+  const rows = await tx.db
+    .selectFrom('conversation.conversation')
+    .selectAll()
+    .where('id', 'in', list)
+    .execute();
+  const by = new Map(rows.map((r) => [r.id, toRecord(r as Row)]));
+  return list.flatMap((id) => {
+    const r = by.get(id);
+    return r ? [r] : [];
+  });
+}
+
 /** The click-to-WhatsApp ad's headline kept with the thread's identifiers (erasable), or undefined. */
 export async function referralHeadlineOf(tx: TenantTx, id: string): Promise<string | undefined> {
   if (!isUuid(id)) return undefined;

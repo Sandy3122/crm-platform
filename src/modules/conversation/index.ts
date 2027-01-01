@@ -54,6 +54,7 @@ export {
 export { conversationExportSources, conversationRestoreSinks } from './export-sources.ts';
 export { conversationFeedRules } from './feed-rules.ts';
 export {
+  FOLDERS as INBOX_FOLDERS,
   PREVIEW_KEY,
   PREVIEW_TEMPLATE,
   previewParameters,
@@ -64,5 +65,7 @@ export { registerConversationPermissions } from './permissions.ts';
 export { unresolvedIdentityQueue } from './queues.ts';
 export { inboxReady } from './ready.ts';
 export { bodiesVisibleTo, type ConversationRouteDeps, registerConversationRoutes } from './routes.ts';
+// M15-IX-5: the inbox search's bounds (the route reads the live values from the platform settings)
+export { likeEscape, phoneDigits, SNIPPET_MAX, snippet } from './search.ts';
 // M15-S7: the label of a lead made from a chat looks for an earlier chat of the same website visitor
 export { earlierChatOfVisitor } from './visit.ts';

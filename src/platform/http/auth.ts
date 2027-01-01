@@ -201,8 +201,11 @@ const OPERATOR_REFUSED_READS: ReadonlySet<string> = new Set([
   '/v1/exports/:id',
   '/v1/exports/:id/files/:name',
 ]);
-/** M17-17: read-only POSTs that still write the business's audit on every use (the held-records search): never for operators */
-const AUDITED_READ_POSTS: ReadonlySet<string> = new Set(['/v1/search/held']);
+/**
+ * M17-17: read-only POSTs that still write the business's audit on every use (the held-records search; M15-IX-5 the inbox
+ * search, one `conversation.searched` row per page): never for operators
+ */
+const AUDITED_READ_POSTS: ReadonlySet<string> = new Set(['/v1/search/held', '/v1/conversations/search']);
 
 /**
  * M17-16/17 (05f section 49 point 4, PADR-102 point 11): what a session of an operator Membership (a support view or a founder
@@ -283,6 +286,8 @@ const READ_ONLY_POSTS: ReadonlySet<string> = new Set([
   '/v1/search/held',
   '/v1/search/suggest',
   '/v1/inquiries/bulk/preview',
+  // M15-IX-5: the inbox search (the words in the body); it writes only its audit row, so operators may not (AUDITED_READ_POSTS)
+  '/v1/conversations/search',
   // NOT '/v1/inquiry-settings/inactivity/preview': it stores the preview it answers (a write, so it waits in maintenance)
 ]);
 

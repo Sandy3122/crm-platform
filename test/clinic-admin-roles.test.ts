@@ -296,6 +296,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
           'forms.submit',
           'tracking.manage',
           ...AD,
+          'inbox.manage', // M15-IX
           'sensitive_data.view',
         ])
         .execute(),
@@ -335,7 +336,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(dry[0]?.toppedUp).toEqual([
       {
         name: 'Clinic admin',
-        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD],
+        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD, 'inbox.manage'],
         holders: 0,
         clients: 0,
       },
@@ -354,13 +355,15 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(run[0]?.toppedUp).toEqual([
       {
         name: 'Clinic admin',
-        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD],
+        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD, 'inbox.manage'],
         holders: 0,
         clients: 0,
       },
     ]);
     const after = await permissionsOf(A.tenantId, A.clinicAdmin);
-    expect(after).toEqual([...before, 'forms.submit', 'roles.assign', 'tracking.manage', ...AD].sort());
+    expect(after).toEqual(
+      [...before, 'forms.submit', 'roles.assign', 'tracking.manage', ...AD, 'inbox.manage'].sort(),
+    );
     expect(after).not.toContain('sensitive_data.view'); // what the clinic took away stays away
     expect(await others(A)).toEqual(othersBefore);
     expect(await permissionsOf(B.tenantId, B.clinicAdmin)).toEqual(bBefore);
@@ -520,6 +523,14 @@ describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M
         .where('permission', 'in', ['tracking.manage', ...AD])
         .execute(),
     );
+    // from before M15-IX too: its Clinic admin has no inbox.manage (the later wave)
+    await t.db.withTenant(tenant.tenantId, (tx) =>
+      tx.db
+        .deleteFrom('iam.role_permission')
+        .where('role_id', '=', roles.get('Clinic admin') as string)
+        .where('permission', '=', 'inbox.manage')
+        .execute(),
+    );
     expect(await whoMayTrack(tenant.tenantId, roles)).toEqual(only([]));
     const run = await backfillRoleTemplates(t.db, {
       tenantIds: [tenant.tenantId],
@@ -528,7 +539,7 @@ describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M
       catalogue,
     });
     expect(run[0]?.toppedUp.map((u) => [u.name, u.added])).toEqual([
-      ['Clinic admin', ['tracking.manage', ...AD]],
+      ['Clinic admin', ['tracking.manage', ...AD, 'inbox.manage']],
       ['Marketing', ['tracking.manage', ...AD]],
     ]);
     expect(await whoMayTrack(tenant.tenantId, roles)).toEqual(only(['Clinic admin', 'Marketing']));

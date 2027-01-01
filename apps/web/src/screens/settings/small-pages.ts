@@ -1,0 +1,9 @@
+// One lazy chunk for the small settings lists (sources, lost reasons, words, tags, profile). Each was a chunk of its own;
+// together they cost less, because every chunk repeats its import and export lines and splits the helpers it shares into
+// files of their own (the web size budget counts every chunk). The first one opened loads them all. Import it only through
+// the routes' lazy(), never statically.
+export { Component as LostReasons } from './lost-reasons';
+export { Component as Profile } from './profile';
+export { Component as Sources } from './sources';
+export { Component as Tags } from './tags';
+export { Component as Words } from './words';

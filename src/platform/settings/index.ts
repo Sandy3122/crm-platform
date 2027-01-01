@@ -17,6 +17,10 @@ export const PLATFORM_SETTINGS = {
   // M15-IX group B (PADR-111 point 3): how long a media link lives, and how many fetches it allows (no row = the defaults below)
   media_link_minutes: { min: 5, max: 1_440 },
   media_link_fetches: { min: 1, max: 100 },
+  // M15-IX-5 (PADR-109 point 6): the inbox search's bounds, read live on every search (no restart). The message-text window
+  // never grows past two years (a bigger scan is the token table's job, point 7); the minimum length never drops below 3.
+  inbox_search_window_days: { min: 1, max: 730 },
+  inbox_search_min_chars: { min: 3, max: 20 },
 } as const;
 
 /** PADR-111 point 3: a media link lives 60 minutes and answers 5 fetches until an owner changes them (operator console, live). */
@@ -37,6 +41,36 @@ export async function readPlatformSetting(tx: Tx, name: PlatformSettingName): Pr
 /** The sign-up daily limit in force: the owner's value when set, else the deployment's `CRM_SIGNUP_DAILY_CAP`. */
 export async function effectiveSignupDailyCap(tx: Tx, deploymentValue: number): Promise<number> {
   return (await readPlatformSetting(tx, 'signup_daily_cap')) ?? deploymentValue;
+}
+
+/** PADR-109 point 6: message text of the last 180 days, and at least 3 characters, until an owner sets other values. */
+export const DEFAULT_INBOX_SEARCH_WINDOW_DAYS = 180;
+export const DEFAULT_INBOX_SEARCH_MIN_CHARS = 3;
+
+export interface InboxSearchLimits {
+  windowDays: number;
+  minChars: number;
+}
+
+/**
+ * The inbox search's bounds in force, read in the caller's transaction on every search, so an owner's change applies to the
+ * next search (no restart, no cache). A stored value outside today's range (the range narrowed later) falls back to the default.
+ */
+export async function inboxSearchLimits(tx: Tx): Promise<InboxSearchLimits> {
+  const rows = await tx
+    .selectFrom('platform.platform_setting')
+    .select(['name', 'value_int'])
+    .where('name', 'in', ['inbox_search_window_days', 'inbox_search_min_chars'])
+    .execute();
+  const settingOf = (name: 'inbox_search_window_days' | 'inbox_search_min_chars', fallback: number) => {
+    const v = rows.find((r) => r.name === name)?.value_int;
+    const rule = PLATFORM_SETTINGS[name];
+    return typeof v === 'number' && v >= rule.min && v <= rule.max ? v : fallback;
+  };
+  return {
+    windowDays: settingOf('inbox_search_window_days', DEFAULT_INBOX_SEARCH_WINDOW_DAYS),
+    minChars: settingOf('inbox_search_min_chars', DEFAULT_INBOX_SEARCH_MIN_CHARS),
+  };
 }
 
 export class PlatformSettingInputError extends Error {

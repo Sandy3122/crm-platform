@@ -945,7 +945,10 @@ type PlatformSettingName =
   | 'unite_production_url'
   // M15-IX group B (PADR-111 point 3): the media link's minutes and fetches
   | 'media_link_minutes'
-  | 'media_link_fetches';
+  | 'media_link_fetches'
+  // M15-IX-5 (PADR-109 point 6): the inbox search's message-text window and minimum length
+  | 'inbox_search_window_days'
+  | 'inbox_search_min_chars';
 
 /**
  * M17-20 (PADR-102): a platform-wide setting an owner sets in the operator console (no row = the deployment setting): a number,

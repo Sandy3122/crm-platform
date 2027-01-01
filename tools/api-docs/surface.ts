@@ -70,6 +70,8 @@ export const LEFT_OUT = [
   'POST /v1/conversations/{id}/attachments',
   // M15-IX: the link the messaging provider fetches a staff file through; nothing a partner calls
   'GET /v1/media-links/{token}',
+  'PUT /v1/conversations/{id}/pin', // a person's own pin: a service client has none (M15-IX)
+  'DELETE /v1/conversations/{id}/pin',
 ];
 /** Shown and marked: only a signed-in staff member can call them. */
 export const isStaffRoute = (name: string): boolean => /^[A-Z]+ \/v1\/service-clients(\/|$)/.test(name);

@@ -70,6 +70,14 @@ export function parseSignupLimit(value: string): number | null {
   return n <= 100000 ? n : null;
 }
 
+/** A whole number typed in a box, inside [min, max]; null for anything else. */
+export function parseWhole(value: string, min: number, max: number): number | null {
+  const v = value.trim();
+  if (!/^[0-9]{1,6}$/.test(v)) return null;
+  const n = Number(v);
+  return n >= min && n <= max ? n : null;
+}
+
 /** A platform key as typed: at least 8 characters, no spaces (the server holds each key's own minimum). */
 export function isKeyValue(value: string): boolean {
   return value.length >= 8 && value.length <= 4096 && !/\s/.test(value);

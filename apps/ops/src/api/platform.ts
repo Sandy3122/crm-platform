@@ -27,8 +27,19 @@ export interface UniteHost {
   changedAt: string | null;
 }
 
+/** The inbox search's message-text window and minimum length in force (M15-IX-5), read live by every search. */
+export interface InboxSearchSettings {
+  windowDays: number;
+  minChars: number;
+  defaultWindowDays: number;
+  defaultMinChars: number;
+  changedAt: string | null;
+}
+
 export interface PlatformSettings {
   signupDailyLimit: { value: number | null; deploymentValue: number; changedAt: string | null };
+  /** absent from an API older than M15-IX-5 */
+  inboxSearch?: InboxSearchSettings;
   keys: PlatformKeyState[];
   secretStore: boolean;
   uniteHosts: Record<UniteEnvironment, UniteHost>;
@@ -64,6 +75,12 @@ export const platform = {
         ...why,
       },
     ),
+  setInboxSearch: (windowDays: number, minChars: number, why: Why) =>
+    ops.request<InboxSearchSettings>('PUT', '/platform/settings/inbox-search', {
+      windowDays,
+      minChars,
+      ...why,
+    }),
   /** an empty value clears the console value (the server setting, then the built-in host, is used again) */
   setUniteHost: (environment: UniteEnvironment, value: string, why: Why) =>
     ops.request<UniteHost>('PUT', `/platform/settings/unite-hosts/${encodeURIComponent(environment)}`, {

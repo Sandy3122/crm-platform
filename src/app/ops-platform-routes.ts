@@ -31,9 +31,12 @@ import { clearIpAllowlistAsOperator } from '../platform/security/index.ts';
 import { checkClientKey, InvalidJwkError } from '../platform/security/jwt.ts';
 import {
   checkPlatformKeyValue,
+  DEFAULT_INBOX_SEARCH_MIN_CHARS,
+  DEFAULT_INBOX_SEARCH_WINDOW_DAYS,
   DEFAULT_MEDIA_LINK_FETCHES,
   DEFAULT_MEDIA_LINK_MINUTES,
   DEFAULT_SIGNUP_DAILY_CAP,
+  inboxSearchLimits,
   isPlatformKeyName,
   PLATFORM_SETTINGS,
   type PlatformKeyName,
@@ -137,6 +140,23 @@ async function businessExists(db: Database, id: string): Promise<boolean> {
   return row !== undefined;
 }
 
+/** The inbox search's bounds in force (M15-IX-5) with the built-in values and when an owner last changed them. */
+async function inboxSearchView(tx: Parameters<typeof inboxSearchLimits>[0]) {
+  const limits = await inboxSearchLimits(tx);
+  const changed = await tx
+    .selectFrom('platform.platform_setting')
+    .select((eb) => eb.fn.max('changed_at').as('at'))
+    .where('name', 'in', ['inbox_search_window_days', 'inbox_search_min_chars'])
+    .executeTakeFirst();
+  return {
+    windowDays: limits.windowDays,
+    minChars: limits.minChars,
+    defaultWindowDays: DEFAULT_INBOX_SEARCH_WINDOW_DAYS,
+    defaultMinChars: DEFAULT_INBOX_SEARCH_MIN_CHARS,
+    changedAt: changed?.at ? new Date(changed.at).toISOString() : null,
+  };
+}
+
 export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
   return (router) => {
     const { db, clock } = router.deps;
@@ -233,6 +253,7 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
           keys: await platformKeyStates(tx, p.keyInDeployment),
           secretStore: p.secrets !== undefined,
           mediaLinks: await mediaLinkView(tx),
+          inboxSearch: await inboxSearchView(tx.db),
         };
       });
       return reply.send({ ...out, uniteHosts });
@@ -290,6 +311,60 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
           },
         );
         return reply.send(await db.withPlatform((tx) => mediaLinkView(tx)));
+      },
+    );
+
+    // M15-IX-5 (PADR-109 point 6): the inbox search's message-text window and minimum length, live: the next search reads them
+    router.route<{ windowDays: number; minChars: number; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/settings/inbox-search',
+      'settings.change',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['windowDays', 'minChars', 'reason'],
+            additionalProperties: false,
+            properties: {
+              windowDays: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.inbox_search_window_days.min,
+                maximum: PLATFORM_SETTINGS.inbox_search_window_days.max,
+              },
+              minChars: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.inbox_search_min_chars.min,
+                maximum: PLATFORM_SETTINGS.inbox_search_min_chars.max,
+              },
+              ...reasonProps,
+            },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: 'settings.inbox_search', reasonCode: ctx.reason, ticket: ctx.ticket },
+          async (tx) => {
+            const operatorId = ctx.actor.operatorId;
+            await setPlatformSetting(tx, {
+              name: 'inbox_search_window_days',
+              value: req.body.windowDays,
+              operatorId,
+              at,
+            });
+            await setPlatformSetting(tx, {
+              name: 'inbox_search_min_chars',
+              value: req.body.minChars,
+              operatorId,
+              at,
+            });
+          },
+        );
+        return reply.send(await db.withPlatform(({ db: tx }) => inboxSearchView(tx)));
       },
     );
 
