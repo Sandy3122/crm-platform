@@ -87,7 +87,8 @@ describe('writes', () => {
   // the preview of "also fill older leads" (M16-03b) stores nothing, like the bulk preview;
   // a tap on a website's WhatsApp button is a browser beacon, and its code is stored once (whatsapp-tap-route.test.ts)
   const WITHOUT_KEY =
-    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$|ad-results\/connections\/google\/sign-in$)|^PUT \/v1\/ad-results\/connections\/google\/account$|^DELETE \/v1\/ad-results\/connections\/google\/pick$/;
+    /^POST \/v1\/(search|inquiries\/bulk\/preview|tracking\/fill\/preview$|tracking\/websites\/pattern-check$|auth\/|signup\/|memberships\/invites$|oauth\/token$|public\/forms\/|public\/lead-sources\/|public\/websites\/\{key\}\/whatsapp-taps$|workflows\/\{id\}\/try$|ad-results\/connections\/google\/sign-in$)|^PUT \/v1\/ad-results\/connections\/google\/account$|^DELETE \/v1\/ad-results\/connections\/google\/pick$/;
+  // M15-S7: `POST /v1/tracking/websites/pattern-check` is the test box of a pattern: a read that stores, audits and logs nothing
   // M16-14a: `POST /v1/ad-results/connections/google/sign-in` is a sign-in step: its state is single-use, and a stored answer would keep the state for a day
   // M16-14c: saving the picked Google account repeats into a newer version (412) and cancelling a pick twice changes nothing; a stored
   // answer would hold account names for a day (test/ad-google-lists.test.ts)
@@ -213,6 +214,7 @@ describe('unreadable fields', () => {
     (o) =>
       o.method === 'GET' &&
       o.path !== '/v1/reports/funnel/cells' &&
+      o.ok !== undefined && // a route that answers a file (the media of a message) has no JSON body to carry fields
       JSON.stringify(expand(o.ok)).includes('"custom_fields":'),
   );
   const SECRET = 'synthetic hidden value';
