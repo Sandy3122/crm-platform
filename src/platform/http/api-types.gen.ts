@@ -1585,7 +1585,7 @@ export interface paths {
         };
         /**
          * List conversations
-         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (none yet), `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's preview (`last_message_preview`) unless the business switched it off; its text for every staff member who sees the row (owner, 2027-01-01), never for a service client (an API integration gets the kind only) or an operator's support view or founder look (kind only), and a page that carries preview text is audited once (`conversation.previews_read`, the chats' ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id` find nothing.
+         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (a note names the caller and they have not marked it read; a staff member only), `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's preview (`last_message_preview`) unless the business switched it off; its text for every staff member who sees the row (owner, 2027-01-01), never for a service client (an API integration gets the kind only) or an operator's support view or founder look (kind only), and a page that carries preview text is audited once (`conversation.previews_read`, the chats' ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id` find nothing.
          */
         get: operations["listConversations"];
         put?: never;
@@ -1728,6 +1728,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The internal notes of a conversation
+         * @description Staff's notes on the chat, oldest first, never sent to the customer. Needs what reading the chat needs (`conversations.view` in its Location). `body` is given to a staff member only: a service client (an API integration) and an operator's support view get the note without it. A page with texts is audited once (`conversation.notes_read`, the chat's id and a count, never the text). `mention_unread` is given on a note that names the caller. 503 `schema_out_of_range` while the database is older than this build.
+         */
+        get: operations["listConversationNotes"];
+        put?: never;
+        /**
+         * Add an internal note, naming people to tell
+         * @description Needs what replying needs (`conversations.manage` in the chat's Location) and a staff member (a service client: 403). `mention_ids` (at most 20) are Memberships to tell; each must be an active staff member who may see the chat's Location, otherwise 400 `bad_request` with `mention_cannot_view` on `mention_ids` and nothing is written. Naming yourself is ignored. An erased person's chat takes no note (409). The answer is the note's id only. The note changes no version of the chat and is not in the change feed.
+         */
+        post: operations["createConversationNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the text of your own note
+         * @description Only the note's author (403 for anyone else); needs `conversations.manage` in the chat's Location. Its mentions stay. A deleted note, another chat's or another business's answers 404.
+         */
+        put: operations["editConversationNote"];
+        post?: never;
+        /**
+         * Delete your own note
+         * @description Only the note's author. The text and its mentions go.
+         */
+        delete: operations["deleteConversationNote"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/mentions/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark your mentions on a conversation read
+         * @description The caller's own unread mentions on the chat are read now, so it leaves their Mentions folder. A staff member only (a service client: 403); needs that the caller sees the chat.
+         */
+        post: operations["markConversationMentionsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a photo or file to send on a conversation
+         * @description The file's bytes are the body, with its own Content-Type (no form, no file name). Needs `conversations.manage` in the chat's Location and a staff member. Allowed: JPEG and PNG photos up to 5 MB; MP4 and 3GPP videos, AAC, AMR, MP3, MP4 and OGG audio, and text, PDF, Word, Excel and PowerPoint documents up to 16 MB. Another type is 400 `type_not_allowed` on `content-type`, a photo or PDF whose bytes are not one `type_mismatch`, a larger file `too_big` (or 413 past 16 MB). The file is stored encrypted; send it with `POST .../reply` and `attachment_id` within a day (older unsent uploads are deleted). Only the uploader can send it.
+         */
+        post: operations["uploadConversationAttachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{id}/templates": {
         parameters: {
             query?: never;
@@ -1817,7 +1905,7 @@ export interface paths {
         };
         /**
          * Count the inbox folders
-         * @description Needs `conversations.view`. Only the threads in the caller's Locations; a held Contact's threads count only for a caller holding `retention_hold.view` for the whole business. Each count stops at `cap` (999): a count equal to `cap` means that many or more. `mentions` is 0 until notes exist. 503 `schema_out_of_range` while the database is older than this build.
+         * @description Needs `conversations.view`. Only the threads in the caller's Locations; a held Contact's threads count only for a caller holding `retention_hold.view` for the whole business. Each count stops at `cap` (999): a count equal to `cap` means that many or more. `mentions` counts the chats with a note naming the caller that they have not marked read (0 for a service client). 503 `schema_out_of_range` while the database is older than this build.
          */
         get: operations["getConversationCounts"];
         put?: never;
@@ -1933,6 +2021,74 @@ export interface paths {
          * @description Needs `inbox.manage`. A retired tag can no longer be added; threads that carry it keep it. A tag is never deleted.
          */
         put: operations["updateConversationTag"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/quick-replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The quick replies for the inbox composer
+         * @description Needs `conversations.view` somewhere, or `inbox.manage`. A staff member gets the business-wide replies and those of the Locations where they see chats; the inbox manager every one. Plain text: the composer inserts it and the reply is sent as any text (the 24-hour window applies). 503 `schema_out_of_range` while the database is older than this build.
+         */
+        get: operations["listQuickReplies"];
+        put?: never;
+        /**
+         * Create a quick reply
+         * @description Needs `inbox.manage`. A shortcut is lowercase letters, digits, `-` and `_` (1-32), unique per business and Location (400 `already_used` on `shortcut`). `location_id` null or left out: for every Location.
+         */
+        post: operations["createQuickReply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/quick-replies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a quick reply
+         * @description Needs `inbox.manage`. Only what the body names changes.
+         */
+        put: operations["updateQuickReply"];
+        post?: never;
+        /**
+         * Delete a quick reply
+         * @description Needs `inbox.manage`.
+         */
+        delete: operations["deleteQuickReply"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/media-links/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The file behind a short-lived media link (for the messaging provider)
+         * @description Public: the messaging provider fetches a staff photo or file it is sending through this link. The token is opaque; the link lives 60 minutes and answers 5 fetches (owner settings in the operator console). An unknown, expired or used-up token answers the same 404. Never cached (`Cache-Control: no-store`), served with `X-Content-Type-Options: nosniff`, as an attachment with a sandbox CSP. Rate limited.
+         */
+        get: operations["fetchMediaLink"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -10076,6 +10232,8 @@ export interface components {
             assignee_team_id?: string | null;
             /** @description The caller pinned it. In lists, for a staff member; left out on an older database. */
             pinned?: boolean;
+            /** @description A note on it names the caller and they have not marked it read. In lists, for a staff member; left out on an older database. */
+            mentioned?: boolean;
             /** @description The chat tags it carries. In lists; left out on an older database. */
             tag_ids?: string[];
             last_message_preview?: components["schemas"]["ConversationLastMessagePreview"];
@@ -10157,6 +10315,80 @@ export interface components {
             /** @description True when the business has more active staff than the 500 checked, so the list may be incomplete. */
             truncated?: boolean;
         };
+        /** @description A staff note. `body` is given to a staff member only (never to a service client or an operator's support view). */
+        ConversationNote: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conversation_id: string;
+            /** Format: uuid */
+            author_membership_id: string;
+            body?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            edited_at: string | null;
+            mention_ids: string[];
+            /** @description On a note naming the caller: true while they have not read it. */
+            mention_unread?: boolean;
+        };
+        ConversationNotePage: {
+            data: components["schemas"]["ConversationNote"][];
+            next_cursor: string | null;
+        };
+        ConversationNoteNew: {
+            body: string;
+            mention_ids?: string[];
+        };
+        ConversationNoteEdit: {
+            body: string;
+        };
+        ConversationNoteId: {
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description A stored upload, not sent yet. Never the file's name. */
+        ConversationAttachment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conversation_id: string;
+            /** @enum {string} */
+            kind: "image" | "video" | "audio" | "document";
+            mime: string;
+            bytes: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        QuickReply: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Null for every Location.
+             */
+            location_id: string | null;
+            shortcut: string;
+            body: string;
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        QuickReplyList: {
+            data: components["schemas"]["QuickReply"][];
+        };
+        QuickReplyNew: {
+            shortcut: string;
+            body: string;
+            location_id?: string | null;
+        };
+        QuickReplyChange: {
+            shortcut?: string;
+            body?: string;
+            location_id?: string | null;
+        };
         TeamList: {
             data: components["schemas"]["Team"][];
         };
@@ -10221,7 +10453,7 @@ export interface components {
              */
             delivery_status?: "queued" | "accepted" | "sent" | "delivered" | "read" | "failed";
             /**
-             * @description What a received message that is not text was (a photo, a voice note, a file, a button reply...). Omitted for text and for messages received before this was kept.
+             * @description What a received message that is not text was (a photo, a voice note, a file, a button reply...), or what a staff reply with a file sent (`image`, `video`, `audio`, `document`). Omitted for text and for messages received before this was kept.
              * @enum {string}
              */
             content_kind?: "image" | "voice" | "audio" | "video" | "document" | "sticker" | "location" | "contacts" | "reply";
@@ -16681,6 +16913,8 @@ export interface operations {
                     body_values?: {
                         [key: string]: string;
                     };
+                    /** @description A photo or file the caller uploaded for this chat (`POST .../attachments`); `text` is then its caption (at most 1024 characters, none for audio: 400 `caption_not_allowed`). Sent only inside the 24-hour window, like a text. Another person's or an unknown upload is 404. */
+                    attachment_id?: string;
                 };
             };
         };
@@ -16703,6 +16937,234 @@ export interface operations {
             422: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    listConversationNotes: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of notes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationNotePage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    createConversationNote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationNoteNew"];
+            };
+        };
+        responses: {
+            /** @description The new note's id. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationNoteId"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    editConversationNote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationNoteEdit"];
+            };
+        };
+        responses: {
+            /** @description The note's id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationNoteId"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteConversationNote: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    markConversationMentionsRead: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    uploadConversationAttachment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The stored upload. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationAttachment"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            413: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     listConversationTemplates: {
@@ -17155,6 +17617,171 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
+        };
+    };
+    listQuickReplies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The quick replies, by shortcut. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickReplyList"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    createQuickReply: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickReplyNew"];
+            };
+        };
+        responses: {
+            /** @description The new quick reply. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickReply"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateQuickReply: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickReplyChange"];
+            };
+        };
+        responses: {
+            /** @description The quick reply. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickReply"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    deleteQuickReply: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+                /** @description Required on every create and action request. Same key and same request replays the stored response for 24 hours; same key with a different request is 422 `idempotency_key_reused`; the same key while the first request is running is 409 `request_in_progress` (retry after the Retry-After seconds). */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    fetchMediaLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's bytes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
         };
     };
     listTeams: {

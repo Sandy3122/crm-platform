@@ -3533,7 +3533,8 @@ paths:
         `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply`
         (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired);
         `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and
-        nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (none yet),
+        nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (a note names
+        the caller and they have not marked it read; a staff member only),
         `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one
         chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's
         preview (`last_message_preview`) unless the business switched it off; its text for every staff member who sees the
@@ -3968,6 +3969,13 @@ paths:
                   type: object
                   maxProperties: 50
                   additionalProperties: { type: string, maxLength: 1024 }
+                attachment_id:
+                  type: string
+                  maxLength: 200
+                  description: >
+                    A photo or file the caller uploaded for this chat (`POST .../attachments`); `text` is then its caption
+                    (at most 1024 characters, none for audio: 400 `caption_not_allowed`). Sent only inside the 24-hour
+                    window, like a text. Another person's or an unknown upload is 404.
       responses:
         '202':
           description: The recorded outbound message's id.
@@ -3983,6 +3991,217 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/notes:
+    get:
+      operationId: listConversationNotes
+      tags: [Conversations]
+      summary: The internal notes of a conversation
+      description: >
+        Staff's notes on the chat, oldest first, never sent to the customer. Needs what reading the chat needs
+        (`conversations.view` in its Location). `body` is given to a staff member only: a service client (an API
+        integration) and an operator's support view get the note without it. A page with texts is audited once
+        (`conversation.notes_read`, the chat's id and a count, never the text). `mention_unread` is given on a note that
+        names the caller. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: A page of notes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationNotePage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createConversationNote
+      tags: [Conversations]
+      summary: Add an internal note, naming people to tell
+      description: >
+        Needs what replying needs (`conversations.manage` in the chat's Location) and a staff member (a service client:
+        403). `mention_ids` (at most 20) are Memberships to tell; each must be an active staff member who may see the
+        chat's Location, otherwise 400 `bad_request` with `mention_cannot_view` on `mention_ids` and nothing is written.
+        Naming yourself is ignored. An erased person's chat takes no note (409). The answer is the note's id only. The
+        note changes no version of the chat and is not in the change feed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConversationNoteNew' }
+      responses:
+        '201':
+          description: The new note's id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationNoteId' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/notes/{note_id}:
+    put:
+      operationId: editConversationNote
+      tags: [Conversations]
+      summary: Change the text of your own note
+      description: >
+        Only the note's author (403 for anyone else); needs `conversations.manage` in the chat's Location. Its mentions
+        stay. A deleted note, another chat's or another business's answers 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: note_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConversationNoteEdit' }
+      responses:
+        '200':
+          description: The note's id.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationNoteId' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteConversationNote
+      tags: [Conversations]
+      summary: Delete your own note
+      description: >
+        Only the note's author. The text and its mentions go.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: note_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/mentions/read:
+    post:
+      operationId: markConversationMentionsRead
+      tags: [Conversations]
+      summary: Mark your mentions on a conversation read
+      description: >
+        The caller's own unread mentions on the chat are read now, so it leaves their Mentions folder. A staff member only
+        (a service client: 403); needs that the caller sees the chat.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Read. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/attachments:
+    post:
+      operationId: uploadConversationAttachment
+      tags: [Conversations]
+      summary: Upload a photo or file to send on a conversation
+      description: >
+        The file's bytes are the body, with its own Content-Type (no form, no file name). Needs
+        `conversations.manage` in the chat's Location and a staff member. Allowed: JPEG and PNG photos up to 5 MB; MP4
+        and 3GPP videos, AAC, AMR, MP3, MP4 and OGG audio, and text, PDF, Word, Excel and PowerPoint documents up to 16
+        MB. Another type is 400 `type_not_allowed` on `content-type`, a photo or PDF whose bytes are not one
+        `type_mismatch`, a larger file `too_big` (or 413 past 16 MB). The file is stored encrypted; send it with
+        `POST .../reply` and `attachment_id` within a day (older unsent uploads are deleted). Only the uploader can send
+        it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '201':
+          description: The stored upload.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationAttachment' }
+        '413': { $ref: '#/components/responses/Problem' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/conversations/{id}/templates:
     get:
       operationId: listConversationTemplates
@@ -4142,7 +4361,7 @@ paths:
       description: >
         Needs `conversations.view`. Only the threads in the caller's Locations; a held Contact's threads count only for
         a caller holding `retention_hold.view` for the whole business. Each count stops at `cap` (999): a count equal to
-        `cap` means that many or more. `mentions` is 0 until notes exist. 503 `schema_out_of_range` while the database is
+        `cap` means that many or more. `mentions` counts the chats with a note naming the caller that they have not marked read (0 for a service client). 503 `schema_out_of_range` while the database is
         older than this build.
       responses:
         '200':
@@ -4385,6 +4604,143 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/quick-replies:
+    get:
+      operationId: listQuickReplies
+      tags: [Conversations]
+      summary: The quick replies for the inbox composer
+      description: >
+        Needs `conversations.view` somewhere, or `inbox.manage`. A staff member gets the business-wide replies and those
+        of the Locations where they see chats; the inbox manager every one. Plain text: the composer inserts it and the
+        reply is sent as any text (the 24-hour window applies). 503 `schema_out_of_range` while the database is older than
+        this build.
+      responses:
+        '200':
+          description: The quick replies, by shortcut.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuickReplyList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createQuickReply
+      tags: [Conversations]
+      summary: Create a quick reply
+      description: >
+        Needs `inbox.manage`. A shortcut is lowercase letters, digits, `-` and `_` (1-32), unique per business and
+        Location (400 `already_used` on `shortcut`). `location_id` null or left out: for every Location.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuickReplyNew' }
+      responses:
+        '201':
+          description: The new quick reply.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuickReply' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/quick-replies/{id}:
+    put:
+      operationId: updateQuickReply
+      tags: [Conversations]
+      summary: Change a quick reply
+      description: >
+        Needs `inbox.manage`. Only what the body names changes.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuickReplyChange' }
+      responses:
+        '200':
+          description: The quick reply.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuickReply' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteQuickReply
+      tags: [Conversations]
+      summary: Delete a quick reply
+      description: >
+        Needs `inbox.manage`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/media-links/{token}:
+    get:
+      operationId: fetchMediaLink
+      tags: [Conversations]
+      summary: The file behind a short-lived media link (for the messaging provider)
+      description: >
+        Public: the messaging provider fetches a staff photo or file it is sending through this link.
+        The token is opaque; the link lives 60 minutes and answers 5 fetches (owner settings in the operator console).
+        An unknown, expired or used-up token answers the same 404. Never cached (`Cache-Control: no-store`), served with
+        `X-Content-Type-Options: nosniff`, as an attachment with a sandbox CSP. Rate limited.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{64}$' }
+      responses:
+        '200':
+          description: The file's bytes.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/teams:
     get:
       operationId: listTeams
@@ -18864,6 +19220,11 @@ components:
         pinned:
           type: boolean
           description: The caller pinned it. In lists, for a staff member; left out on an older database.
+        mentioned:
+          type: boolean
+          description: >
+            A note on it names the caller and they have not marked it read. In lists, for a staff member; left out on an
+            older database.
         tag_ids:
           type: array
           items: { type: string, format: uuid }
@@ -18985,6 +19346,92 @@ components:
         truncated:
           type: boolean
           description: True when the business has more active staff than the 500 checked, so the list may be incomplete.
+    ConversationNote:
+      type: object
+      description: >
+        A staff note. `body` is given to a staff member only (never to a service client or an operator's support view).
+      required: [id, conversation_id, author_membership_id, created_at, edited_at, mention_ids]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        author_membership_id: { type: string, format: uuid }
+        body: { type: string, maxLength: 4000 }
+        created_at: { type: string, format: date-time }
+        edited_at: { type: [string, 'null'], format: date-time }
+        mention_ids: { type: array, items: { type: string, format: uuid } }
+        mention_unread: { type: boolean, description: 'On a note naming the caller: true while they have not read it.' }
+    ConversationNotePage:
+      type: object
+      required: [data, next_cursor]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ConversationNote' } }
+        next_cursor: { type: [string, 'null'] }
+    ConversationNoteNew:
+      type: object
+      required: [body]
+      additionalProperties: false
+      properties:
+        body: { type: string, minLength: 1, maxLength: 4000 }
+        mention_ids: { type: array, maxItems: 20, items: { type: string, maxLength: 200 } }
+    ConversationNoteEdit:
+      type: object
+      required: [body]
+      additionalProperties: false
+      properties:
+        body: { type: string, minLength: 1, maxLength: 4000 }
+    ConversationNoteId:
+      type: object
+      required: [id]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+    ConversationAttachment:
+      type: object
+      description: A stored upload, not sent yet. Never the file's name.
+      required: [id, conversation_id, kind, mime, bytes, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        kind: { type: string, enum: [image, video, audio, document] }
+        mime: { type: string, maxLength: 100 }
+        bytes: { type: integer, minimum: 1, maximum: 16777216 }
+        created_at: { type: string, format: date-time }
+    QuickReply:
+      type: object
+      required: [id, location_id, shortcut, body, version, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        location_id: { type: [string, 'null'], format: uuid, description: Null for every Location. }
+        shortcut: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,31}$' }
+        body: { type: string, maxLength: 4096 }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    QuickReplyList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/QuickReply' } }
+    QuickReplyNew:
+      type: object
+      required: [shortcut, body]
+      additionalProperties: false
+      properties:
+        shortcut: { type: string, minLength: 1, maxLength: 32 }
+        body: { type: string, minLength: 1, maxLength: 4096 }
+        location_id: { type: [string, 'null'], maxLength: 200 }
+    QuickReplyChange:
+      type: object
+      additionalProperties: false
+      properties:
+        shortcut: { type: string, minLength: 1, maxLength: 32 }
+        body: { type: string, minLength: 1, maxLength: 4096 }
+        location_id: { type: [string, 'null'], maxLength: 200 }
     TeamList:
       type: object
       required: [data]
@@ -19088,8 +19535,9 @@ components:
           type: string
           enum: [image, voice, audio, video, document, sticker, location, contacts, reply]
           description: >
-            What a received message that is not text was (a photo, a voice note, a file, a button reply...). Omitted for
-            text and for messages received before this was kept.
+            What a received message that is not text was (a photo, a voice note, a file, a button reply...), or what a
+            staff reply with a file sent (`image`, `video`, `audio`, `document`). Omitted for text and for messages
+            received before this was kept.
         attachment_name:
           type: [string, 'null']
           maxLength: 255
