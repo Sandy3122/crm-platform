@@ -39,7 +39,7 @@ test('a note is internal: it shows apart in the thread, names a colleague with @
   await expect(thread.locator('[data-note]').first().getByRole('button', { name: 'Edit' })).toBeVisible();
   await expect(thread.locator('[data-note]').last().getByRole('button', { name: 'Edit' })).toHaveCount(0);
   // write a note: "@" opens the people who can see the chat, Enter picks, Add note sends body and mention ids
-  await thread.getByRole('button', { name: 'Note', exact: true }).click();
+  await thread.getByRole('radio', { name: 'Note', exact: true }).click();
   const box = thread.getByRole('textbox', { name: 'Internal note' });
   await box.fill('@');
   const list = thread.getByRole('listbox', { name: 'People to mention' });

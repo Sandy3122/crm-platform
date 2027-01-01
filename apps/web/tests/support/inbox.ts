@@ -185,6 +185,9 @@ export function inboxScene(opts: SceneOpts = {}) {
     // reads who the thread can be given to from its own assignable route (the owner's point: a salesperson can assign)
     '/v1/members': refuse(403, 'forbidden', 'Forbidden'),
     '/v1/conversations/:id/assignable': assignable,
+    // the session names the signed-in person's membership (who wrote a note, who is left out of the mention list)
+    '/v1/auth/session': (route) =>
+      route.request().method() === 'GET' ? json({ ...SESSION, membership_id: ME })(route) : route.fallback(),
     '/v1/conversations/counts': counts,
     '/v1/conversations/:id/notes': notes,
     '/v1/conversations/:id/notes/:id': noteOne,

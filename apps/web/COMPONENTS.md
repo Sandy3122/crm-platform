@@ -967,6 +967,9 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   only.
 - Calm "not available yet" state: each route answers 503 below schema 115; notes, quick replies and uploads then say so in
   plain words, never as an error.
-- Bundle cost: all JavaScript 756.51 to 758.56 kB gzip (limit 760). The new code cost 6.5 kB; it is paid back by taking four
-  small settings pages (stages, referrers, saved views, erasure review) into the one `small-pages.ts` chunk (-4.5 kB).
+- Bundle cost: all JavaScript 756.51 to 756.90 kB gzip (limit 760). The new code cost about 7 kB; it is paid back by taking
+  seven small settings pages (stages, referrers, saved views, erasure review, held records, inactivity, sign-in policy) into the
+  one `small-pages.ts` chunk.
+- After the UI review: the note has its own tokens (`--color-note`, `--color-note-surface`, light and dark); a note is deleted
+  through `ConfirmDialog` (listed in DESIGN_SYSTEM §4 with "delete a quick reply"); the file chip shows in Reply only.
 - Used in: `src/screens/conversation/thread.tsx`, `src/screens/settings/inbox.tsx`
