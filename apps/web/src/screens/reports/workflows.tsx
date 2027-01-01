@@ -4,6 +4,7 @@
 import { useMemo } from 'react';
 import { DashboardSection } from '@/components/patterns/dashboard-section';
 import { TableBody, TableCaption, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { storedName } from '@/records/kept-name';
 import { num, t } from '@/records/t';
 import { useWorkflowReport, type WorkflowData } from './data';
 import { Note, ReportBody, TableRegion } from './parts';
@@ -74,7 +75,7 @@ function WorkflowTable({ rows }: { rows: WorkflowData['rows'] }) {
               colSpan={COLUMNS}
               className="h-9 bg-[var(--color-canvas)] font-semibold text-[var(--color-ink)]"
             >
-              {group.name ?? workflowNumberWord(group.number)}
+              {group.name !== null ? storedName(group.name) : workflowNumberWord(group.number)}
             </TableHead>
           </TableRow>
           {group.rows.map((row) => (
