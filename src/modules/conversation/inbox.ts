@@ -96,22 +96,27 @@ export const ASSIGNABLE_MAX = 500;
 /**
  * Who may be given one chat (the "Assign to…" and "Share with a team…" pickers): the active staff Memberships of the business
  * (never an operator) that may see the chat's Location, asked of the one permission point through `mayView`, and the teams with
- * at least one of them. Ids and team names only; the route adds the people's names after the transaction.
+ * at least one of them. Ids and team names only; the route adds the people's names after the transaction. At most
+ * ASSIGNABLE_MAX staff are checked; `truncated` says there were more.
  */
 export async function assignableFor(
   tx: TenantTx,
   locationId: string,
   mayView: AssigneeCheck,
   withTeams: boolean,
-): Promise<{ people: string[]; teams: { id: string; name: string }[] }> {
-  const staff = await tx.db
+): Promise<{ people: string[]; teams: { id: string; name: string }[]; truncated: boolean }> {
+  // one more than the cap, to tell the caller that some staff were not checked (never a silent cut-off)
+  const found = await tx.db
     .selectFrom('iam.membership')
     .select('id')
     .where('status', '=', 'active')
     .where('kind', '=', 'staff')
     .orderBy('id')
-    .limit(ASSIGNABLE_MAX)
+    .limit(ASSIGNABLE_MAX + 1)
     .execute();
+  const truncated = found.length > ASSIGNABLE_MAX;
+  const staff = truncated ? found.slice(0, ASSIGNABLE_MAX) : found;
+  // each person through the one permission point (no second grant query here)
   const people: string[] = [];
   for (const m of staff) if (await mayView(m.id, locationId)) people.push(m.id);
   const may = new Set(people);
@@ -120,7 +125,7 @@ export async function assignableFor(
         .filter((t) => t.memberIds.some((id) => may.has(id)))
         .map((t) => ({ id: t.id, name: t.name }))
     : [];
-  return { people, teams };
+  return { people, teams, truncated };
 }
 
 // ---- teams ----------------------------------------------------------------------------------------------------------------------
@@ -340,7 +345,8 @@ export const RELEASED_ACTION = 'conversation.released_on_removal';
  * kept, and nothing shares them again by itself (no work is queued). Each chat gets a new version (a feed entry, ids only) and
  * an audit row `conversation.released_on_removal` with the Membership's id. Runs inside the transaction that ends the
  * Membership; below schema 114 it does nothing. A closed chat keeps its person (the record of who had it); reopened, it counts
- * as unassigned because that Membership is no longer active. Answers how many chats were given back.
+ * as unassigned because that Membership is no longer active. The person's team places, availability switch and automatic
+ * turns are deleted in the same transaction (PADR-039). Answers how many chats were given back.
  */
 export async function releaseChatsOf(c: ConversationCtx, membershipId: string): Promise<number> {
   if (!isUuid(membershipId) || !(await inboxReady(c.tx))) return 0;
@@ -364,6 +370,22 @@ export async function releaseChatsOf(c: ConversationCtx, membershipId: string): 
       ...(r.assignee_team_id !== null ? { team_id: r.assignee_team_id } : {}),
     });
   }
+  // PADR-039: a person who rejoins comes back with nothing: no team places, no switch, no turns (same transaction)
+  const left = await c.tx.db
+    .deleteFrom('conversation.team_member')
+    .where('membership_id', '=', membershipId)
+    .returning('team_id')
+    .execute();
+  for (const l of left)
+    await auditConfig(c, 'inbox.team_member_removed', 'team', l.team_id, { membership_id: membershipId });
+  await c.tx.db
+    .deleteFrom('conversation.agent_availability')
+    .where('membership_id', '=', membershipId)
+    .execute();
+  await c.tx.db
+    .deleteFrom('conversation.auto_assign_turn')
+    .where('membership_id', '=', membershipId)
+    .execute();
   return rows.length;
 }
 

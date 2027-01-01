@@ -5,9 +5,10 @@
 //    `conversation.auto_assign` item per thread (ordering key and dedupe key = the thread id; ids only in the item).
 //  * The item never overrides a person's choice: a thread that has a person when the item runs is left alone. It reads the rule
 //    when it runs, so a rule switched off meanwhile shares nothing.
-//  * The turn: the rule of workflow-assign.ts ("assigned longest ago goes first"), read from this action's audit rows
-//    (`conversation.auto_assigned`, ids only): a person never picked goes before anyone, then the one picked longest ago, ties
-//    to fewer turns and then the lower id. One pick at a time per Location (an advisory lock), and the thread is locked and read
+//  * The turn: the rule of workflow-assign.ts ("assigned longest ago goes first"), read from conversation.auto_assign_turn
+//    (one row per person and Location, written with each assignment; the audit row `conversation.auto_assigned` stays the
+//    record): a person never picked goes before anyone, then the one picked longest ago, ties to fewer turns and then the
+//    lower id. One pick at a time per Location (an advisory lock), and the thread is locked and read
 //    again under it, so two items can never both take a thread or the same turn.
 //  * Who may take a turn: an active staff Membership (never an operator) in good standing (isMembershipActive, locked), with
 //    `conversations.view` at the thread's Location (asked of the one permission point), available (no row = available), and
@@ -167,27 +168,32 @@ export async function setAvailability(
 
 // ---- the turn -------------------------------------------------------------------------------------------------------------------
 
-/** The people who may take a turn at this Location, in turn order (before the per-person checks). */
+/**
+ * The people who may take a turn at this Location, in turn order (before the per-person checks): never picked here first, then
+ * the one whose last turn is the oldest, ties to fewer turns and then the lower id. Read from conversation.auto_assign_turn (one
+ * small row per person and Location), never from the audit log.
+ */
 async function turnOrder(tx: TenantTx, locationId: string, teamId: string | null): Promise<string[]> {
   const rows = await sql<{ membership_id: string }>`
-    with eligible as (
-      select m.id as membership_id
-        from iam.membership m
-       where m.status = 'active' and m.kind = 'staff'
-         and not exists (select 1 from conversation.agent_availability a
-                          where a.membership_id = m.id and a.available = false)
-         and (${teamId}::uuid is null or exists (select 1 from conversation.team_member tm
-                                                  where tm.membership_id = m.id and tm.team_id = ${teamId}::uuid))
-    ), turns as (
-      select data->>'membership_id' as membership_id, max(id::text) as last_id, count(*) as n
-        from platform.audit_log
-       where action = ${AUTO_ASSIGN_AUDIT_ACTION} and data->>'location_id' = ${locationId}
-       group by 1
-    )
-    select e.membership_id
-      from eligible e left join turns t on t.membership_id = e.membership_id::text
-     order by t.last_id asc nulls first, coalesce(t.n, 0) asc, e.membership_id asc`.execute(tx.db);
+    select m.id as membership_id
+      from iam.membership m
+      left join conversation.auto_assign_turn t on t.membership_id = m.id and t.location_id = ${locationId}::uuid
+     where m.status = 'active' and m.kind = 'staff'
+       and not exists (select 1 from conversation.agent_availability a
+                        where a.membership_id = m.id and a.available = false)
+       and (${teamId}::uuid is null or exists (select 1 from conversation.team_member tm
+                                                where tm.membership_id = m.id and tm.team_id = ${teamId}::uuid))
+     order by t.last_at asc nulls first, coalesce(t.turns, 0) asc, m.id asc`.execute(tx.db);
   return rows.rows.map((r) => r.membership_id);
+}
+
+/** Records a person's turn at a Location, in the assignment's transaction (under the per-Location lock). */
+async function recordTurn(tx: TenantTx, locationId: string, membershipId: string, at: Date): Promise<void> {
+  await sql`
+    insert into conversation.auto_assign_turn (location_id, membership_id, last_at, turns)
+    values (${locationId}::uuid, ${membershipId}::uuid, ${at}, 1)
+    on conflict (tenant_id, location_id, membership_id)
+    do update set last_at = excluded.last_at, turns = conversation.auto_assign_turn.turns + 1`.execute(tx.db);
 }
 
 export type AutoAssignResult =
@@ -256,6 +262,7 @@ export async function autoAssignConversation(
     .set({ assignee_membership_id: next, assignee_team_id: teamId, version, updated_at: now })
     .where('id', '=', cur.id)
     .execute();
+  await recordTurn(c.tx, cur.location_id, next, now);
   await log(c, AUTO_ASSIGN_AUDIT_ACTION, cur.id, version, 'updated', {
     membership_id: next,
     location_id: cur.location_id,
