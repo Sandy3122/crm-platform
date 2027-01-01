@@ -252,7 +252,7 @@ describe('the id is not kept in the message the staff read (M15-IB, owner 2027-0
       )
     ).rows.map((r: { body: string | null }) => r.body);
 
-  it('a leading id is cut from the saved body, and the message still joins its visit and marks the chat', async () => {
+  it('a leading id that joined its visit is cut from the saved body; the match works as before', async () => {
     const id = newId();
     const visit = await siteTap(siteA, id);
     rig.clock.advance(2 * MIN);
@@ -262,15 +262,67 @@ describe('the id is not kept in the message the staff read (M15-IB, owner 2027-0
     expect((await marksOf(r.chat))?.site_visitor_id).toBe(id);
   });
 
-  it('a body with no id at its start is saved as it came', async () => {
+  it('a body with no id at its start, or an id in the middle, is saved as it came', async () => {
     const id = newId();
     const plain = await message(A, 'Hello, I want to book a visit');
     expect(await bodiesOf(plain.chat)).toEqual(['Hello, I want to book a visit']);
-    // an id in the middle is left where it is (only the start is cut); it still joins as before
     await siteTap(siteA, id);
     rig.clock.advance(2 * MIN);
     const middle = await message(A, `Hi (${id}) see you Monday`);
     expect(await bodiesOf(middle.chat)).toEqual([`Hi (${id}) see you Monday`]);
+  });
+
+  it("isolation: another business's click of the id never cuts this business's text", async () => {
+    const id = newId();
+    await siteTap(siteB, id);
+    rig.clock.advance(2 * MIN);
+    const r = await message(A, `${id} hello`);
+    expect(await bodiesOf(r.chat)).toEqual([`${id} hello`]);
+    expect(await visitOf(pg, r.chat)).toBeUndefined();
+  });
+
+  it('a loose pattern never costs a customer their first word: only an id a click vouches for is cut', async () => {
+    const C = await rig.tenant('Site Visit C', 'AE');
+    const loose = await rig.t.db.withTenant(C.tenantId, (tx) =>
+      addWebsite(trackingCtx(tx, rig.clock), {
+        name: 'Loose C',
+        allowedOrigins: [ORIGIN_SHOP],
+        whatsapp: {
+          mode: 'site_id',
+          siteId: { source: 'local_storage', name: '_synthetic_vid', pattern: '\\b\\d{6,12}\\b' },
+        },
+      }),
+    );
+    const r = await message(C, '123456 is my order number');
+    expect(await bodiesOf(r.chat)).toEqual(['123456 is my order number']);
+    // the same shape with a click recorded for it is the website's id: cut
+    await siteTap(loose, '987654321');
+    rig.clock.advance(2 * MIN);
+    const clicked = await message(C, '987654321 hello');
+    expect(await bodiesOf(clicked.chat)).toEqual(['hello']);
+  });
+
+  it('a redelivered message joins nothing the second time and is saved once', async () => {
+    const id = newId();
+    await siteTap(siteA, id);
+    rig.clock.advance(2 * MIN);
+    const from = phone();
+    const first = await rig.receive(A, { from, text: `${id} hello` });
+    const chat = await chatOf(pg, A, from);
+    if (!chat) throw new Error('no chat after the message');
+    const visit = await visitOf(pg, chat);
+    rig.clock.advance(MIN);
+    await siteTap(siteA, id); // a newer click of the id, waiting
+    rig.clock.advance(2 * MIN);
+    await rig.receive(A, {
+      from,
+      text: `${id} hello`,
+      id: first.wamid,
+      vendorEventId: `${first.wamid}-again`,
+    });
+    expect(await bodiesOf(chat)).toEqual(['hello']);
+    expect(await rowsOf(A, siteA, id), 'the newer click is not used up').toHaveLength(1);
+    expect((await visitOf(pg, chat))?.visit.visitor_id).toBe(visit?.visit.visitor_id);
   });
 });
 

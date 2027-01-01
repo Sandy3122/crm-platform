@@ -1232,13 +1232,17 @@ Why: in the live staff inbox a WhatsApp chat said "WhatsApp is not connected for
 2. **"customer", not "patient".** The inbox's person word (`inbox.word.patient`, the words seam of `nav/labels.ts`) now defaults to
    "customer"/"customers"; the ids stay, so a tenant's own word keeps working. Every inbox sentence uses it ("From the customer",
    "Pick the customer", ...). `apps/web/tests/inbox.spec.ts` follows the new words.
-3. **The website's visitor id is hidden.** New messages: `src/platform/inbound/staff-body.ts` cuts an id at the very start of the
-   body when it matches the pattern of one of the business's `site_id` websites, in the inbox adapter (`src/app/inbound-identity.ts`,
-   `recordMessage`); the match still reads the raw text (`process.ts` is unchanged), so it works exactly as before. A body that
-   would be left empty stays as it came. Messages saved before: `screens/conversation/message-body.ts` hides the chat's matched id
-   (`website_match.site_visitor_id`) at the start of an incoming bubble. An id in the middle or at the end is left (only the start
-   was reported). Our own `Ref: XXXXX-XXXXX` line stays: PADR-105 decision 1 puts it in the text on purpose and nothing calls it internal.
+3. **The website's visitor id is hidden.** New messages: the visit join now runs BEFORE the message is written (it reads the raw
+   text, so the match works exactly as before), in one savepoint with the write; a redelivery (nothing written) undoes the join, so
+   only a new message ever joins. The text is then saved without the EXACT id a joined visit vouches for, at its very start, as a
+   whole word, text messages only (`src/platform/inbound/staff-body.ts`, pure, no read). An id that only fits a pattern (amendment B,
+   no click recorded) is not cut: a loose pattern such as `\d{6,12}` must never cost a customer's first word (isolation review,
+   2027-01-01, medium). Captions are never cut. A text that would be left empty stays as it came. Messages saved before:
+   `screens/conversation/message-body.ts` hides the chat's matched id (`website_match.site_visitor_id`) at the start of an incoming
+   bubble. An id in the middle or at the end is left. Our own `Ref: XXXXX-XXXXX` line stays: PADR-105 decision 1 puts it in the
+   text on purpose and nothing calls it internal.
 
-Tests (synthetic data, real PostgreSQL 18): two added in `test/whatsapp-site-visit.test.ts` (a leading id is cut and the visit still
-joins and the chat is marked; a body without a leading id is saved as it came). Command: `npx vitest run test/whatsapp-site-visit.test.ts`.
+Tests (synthetic data, real PostgreSQL 18), five added in `test/whatsapp-site-visit.test.ts`: a leading id that joined is cut and
+the visit still joins; a body without a leading id (or with one in the middle) is saved as it came; isolation (another business's
+click of the id never cuts this one's text); a loose pattern keeps an ordinary first word; a redelivery joins nothing and is saved once. Command: `npx vitest run test/whatsapp-site-visit.test.ts`.
 Items 1-2 are wording: no tests. Browser spec: `apps/web/tests/inbox.spec.ts` (runs at the milestone close).

@@ -41,6 +41,7 @@ import { processLeadWebhookEntry } from './lead-source-processing.ts';
 import type { ChatLeadRequest, ChatLeadResult, InboundCall, InboundIdentityPort } from './port.ts';
 import { blankRawMessages, isErasedPayload, lockSender, senderOf } from './raw-messages.ts';
 import { siteIdsIn } from './site-id-pattern.ts';
+import { withoutLeadingId } from './staff-body.ts';
 import { markWebsiteWhatsapp, siteIdWebsites } from './websites.ts';
 import { takeWhatsappSiteVisit } from './whatsapp-site-visits.ts';
 import { takeWhatsappTap, tapCodesIn } from './whatsapp-taps.ts';
@@ -242,6 +243,8 @@ const visitorIdOf = (visit: unknown): string | undefined => {
 
 /** Thrown inside the join's savepoint when the port joined nothing: the savepoint is undone, so the visit is not used up. */
 class NotJoined extends Error {}
+/** Thrown when a joined message turns out to be a redelivery: the savepoint undoes the join (M15-IB). */
+class Redelivered extends Error {}
 
 const errorCodeOf = (e: unknown): string =>
   typeof (e as { code?: unknown })?.code === 'string' ? String((e as { code: string }).code) : 'error';
@@ -520,33 +523,48 @@ async function processGallabox(
   // (M15-WA-M: the customer's own words, kept and erased exactly as a text); a button or list reply is a code the keyword
   // rule reads, not a message body. The patient's time; a retried entry adds nothing (provider id). The kind of a message
   // that is not text ("Photo", "Voice note") has no column yet (needs a migration; M15-WA-M in docs/build/TASKS-M15.md).
-  const recorded = await port.recordMessage({
-    ...call,
-    conversationId: thread.conversationId,
-    body: event.messageType === 'text' ? (event.text ?? null) : (event.content?.caption ?? null),
-    providerMessageId: event.providerMessageId,
-    sentAt,
-  });
+  // M15-IB: a text is saved without the website's visitor id the join below took a visit by, at its start (staff-body.ts)
+  const record = (joinedId?: string) =>
+    port.recordMessage({
+      ...call,
+      conversationId: thread.conversationId,
+      body:
+        event.messageType === 'text'
+          ? withoutLeadingId(event.text ?? null, joinedId)
+          : (event.content?.caption ?? null),
+      providerMessageId: event.providerMessageId,
+      sentAt,
+    });
 
   let joined: JoinedVisit | undefined;
+  let recorded: Awaited<ReturnType<typeof record>>;
   // M16-06: the code of a tap on the business's WhatsApp button joins that visit to the thread, once. Only a new text message,
   // and not from the third attempt on. In a savepoint: a fault undoes the join alone, never the message, the opt-out or the
   // event; it is said by a code. An unknown, used, expired or other business's code changes nothing and is told to nobody.
-  if (
-    recorded !== undefined &&
-    port.joinVisit !== undefined &&
-    event.messageType === 'text' &&
-    attempt <= JOIN_LAST_ATTEMPT
-  )
-    joined = await joinTap(
-      s,
-      port,
-      call,
-      { conversationId: thread.conversationId, text: event.text, sentAt },
-      clock,
-      logger,
-      siteVisitKeys,
-    );
+  // M15-IB: the join runs before the message is written (it reads the raw text), in a savepoint with it; a redelivery (the
+  // message was there already, nothing written) undoes the join, so only a new message ever joins, as before.
+  if (port.joinVisit !== undefined && event.messageType === 'text' && attempt <= JOIN_LAST_ATTEMPT) {
+    try {
+      [joined, recorded] = await withSavepoint(s.tx, async () => {
+        const j = await joinTap(
+          s,
+          port,
+          call,
+          { conversationId: thread.conversationId, text: event.text, sentAt },
+          clock,
+          logger,
+          siteVisitKeys,
+        );
+        // only an id a recorded click vouches for (a visit joined by it), never one that merely fits a pattern
+        const r = await record(j?.via === 'site_id' && j.visit !== undefined ? j.siteVisitorId : undefined);
+        if (r === undefined && j !== undefined) throw new Redelivered();
+        return [r === undefined ? undefined : j, r] as const;
+      });
+    } catch (e) {
+      if (!(e instanceof Redelivered)) throw e;
+      [joined, recorded] = [undefined, undefined];
+    }
+  } else recorded = await record();
 
   // A quick-reply tap on a reminder (M6-13): read from the button's payload, never from the words. It runs in this
   // same transaction, so the confirmation and the message on the thread arrive together or not at all. A tap we may
