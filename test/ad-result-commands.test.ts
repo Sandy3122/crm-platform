@@ -355,13 +355,27 @@ describe('one reader of the rules', () => {
       );
     for (const f of walk(join(import.meta.dirname, '..', 'src')))
       if (/adresult\.rule\b/.test(readFileSync(f, 'utf8'))) readers.push(f.slice(f.indexOf('src/')));
-    // the module itself (reading, export and restore of the table), the generated schema and the list of what is not exported
+    // the module itself (reading, export and restore of the table), the generated schema, the list of what is not exported,
+    // and the delete path for settings (PADR-107), which only counts and moves a rule's Location or stage to the replacement
     expect(readers.sort()).toEqual([
+      'src/app/deletion-settings.ts',
+      'src/app/deletion.ts',
       'src/modules/adresult/export-sources.ts',
       'src/modules/adresult/rules.ts',
       'src/platform/db/schema.ts',
       'src/platform/export/not-exported.ts',
     ]);
+    // in the delete path the table appears only as a "move" usage entry: it never reads a rule to decide anything
+    for (const f of ['src/app/deletion.ts', 'src/app/deletion-settings.ts']) {
+      const lines = readFileSync(join(import.meta.dirname, '..', f), 'utf8')
+        .split('\n')
+        .filter((l) => /adresult\.rule\b/.test(l));
+      expect(lines.length, f).toBeGreaterThan(0);
+      for (const l of lines)
+        expect(l, f).toMatch(
+          /^\s*\{ kind: 'ad_result_rules', table: 'adresult\.rule', column: '(location_id|stage_id)', role: 'move', versioned: true \},$/,
+        );
+    }
     // the list and the deciding read give the same answer for a rule on a retired stage and on an archived field
     const w = await world(t, pg, clock, registry, await makeTenant(t.db, 'Ad result commands reader', 'AE'));
     const onStage = await rule(w, { target: 'S', event: 'stage_entered', stageId: w.stages.contacted });
