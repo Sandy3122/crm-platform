@@ -95,7 +95,6 @@ import {
 } from './inbox.ts';
 import { registerInboxRoutes } from './inbox-routes.ts';
 import { mediaKeyOf, storedMediaOf } from './media.ts';
-import { mentionedIn } from './notes.ts';
 import { registerNotesRoutes } from './notes-routes.ts';
 import { inboxReady, notesReady, requireNotes } from './ready.ts';
 import { chatMarksOf } from './visit.ts';
@@ -166,7 +165,6 @@ const conversationSchema = {
     // M15-IX (schema 114; left out below it): the team, the caller's pin, the chat's tags and the last message's preview
     assignee_team_id: { type: ['string', 'null'] },
     pinned: { type: 'boolean' },
-    mentioned: { type: 'boolean' },
     tag_ids: { type: 'array', items: { type: 'string' } },
     last_message_preview: {
       type: 'object',
@@ -355,8 +353,6 @@ interface InboxFacts {
     pinned: boolean | undefined;
     tagIds: string[];
     preview: Preview | undefined;
-    /** M15-IX group B (schema 115, a person only): the chat has a note naming the caller that they have not read */
-    mentioned?: boolean;
   };
 }
 
@@ -387,7 +383,6 @@ const present = (r: ConversationRecord, f?: InboxFacts) => ({
           ? {
               assignee_team_id: r.assigneeTeamId,
               ...(f.inbox.pinned !== undefined ? { pinned: f.inbox.pinned } : {}),
-              ...(f.inbox.mentioned !== undefined ? { mentioned: f.inbox.mentioned } : {}),
               tag_ids: f.inbox.tagIds,
               ...(f.inbox.preview !== undefined ? { last_message_preview: f.inbox.preview } : {}),
             }
@@ -580,8 +575,6 @@ export function registerConversationRoutes(
     const inbox = await inboxReady(p.tx);
     const me = p.principal.kind === 'membership' ? p.principal.id : null;
     const pins = inbox && me !== null ? await pinnedOf(p.tx, me, ids) : undefined;
-    const mentions =
-      inbox && me !== null && (await notesReady(p.tx)) ? await mentionedIn(p.tx, me, ids) : undefined;
     const tags = inbox ? await tagsOf(p.tx, ids) : undefined;
     // PADR-109 (owner 2027-01-01): a list row's preview text for every STAFF member who sees the row; lists only (withNames).
     // A service client (an API integration) never read message text before and does not now: it gets the kind only. So does
@@ -614,7 +607,6 @@ export function registerConversationRoutes(
           ? {
               inbox: {
                 pinned: pins ? pins.has(r.id) : undefined,
-                ...(mentions ? { mentioned: mentions.has(r.id) } : {}),
                 tagIds: tags?.get(r.id) ?? [],
                 preview: previews?.get(r.id),
               },

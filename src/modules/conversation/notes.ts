@@ -244,21 +244,6 @@ export async function markMentionsRead(
   return r.length;
 }
 
-/** Which of these chats have an unread mention of this person (a list row's flag). */
-export async function mentionedIn(tx: TenantTx, membershipId: string, ids: string[]): Promise<Set<string>> {
-  const list = ids.filter(isUuid);
-  if (list.length === 0 || !isUuid(membershipId)) return new Set();
-  const rows = await tx.db
-    .selectFrom('conversation.note_mention')
-    .select('conversation_id')
-    .distinct()
-    .where('membership_id', '=', membershipId)
-    .where('read_at', 'is', null)
-    .where('conversation_id', 'in', list)
-    .execute();
-  return new Set(rows.map((r) => r.conversation_id));
-}
-
 /** The SQL condition of the Mentions folder on `conversation.conversation` (alias `c`): an unread mention of this person. */
 export const unreadMentionOf = (membershipId: string) =>
   sql<boolean>`exists (select 1 from conversation.note_mention nm

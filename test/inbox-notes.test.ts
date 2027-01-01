@@ -186,10 +186,6 @@ describe('internal notes and mentions', () => {
     expect(await folder(A.agent2, 'mentions')).toEqual([c.id]);
     expect(await folder(A.agent, 'mentions')).toEqual([]);
     expect((await counts(A.agent2)).mentions).toBe(1);
-    const row = ((await call(A.agent2, 'GET', '/v1/conversations?limit=200')).json.data as Json[]).find(
-      (r) => r.id === c.id,
-    );
-    expect(row?.mentioned).toBe(true);
 
     expect((await call(A.agent2, 'POST', `/v1/conversations/${c.id}/mentions/read`)).status).toBe(204);
     expect(await folder(A.agent2, 'mentions')).toEqual([]);
