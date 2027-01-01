@@ -11,6 +11,7 @@ import {
   addContactPoint,
   type ContactCtx,
   createContact,
+  placeContactHold,
   registerContactPermissions,
 } from '../src/modules/contact/index.ts';
 import {
@@ -30,6 +31,7 @@ import { platformPermissions } from '../src/platform/policy/index.ts';
 import { registerSavedViewRoutes } from '../src/platform/views/index.ts';
 import { WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, grantPermissions, makeSession, startApi, withSession } from './support/api.ts';
+import { connection } from './support/chat-click.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
 import { makeOperator } from './support/ops.ts';
@@ -336,6 +338,71 @@ describe('the inbox search (PADR-109 point 5)', () => {
         list,
       );
       expect(Number(r.rows[0]?.n), table).toBe(0);
+    }
+  });
+});
+
+describe('the inbox search: who may match what (the isolation review of 2027-01-01)', () => {
+  it("without contacts.view the name, the Contact's phone and the chat's WhatsApp number of a Contact match nothing", async () => {
+    const w = await world('Search reach');
+    const name = `Sample Reach ${tag()}`;
+    const id = await chat(w, w.loc1, { name, message: 'hi', phone: '+971 50 222 3344' });
+    const pg = await t.raw('postgres');
+    await pg.query(
+      `insert into inbound.whatsapp_conversation
+         (tenant_id, connection_id, contact_wa_id, sender_kind, conversation_id, last_inbound_at, window_expires_at)
+       values ($1, $2, '971509876543', 'phone', $3, now(), now() + interval '1 day')`,
+      [w.tenantId, await connection(t, w.tenantId), id],
+    );
+    const inboxOnly = await staff(w.tenantId, ['conversations.view', 'locations.view']);
+    for (const text of [name, '50 222 3344', '509876543']) {
+      const r = await search(inboxOnly, text);
+      expect(r.status, text).toBe(200);
+      expect(idsOf(r), text).toEqual([]);
+    }
+    // control: with contacts.view each of them finds the chat
+    expect(idsOf(await search(w.agent, name))).toEqual([id]);
+    expect(idsOf(await search(w.agent, '50 222 3344'))).toEqual([id]);
+    const byWa = await search(w.agent, '509876543');
+    expect(idsOf(byWa)).toEqual([id]);
+    expect(byWa.json.data[0].matched_on).toEqual(['phone']);
+  });
+
+  it("a held customer's chat is left out for a caller without retention_hold.view", async () => {
+    const w = await world('Search held');
+    const name = `Sample Held ${tag()}`;
+    const word = `Heldmarker${tag()}`;
+    const id = await chat(w, w.loc1, { name, message: `about ${word}` });
+    expect(idsOf(await search(w.agent, name))).toEqual([id]);
+    const contact = (await call(w.agent, 'GET', `/v1/conversations/${id}`)).json.contact_id as string;
+    await t.db.withTenant(w.tenantId, (tx) =>
+      placeContactHold(ctx(tx) as ContactCtx, contact, { reason: 'dispute', reviewOn: '2027-06-01' }),
+    );
+    for (const text of [name, word]) {
+      const r = await search(w.agent, text);
+      expect(idsOf(r), text).toEqual([]);
+      expect(r.text).not.toContain(word);
+    }
+  });
+
+  it('with the business preview off, message text is searched only where the caller may read message bodies', async () => {
+    const w = await world('Search preview off');
+    const manager = await staff(w.tenantId, [...FULL, 'inbox.manage']);
+    const reader = await staff(w.tenantId, ['conversations.view', 'contacts.view', 'locations.view']);
+    const word = `Lanternfield${tag()}`;
+    const id = await chat(w, w.loc1, { name: `Sample Preview ${tag()}`, message: `the ${word} note` });
+    expect(idsOf(await search(reader, word))).toEqual([id]); // preview on (the default): everyone who sees the row
+    const off = await call(manager, 'PUT', '/v1/inbox/settings/message-preview', { message_preview: false });
+    expect(off.status).toBe(200);
+    try {
+      const r = await search(reader, word);
+      expect(r.json.data).toEqual([]);
+      expect(r.text).not.toContain(word);
+      const withBodies = await search(w.agent, word); // health_data.view: reads bodies, so still matches
+      expect(idsOf(withBodies)).toEqual([id]);
+      expect(withBodies.json.data[0].snippet).toContain(word);
+    } finally {
+      await call(manager, 'PUT', '/v1/inbox/settings/message-preview', { message_preview: true });
     }
   });
 });
