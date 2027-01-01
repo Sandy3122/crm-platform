@@ -708,22 +708,26 @@ export const platformCategoryFor = (metaCategory: string): 'transactional' | 'ma
   metaCategory === 'UTILITY' || metaCategory === 'AUTHENTICATION' ? 'transactional' : 'marketing';
 
 /**
- * The one write that settles a template's platform category: only while it still awaits one (the database trigger
- * holds the same rule), and the flag is cleared in the same update. The staff action and the template sync both use
- * it. False when the template was not awaiting (another writer settled it first).
+ * The one write of a template's platform category; the awaiting flag is cleared in the same update. The template sync
+ * settles only a template that still awaits one (`onlyAwaiting`, the default), so it never overwrites a staff choice.
+ * Staff may change it on any template at any time (M15-TPL-E, owner 2027-01-01; the database trigger keeps only the
+ * rule that the flag never goes back to true). The effective category stays the database's stricter of this and
+ * Meta's, so a template Meta calls MARKETING is never sent as transactional. False when no row was written (with
+ * `onlyAwaiting`: another writer settled it first).
  */
 export async function settleTemplateCategory(
   tx: TenantTx,
   templateId: string,
   category: 'transactional' | 'marketing',
   clock: Clock,
+  { onlyAwaiting = true }: { onlyAwaiting?: boolean } = {},
 ): Promise<boolean> {
-  const r = await tx.db
+  let q = tx.db
     .updateTable('inbound.whatsapp_template')
     .set({ platform_category: category, awaiting_platform_category: false, updated_at: clock.now() })
-    .where('id', '=', templateId)
-    .where('awaiting_platform_category', '=', true)
-    .executeTakeFirst();
+    .where('id', '=', templateId);
+  if (onlyAwaiting) q = q.where('awaiting_platform_category', '=', true);
+  const r = await q.executeTakeFirst();
   return r.numUpdatedRows > 0n;
 }
 

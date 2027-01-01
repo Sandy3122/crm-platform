@@ -577,14 +577,14 @@ export async function getSettingsTemplate(tx: TenantTx, id: string): Promise<Set
 }
 
 /**
- * Staff set the platform category of a template that still awaits one (the staff action of PADR-081 item 7; since
- * M15-TPL the sync itself settles such a template from WhatsApp's category, so this is an optional override until then):
- * only while it awaits its category (a template the provider has categorized is never relabelled here: PADR-035's
- * misclassification risk; a database trigger holds the same rule). The flag is cleared in the same update, so the next
- * template sync writes the provider's real status and category onto it (until then it stays as the sync registered
- * it: DISABLED, never sendable); the sync is queued at once where this registry runs it. The row is locked and the
- * update names the flag, so of two staff at once exactly one wins and the other gets `not_awaiting`. Undefined when
- * the template is not this tenant's.
+ * Staff set the platform category of any template, at any time (the staff action of PADR-081 item 7; M15-TPL-E, owner
+ * 2027-01-01: the sync gives every template WhatsApp's category at once, and this is the optional choice in the CRM).
+ * It is never a way around Meta's category: the effective category is the database's stricter of the two, so a
+ * template Meta calls MARKETING stays effective marketing (and one staff set transactional is then held as
+ * `recategorized_to_marketing`, PADR-035). Sends check the effective category when they go out, so a change to marketing
+ * asks for opt-in from then on; nothing already sent is sent again. The awaiting flag is cleared in the same update and
+ * the template sync is queued at once where this registry runs it. The row is locked, so two staff at once apply one
+ * after the other (the last one stays). Undefined when the template is not this tenant's.
  */
 export async function setTemplatePlatformCategory(
   tx: TenantTx,
@@ -593,7 +593,7 @@ export async function setTemplatePlatformCategory(
   id: string,
   category: 'transactional' | 'marketing',
   correlationId: string,
-): Promise<SettingsTemplate | 'not_awaiting' | undefined> {
+): Promise<SettingsTemplate | undefined> {
   if (!isUuid(id)) return undefined;
   const row = await tx.db
     .selectFrom('inbound.whatsapp_template')
@@ -602,7 +602,7 @@ export async function setTemplatePlatformCategory(
     .forUpdate()
     .executeTakeFirst();
   if (!row) return undefined;
-  if (!(await settleTemplateCategory(tx, id, category, clock))) return 'not_awaiting';
+  await settleTemplateCategory(tx, id, category, clock, { onlyAwaiting: false });
   if (hasMessagingChecks(registry))
     await scheduleTemplateSync(tx, registry, clock, row.connection_id, correlationId, clock.now());
   return getSettingsTemplate(tx, id);

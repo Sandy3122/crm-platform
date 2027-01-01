@@ -49,6 +49,7 @@ import {
   setConnectionPaused,
 } from '../src/platform/messaging/index.ts';
 import { createSendPath, type SendDeps, type SendPath, sendKind } from '../src/platform/messaging/send.ts';
+import { setTemplatePlatformCategory } from '../src/platform/messaging/settings.ts';
 import { buildRuntime } from '../src/platform/runtime/index.ts';
 import { InMemorySecretStore, SecretError } from '../src/platform/secrets/index.ts';
 import { freezeTenant, requestOffboarding } from '../src/platform/tenancy/offboarding.ts';
@@ -1829,6 +1830,93 @@ describe('item 7: new and awaiting templates (M15-TPL) and cross-tenant items', 
       code: 'consent_missing',
     });
     expect(await sendWith(w, 'old_stuck_pending', ['transactional', 'marketing'])).toEqual({
+      ok: false,
+      code: 'template_not_sendable',
+    });
+  });
+
+  it('M15-TPL-E: staff make a settled transactional template marketing: a send without opt-in is then consent_missing; a later sync keeps the choice', async () => {
+    const w = await newWorld('Edit');
+    setProvider(w.simA, 'edit_visit_notice', { category: 'UTILITY' });
+    await start(w, 'sync');
+    const id = await idOf(w, 'edit_visit_notice');
+    expect(await tmplRow(w, id)).toMatchObject({
+      awaiting_platform_category: false,
+      effective_category: 'transactional',
+    });
+    expect(await sendWith(w, 'edit_visit_notice', ['transactional'])).toMatchObject({ ok: true });
+    const set = await inTx(w, (tx) =>
+      setTemplatePlatformCategory(tx, registry, clock, id, 'marketing', uuidv7()),
+    );
+    expect(set).toMatchObject({ platformCategory: 'marketing', effectiveCategory: 'marketing' });
+    // from now on it is a marketing send: refused without marketing opt-in, sent with it
+    expect(await sendWith(w, 'edit_visit_notice', ['transactional'])).toEqual({
+      ok: false,
+      code: 'consent_missing',
+    });
+    expect(await sendWith(w, 'edit_visit_notice', ['transactional', 'marketing'])).toMatchObject({
+      ok: true,
+    });
+    // the next sync does not undo the staff choice
+    await tick('sync');
+    expect(await tmplRow(w, id)).toMatchObject({
+      platform_category: 'marketing',
+      effective_category: 'marketing',
+    });
+  });
+
+  it('M15-TPL-E: a send queued before staff change the template to marketing is checked again when it runs: consent_missing, nothing sent', async () => {
+    const w = await newWorld('Queued');
+    setProvider(w.simA, 'edit_queued_notice', { category: 'UTILITY' });
+    await start(w, 'sync');
+    const id = await idOf(w, 'edit_queued_notice');
+    const b = await mkBooking(w, 'Quillon queued', new Date(clock.now().getTime() + 3 * DAY));
+    consentGrants.add(`${b.senderKey}|transactional`); // transactional opt-in only, never marketing
+    const queued = await inTx(w, (tx) =>
+      send.requestSend(tx, {
+        category: 'transactional',
+        locationId: w.locA,
+        bookingId: b.bookingId,
+        senderKey: b.senderKey,
+        to: { kind: 'phone', digits: b.digits },
+        content: { kind: 'template', templateName: 'edit_queued_notice', language: 'en', bodyValues: {} },
+      } as never),
+    );
+    if (!queued.ok) throw new Error(`send refused: ${queued.code}`);
+    expect((await attemptRow(w, queued.attemptId))?.status).toBe('queued');
+    await inTx(w, (tx) => setTemplatePlatformCategory(tx, registry, clock, id, 'marketing', uuidv7()));
+    await drainA();
+    expect(await attemptRow(w, queued.attemptId)).toMatchObject({
+      status: 'failed',
+      error_code: 'consent_missing',
+    });
+    expect(w.simA.controls.messages).toHaveLength(0);
+  });
+
+  it('M15-TPL-E: staff set transactional on a template WhatsApp calls MARKETING: it stays effective marketing and is never sent as transactional', async () => {
+    const w = await newWorld('Strict');
+    setProvider(w.simA, 'edit_winter_offer', { category: 'MARKETING' });
+    await start(w, 'sync');
+    const id = await idOf(w, 'edit_winter_offer');
+    const set = await inTx(w, (tx) =>
+      setTemplatePlatformCategory(tx, registry, clock, id, 'transactional', uuidv7()),
+    );
+    expect(set).toMatchObject({
+      platformCategory: 'transactional',
+      providerCategory: 'MARKETING',
+      effectiveCategory: 'marketing',
+      blockedReason: 'recategorized_to_marketing',
+    });
+    expect(await tmplRow(w, id)).toMatchObject({
+      platform_category: 'transactional',
+      effective_category: 'marketing',
+    });
+    // held, even for a customer who opted in to both: never relabelled to get through
+    expect(await sendWith(w, 'edit_winter_offer', ['transactional'])).toEqual({
+      ok: false,
+      code: 'template_not_sendable',
+    });
+    expect(await sendWith(w, 'edit_winter_offer', ['transactional', 'marketing'])).toEqual({
       ok: false,
       code: 'template_not_sendable',
     });

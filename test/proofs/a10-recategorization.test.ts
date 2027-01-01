@@ -127,7 +127,7 @@ describe('A10 (h) Meta re-categorization', () => {
     expect((await template(A.tenantId, 'follow_up')).effectiveCategory).toBe('transactional');
   });
 
-  it('the app can write meta_category; platform_category only on a template waiting for it; never the name or the connection', async () => {
+  it('the app can write meta_category and platform_category (the stricter category wins); never the name or the connection', async () => {
     const app = await t.raw('crm_app');
     try {
       // the name and the connection stay closed to the app
@@ -142,18 +142,47 @@ describe('A10 (h) Meta re-categorization', () => {
     } finally {
       await app.end();
     }
-    // M4-10: platform_category may change only while the template waits for staff to choose it, and the waiting
-    // flag can never be set back (trigger inbound.whatsapp_template_category_guard): a staff relabel of a
-    // template that is not waiting is refused by the database itself
-    await expect(
-      t.db.withTenant(A.tenantId, (tx) =>
-        tx.db
-          .updateTable('inbound.whatsapp_template')
-          .set({ platform_category: 'marketing' })
-          .where('template_name', '=', 'follow_up')
-          .execute(),
-      ),
-    ).rejects.toMatchObject({ code: '23514' });
+    // M15-TPL-E (owner, 2027-01-01): platform_category may change at any time (staff choose the category in the CRM),
+    // but the effective category stays the stricter of it and Meta's, and the waiting flag can never be set back
+    // (trigger inbound.whatsapp_template_category_guard)
+    const relabelled = await t.db.withTenant(A.tenantId, (tx) =>
+      tx.db
+        .updateTable('inbound.whatsapp_template')
+        .set({ platform_category: 'marketing' })
+        .where('template_name', '=', 'follow_up')
+        .returning(['platform_category', 'effective_category'])
+        .execute(),
+    );
+    expect(relabelled.length).toBeGreaterThan(0);
+    for (const r of relabelled)
+      expect(r).toEqual({ platform_category: 'marketing', effective_category: 'marketing' });
+    // the other direction, the one that matters: a template Meta calls MARKETING that staff label transactional stays
+    // effective marketing and is held, whoever writes the column (never sent as transactional by a relabel)
+    const promo = await t.db.withTenant(A.tenantId, async (tx) => {
+      const id = await registerTemplate(
+        tx,
+        {
+          connection_id: connId,
+          meta_status: 'APPROVED',
+          language: 'en',
+          template_name: 'promo',
+          meta_category: 'MARKETING',
+          platform_category: 'marketing',
+        },
+        clock,
+      );
+      return tx.db
+        .updateTable('inbound.whatsapp_template')
+        .set({ platform_category: 'transactional' })
+        .where('id', '=', id)
+        .returning(['platform_category', 'effective_category'])
+        .executeTakeFirstOrThrow();
+    });
+    expect(promo).toEqual({ platform_category: 'transactional', effective_category: 'marketing' });
+    expect(canSendTemplate(await template(A.tenantId, 'promo'))).toEqual({
+      allowed: false,
+      reason: 'template re-categorized to marketing by Meta',
+    });
     await expect(
       t.db.withTenant(A.tenantId, (tx) =>
         tx.db
