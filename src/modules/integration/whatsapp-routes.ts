@@ -729,7 +729,7 @@ export function registerWhatsAppSettingsRoutes(
     async (req, reply) => {
       const r = await pipeline.runWrite(req, async (p) => {
         await writer(req, p);
-        // only a template the sync registered blocked (the rule is in the platform function and a trigger)
+        // any template of this business, at any time (M15-TPL-E); Meta's stricter category still wins
         const t =
           (await setTemplatePlatformCategory(
             p.tx,
@@ -739,7 +739,6 @@ export function registerWhatsAppSettingsRoutes(
             req.body.platform_category,
             String(req.id),
           )) ?? notFound();
-        if (t === 'not_awaiting') throw refuse('template', 'not_awaiting_category');
         await audit(p.tx, {
           ...actorOf(req, p),
           action: 'integration.whatsapp.template_category_set',
