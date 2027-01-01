@@ -5462,3 +5462,159 @@ Build for launch: points 1 to 8. State on 2027-01-01: the preview (point 1) and 
 but with the draft's rule (preview text only for a person who may read message bodies) and without the audit row; the owner's
 change (point 2), the audit row (point 4) and message-text search (points 5 to 7) are still to build. Design the seam now: the token
 table behind the search layer. Not needed until measured: the token table itself (point 7 trigger) and any engine.
+
+## 60. PADR-110 — Each business brings its own AI key and picks a model per job; AI may auto-reply to customers once the safety tests pass (AMENDMENT of PADR-054 A, B, C, J and K, and of PADR-072 Decision 3)
+
+Status: **AMENDMENT, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Also allow auto-reply"; providers "Anthropic (Claude),
+OpenAI (GPT), Google (Gemini), OpenRouter", with the owner's words "From complete CRM admin panel we should be able to set which
+provider should we use"; then "Accept all four (Recommended)" for PADR-108 to PADR-111). **Owner's change from the draft**
+(multiple choice, same day, "When may a business switch on AI auto-reply?"): "As soon as safety tests pass", not after a two-week
+wait. The owner's request: "AI replies. they can also able to setup there own api key from the setting and which model to choose
+for what". This record is also gate 2 of PADR-054 A (the owner's sign-off), once and platform-wide. On the owner-decision list
+(`docs/status/STAGE17.md`, item 167). Under 05f > 05e > Part 2 it governs where it differs.
+
+### Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+- PADR-054 A, gate 1 (as amended by PADR-072: "Vendor terms are confirmed in writing and recorded in the sub-processor register")
+  becomes: "The business admin accepts the disclosure when entering the business's own key (`05f` §60 point 5)."
+- PADR-054 A, gate 2 (as read with `05e`:218: the owner's sign-off) becomes: "This record (`05f` §60), one platform-wide
+  sign-off." Gates 3 (the AI proof, now including the auto-reply safety tests of point 8) and 4 (the business switches each job on)
+  stay.
+- PADR-054 A, feature set, "Patient assistant on WhatsApp (autonomous)": reads "AI auto-reply on WhatsApp (autonomous), under
+  `05f` §60 point 8"; "answers from a clinic-approved knowledge set" reads "from the business's approved instructions and knowledge
+  text and the last 20 messages of the same chat".
+- PADR-054 B, "Allow-list: exact model IDs ... configuration-as-code" (as amended by PADR-072: "The allow-list lists exact
+  providers and model IDs, as reviewed code, never a runtime or tenant setting") becomes: "Providers are adapters in the one
+  gateway, reviewed code; the platform operator turns each on or off in the ops console; each business picks the model per job
+  from its vendor's list (`05f` §60 points 2 to 4)."
+- PADR-054 B, the daily contract check ("still offered, still on the allow-list and still within the vendor terms recorded")
+  becomes: "a model the vendor no longer lists shows a warning to the business; a call the vendor refuses fails closed".
+- PADR-054 B, retention and "Never a vendor that trains on customer data": becomes "The vendor's terms, retention and training
+  settings are the business's own contract, on its own key; the disclosure says so."
+- PADR-054 C, context minimization for the assistant: adds "auto-reply may read the last 20 messages of the same chat; never
+  internal notes, Tasks, other customers' data or sensitive and health fields".
+- PADR-054 J: "AI usage is a monthly consumption allowance per plan" becomes "AI use is billed by the business's vendor on the
+  business's key; the gateway still meters it and keeps the protective limits (`05f` §60 point 10)".
+- PADR-054 K: "Patients are told at the start that they are talking to an automated assistant" becomes "Telling the customer that
+  they are talking to an automated assistant is a business setting, on by default, with a warning when turned off"; adds "a 'Sent
+  by AI' marker on each AI message for staff".
+- PADR-072 Decision 3, "Allow-list of providers and model IDs as reviewed code": as PADR-054 B above. "No vendor that trains on
+  customer data; zero retention ...; a sub-processor register entry for the AI provider": becomes "the vendor is the business's
+  own, under its own contract; the platform records which provider each business uses". "Gates 2, 3 and 4 per tenant": becomes
+  "gate 2 once, platform-wide (this record); gates 3 and 4 per business". The switch-on disclosure moves to key entry (point 5).
+- Not changed: the one gateway (PADR-072 Decision 4); PADR-054 D (propose, validate, confirm, execute), E (untrusted content,
+  output validation, hand-off, loop protection), F (no prompts or outputs in logs; interaction records without content), G, H (pool
+  e) and I; the never-autonomous list; the emergency holding reply (05e §2.2).
+
+### Decision
+1. **One key per provider per business.** A business admin enters the business's own API key for a provider. It is stored
+   encrypted through the secret store (`src/platform/secrets`; the database keeps only the reference), never shown again, and only
+   its last 4 characters are displayed. Replacing or removing it is audited with ids only. Only the gateway reads the value.
+2. **Providers: Anthropic, OpenAI, Google Gemini and OpenRouter.** Each is an adapter of reviewed code in ONE gateway,
+   `src/platform/ai`; no other module calls a model vendor (the CI check of PADR-054 B stays). The platform operator turns each
+   provider on or off in the ops console, applied live with no restart. A provider turned off stops every business's jobs on it
+   (fail closed, with a notice to the business).
+3. **A model per job.** Each business picks a provider and a model for each job: summary, reply draft, assist, auto-reply. The model
+   list comes from each vendor's own list endpoint, called with the business's key. A model not on the vendor's list is saved with
+   a warning (warn, don't block; owner's rule of 2026-12-23).
+4. **The key is checked when entered** by reading the vendor's model list with it; a failed read shows a warning on the card.
+5. **Gate 1 is the business admin's disclosure.** When entering a key, the admin accepts a disclosure: customer messages and the
+   context of point 9 are sent to the named vendor under the business's own contract with it, and may be processed outside the
+   hosting country (as PADR-072's switch-on line). The acceptance is audited (who, when, provider; no content).
+6. **Gate 2 is this record**, one platform-wide sign-off by the owner. **Gates 3 and 4 stay**: the AI proof must pass, and the
+   business switches each job on, one switch per job.
+7. **AI auto-reply to customers is allowed.** A business may switch it on **as soon as the auto-reply safety tests (the AI proof,
+   gate 3) pass**; there is no waiting period (owner's change from the draft).
+8. **The auto-reply safety tests** (all in the AI proof, all green before any business may switch it on):
+   - only inside the 24-hour customer service window, only free-form replies, never marketing (category `reply`); it never starts
+     a conversation;
+   - STOP and any opt-out stop it at once;
+   - the prompt-injection rules and the output validator of PADR-054 E; a reply that fails is held for staff, not sent;
+   - hand-off on urgent words, with the emergency holding reply (the business's phone number and the Location country's
+     emergency number, 05e §2.2);
+   - at most 10 AI replies per chat per hour, then hand-off;
+   - detecting two bots answering each other, then hand-off;
+   - a "Sent by AI" marker on each AI message for staff;
+   - kill switches at business, provider and platform level, each stopping AI sends within 1 minute (a queued reply reads the
+     switches again before it is sent);
+   - fail closed: no key, a refused key, a vendor error or timeout, an exhausted quota, a switch off or a validator hit means no AI
+     reply; the chat goes to staff with the holding reply of PADR-054 B and E.
+9. **What auto-reply may read:** the business's approved instructions and knowledge text, the customer's first name, and the last
+   20 messages of the same chat. Never internal notes, Tasks, other customers' data, or sensitive and health custom fields. A shared
+   or unresolved contact point gets no auto-reply (PADR-054 C). Staff jobs (summary, reply draft, assist) act as the requesting user
+   under their own scope (PADR-054 C, unchanged).
+10. **Cost (PADR-054 J):** the business's vendor bills the business on its own key; the platform does not resell AI. The gateway
+    still meters tokens per business and job in the interaction record (no content), shows them to `ai.usage.view` holders, and
+    keeps the protective limits (per-request token caps, the reply cap of point 8, a per-business per-minute AI rate).
+11. **Telling the customer it is an automated assistant** is a business setting, on by default; turning it off shows a warning and
+    is allowed (PADR-054 K as amended).
+
+### Five layers
+Core platform capability: the one gateway with its adapters, the secret store, the kill switches, metering, fail closed. Tenant
+configuration: the keys, the model per job, the switches per job, the disclosure setting, the instructions and knowledge text.
+Domain logic: the auto-reply rules of point 8, the context of point 9, the hand-off. Reusable platform capability: interaction
+records, the output validator. Vertical module: none.
+
+### Problem/Context
+PADR-054 and PADR-072 built AI around a platform-chosen allow-list of models, with the platform paying a plan allowance and a
+written vendor confirmation per tenant. The owner wants each business to use its own AI account and key, to choose which model does
+which job, and to let AI answer customers by itself, as competing inboxes do. This moves the vendor contract, its terms and its cost
+to the business, and makes the safety of auto-reply the platform's main duty.
+
+### Alternatives
+1. Keep the platform's own keys and allow-list (PADR-054/072). Strongest case: one reviewed set of models and vendor terms for
+   everyone. Rejected: the owner wants businesses to bring their own keys and choose models.
+2. Draft-only AI (staff always sends). Strongest case: no AI message reaches a customer unchecked. Rejected by the owner ("Also
+   allow auto-reply"); it stays available as a business's choice.
+3. A fixed model list per provider in code. Strongest case: only tested models. Rejected: vendors add models often; the vendor's own
+   list with a warning for unknown models follows the owner's warn-don't-block rule.
+4. Auto-reply only after a two-week observation period (the draft). Rejected by the owner: "As soon as safety tests pass".
+5. Chosen: points 1 to 11.
+
+### Reason
+The business owns its vendor relationship and cost; the platform keeps what it must own: one gateway, the safety tests, the kill
+switches, the context rules and fail closed. The safety of an auto-reply does not depend on which model answers, because the
+output validator, the caps and the hand-off are deterministic code.
+
+### Trade-offs
+Models are no longer tested by the platform one by one; a weak model gives weak answers within the safety limits. Four adapters to
+keep working as vendors change their APIs. Vendor terms (training, retention, location) vary by business.
+
+### Risks
+- **WhatsApp's terms**: WhatsApp's terms bar general-purpose AI chatbots from 15 January 2026, while business-support use is
+  reported as allowed. **Unverified against Meta's own text.** Mitigation: auto-reply answers only inside the business's own
+  instructions and knowledge, hands off otherwise; the owner's team checks Meta's text.
+- A business key leaked: stored only in the secret store, never in logs, URLs, the database, work items or answers; only the last 4
+  characters shown.
+- Prompt injection from a customer's message: PADR-054 E, the output validator and the 20-message context limit; safety holds even
+  if the model is hijacked.
+- Message text sent to a vendor outside the hosting country, including health content: by the business's disclosure (point 5).
+- OpenRouter forwards a prompt to another company's model; the terms are those of OpenRouter and that company, under the business's
+  own choice. The disclosure names the provider.
+- A runaway loop or a flood of AI replies: the 10-per-hour cap, bot detection, the per-business rate and the kill switches.
+- Turning the disclosure off may break a customer's trust or a local rule: a warning, the business's choice.
+
+### Operational Impact
+The ops console gets a provider on/off switch per provider and a platform-wide AI kill switch, applied live. Watch per provider:
+error and timeout rates, fail-closed counts, hand-off rates, validator and injection hits (counts only). No vendor account for the
+platform itself. A migration for the key references, the model per job and the switches (committed by the owner).
+
+### Security/Scalability Impact
+Keys through the one secret store; the gateway is the only reader. Every AI job reads tenant data inside the tenant transaction,
+as the requesting user or as the assistant actor bound to one Contact. No prompts or outputs in logs, traces, metrics, errors, the
+change feed or webhooks (PADR-054 F). AI work stays in pool (e), so slow vendors never delay sends in pool (a).
+
+### Future Migration Path
+More providers as new adapters; a platform-paid plan option for businesses without their own key (the old allowance of PADR-054 J);
+other channels for auto-reply behind the same actor; per-Location instructions.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-054 (Part 2:28-187; `05e`:26-28 and 218), PADR-072 (`05f` §5), PADR-035 (`05c`:5-30), PADR-081 (`05f` §15),
+  PADR-048, PADR-102 (ops console).
+- Code: `src/platform/secrets/index.ts`, `src/platform/settings/index.ts`, `src/platform/messaging/send.ts`.
+- External, unverified: Meta's WhatsApp Business terms on AI chatbots from 15 January 2026, as cited in PADR-054's Problem/Context
+  (secondary coverage; Meta's own text not re-read).
+
+### Classification
+Build for launch: points 1 to 11, with auto-reply switched off for every business until the safety tests pass. Design the seam now:
+a platform-paid option beside the business's own key. Not needed until measured: fine-tuning or embeddings (PADR-054 classification
+unchanged).
