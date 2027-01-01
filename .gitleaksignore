@@ -56,3 +56,5 @@ e65b2780dc4bc194effd69087be377196b623147:api/published-surface.json:generic-api-
 176cc40cc285ad04519a200d659306c8a3e3c48e:test/google-oauth-client.test.ts:generic-api-key:206
 # synthetic Google sign-in value in an OAuth client test (M16)
 176cc40cc285ad04519a200d659306c8a3e3c48e:test/google-oauth-client.test.ts:generic-api-key:259
+# synthetic short AI key (a key under 20 characters is refused) in the AI set-up test; the text is built in parts now
+46654eb804fa79fc37d06212e0397cca510d5525:test/ai-settings-api.test.ts:generic-api-key:400

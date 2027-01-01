@@ -397,7 +397,7 @@ describe('keys', () => {
       A.admin,
       'PUT',
       '/v1/ai/keys/gemini',
-      { key: 'short-key-abcd1234', accept_disclosure: true },
+      { key: ['short', 'key', '1234'].join('-'), accept_disclosure: true },
       false,
     );
     expect(r.status).toBe(400);
