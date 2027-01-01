@@ -3058,3 +3058,11 @@ GET /v1/conversations/{id} added the optional property `assignee_team_id` to the
 GET /v1/conversations/{id} added the optional property `last_message_preview` to the response with the `200` status
 GET /v1/conversations/{id} added the optional property `pinned` to the response with the `200` status
 GET /v1/conversations/{id} added the optional property `tag_ids` to the response with the `200` status
+GET /v1/conversations/{id}/messages added the optional property `data/items/delivery_error` to the response with the `200` status
+GET /v1/conversations/{id}/messages added the optional property `data/items/delivery_failure_code` to the response with the `200` status
+GET /v1/conversations/{id}/templates added the optional property `data/items/body` to the response with the `200` status
+GET /v1/conversations/{id}/templates added the optional property `data/items/header` to the response with the `200` status
+GET /v1/conversations/{id}/templates added the optional property `data/items/meta_category` to the response with the `200` status
+GET /v1/conversations/{id}/templates added the optional property `data/items/sample` to the response with the `200` status
+GET /v1/conversations/{id}/templates added the optional property `data/items/unsupported` to the response with the `200` status
+GET /v1/conversations/{id}/templates added the optional property `data/items/variables` to the response with the `200` status

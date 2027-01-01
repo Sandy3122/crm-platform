@@ -79,7 +79,11 @@ import {
 } from '../src/platform/inbound/index.ts';
 import { enqueueInboxProcessing, inboundProcessKind } from '../src/platform/inbound/process.ts';
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
-import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
+import {
+  applyTemplates,
+  createSimulatedChannel,
+  type SimulatedChannel,
+} from '../src/platform/messaging/index.ts';
 import { createSendPath, sendKind } from '../src/platform/messaging/send.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
@@ -863,6 +867,7 @@ describe('reply, templates and the 24-hour window', () => {
       name: 'appointment_reminder',
       language: 'en',
       category: 'transactional',
+      meta_category: 'UTILITY', // M15-TPL-SEND: WhatsApp's own category, for the template card
     });
     expect(list.data.find((x: Json) => x.name === 'spring_checkup_offer').category).toBe('marketing');
   });
@@ -884,6 +889,89 @@ describe('reply, templates and the 24-hour window', () => {
     expect(
       w.sim.controls.messages.some((m) => JSON.stringify(m.request).includes('appointment_reminder')),
     ).toBe(true);
+  });
+
+  it('M15-TPL-SEND: a synced template with a NAMED variable: each empty one is refused, the filled send goes by name, the thread shows the filled text, the chat goes to the sender, and a failure shows its WhatsApp code', async () => {
+    // the template sync stores the body and its variable names (the owner's template of 2027-01-01, as Gallabox lists it)
+    const body =
+      'Hi {{variable_1}}, Following your previous visit, this is a reminder for your recommended dental review.';
+    const recall = {
+      providerTemplateId: 'tp_recall',
+      name: 'routine_recall_for_check_up',
+      language: 'en',
+      category: 'UTILITY',
+      status: 'APPROVED',
+      shape: { body, variables: ['variable_1'], header: 'none', sample: false, unsupported: null },
+    } as const;
+    const photo = {
+      ...recall,
+      providerTemplateId: 'tp_photo',
+      name: 'recall_with_photo',
+      shape: { ...recall.shape, header: 'image', unsupported: 'media_header' },
+    } as const;
+    w.sim.controls.setTemplate(recall);
+    w.sim.controls.setTemplate(photo);
+    const noTasks = {
+      clock,
+      affectedBookings: async () => [],
+      tasks: { deadlineTasks: async () => undefined },
+    } as unknown as Parameters<typeof applyTemplates>[0];
+    await t.db.withTenant(w.tenantId, (tx) => applyTemplates(noTasks, tx, w.connId, [recall, photo]));
+    const th = await freshThread(w, { text: 'Recall-old', at: new Date(clock.now().getTime() - 11 * HOUR) });
+    const listed = json(await get(w.agent, `/v1/conversations/${th.id}/templates`), 200);
+    validate('ConversationTemplateList', listed);
+    expect(listed.data.find((x: Json) => x.name === 'routine_recall_for_check_up')).toMatchObject({
+      meta_category: 'UTILITY',
+      body,
+      variables: ['variable_1'],
+      header: 'none',
+    });
+    expect(listed.data.find((x: Json) => x.name === 'recall_with_photo').unsupported).toBe('media_header');
+
+    const before = new Set((await attempts(w)).map((r) => r.id));
+    const tpl = { template_name: 'routine_recall_for_check_up', language: 'en' };
+    for (const values of [{}, { variable_1: '  ' }, { '1': 'Asha' }]) {
+      const err = problem(await reply(w.agent, th.id, { ...tpl, body_values: values }), 'bad_request');
+      expect(err.errors).toEqual([{ field: 'body_values.variable_1', code: 'required' }]);
+    }
+    const unsupported = problem(
+      await reply(w.agent, th.id, {
+        template_name: 'recall_with_photo',
+        language: 'en',
+        body_values: { variable_1: 'A' },
+      }),
+      'bad_request',
+    );
+    expect(unsupported.errors).toEqual([{ field: 'template_name', code: 'template_not_supported' }]);
+    expect((await attempts(w)).filter((r) => !before.has(r.id))).toEqual([]); // nothing refused was queued
+
+    const name = 'Synthetic-Asha-Recall';
+    needles.add(name);
+    json(await reply(w.agent, th.id, { ...tpl, body_values: { variable_1: ` ${name} `, extra: 'x' } }), 202);
+    const out = (await stubs(w, th.id)).filter((m) => m.direction === 'outbound');
+    expect(out.at(-1)?.body).toBe(body.replace('{{variable_1}}', name));
+    expect(json(await get(w.agent, `/v1/conversations/${th.id}`), 200).assignee_membership_id).toBe(
+      w.agent.membershipId,
+    );
+    const [queued] = (await attempts(w)).filter((r) => !before.has(r.id));
+    await drain(sendPool);
+    const wire = w.sim.controls.messages.find((m) => JSON.stringify(m.request).includes(name));
+    expect(wire, 'the filled template went out').toBeDefined();
+    expect((wire as Json).request.content.bodyValues).toEqual({ variable_1: name }); // by name, nothing else
+
+    // WhatsApp then fails it: the stored code reaches the thread (codes only), in the published shape
+    await q(
+      w,
+      sql`update inbound.message_attempt set status = 'failed', error_code = 'delivery_failed',
+            failure_codes = '{132000}' where id = ${queued?.id}`,
+    );
+    const page = json(await get(w.agent, `/v1/conversations/${th.id}/messages?order=newest`), 200);
+    validate('ConversationMessagePage', page);
+    expect(page.data[0]).toMatchObject({
+      delivery_status: 'failed',
+      delivery_error: 'delivery_failed',
+      delivery_failure_code: 132000,
+    });
   });
 
   it('marketing can never go through reply: a marketing template without consent is refused; a marketing template to an opted-out thread is refused; text never leaves the window; no deferrable attempt exists', async () => {

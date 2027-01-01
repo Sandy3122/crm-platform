@@ -34,6 +34,53 @@ export const detachedWords = (): string =>
 /** What to do after a message did not reach the person. */
 export const failedNextWords = (): string => t('inbox.delivery.failed.next', 'Try again or send a template.');
 
+/**
+ * M15-TPL-SEND: why WhatsApp failed a send, in plain words, from its error code (Meta's Cloud API error codes, which
+ * Gallabox passes on in its failed-status event). An unknown code is shown as its number, so staff can still look it up.
+ */
+const WA_FAILURES: Record<number, [string, string]> = {
+  131047: [
+    'inbox.failure.131047',
+    'WhatsApp refused: more than 24 hours since their last message. Send a template.',
+  ],
+  470: [
+    'inbox.failure.131047',
+    'WhatsApp refused: more than 24 hours since their last message. Send a template.',
+  ],
+  132000: ['inbox.failure.132000', 'WhatsApp refused: the template variables do not match.'],
+  132012: ['inbox.failure.132000', 'WhatsApp refused: the template variables do not match.'],
+  131008: ['inbox.failure.131008', 'WhatsApp refused: a value the template needs is missing.'],
+  131009: ['inbox.failure.131009', 'WhatsApp refused: a value in the message is not valid.'],
+  132001: ['inbox.failure.132001', 'WhatsApp refused: this template does not exist in this language.'],
+  132015: ['inbox.failure.132015', 'WhatsApp refused: this template is paused.'],
+  132016: ['inbox.failure.132016', 'WhatsApp refused: this template is disabled.'],
+  131026: [
+    'inbox.failure.131026',
+    'WhatsApp could not deliver it to this number (no WhatsApp, or an old app).',
+  ],
+  131049: [
+    'inbox.failure.131049',
+    'WhatsApp held back this marketing message to protect the number. Try later.',
+  ],
+  131050: ['inbox.failure.131050', 'WhatsApp refused: they stopped marketing messages from this business.'],
+  131056: [
+    'inbox.failure.131056',
+    'WhatsApp refused: too many messages to this number in a short time. Try later.',
+  ],
+  131042: ['inbox.failure.131042', 'WhatsApp refused: a payment problem on the WhatsApp Business account.'],
+};
+
+export function failureWords(errorCode: string | undefined, waCode: number | undefined): string {
+  const known = waCode !== undefined ? WA_FAILURES[waCode] : undefined;
+  if (known) return t(known[0], known[1]);
+  if (waCode !== undefined)
+    return t('inbox.failure.code', 'WhatsApp refused it (error {code}).', { code: String(waCode) });
+  if (errorCode === 'expired')
+    return t('inbox.failure.expired', 'It waited too long to be sent and was dropped.');
+  if (errorCode === 'delivery_failed') return t('inbox.failure.delivery', 'WhatsApp did not deliver it.');
+  return '';
+}
+
 /** "{count} new message(s)" for the polite announcement of messages that arrived while the thread was open. */
 export const newMessagesWords = (count: number): string =>
   count === 1
@@ -79,6 +126,11 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
         'inbox.refusal.opted_out',
         'This {patient} opted out of marketing messages, so this template cannot be sent. Pick another.',
         { patient: patientWord() },
+      );
+    case 'template_not_supported':
+      return t(
+        'inbox.refusal.template_not_supported',
+        'This template needs a header file or values this screen cannot fill yet. Pick another.',
       );
     case 'template_not_sendable':
       return t(
