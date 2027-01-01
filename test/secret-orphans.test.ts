@@ -140,6 +140,13 @@ async function oneRowInEachColumn(tenantId: string): Promise<Record<string, stri
        values ($1, $2, $3, $4, $3, now() + interval '5 minutes', now(), now(), $5)`,
       [tenantId, randomUUID(), Buffer.alloc(32, 7), randomUUID(), x],
     ],
+    // M15-IX group C: a business's own AI key (the membership it names: any uuid, the foreign key is skipped)
+    'ai.provider_key.secret_ref': (x) => [
+      `insert into ai.provider_key (tenant_id, provider, secret_ref, key_last4, disclosure_accepted_by, disclosure_accepted_at,
+         status, created_at, changed_at, changed_by)
+       values ($1, 'openai', $2, 'wxyz', $3, now(), 'ok', now(), now(), $3)`,
+      [tenantId, x, randomUUID()],
+    ],
     'inbound.connection_request.secret_ref': (x) => [
       `insert into inbound.connection_request (tenant_id, kind, idempotency_key, secret_ref, provider_account_id, provider_channel_id, created_at, updated_at)
        values ($1, 'connect', $2, $3, 'acct', 'chan', now(), now())`,
@@ -187,7 +194,9 @@ async function oneRowInEachColumn(tenantId: string): Promise<Record<string, stri
         ? newSecretRef('webhook_key')
         : column === 'adresult.google_sign_in.secret_ref'
           ? newSecretRef('google_ads_pick')
-          : ref();
+          : column === 'ai.provider_key.secret_ref'
+            ? newSecretRef('ai_provider_key')
+            : ref();
     const [text, values] = make(x);
     await root.query(text, values);
     r[column] = x;
