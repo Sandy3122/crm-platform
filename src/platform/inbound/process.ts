@@ -516,12 +516,14 @@ async function processGallabox(
       await enqueueConsentMirror(s.tx, bus.registry, clock, row.id, s.correlationId);
   }
 
-  // the message on its staff thread (M4-08): the text only for a text message (a button or list reply is a code the
-  // keyword rule reads, not a message body); the patient's time; a retried entry adds nothing (provider id)
+  // the message on its staff thread (M4-08): the text of a text message, or the caption of a photo, video or file
+  // (M15-WA-M: the customer's own words, kept and erased exactly as a text); a button or list reply is a code the keyword
+  // rule reads, not a message body. The patient's time; a retried entry adds nothing (provider id). The kind of a message
+  // that is not text ("Photo", "Voice note") has no column yet (needs a migration; M15-WA-M in docs/build/TASKS-M15.md).
   const recorded = await port.recordMessage({
     ...call,
     conversationId: thread.conversationId,
-    body: event.messageType === 'text' ? (event.text ?? null) : null,
+    body: event.messageType === 'text' ? (event.text ?? null) : (event.content?.caption ?? null),
     providerMessageId: event.providerMessageId,
     sentAt,
   });

@@ -10,6 +10,28 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { parkedIdentifier } from './limits.ts';
 import type { ContactRef, MessageStatus } from './types.ts';
 
+/**
+ * M15-WA-M: what a received message that is not plain text carries, in words a chat line can name. Provider-neutral; the
+ * adapter fills it. No media id, link or bytes.
+ */
+export type MessageContentKind =
+  | 'image'
+  | 'voice'
+  | 'audio'
+  | 'video'
+  | 'document'
+  | 'sticker'
+  | 'location'
+  | 'contacts'
+  | 'reply';
+export interface MessageContent {
+  readonly kind: MessageContentKind;
+  /** the words sent with a photo, a video or a file (Meta allows 1,024 characters; over 4,096 reads as none) */
+  readonly caption?: string;
+  /** a file's name as the sender's phone gave it, cleaned like a profile name, at most 255 characters */
+  readonly fileName?: string;
+}
+
 export type InboundEvent =
   | {
       readonly kind: 'message_received';
@@ -28,7 +50,7 @@ export type InboundEvent =
       readonly profileName: string | undefined;
       /** A click-to-WhatsApp ad referral: whitelisted string fields only, or undefined. */
       readonly referral: Readonly<Record<string, string>> | undefined;
-      /** The provider's own message type, for example `text`. Anything but text is handled by M4-05. */
+      /** The provider's own message type, for example `text` or `image` (M4-05; see `content` for what a chat line shows). */
       readonly messageType: string;
       readonly text: string | undefined;
       /**
@@ -38,6 +60,8 @@ export type InboundEvent =
        * message, and for a tap whose payload is the provider's or the template's own.
        */
       readonly replyPayload: string | undefined;
+      /** M15-WA-M: the kind of a message that is not plain text, with its caption and file name; undefined for text */
+      readonly content: MessageContent | undefined;
       readonly at: Date | undefined;
     }
   | {

@@ -13,7 +13,7 @@
 // documented Gallabox example carries one, M4-05).
 //
 // This function never throws and never copies a body into an error: a bad body gives `unrecognised` with a fixed code.
-import type { InboundEvent } from './inbound.ts';
+import type { InboundEvent, MessageContent } from './inbound.ts';
 import type { ContactRef, MessageStatus } from './types.ts';
 
 type Obj = Record<string, unknown>;
@@ -35,7 +35,11 @@ const STATUS: ReadonlyMap<string, MessageStatus> = new Map<string, MessageStatus
   ['error', 'failed'],
 ]);
 
-/** The message types a patient can send us. Anything else is parked until it is handled on purpose (M4-05). */
+/**
+ * The message types a customer can send us. Anything else (a reaction, an edited message or poll, which Meta sends as
+ * `unsupported`, an order, a system notice, a type with no name) is parked as `unsupported_type` until it is handled on
+ * purpose (M4-05; kept so by M15-WA-M).
+ */
 const MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'text',
   'image',
@@ -101,12 +105,15 @@ function textOf(messageType: string, wa: Obj): string | undefined {
   return undefined;
 }
 
-function profileName(contact: unknown): string | undefined {
-  if (!isObj(contact) || typeof contact.name !== 'string') return undefined;
-  // Control characters, the invisible characters that reorder or hide text (bidi marks and overrides, zero-width, line
-  // and paragraph separators, byte order mark) become spaces, and a leading =, +, - or @ is dropped so the name can never
-  // be read as a formula when it is exported to a spreadsheet.
-  const spaced = contact.name.replace(
+/**
+ * A short line of text from a person (a profile name, a file name): control characters and the invisible characters that
+ * reorder or hide text (bidi marks and overrides, zero-width, line and paragraph separators, byte order mark) become
+ * spaces, and a leading =, +, - or @ is dropped so it can never be read as a formula when it is exported to a
+ * spreadsheet. Undefined when nothing is left or it is longer than `max` (nothing is cut and guessed).
+ */
+function cleanLine(v: unknown, max: number): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const spaced = v.replace(
     // biome-ignore lint/suspicious/noControlCharactersInRegex: removing control characters is the point
     /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
     ' ',
@@ -115,7 +122,52 @@ function profileName(contact: unknown): string | undefined {
     .replace(/^[\s=+\-@]+/, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return clean.length > 0 && clean.length <= NAME_MAX ? clean : undefined;
+  return clean.length > 0 && clean.length <= max ? clean : undefined;
+}
+
+function profileName(contact: unknown): string | undefined {
+  return isObj(contact) ? cleanLine(contact.name, NAME_MAX) : undefined;
+}
+
+const CAPTION_MAX = 4096;
+const FILE_NAME_MAX = 255;
+
+/**
+ * M15-WA-M (owner, 2027-01-01): what a message that is not plain text carries, in the words a chat line needs ("Photo",
+ * "Voice note", "File: <name>", with the caption). Read from Meta's message object, which Gallabox's `whatsapp` object
+ * follows (its only documented inbound example, and its send bodies, use Meta's type names): `image`, `video` and
+ * `document` have `caption`; `document` has `filename` (Meta) and we also accept `fileName` (Gallabox's own camelCase
+ * style, NOT documented for inbound); `audio.voice` is true for a voice note (Meta; a body without it reads as audio).
+ * Nothing else is read: no media id, link, hash or size (a media link is signed and short-lived; downloading media is a
+ * follow-up). The caption and the file name are the person's own words: personal data, never logged.
+ */
+function contentOf(messageType: string, wa: Obj): MessageContent | undefined {
+  const media = isObj(wa[messageType]) ? (wa[messageType] as Obj) : {};
+  const caption =
+    typeof media.caption === 'string' && media.caption.trim() !== ''
+      ? str(media.caption, CAPTION_MAX)
+      : undefined;
+  const withCaption = caption !== undefined ? { caption } : {};
+  switch (messageType) {
+    case 'image':
+    case 'video':
+      return { kind: messageType, ...withCaption };
+    case 'document': {
+      const fileName = cleanLine(media.filename, FILE_NAME_MAX) ?? cleanLine(media.fileName, FILE_NAME_MAX);
+      return { kind: 'document', ...withCaption, ...(fileName !== undefined ? { fileName } : {}) };
+    }
+    case 'audio':
+      return { kind: media.voice === true ? 'voice' : 'audio' };
+    case 'sticker':
+    case 'location':
+    case 'contacts':
+      return { kind: messageType };
+    case 'button':
+    case 'interactive':
+      return { kind: 'reply' };
+    default:
+      return undefined; // a text message: its words are `text`
+  }
 }
 
 /**
@@ -197,6 +249,7 @@ export function parseGallaboxInbound(body: unknown): InboundEvent {
       messageType,
       text,
       replyPayload: replyPayloadOf(messageType, wa),
+      content: contentOf(messageType, wa),
       at: parseGallaboxTime(wa.time),
     };
   }
