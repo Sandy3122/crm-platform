@@ -4,7 +4,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, etagOf, unwrap } from '@/api/client';
 import { ApiError, isForbidden } from '@/api/errors';
-import type { components } from '@/api/schema.gen';
+import type { components, paths } from '@/api/schema.gen';
 import { useCursorList } from '@/records/hooks';
 
 type S = components['schemas'];
@@ -19,10 +19,13 @@ const PAGE = 30;
 /** The inbox is a live view: the list and the open thread are read again this often (ms) while the tab is visible. */
 export const POLL_MS = 20_000;
 
-/** The list of one tab. The cursor stays in memory; `all` sends no filter and the others send exactly one boolean. */
-export function useConversations(filter: Filter) {
+/**
+ * The list of one tab inside one folder (M15-IX). The cursor stays in memory; the tab `all` sends no filter and the others
+ * send exactly one boolean; the folder `all` sends no folder, a chosen one sends `folder` (and a tag its id).
+ */
+export function useConversations(filter: Filter, folder = 'all', tagId: string | null = null) {
   return useCursorList<Conversation>({
-    key: ['conversations', 'list', filter],
+    key: ['conversations', 'list', filter, folder, tagId],
     poll: POLL_MS,
     fetcher: (cursor) =>
       api().GET('/v1/conversations', {
@@ -31,11 +34,14 @@ export function useConversations(filter: Filter) {
             limit: PAGE,
             ...(cursor ? { cursor } : {}),
             ...(filter === 'all' ? {} : { [filter]: true }),
+            ...(folder === 'all' ? {} : { folder: folder as Folder }),
+            ...(tagId ? { tag_id: tagId } : {}),
           },
         },
       }),
   });
 }
+type Folder = NonNullable<NonNullable<paths['/v1/conversations']['get']['parameters']['query']>['folder']>;
 
 export interface ThreadRead {
   record: Conversation;
