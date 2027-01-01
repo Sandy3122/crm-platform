@@ -1250,7 +1250,9 @@ Meta campaign, ad set and ad names of a lead ad's lead instead of the ids.
    worker never caches `/v1`.
 3. **Meta ad names** (M15-L5). `campaign_name`, `adset_name`, `ad_name` asked in the same Graph lead call, kept on
    `inquiry.first_touch` (1 to 400 characters, once), returned by `leadAttributionOf`; the Lead log sheet already shows the name
-   where there is one, else the id. Both sides wait for schema 111.
+   where there is one, else the id. Both sides wait for schema 111. The names can never stop a lead: a read with them that
+   Meta refuses as a permission error (#10, #200-#299) or an invalid request (#100, an unknown field) is asked once more
+   without them and the lead comes in with ids only; the log line `leadads.ad_names_refused` carries the error code only.
 4. **Delete follow-ups.** (e) `change_entry_origin_check` is validated. (d) NOT done: `inquiry.bulk_job` and
    `platform.workflow_run` are exported and restored, their kept names are not exported, and their checks need a name when the
    reference is empty; without `history_label_fallback` a restore would fail. It stays until the export carries the names.
