@@ -40,6 +40,7 @@ import { unknownSender } from './list';
 import { MessageMedia } from './media';
 import { withoutSiteId } from './message-body';
 import { SendsFromLine } from './sending-number';
+import { ThreadInboxControls } from './thread-inbox';
 import {
   deliveryWords,
   detachedWords,
@@ -414,7 +415,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
     setNotice(refusalWords(out.error, { detached }));
   };
 
-  const act = async (kind: Act, membershipId?: string) => {
+  const act = async (kind: Act, membershipId?: string, teamId?: string) => {
     if (actLock.current) return;
     actLock.current = true;
     setActing(true);
@@ -427,7 +428,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
         setNotice(staleWords());
         return;
       }
-      const body = { kind, membershipId: membershipId ?? null };
+      const body = { kind, membershipId: membershipId ?? null, teamId: teamId ?? null };
       const key = actKeys.current.begin(body);
       const header = { 'If-Match': etag, 'Idempotency-Key': key };
       const path = { id };
@@ -435,7 +436,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       if (kind === 'assign')
         result = await api().POST('/v1/conversations/{id}/assign', {
           params: { path, header },
-          body: { membership_id: membershipId ?? '' },
+          // M15-IX: a team alone shares the chat with the team (nobody in it yet); a person alone assigns the person
+          body: teamId ? { team_id: teamId } : { membership_id: membershipId ?? '' },
         });
       else if (kind === 'unassign')
         result = await api().POST('/v1/conversations/{id}/unassign', { params: { path, header } });
@@ -445,7 +447,9 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       if (result.response.ok) {
         actKeys.current.settle('known');
         await reread();
-        if (kind === 'assign')
+        if (kind === 'assign' && teamId)
+          setAnnouncement(t('inbox.announce.assignedTeam', 'Conversation shared with the team'));
+        else if (kind === 'assign')
           setAnnouncement(
             membershipId === me
               ? t('inbox.announce.assignedMe', 'Conversation assigned to you')
@@ -525,7 +529,9 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       ? t('inbox.assigned.other', 'Assigned to {who}', {
           who: members.find((m) => m.id === assignee)?.email ?? t('inbox.assigned.colleague', 'a colleague'),
         })
-      : t('inbox.assigned.nobody', 'Not assigned');
+      : thread.assignee_team_id
+        ? t('inbox.assigned.team', 'Waiting in a team')
+        : t('inbox.assigned.nobody', 'Not assigned');
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -558,6 +564,11 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
           {assignedWord}
         </p>
         <WebsiteMatchLine match={thread.website_match} returning={returningOf(thread)} />
+        <ThreadInboxControls
+          thread={thread}
+          acting={acting}
+          onAssignTeam={(teamId) => void act('assign', undefined, teamId)}
+        />
         <div className="flex flex-wrap items-center gap-2">
           {me !== null && !assignedToMe ? (
             <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('assign', me)}>
@@ -582,7 +593,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
-          {assignee ? (
+          {assignee || thread.assignee_team_id ? (
             <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('unassign')}>
               {t('inbox.unassign', 'Unassign')}
             </Button>
