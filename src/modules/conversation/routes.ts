@@ -62,6 +62,7 @@ import {
   listContactPoints,
 } from '../contact/index.ts';
 import { leadLabelsForViewer } from '../inquiry/index.ts';
+import { type AttachmentRecord, takeAttachment } from './attachments.ts';
 import {
   type AssigneeCheck,
   assignConversation,
@@ -93,8 +94,10 @@ import {
   tagsOf,
 } from './inbox.ts';
 import { registerInboxRoutes } from './inbox-routes.ts';
-import { storedMediaOf } from './media.ts';
-import { inboxReady } from './ready.ts';
+import { mediaKeyOf, storedMediaOf } from './media.ts';
+import { mentionedIn } from './notes.ts';
+import { registerNotesRoutes } from './notes-routes.ts';
+import { inboxReady, notesReady, requireNotes } from './ready.ts';
 import { chatMarksOf } from './visit.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -163,6 +166,7 @@ const conversationSchema = {
     // M15-IX (schema 114; left out below it): the team, the caller's pin, the chat's tags and the last message's preview
     assignee_team_id: { type: ['string', 'null'] },
     pinned: { type: 'boolean' },
+    mentioned: { type: 'boolean' },
     tag_ids: { type: 'array', items: { type: 'string' } },
     last_message_preview: {
       type: 'object',
@@ -255,6 +259,8 @@ const emptyBody = (body: unknown): null => {
 };
 /** WhatsApp's own limit for a text message */
 const REPLY_TEXT_MAX = 4096;
+/** WhatsApp's limit for the words under a photo, video or file */
+const CAPTION_MAX = 1024;
 
 const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
@@ -345,7 +351,13 @@ interface InboxFacts {
   /** present only when the caller may read the Contact's name */
   contactName: string | undefined;
   /** M15-IX (schema 114 only): the caller's pin, the chat's tags, and the preview when the business shows it */
-  inbox?: { pinned: boolean | undefined; tagIds: string[]; preview: Preview | undefined };
+  inbox?: {
+    pinned: boolean | undefined;
+    tagIds: string[];
+    preview: Preview | undefined;
+    /** M15-IX group B (schema 115, a person only): the chat has a note naming the caller that they have not read */
+    mentioned?: boolean;
+  };
 }
 
 const present = (r: ConversationRecord, f?: InboxFacts) => ({
@@ -375,6 +387,7 @@ const present = (r: ConversationRecord, f?: InboxFacts) => ({
           ? {
               assignee_team_id: r.assigneeTeamId,
               ...(f.inbox.pinned !== undefined ? { pinned: f.inbox.pinned } : {}),
+              ...(f.inbox.mentioned !== undefined ? { mentioned: f.inbox.mentioned } : {}),
               tag_ids: f.inbox.tagIds,
               ...(f.inbox.preview !== undefined ? { last_message_preview: f.inbox.preview } : {}),
             }
@@ -567,6 +580,8 @@ export function registerConversationRoutes(
     const inbox = await inboxReady(p.tx);
     const me = p.principal.kind === 'membership' ? p.principal.id : null;
     const pins = inbox && me !== null ? await pinnedOf(p.tx, me, ids) : undefined;
+    const mentions =
+      inbox && me !== null && (await notesReady(p.tx)) ? await mentionedIn(p.tx, me, ids) : undefined;
     const tags = inbox ? await tagsOf(p.tx, ids) : undefined;
     // PADR-109 (owner 2027-01-01): a list row's preview text for every STAFF member who sees the row; lists only (withNames).
     // A service client (an API integration) never read message text before and does not now: it gets the kind only. So does
@@ -599,6 +614,7 @@ export function registerConversationRoutes(
           ? {
               inbox: {
                 pinned: pins ? pins.has(r.id) : undefined,
+                ...(mentions ? { mentioned: mentions.has(r.id) } : {}),
                 tagIds: tags?.get(r.id) ?? [],
                 preview: previews?.get(r.id),
               },
@@ -752,11 +768,16 @@ export function registerConversationRoutes(
         if (qy.mine && p.principal.kind !== 'membership') return none;
         if (qy.held && qy.identity_state !== undefined && qy.identity_state !== 'held_for_staff') return none;
         const identityState = qy.held ? 'held_for_staff' : qy.identity_state;
-        // M15-IX folders: mentions finds nothing until notes exist; below schema 114 the new filters find nothing
+        // M15-IX folders: below schema 114 the new filters find nothing; Mentions (group B) below schema 115
         const folder = qy.folder;
         const newFilters = folder !== undefined || qy.team_id !== undefined || qy.tag_id !== undefined;
-        if (folder === 'mentions' || (newFilters && !(await inboxReady(p.tx)))) return none;
-        if ((folder === 'mine' || folder === 'pinned') && p.principal.kind !== 'membership') return none;
+        if (newFilters && !(await inboxReady(p.tx))) return none;
+        if (folder === 'mentions' && !(await notesReady(p.tx))) return none;
+        if (
+          (folder === 'mine' || folder === 'pinned' || folder === 'mentions') &&
+          p.principal.kind !== 'membership'
+        )
+          return none;
         const folderStatus =
           folder === 'unassigned' || folder === 'mine' || folder === 'open'
             ? ('open' as const)
@@ -777,6 +798,7 @@ export function registerConversationRoutes(
           ...(qy.unassigned || folder === 'unassigned' ? { unassigned: true } : {}),
           ...(qy.needs_reply ? { needsReply: true } : {}),
           ...(folder === 'pinned' ? { pinnedBy: p.principal.id } : {}),
+          ...(folder === 'mentions' ? { mentionedBy: p.principal.id } : {}),
           ...(qy.team_id ? { teamId: qy.team_id } : {}),
           ...(qy.tag_id ? { tagId: qy.tag_id } : {}),
         });
@@ -1219,6 +1241,8 @@ export function registerConversationRoutes(
     template_name?: string;
     language?: string;
     body_values?: Record<string, string>;
+    /** M15-IX group B (PADR-111): a photo or file the caller uploaded for this chat; `text` is then its caption */
+    attachment_id?: string;
   }
   app.post<{ Params: { id: string }; Body: ReplyBody }>(
     '/v1/conversations/:id/reply',
@@ -1236,6 +1260,7 @@ export function registerConversationRoutes(
               maxProperties: 50,
               additionalProperties: { type: 'string', maxLength: 1024 },
             },
+            attachment_id: BODY_ID,
           },
         },
         response: { 202: replySchema },
@@ -1245,29 +1270,56 @@ export function registerConversationRoutes(
       const r = await pipeline.runWrite(req, async (p) => {
         const cur = await manageable(p, req, req.params.id);
         const b = req.body ?? {};
-        const isText = b.text !== undefined;
+        const isFile = b.attachment_id !== undefined;
+        const isText = b.text !== undefined && !isFile;
         const isTemplate =
           b.template_name !== undefined || b.language !== undefined || b.body_values !== undefined;
-        if (isText === isTemplate) bad('body', 'text_or_template');
+        if (isFile && isTemplate) bad('body', 'text_or_template');
+        if (!isFile && isText === isTemplate) bad('body', 'text_or_template');
         if (isText && (b.text ?? '').trim().length === 0) bad('text', 'required');
+        // M15-IX group B (PADR-111): a staff file is the caller's own upload on this chat (404 otherwise), sent inside the window
+        // only (the send path refuses it `outside_window` as a text); its caption is the text, none for audio
+        if (isFile) {
+          if (p.principal.kind !== 'membership') throw new ProblemError('forbidden');
+          await requireNotes(p.tx);
+          if (b.text !== undefined && (b.text.trim().length === 0 || b.text.length > CAPTION_MAX))
+            bad('text', 'invalid');
+        }
         if (isTemplate && (b.template_name === undefined || b.language === undefined))
           bad(b.template_name === undefined ? 'template_name' : 'language', 'required');
-        const field = isText ? 'text' : 'template_name';
+        const field = isFile ? 'attachment_id' : isText ? 'text' : 'template_name';
         const sendPath = deps.sendPath;
         if (!sendPath) throw new Error('conversation reply: no send path wired');
         const ch = (await threadChannelsOf(p.tx, [cur.id])).get(cur.id);
         if (!ch) bad(field, 'no_connection');
         const channel = ch as ThreadChannel;
-        const content: OutboundContent = isText
-          ? { kind: 'text', body: b.text as string }
-          : {
-              kind: 'template',
-              templateName: b.template_name as string,
-              language: b.language as string,
-              bodyValues: b.body_values ?? {},
-            };
         // the sender before the Contact and the thread, in the order an erasure takes them (M12-21)
         await lockSender(p.tx, channel.contactWaId);
+        // the upload after the sender lock, as an erasure deletes it (M15-IX group B)
+        const file: AttachmentRecord | undefined = isFile
+          ? await takeAttachment(p.tx, {
+              conversationId: cur.id,
+              id: b.attachment_id,
+              uploader: p.principal.id,
+            })
+          : undefined;
+        if (file?.kind === 'audio' && b.text !== undefined) bad('text', 'caption_not_allowed');
+        const content: OutboundContent = file
+          ? {
+              kind: 'media',
+              media: file.kind,
+              fileKey: mediaKeyOf(file.id),
+              mimeType: file.mime,
+              ...(b.text !== undefined ? { caption: b.text } : {}),
+            }
+          : isText
+            ? { kind: 'text', body: b.text as string }
+            : {
+                kind: 'template',
+                templateName: b.template_name as string,
+                language: b.language as string,
+                bodyValues: b.body_values ?? {},
+              };
         // the outbound message on the thread, recorded with its send attempt: the text a staff member wrote (a template
         // has no free text of ours); its provider id stays empty (the stored id can only ever be cleared, 000026).
         // The send leaves from the thread's OWN connection or not at all: a thread moved to a Location that another
@@ -1275,10 +1327,14 @@ export function registerConversationRoutes(
         const m = await recordReply(
           ctxOf(req, p),
           cur.id,
-          { body: isText ? (b.text as string) : null, sentAt: clock.now() },
+          {
+            body: isText || (file && b.text !== undefined) ? (b.text as string) : null,
+            sentAt: clock.now(),
+            ...(file ? { file: { id: file.id, kind: file.kind, mime: file.mime, bytes: file.bytes } } : {}),
+          },
           async () => {
             const sent = await sendPath.requestSend(p.tx, {
-              category: isText ? 'reply' : 'transactional',
+              category: isText || file ? 'reply' : 'transactional',
               locationId: cur.locationId,
               connectionId: channel.connectionId,
               ...(cur.contactId !== null && cur.identityState === 'resolved'
@@ -1454,5 +1510,15 @@ export function registerConversationRoutes(
     manageable,
     mayViewIn,
     ...(deps.staffEmails ? { staffEmails: deps.staffEmails } : {}),
+  });
+  // M15-IX group B: internal notes with mentions, quick replies and the upload of a photo or file to send
+  registerNotesRoutes(app, pipeline, {
+    clock,
+    ctxOf,
+    visible,
+    manageable,
+    locationsOf,
+    mayViewIn,
+    files: deps.files,
   });
 }
