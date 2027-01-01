@@ -215,9 +215,9 @@ function placeLabel(place: Place, names: Map<string, string>): string {
 }
 
 /**
- * Cancel invite (M15-DEL3, PADR-107 point 10): DELETE /v1/memberships/invites/{id}. The member list does not say whose
- * invite is still waiting, so the action is on every active person and the server's 404 ("nothing pending") is said in
- * words. A person who never joined leaves the list with it.
+ * Cancel invite (M15-DEL3, PADR-107 point 10): DELETE /v1/memberships/invites/{id}. Shown only where the member list says
+ * an invite is waiting (`invite_pending`, M15-DEL-F); a 404 (cancelled or used in the meantime) is still said in words. A
+ * person who never joined leaves the list with it.
  */
 function CancelInvite({ member, who }: { member: Member; who: string }) {
   const [open, setOpen] = useState(false);
@@ -230,7 +230,7 @@ function CancelInvite({ member, who }: { member: Member; who: string }) {
       error.status === 404
         ? t(
             'settings.team.cancelInvite.none',
-            'No invite is waiting for this person: they have joined already, or the invite was cancelled before.',
+            'No invite is waiting for this person any more: they have just joined, or the invite was cancelled.',
           )
         : error.status === 403
           ? t(
@@ -294,7 +294,7 @@ function RowActions({ member }: { member: Member }) {
             : t('settings.team.editRoles', 'Roles')}
         </Button>
       ) : null}
-      {active ? <CancelInvite member={member} who={who} /> : null}
+      {member.invite_pending ? <CancelInvite member={member} who={who} /> : null}
       {active ? (
         <Button variant="ghost" size="sm" onPress={() => setConfirming(true)}>
           {t('settings.team.deactivate', 'Deactivate')}
