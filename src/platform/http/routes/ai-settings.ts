@@ -16,6 +16,7 @@
 // and per business. Below schema 116 every route answers 503 schema_out_of_range. Nothing here logs a key or a text.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
+  AI_ALL_OFF,
   AI_JOBS,
   AI_PROVIDERS,
   type AiJob,
@@ -46,6 +47,7 @@ import {
   saveAiSettings,
 } from '../../ai/index.ts';
 import type { Clock } from '../../clock/index.ts';
+import { messageBodiesEverywhere } from '../../policy/index.ts';
 import type { Pipeline, PipelineContext } from '../auth.ts';
 import { IDEMPOTENCY_HEADER, readKey } from '../idempotency.ts';
 import { ProblemError } from '../problems.ts';
@@ -188,6 +190,17 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
     await requireAi(p.tx);
     return { tenantId: p.principal.tenantId, membershipId: p.principal.id };
   };
+  /**
+   * PADR-110 point 11 note (2027-01-02): what lets customers' messages reach a vendor (a key saved or replaced, the automatic
+   * reply or a job turned on) also needs the message bodies for the whole business, so `ai.assistant.manage` alone never opens
+   * the text indirectly. Reading the set-up and turning things off stay with `ai.assistant.manage`.
+   */
+  const bodiesEverywhere = async (p: PipelineContext): Promise<void> => {
+    if (!messageBodiesEverywhere(await p.access.grants()))
+      throw new ProblemError('forbidden', {
+        errors: [{ field: 'permission', code: 'message_bodies_required' }],
+      });
+  };
   const aiOf = (): AiService => {
     if (!deps.ai) throw new ProblemError('database_unavailable');
     return deps.ai;
@@ -199,13 +212,7 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
   };
   /** The operator's switches, read outside any transaction (never nested in the request's). Off when unknown. */
   const platformState = async (): Promise<AiPlatformState> => {
-    const s = await deps.ai?.switches.state();
-    return (
-      s ?? {
-        platformOn: false,
-        providers: Object.fromEntries(AI_PROVIDERS.map((p) => [p, false])) as Record<AiProvider, boolean>,
-      }
-    );
+    return (await deps.ai?.switches.state()) ?? AI_ALL_OFF;
   };
 
   const jobWarnings = (
@@ -273,6 +280,7 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
           if (!f) bad(k, 'unknown');
           (patch as Record<string, unknown>)[f as string] = v;
         }
+        if (patch.autoReplyEnabled === true) await bodiesEverywhere(p);
         try {
           const s = await saveAiSettings(p.tx, patch, {
             membershipId: who.membershipId,
@@ -299,7 +307,7 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
           required: ['key', 'accept_disclosure'],
           additionalProperties: NOTHING,
           properties: {
-            key: { type: 'string', minLength: 8, maxLength: 512 },
+            key: { type: 'string', minLength: 20, maxLength: 512 },
             accept_disclosure: { type: 'boolean', const: true },
           },
         },
@@ -308,6 +316,7 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
     async (req, reply) => {
       const who = await pipeline.run(req, async (p) => {
         const m = await manager(p);
+        await bodiesEverywhere(p);
         providerOf(req);
         // never the value in the problem: the schema's paths and keywords only
         if (req.validationError) throw invalid(req.validationError);
@@ -328,6 +337,7 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
         (fn) =>
           pipeline.run(req, async (p) => {
             await manager(p);
+            await bodiesEverywhere(p);
             return fn(p.tx);
           }),
         secrets,
@@ -420,6 +430,7 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
         jobOf();
         if (req.validationError) throw invalid(req.validationError);
         if (!isModelId(req.body.model)) bad('model', 'invalid');
+        if (req.body.enabled === true) await bodiesEverywhere(p);
         deps.limiter?.aiCall(m.tenantId, m.membershipId);
         return m;
       });
@@ -440,6 +451,7 @@ export function registerAiSettingsRoutes(app: FastifyInstance, deps: AiSettingsR
       const state = await platformState();
       const r = await pipeline.runWrite(req, async (p) => {
         const m = await manager(p);
+        if (enabled) await bodiesEverywhere(p);
         const saved = await saveAiJob(
           p.tx,
           job,
