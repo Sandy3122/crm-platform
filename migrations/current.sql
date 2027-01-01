@@ -38,7 +38,9 @@ create table if not exists conversation.note (
   primary key (tenant_id, id),
   foreign key (tenant_id, conversation_id) references conversation.conversation (tenant_id, id),
   foreign key (tenant_id, author_membership_id) references iam.membership (tenant_id, id),
-  constraint note_deleted_has_no_body check ((body is null) = (deleted_at is not null))
+  constraint note_deleted_has_no_body check ((body is null) = (deleted_at is not null)),
+  -- what a mention's foreign key names, so a mention's chat is always its note's chat
+  constraint note_chat_uq unique (tenant_id, id, conversation_id)
 );
 create index if not exists note_conversation_idx on conversation.note (tenant_id, conversation_id, created_at, id);
 create index if not exists note_author_idx on conversation.note (tenant_id, author_membership_id);
@@ -52,10 +54,27 @@ create table if not exists conversation.note_mention (
   created_at      timestamptz not null,
   read_at         timestamptz,
   primary key (tenant_id, note_id, membership_id),
-  foreign key (tenant_id, note_id) references conversation.note (tenant_id, id),
+  -- the note AND its chat: a mention can never name another chat than its note's
+  constraint note_mention_note_fk foreign key (tenant_id, note_id, conversation_id)
+    references conversation.note (tenant_id, id, conversation_id),
   foreign key (tenant_id, membership_id) references iam.membership (tenant_id, id),
   foreign key (tenant_id, conversation_id) references conversation.conversation (tenant_id, id)
 );
+-- re-runnable: a database that applied an earlier draft of this file gets the same two constraints (and loses the draft's
+-- note-only foreign key)
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conrelid = 'conversation.note'::regclass and conname = 'note_chat_uq') then
+    alter table conversation.note add constraint note_chat_uq unique (tenant_id, id, conversation_id);
+  end if;
+  if not exists (select 1 from pg_constraint
+                  where conrelid = 'conversation.note_mention'::regclass and conname = 'note_mention_note_fk') then
+    alter table conversation.note_mention drop constraint if exists note_mention_tenant_id_note_id_fkey;
+    alter table conversation.note_mention add constraint note_mention_note_fk foreign key (tenant_id, note_id, conversation_id)
+      references conversation.note (tenant_id, id, conversation_id);
+  end if;
+end
+$$;
 create index if not exists note_mention_unread_idx on conversation.note_mention (tenant_id, membership_id, conversation_id)
   where read_at is null;
 create index if not exists note_mention_conversation_idx on conversation.note_mention (tenant_id, conversation_id);
@@ -65,12 +84,14 @@ create index if not exists note_mention_conversation_idx on conversation.note_me
 create or replace function conversation.note_guard() returns trigger
   language plpgsql set search_path = pg_catalog as $$
 begin
-  if old.deleted_at is not null and (new.deleted_at is distinct from old.deleted_at or new.body is not null) then
+  if old.deleted_at is not null and (new.deleted_at is distinct from old.deleted_at or new.body is not null
+                                     or new.edited_at is distinct from old.edited_at) then
     raise exception 'a deleted note stays deleted' using errcode = '23514';
   end if;
   return new;
 end
 $$;
+revoke all on function conversation.note_guard() from public;
 drop trigger if exists note_guard on conversation.note;
 create trigger note_guard before update of body, edited_at, deleted_at on conversation.note
   for each row execute function conversation.note_guard();
