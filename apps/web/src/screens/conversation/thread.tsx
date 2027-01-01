@@ -6,7 +6,16 @@
 // as `bad_request` with `errors[0].code`, which must be said in words (words.ts), and an assign or resolve carries the live
 // ETag of the thread at the moment of the press, so the next try after a 412 sends the new one.
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarPlus, Clock, Ellipsis, Lock, Send, UserRoundSearch } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarPlus,
+  type Clock,
+  Ellipsis,
+  Lock,
+  PanelRight,
+  Send,
+  UserRoundSearch,
+} from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import { ApiError, apiErrorFrom, problemMessage } from '@/api/errors';
@@ -25,8 +34,10 @@ import { useLocations } from '@/records/lookups';
 import { lower, t } from '@/records/t';
 import { returningOf, WebsiteMatchLine } from '@/records/website-match';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
-import { nowMs, useNow } from '../calendar/clock';
+import { nowMs } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
+import { ComposerTools, useCaretInsert } from './composer-tools';
+import { customerPanelTitle } from './customer-panel';
 import {
   isRefused,
   type Member,
@@ -40,6 +51,7 @@ import { unknownSender } from './list';
 import { MessageMedia } from './media';
 import { withoutSiteId } from './message-body';
 import { SendsFromLine } from './sending-number';
+import { WindowChip } from './window-chip';
 import {
   deliveryWords,
   detachedWords,
@@ -50,7 +62,6 @@ import {
   refusalCode,
   refusalWords,
   staleWords,
-  timeLeftWords,
 } from './words';
 
 // the three overlays are chunks of their own, loaded when their button is pressed
@@ -127,19 +138,15 @@ function useWindowOpen(open: boolean, expiresAt: string | null | undefined): boo
   return open && !expired;
 }
 
-function WindowLine({ open, expiresAt }: { open: boolean; expiresAt: string | null | undefined }) {
-  const now = useNow();
-  if (!open) {
-    return (
-      <StatusLine tone="warning" state="window-closed" icon={Lock} iconName="Lock">
-        {t('inbox.window.closed', 'Reply window closed. Only a template can be sent.')}
-      </StatusLine>
-    );
-  }
-  const left = expiresAt ? (Date.parse(expiresAt) - now) / 60_000 : 0;
+/** The closed window as a banner above the messages (the open window is the chip beside the name: window-chip.tsx). */
+function WindowLine({ open }: { open: boolean }) {
+  if (open) return null;
   return (
-    <StatusLine tone="success" state="window-open" icon={Clock} iconName="Clock">
-      {t('inbox.window.open', 'Reply window open, {left}', { left: timeLeftWords(left) })}
+    <StatusLine tone="warning" state="window-closed" icon={Lock} iconName="Lock">
+      <p>{t('inbox.window.closed', 'Reply window closed. Only a template can be sent.')}</p>
+      <p className="text-[color:var(--color-muted)]">
+        {t('inbox.window.closed.how', 'Use "Send a template" under the message box.')}
+      </p>
     </StatusLine>
   );
 }
@@ -303,15 +310,19 @@ export interface ThreadProps {
   membersAvailable: boolean;
   me: string | null;
   onBack: () => void;
+  /** the customer panel beside the thread (screen.tsx): shown or not, and the press that shows or hides it */
+  customer?: { open: boolean; controls: string | undefined; onToggle: () => void };
 }
 
-export function Thread({ id, name, members, membersAvailable, me, onBack }: ThreadProps) {
+export function Thread({ id, name, members, membersAvailable, me, onBack, customer }: ThreadProps) {
   const queryClient = useQueryClient();
   const read = useThread(id);
   const locations = useLocations();
   const heading = useRef<HTMLHeadingElement>(null);
   const hintId = useId();
   const [text, setText] = useState('');
+  const composerBox = useRef<HTMLTextAreaElement>(null);
+  const emoji = useCaretInsert(composerBox, text, setText);
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [acting, setActing] = useState(false);
@@ -545,10 +556,25 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
           >
             {name || pickedName || unknownSender()}
           </h2>
+          <WindowChip open={windowOpen} expiresAt={thread.window_expires_at} />
           {thread.opted_out ? (
             <Badge variant="warning">{t('inbox.badge.optedOut', 'Opted out of marketing')}</Badge>
           ) : null}
           {closed ? <Badge variant="secondary">{t('inbox.badge.resolved', 'Resolved')}</Badge> : null}
+          {customer ? (
+            <Button
+              size="icon"
+              variant="ghost"
+              data-action="customer-panel"
+              aria-label={customerPanelTitle()}
+              aria-expanded={customer.open}
+              aria-controls={customer.controls}
+              className="ms-auto size-8"
+              onPress={customer.onToggle}
+            >
+              <Icon icon={PanelRight} name="PanelRight" className="size-4 rtl:-scale-x-100" />
+            </Button>
+          ) : null}
         </div>
         <p
           ref={assignedLine}
@@ -658,7 +684,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
         </div>
       ) : null}
 
-      <WindowLine open={windowOpen} expiresAt={thread.window_expires_at} />
+      <WindowLine open={windowOpen} />
       <SendsFromLine locationId={thread.location_id} channel={thread.channel} />
       <p data-announce role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         <span key={announced.n}>{announced.text}</span>
@@ -700,39 +726,45 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
           void sendText();
         }}
       >
-        <Textarea
-          aria-label={t('inbox.composer', 'Message')}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          disabled={!canSend}
-          aria-describedby={windowOpen || detached ? undefined : reasonId}
-          rows={2}
-          className="min-h-16"
-        />
+        {/* the message box on top and its tools under it, in one frame (M15-IX-7) */}
+        <div className="flex flex-col rounded-[var(--radius-panel)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)]">
+          <Textarea
+            ref={composerBox}
+            aria-label={t('inbox.composer', 'Message')}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={!canSend}
+            aria-describedby={windowOpen || detached ? undefined : reasonId}
+            rows={2}
+            className="min-h-16 resize-none rounded-b-none border-0 shadow-none"
+          />
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--color-line)] px-2 py-1.5">
+            <ComposerTools
+              canType={canSend}
+              templateFirst={!windowOpen}
+              templateDisabled={detached}
+              onTemplate={() => setTemplates({ reason: null })}
+              onEmojiOpen={emoji.remember}
+              onEmoji={emoji.insert}
+              onEmojiDone={emoji.refocus}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant={windowOpen ? 'default' : 'outline'}
+              className="ms-auto"
+              isDisabled={!canSend || sending || text.trim() === ''}
+            >
+              <Icon icon={Send} name="Send" className="size-4 rtl:-scale-x-100" />
+              {t('inbox.send', 'Send')}
+            </Button>
+          </div>
+        </div>
         {windowOpen || detached ? null : (
           <p id={reasonId} className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
             {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
           </p>
         )}
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            // with the window closed a template is the only way to write: it is the main button then
-            variant={windowOpen ? 'outline' : 'default'}
-            data-action="send-template"
-            isDisabled={detached}
-            onPress={() => setTemplates({ reason: null })}
-          >
-            {t('inbox.sendTemplate', 'Send a template')}
-          </Button>
-          <Button
-            type="submit"
-            variant={windowOpen ? 'default' : 'outline'}
-            isDisabled={!canSend || sending || text.trim() === ''}
-          >
-            <Icon icon={Send} name="Send" className="size-4 rtl:-scale-x-100" />
-            {t('inbox.send', 'Send')}
-          </Button>
-        </div>
       </form>
 
       {templates ? (

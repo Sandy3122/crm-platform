@@ -1,11 +1,13 @@
 // The shared inbox (M4-09): the list of conversations on the inline-start side, the chosen thread beside it; on a phone one
 // pane at a time with a back control. A lazy module (routes.ts): nothing of it is in the first load.
+// M15-IX-7: a third pane on the inline-end side, the customer panel, that the thread's header can hide and show again; on a
+// narrower screen the same panel opens as a drawer from that side instead.
 //
 // Privacy (PADR-070 §7): the chosen conversation is React state (an id and the name of the row, in memory); the address is
 // always /inbox, the page title is the fixed one, and nothing of a message, a name or a number is stored by the browser.
 import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
-import { Lock, WifiOff } from 'lucide-react';
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { Lock, WifiOff, X } from 'lucide-react';
+import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useSession } from '@/api/session';
 import { RecordPage } from '@/components/patterns/record-page';
 import {
@@ -15,10 +17,13 @@ import {
   EmptyStateTitle,
 } from '@/components/ui/empty-state';
 import { Icon } from '@/components/ui/icon';
+import { SheetClose, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 import { label } from '@/nav/labels';
 import { ListHeader } from '@/records/display';
 import { t } from '@/records/t';
+import { useMediaQuery } from '../calendar/clock';
+import { CustomerPanel, customerPanelTitle } from './customer-panel';
 import {
   type Conversation,
   type Filter,
@@ -89,6 +94,17 @@ function Inbox() {
   const me = useMyMembership();
   const { members, available } = useMembers();
   const online = useSyncExternalStore(subscribeOnline, isOnline, () => true);
+  // the customer panel: a pane of its own on a wide screen (shown until the person hides it), a drawer on a narrower one
+  const wide = useMediaQuery('(min-width: 88rem)');
+  const [panelShown, setPanelShown] = useState(true);
+  const [drawer, setDrawer] = useState(false);
+  const panelId = useId();
+  const panelTitleId = useId();
+  const customer = {
+    open: wide ? panelShown : drawer,
+    controls: wide && panelShown ? panelId : undefined,
+    onToggle: () => (wide ? setPanelShown((shown) => !shown) : setDrawer(true)),
+  };
 
   const choose = useCallback((row: Conversation) => {
     setChosen({ id: row.id, name: row.contact_display_name ?? null });
@@ -166,6 +182,7 @@ function Inbox() {
               membersAvailable={available}
               me={me.data ?? null}
               onBack={back}
+              customer={customer}
             />
           ) : (
             <p className="m-auto p-6 text-center text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
@@ -173,7 +190,36 @@ function Inbox() {
             </p>
           )}
         </section>
+        {chosen && wide && panelShown ? (
+          <aside
+            id={panelId}
+            data-pane="customer"
+            aria-labelledby={panelTitleId}
+            className="flex w-72 shrink-0 flex-col overflow-y-auto border-s border-[var(--color-line)]"
+          >
+            <h2
+              id={panelTitleId}
+              className="border-b border-[var(--color-line)] px-4 py-3 text-[length:var(--text-sm)] font-semibold text-[color:var(--color-ink)]"
+            >
+              {customerPanelTitle()}
+            </h2>
+            <CustomerPanel key={chosen.id} conversationId={chosen.id} />
+          </aside>
+        ) : null}
       </div>
+      {chosen && !wide ? (
+        <SheetContent isOpen={drawer} onOpenChange={setDrawer} side="end" className="pb-4">
+          <SheetHeader className="flex-row items-center justify-between gap-2 p-4 pb-2">
+            <SheetTitle className="text-[length:var(--text-base)]">{customerPanelTitle()}</SheetTitle>
+            <SheetClose aria-label={t('form.close', 'Close')} className="size-8">
+              <Icon icon={X} name="X" className="size-4" />
+            </SheetClose>
+          </SheetHeader>
+          <div data-pane="customer">
+            <CustomerPanel key={chosen.id} conversationId={chosen.id} />
+          </div>
+        </SheetContent>
+      ) : null}
     </RecordPage>
   );
 }
