@@ -132,7 +132,7 @@ export const troubles = (): Trouble[] => [
     title: t('whatsapp.tracking.trouble.widget.title', 'A chat widget opens WhatsApp by itself'),
     body: t(
       'whatsapp.tracking.trouble.widget.body',
-      'A chat button from another company may open WhatsApp from its own code. The script watches for that too, but a few widgets cannot be seen. Ask your developer to pass the WhatsApp address through the script’s function for that button.',
+      'A chat button from another provider may open WhatsApp from its own code. The script watches for that too, but a few widgets cannot be seen. Ask your developer to pass the WhatsApp address through the script’s function for that button.',
     ),
   },
   {

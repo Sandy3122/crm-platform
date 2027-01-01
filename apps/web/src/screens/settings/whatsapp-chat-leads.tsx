@@ -19,7 +19,8 @@ type ChatLeads = components['schemas']['WhatsAppChatLeads'];
 
 const leadWord = (): string => lower(entityLabel('inquiry', 'one'));
 
-const title = (): string => t('whatsapp.tracking.chatLeads.title', 'Leads from new chats');
+const title = (): string =>
+  t('whatsapp.tracking.chatLeads.title', '{leads} from new chats', { leads: entityLabel('inquiry', 'many') });
 const label = (): string =>
   t('whatsapp.tracking.chatLeads.label', 'Make a {lead} from new chats', { lead: leadWord() });
 const help = (): string =>

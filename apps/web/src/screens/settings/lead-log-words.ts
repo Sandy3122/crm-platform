@@ -26,7 +26,7 @@ export function sourceKindName(kind: string): string {
     case 'incoming_webhook':
       return t('leadLog.source.webhook', 'Incoming webhook');
     case 'meta_lead_ad':
-      return t('leadLog.source.meta', 'Meta lead ad');
+      return t('leadLog.source.meta', 'Meta ad form');
     case 'whatsapp':
       return t('leadLog.source.whatsapp', 'WhatsApp');
     default:
@@ -37,9 +37,9 @@ export function sourceKindName(kind: string): string {
 export function resultName(result: LogResult): string {
   switch (result) {
     case 'lead_made':
-      return t('leadLog.result.made', 'Lead made');
+      return t('leadLog.result.made', '{lead} made', { lead: entityLabel('inquiry', 'one') });
     case 'lead_linked':
-      return t('leadLog.result.linked', 'Linked to an open lead');
+      return t('leadLog.result.linked', 'Linked to an open {lead}', { lead: leadWord() });
     case 'processing':
       return t('leadLog.result.processing', 'Processing');
     case 'waiting':
@@ -138,7 +138,7 @@ export function stepName(step: string | null): string {
     case 'matching':
       return t('leadLog.step.matching', 'Matching the person');
     case 'creating':
-      return t('leadLog.step.creating', 'Making the lead');
+      return t('leadLog.step.creating', 'Making the {lead}', { lead: leadWord() });
     case 'mapping':
       return t('leadLog.step.mapping', 'Placing the answers');
     case 'provider':
