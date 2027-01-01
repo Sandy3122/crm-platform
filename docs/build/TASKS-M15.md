@@ -1482,9 +1482,9 @@ What was built:
 - IX-8 internal notes. Tables `conversation.note` (text 1-4000, author Membership, edited and deleted marks; a deleted note
   stays deleted, a trigger guards it) and `conversation.note_mention`. Routes: `GET/POST /v1/conversations/{id}/notes`,
   `PUT/DELETE /v1/conversations/{id}/notes/{note_id}` (the author only), `POST /v1/conversations/{id}/mentions/read`. Reading
-  needs what reading the chat needs; writing needs `conversations.manage` at its Location and a staff member. A service client
-  and an operator's support view get notes without `body`. A mention must name an active staff member who may see the chat's
-  Location (400 `mention_cannot_view` on `mention_ids`). The Mentions folder and its count now work (no per-row
+  needs what reading the chat needs; writing needs `conversations.manage` at its Location and a staff member. The text follows
+  the message-body rule (see the review fixes below). A mention must name an active staff member who may read the note
+  (400 `mention_cannot_view` on `mention_ids`). The Mentions folder and its count now work (no per-row
   `mentioned` flag: a new response field would trip the OpenAPI check). Audit rows hold ids and counts only (`conversation.note_added/edited/deleted`, `conversation.notes_read`).
   No notice is sent to the mentioned person: the platform has no in-app notice path yet (a follow-up).
 - IX-9 quick replies. Table `conversation.quick_reply` (shortcut unique per business and Location, optional Location, plain
@@ -1497,8 +1497,8 @@ What was built:
   it through the one send path as the new content kind `media`, refused `outside_window` like text. The send item makes a
   short-lived link at run time (`inbound.media_link`, hashed token; 60 minutes and 5 fetches, both live ops-console settings
   `PUT /platform/settings/media-links`). Public `GET /v1/media-links/{token}`: the same 404 for unknown, expired or used up;
-  no-store, nosniff, sandbox CSP, rate limited; the token is never logged. The token carries the business id (16 bytes) and
-  32 random bytes, so the route opens that business's transaction and finds the link under row-level security.
+  no-store, nosniff, sandbox CSP, rate limited; the token is never logged. The token carries the business id (16 bytes), 32
+  random bytes and a server tag, so the route opens that business's transaction and finds the link under row-level security.
 - Gallabox media payload from the public API collection behind https://api-docs.gallabox.com/ (Postman collection
   17087523/Tzz7QJTJ), read 2027-01-01: `whatsapp: { type, <type>: { caption?, path, mimeType } }`; audio has no caption.
   Never called live.
@@ -1515,3 +1515,41 @@ Not done (follow-ups):
 - `test/api-docs-routes.test.ts` still fails for group A's `PUT/DELETE /v1/conversations/{id}/pin` (a client gets 403 on a
   published route). Moving them out of the partner reference needs a changelog point naming them, which the guide check then
   refuses (they are no longer published); the tooling needs a decision.
+
+Review fixes (2027-01-02, isolation-auditor and migration-reviewer findings, backend-builder; branch `m15-ix-b`, not merged):
+- H1 note texts follow the message-body rule: text only to a staff member's own session that passes `bodiesVisibleTo` at the
+  chat's Location (`health_data.view` or `clinical_record.view`); no text to a service client, an operator's hand-off session
+  or a person without the body permission (and no `conversation.notes_read` audit row then). Writing or editing a note needs
+  the same (403). A mentioned person must pass the same check, and on a held Contact's chat hold `retention_hold.view`
+  (else 400 `mention_cannot_view`).
+- M1 no file without a row: the upload route deletes the written file when anything after it fails (row, audit, idempotency
+  record, commit); the original error is answered. A failed delete is ignored (the file stays, encrypted, with no row).
+- M2 unsent uploads end after a day: each upload queues `conversation.attachment_expire` (pool d, P3, no ordering key, never
+  expires, holds in maintenance, runs while suspended, 10 tries, lease 60 s > timeout 30 s, platform operations) for 24 hours
+  later; it deletes the row if still unsent and queues the file's media_delete. The purge on the next upload stays. Media link
+  rows need no item: they hold only a token hash, the file key and the type, die within an hour, and are purged by the
+  business's next link and by erasure (harmless).
+- L1 `GET /v1/media-links/{token}` has no HEAD route (404), so a HEAD uses up no fetch.
+- L2/L3 the token is now 64 bytes (86 characters): business id (16, readable by anyone who decodes it; the old test and
+  comments that said "no tenant" were wrong), 32 random bytes and a 16-byte HMAC-SHA256 tag. The key is derived (HKDF, own
+  label) from the files encryption key, which the API and the worker both hold: no new secret, no config or infra change.
+  A forged or changed token is refused before any database work. The link fetches have their own rate-limit bucket per
+  source address (default 1200 a minute, `mediaLinkPerMinute`; the pre-auth bucket is 6000).
+- L4 every allowed type is checked by its first bytes (MP4/3GPP `ftyp` at 4, OGG, MP3, AMR, AAC, old and new Office); text
+  has no NUL and is valid UTF-8.
+- L6 a business that is not active (suspended, offboarding, deleted) gets the same 404 from a media link, before the fetch
+  is counted (one read of `platform.tenant` in the same transaction).
+- Migration review M-1 (rolling deploy): a staff file goes through the new work kind `messaging.send_media` (the send kind's
+  handler and every declaration, the one send path with its gates and holds), so a worker of the schema-114 release never
+  claims it. L-1 the media link route answers 404 below schema 115. L-2 `note_mention` has a foreign key
+  `(tenant_id, note_id, conversation_id)` to `note` (`unique (tenant_id, id, conversation_id)`), re-runnable over the earlier
+  draft. L-4 `note_guard()` revoked from public. L-5 the guard also keeps a deleted note's `edited_at`. current.sql applied
+  twice on a copy of the earlier-draft template, catalog check OK.
+- Deploy note (migration review L-3): during the rollout an erasure run by an old (schema-114) worker does not clear the new
+  note texts, mentions, uploads or media links (it does not know them). Run the erasure again after every worker is on the
+  new release, or hold erasures during the deploy window.
+- Follow-up (L7): notes, mentions and quick replies join the export when `SUPPORTED_SCHEMA.min` reaches 115.
+
+Tests after the fixes: `test/inbox-notes.test.ts` (9), `test/inbox-media-send.test.ts` (9), `test/inbox-upload-types.test.ts`
+(18, new, no database); `test/inbox-quick-replies.test.ts`, `test/inbox-api.test.ts`, `test/inbox-assign.test.ts`,
+`test/proofs/a1-m12-contract.test.ts` and `test/api-docs.test.ts` still green.
