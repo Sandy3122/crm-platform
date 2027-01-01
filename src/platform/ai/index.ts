@@ -38,5 +38,35 @@ export {
   memoryAiPlatformSwitches,
   setAiPlatformSwitch,
 } from './platform-switches.ts';
+export { AI_SCHEMA, aiReady, requireAi } from './ready.ts';
+export { type AiLogRow, autoRepliesSentSince, lastAutoReplyHandoff, writeAiLog } from './reply-log.ts';
 export * from './safety.ts';
+export { type AiService, type AiServiceOptions, createAiService } from './service.ts';
+export {
+  AI_PROVIDER_LIST,
+  AI_SETTING_LIMITS,
+  type AiJobState,
+  type AiKeyState,
+  type AiSettings,
+  type AiSettingsPatch,
+  AiSettingsRefused,
+  aiSettingsWarnings,
+  applyAiSettingsPatch,
+  DEFAULT_AI_SETTINGS,
+  dbAiConfigStore,
+  deleteAiKeyRow,
+  forgetAiKeySecret,
+  isModelId,
+  keyCheckOf,
+  listAiJobs,
+  listAiKeys,
+  readAiSettings,
+  readAutoReplySwitch,
+  removeAiKey,
+  removeEveryAiKey,
+  saveAiJob,
+  saveAiKey,
+  saveAiSettings,
+  type TenantRun,
+} from './store.ts';
 export * from './types.ts';
