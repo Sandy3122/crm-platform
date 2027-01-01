@@ -62,6 +62,8 @@ export const LEFT_OUT = [
   'GET /v1/reports/portfolio',
   'GET /v1/reports/revenue-by-source',
   'GET /v1/reports/lifetime-value',
+  'PUT /v1/conversations/{id}/pin', // a person's own pin: a service client has none (M15-IX)
+  'DELETE /v1/conversations/{id}/pin',
 ];
 /** Shown and marked: only a signed-in staff member can call them. */
 export const isStaffRoute = (name: string): boolean => /^[A-Z]+ \/v1\/service-clients(\/|$)/.test(name);
