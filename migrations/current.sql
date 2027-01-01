@@ -10,6 +10,11 @@
 --    No foreign key to platform.location on purpose (as platform.referral_adjustment): the rule of a deleted Location is never
 --    read again, and the Location delete does not need to know it. The Location is checked in code, under the tenant's RLS.
 --  * conversation.agent_availability: a person's "available" switch for the automatic sharing (no row = available).
+--  * conversation.auto_assign_turn: each person's last automatic turn per Location (the rotation reads this small table, not
+--    the audit log), written in the same transaction as each automatic assignment. No foreign key to platform.location (as
+--    auto_assign_rule).
+-- When a Membership ends, the removal's transaction deletes that person's team_member, agent_availability and
+-- auto_assign_turn rows, so a person who rejoins comes back with nothing (PADR-039).
 -- The message preview in the list is a tenant parameter (inbox.message_preview), read live from the newest message row: no
 -- message text is copied anywhere.
 -- The build asks `platform.schema_version() >= 114` (inboxReady) before it reads or writes any of these, and answers 503 on the
@@ -115,6 +120,18 @@ create table if not exists conversation.agent_availability (
   foreign key (tenant_id, membership_id) references iam.membership (tenant_id, id)
 );
 
+create table if not exists conversation.auto_assign_turn (
+  tenant_id     uuid not null default platform.current_tenant_id() references platform.tenant (id),
+  location_id   uuid not null,
+  membership_id uuid not null,
+  -- the time of this person's last automatic turn at the Location (the platform clock), and how many they had (ties)
+  last_at       timestamptz not null,
+  turns         integer not null default 1 check (turns >= 1),
+  primary key (tenant_id, location_id, membership_id),
+  foreign key (tenant_id, membership_id) references iam.membership (tenant_id, id)
+);
+create index if not exists auto_assign_turn_membership_idx on conversation.auto_assign_turn (tenant_id, membership_id);
+
 -- row level security: enable, force and the standard policy (only once: the procedure creates the policy)
 do $m15_ix_protect$
 declare
@@ -122,7 +139,7 @@ declare
 begin
   foreach t in array array['conversation.team', 'conversation.team_member', 'conversation.conversation_pin',
                            'conversation.chat_tag', 'conversation.conversation_tag', 'conversation.auto_assign_rule',
-                           'conversation.agent_availability'] loop
+                           'conversation.agent_availability', 'conversation.auto_assign_turn'] loop
     if not exists (select 1 from pg_policy where polrelid = t::regclass and polname = 'tenant_isolation') then
       execute format('call platform.protect_tenant_table(%L)', t);
     end if;
@@ -132,7 +149,8 @@ $m15_ix_protect$;
 
 -- ---- grants (repeatable as written) -------------------------------------------------------------------------------------------
 revoke all on conversation.team, conversation.team_member, conversation.conversation_pin, conversation.chat_tag,
-  conversation.conversation_tag, conversation.auto_assign_rule, conversation.agent_availability from crm_app;
+  conversation.conversation_tag, conversation.auto_assign_rule, conversation.agent_availability,
+  conversation.auto_assign_turn from crm_app;
 grant select, insert, delete on conversation.team to crm_app;
 grant update (name, version, updated_at) on conversation.team to crm_app;
 grant select, insert, delete on conversation.team_member to crm_app;
@@ -144,8 +162,12 @@ grant update (label, retired, updated_at) on conversation.chat_tag to crm_app;
 grant select, insert, delete on conversation.conversation_tag to crm_app;
 grant select, insert, delete on conversation.auto_assign_rule to crm_app;
 grant update (mode, team_id, updated_at) on conversation.auto_assign_rule to crm_app;
-grant select, insert on conversation.agent_availability to crm_app;
+-- delete: only the removal of the person's Membership deletes their switch
+grant select, insert, delete on conversation.agent_availability to crm_app;
 grant update (available, updated_at) on conversation.agent_availability to crm_app;
+-- delete: only the removal of the person's Membership deletes their turns
+grant select, insert, delete on conversation.auto_assign_turn to crm_app;
+grant update (last_at, turns) on conversation.auto_assign_turn to crm_app;
 
 -- Schema 114 (SUPPORTED_SCHEMA { min: 108, latest: 114 }).
 create or replace function platform.schema_version() returns integer

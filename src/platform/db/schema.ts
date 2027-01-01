@@ -2866,6 +2866,15 @@ export interface AgentAvailabilityTable {
   updated_at: Timestamp;
 }
 
+/** A person's last automatic turn per Location (M15-IX): the rotation's order, written with each automatic assignment. */
+export interface AutoAssignTurnTable {
+  tenant_id: TenantId;
+  location_id: ColumnType<string, string, never>;
+  membership_id: ColumnType<string, string, never>;
+  last_at: Timestamp;
+  turns: ColumnType<number, number | undefined, number>;
+}
+
 export interface ConversationIdentifierTable {
   tenant_id: TenantId;
   conversation_id: ColumnType<string, string, never>;
@@ -3122,6 +3131,7 @@ export interface DB {
   'conversation.conversation_tag': ConversationTagTable;
   'conversation.auto_assign_rule': AutoAssignRuleTable;
   'conversation.agent_availability': AgentAvailabilityTable;
+  'conversation.auto_assign_turn': AutoAssignTurnTable;
   'deal.deal': DealTable;
   'deal.deal_party': DealPartyTable;
   'deal.subject_link': DealSubjectLinkTable;
