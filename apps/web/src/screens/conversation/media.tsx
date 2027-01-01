@@ -42,7 +42,7 @@ export function kindWords(kind: Kind, fileName: string | null | undefined): stri
     case 'location':
       return t('inbox.media.location', 'Location');
     case 'contacts':
-      return t('inbox.media.contacts', 'Contact card');
+      return t('inbox.media.contacts', 'Shared phone book entry');
     case 'reply':
       return t('inbox.media.reply', 'Reply');
   }

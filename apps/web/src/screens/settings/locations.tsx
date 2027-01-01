@@ -22,6 +22,7 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
+import { entityLabel } from '@/nav/labels';
 import { DeleteDialog } from '@/records/delete-dialog';
 import { EmptyPlace } from '@/records/display';
 import { SelectField } from '@/records/form-fields';
@@ -219,7 +220,8 @@ function LocationForm({
         <p className={QUIET}>
           {t(
             'settings.locations.form.zoneChange',
-            'A new time zone changes how times show from now on. Bookings already made keep their real time.',
+            'A new time zone changes how times show from now on. {bookings} already made keep their real time.',
+            { bookings: entityLabel('booking', 'many') },
           )}
         </p>
       ) : null}
