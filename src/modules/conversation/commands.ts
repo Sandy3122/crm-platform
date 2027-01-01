@@ -39,6 +39,7 @@ import { deleteMediaLinksOf } from '../../platform/messaging/media-link.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 import { chatHasFill, fillFromChat } from '../inquiry/index.ts';
+import { enqueueAiAutoReply } from './ai-auto-reply-queue.ts';
 import { enqueueAutoAssign } from './auto-assign-queue.ts';
 import {
   enqueueMediaDelete,
@@ -151,6 +152,8 @@ export interface MessageStubRecord {
   mediaStatus: MediaStatus | null;
   mediaMime: string | null;
   mediaBytes: number | null;
+  /** M15-IX group C (schema 116; false below it): the "Sent by AI" marker of a message the assistant sent */
+  sentByAi: boolean;
 }
 
 export class StaleConversationVersion extends Error {
@@ -232,6 +235,8 @@ interface MessageRow {
   media_status?: MediaStatus | null;
   media_mime?: string | null;
   media_bytes?: number | null;
+  // M15-IX group C: present from schema 116 (selectAll)
+  sent_by_ai?: boolean;
 }
 
 const toMessage = (r: MessageRow): MessageStubRecord => ({
@@ -249,6 +254,7 @@ const toMessage = (r: MessageRow): MessageStubRecord => ({
   mediaStatus: r.media_status ?? null,
   mediaMime: r.media_mime ?? null,
   mediaBytes: r.media_bytes ?? null,
+  sentByAi: r.sent_by_ai === true,
 });
 
 /** `created_at` as UTC ISO 8601 text with microseconds: a JS Date would cut it to milliseconds and skip a row. */
@@ -839,6 +845,8 @@ interface InsertOptions {
    * (`conversation-media/<id>`) is its own, and is written `stored` with its kind, type and size (schema 115 only)
    */
   sentFile?: { id: string; kind: MessageContentKind; mime: string; bytes: number };
+  /** M15-IX group C (PADR-110 point 8): the assistant sent it; the "Sent by AI" marker (schema 116 only: the caller checks) */
+  sentByAi?: true;
 }
 
 /** A message written, with the thread's version after it (the version `message.received` carries). */
@@ -877,6 +885,7 @@ async function insertMessage(
           media_key: mediaKeyOf(messageId),
         }
       : {}),
+    ...(o.sentByAi ? { sent_by_ai: true } : {}),
   };
   if (o.skipDuplicate) {
     const inserted = await c.tx.db
@@ -926,6 +935,7 @@ async function insertMessage(
       direction: m.direction,
       ...(o.attemptId !== undefined ? { attempt_id: o.attemptId } : {}),
       ...(reopened ? { reopened: 1 } : {}),
+      ...(o.sentByAi ? { sent_by_ai: true } : {}),
     },
   });
   // M15-S111: a photo, voice note, video or file is fetched and saved after this commit (ids only in the item)
@@ -973,6 +983,8 @@ export async function recordReply(
     sentAt?: Date;
     /** M15-IX group B: the staff file this reply sends (the upload the caller took; its id becomes the message's) */
     file?: { id: string; kind: MessageContentKind; mime: string; bytes: number };
+    /** M15-IX group C: the assistant's reply (the "Sent by AI" marker); the caller asked aiReady first */
+    sentByAi?: true;
   },
   send: () => Promise<string>,
 ): Promise<MessageStubRecord> {
@@ -989,6 +1001,7 @@ export async function recordReply(
       skipDuplicate: false,
       attemptId,
       ...(input.file ? { sentFile: input.file } : {}),
+      ...(input.sentByAi ? { sentByAi: true as const } : {}),
     })) as RecordedMessage
   ).message;
 }
@@ -1088,6 +1101,9 @@ export async function recordInboundMessage(
   });
   // in this same transaction (ids only); the item reads the rule again when it runs and never overrides a person's choice
   if (recorded && first) await enqueueAutoAssign(c, cur.id, cur.location_id);
+  // M15-IX group C: the AI's automatic reply to a customer's text, when the business has it on (the item checks every rule again)
+  if (recorded && m.body !== null && m.body.trim().length > 0)
+    await enqueueAiAutoReply(c, { id: cur.id, assigneeMembershipId: cur.assignee_membership_id });
   return recorded;
 }
 
