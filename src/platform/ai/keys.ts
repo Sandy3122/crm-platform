@@ -8,15 +8,25 @@ import { AiGatewayError } from './types.ts';
 /** The secret store's purpose code for a business's AI key. */
 export const AI_KEY_PURPOSE = 'ai_provider_key';
 
-/** A key as typed: 8 to 512 characters, no spaces or control characters. Checked before anything is stored. */
+/**
+ * The shortest key taken: every provider's keys are far longer, and the last 4 characters shown again must stay a small part
+ * of the key (a short key would be half shown).
+ */
+export const AI_KEY_MIN_LENGTH = 20;
+
+/** A key as typed: 20 to 512 characters, no spaces or control characters. Checked before anything is stored. */
 export function checkAiKeyValue(value: unknown): value is string {
   return (
-    typeof value === 'string' && value.length >= 8 && value.length <= 512 && /^[\x21-\x7e]+$/.test(value)
+    typeof value === 'string' &&
+    value.length >= AI_KEY_MIN_LENGTH &&
+    value.length <= 512 &&
+    /^[\x21-\x7e]+$/.test(value)
   );
 }
 
 /** The last 4 characters, the only part of a key ever shown again. */
 export function keyLast4(value: string): string {
+  if (value.length < AI_KEY_MIN_LENGTH) throw new Error('ai key: too short to show any part of it');
   return value.slice(-4);
 }
 
