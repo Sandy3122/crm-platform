@@ -2081,7 +2081,7 @@ export interface paths {
         };
         /**
          * Who is available for the automatic sharing
-         * @description With `inbox.manage` every recorded switch; otherwise only the caller's own. A person not listed is available.
+         * @description With `inbox.manage` every recorded switch; otherwise only the caller's own. A person not listed is available. `display_name` is the person's sign-in address for a staff caller, or null when none can be read, and always null for a service client (an API integration never receives a person's e-mail address). Read-only, no-store; the names are never logged.
          */
         get: operations["listInboxAvailability"];
         put?: never;
@@ -10187,6 +10187,8 @@ export interface components {
             /** Format: uuid */
             membership_id: string;
             available: boolean;
+            /** @description In `GET /v1/inbox/availability` only: the person's sign-in address for a staff caller, null for a service client or when none can be read. */
+            display_name?: string | null;
         };
         AgentAvailabilityList: {
             data: components["schemas"]["AgentAvailability"][];
