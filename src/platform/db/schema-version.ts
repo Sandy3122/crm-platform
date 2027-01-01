@@ -132,7 +132,10 @@
 // M15-IX group A: latest moves to 114, min stays 108. The teams, pins, chat tags, automatic sharing and the team of a chat are read
 // and written only after inboxReady (schema 114); below it the new routes answer 503 schema_out_of_range, the list's new filters
 // find nothing, and nothing is queued for automatic sharing.
-export const SUPPORTED_SCHEMA = { min: 108, latest: 114 } as const;
+// M15-IX group B: latest moves to 115, min stays 108. Notes and their mentions, quick replies, staff uploads and the media links
+// are read and written only after notesReady (schema 115); below it the new routes answer 503 schema_out_of_range, the Mentions
+// folder finds nothing, and a reply with a file is refused.
+export const SUPPORTED_SCHEMA = { min: 108, latest: 115 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

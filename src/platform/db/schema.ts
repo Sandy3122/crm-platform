@@ -939,7 +939,13 @@ export interface OperatorLookReadTable {
   path_ids: ColumnType<string[], string[] | undefined, string[]>;
 }
 
-type PlatformSettingName = 'signup_daily_cap' | 'unite_sandbox_url' | 'unite_production_url';
+type PlatformSettingName =
+  | 'signup_daily_cap'
+  | 'unite_sandbox_url'
+  | 'unite_production_url'
+  // M15-IX group B (PADR-111 point 3): the media link's minutes and fetches
+  | 'media_link_minutes'
+  | 'media_link_fetches';
 
 /**
  * M17-20 (PADR-102): a platform-wide setting an owner sets in the operator console (no row = the deployment setting): a number,
@@ -2121,6 +2127,19 @@ export interface MessageAttemptTable {
 }
 
 /** The recipient and content of a queued send, kept out of the work item and the attempt row (000039, M4-07). */
+/** PADR-111 (schema 115): the short-lived link a provider fetches a staff file through; the token's SHA-256 only */
+export interface MediaLinkTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  token_digest: ColumnType<string, string, never>;
+  file_key: ColumnType<string, string, never>;
+  mime: ColumnType<string, string, never>;
+  expires_at: ColumnType<Date, Date | string, never>;
+  fetches: ColumnType<number, number | undefined, number>;
+  max_fetches: ColumnType<number, number, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
 export interface MessageOutboxTable {
   tenant_id: TenantId;
   attempt_id: string;
@@ -2875,6 +2894,54 @@ export interface AutoAssignTurnTable {
   turns: ColumnType<number, number | undefined, number>;
 }
 
+// M15-IX group B (schema 115): notes, mentions, quick replies and staff uploads. Read and written only after notesReady.
+export interface NoteTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  conversation_id: ColumnType<string, string, never>;
+  author_membership_id: ColumnType<string, string, never>;
+  /** staff's words (personal data like a message body); null once deleted or erased */
+  body: ColumnType<string | null, string, string | null>;
+  created_at: ColumnType<Date, Date | string, never>;
+  edited_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  deleted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+export interface NoteMentionTable {
+  tenant_id: TenantId;
+  note_id: ColumnType<string, string, never>;
+  membership_id: ColumnType<string, string, never>;
+  conversation_id: ColumnType<string, string, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+  read_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+export interface QuickReplyTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  location_id: ColumnType<string | null, string | null | undefined, string | null>;
+  shortcut: string;
+  body: string;
+  created_by: ColumnType<string | null, string | null | undefined, never>;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export type AttachmentKind = 'image' | 'video' | 'audio' | 'document';
+
+/** A staff upload not sent yet; its id becomes the message's id (M15-IX group B, PADR-111) */
+export interface AttachmentTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string, never>;
+  conversation_id: ColumnType<string, string, never>;
+  uploaded_by: ColumnType<string, string, never>;
+  content_kind: ColumnType<AttachmentKind, AttachmentKind, never>;
+  mime: ColumnType<string, string, never>;
+  bytes: ColumnType<number, number, never>;
+  created_at: ColumnType<Date, Date | string, never>;
+}
+
 export interface ConversationIdentifierTable {
   tenant_id: TenantId;
   conversation_id: ColumnType<string, string, never>;
@@ -3132,6 +3199,10 @@ export interface DB {
   'conversation.auto_assign_rule': AutoAssignRuleTable;
   'conversation.agent_availability': AgentAvailabilityTable;
   'conversation.auto_assign_turn': AutoAssignTurnTable;
+  'conversation.note': NoteTable;
+  'conversation.note_mention': NoteMentionTable;
+  'conversation.quick_reply': QuickReplyTable;
+  'conversation.attachment': AttachmentTable;
   'deal.deal': DealTable;
   'deal.deal_party': DealPartyTable;
   'deal.subject_link': DealSubjectLinkTable;
@@ -3200,6 +3271,7 @@ export interface DB {
   'inbound.connection_location': ConnectionLocationTable;
   'inbound.message_attempt': MessageAttemptTable;
   'inbound.message_outbox': MessageOutboxTable;
+  'inbound.media_link': MediaLinkTable;
   'inbound.connection_health': ConnectionHealthTable;
   'inbound.connection_request': ConnectionRequestTable;
   'inbound.meta_page_connection': MetaPageConnectionTable;
