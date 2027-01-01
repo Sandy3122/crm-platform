@@ -40,6 +40,7 @@ import { returningOf, WebsiteMatchLine } from '@/records/website-match';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
 import { nowMs } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
+import { SummariseButton, SummaryPanel, useSummary } from './ai-tools';
 import { Composer } from './composer';
 import { customerPanelTitle } from './customer-panel';
 import {
@@ -187,6 +188,11 @@ function MessageItem({
             ? t('inbox.message.fromUs', 'From us')
             : t('inbox.message.fromPatient', 'From the {patient}', { patient: patientWord() })}
         </span>
+        {message.sent_by_ai ? (
+          <Badge variant="secondary" data-part="sent-by-ai">
+            {t('ai.sentBy', 'Sent by AI')}
+          </Badge>
+        ) : null}
         <time dateTime={message.sent_at}>{formatDateTime(message.sent_at, place)}</time>
       </p>
       <MessageMedia message={message} />
@@ -384,6 +390,9 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   const inbox = useChatInbox(read.data?.record ?? null);
   const locations = useLocations();
   const heading = useRef<HTMLHeadingElement>(null);
+  // M15-IX group C: the AI summary of this chat (its text lives in this state only)
+  const summary = useSummary(id);
+  const summariseButton = useRef<HTMLButtonElement>(null);
   const hintId = useId();
   // the chat's internal notes (M15-IX group B): in the thread by time; a 503 means "not available yet" (a calm state)
   const notes = useNotes(id);
@@ -707,6 +716,11 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
               {t('inbox.resolve', 'Resolve')}
             </Button>
           )}
+          <SummariseButton
+            buttonRef={summariseButton}
+            loading={summary.state.kind === 'loading'}
+            onPress={() => void summary.ask()}
+          />
           <Button
             size="sm"
             variant="outline"
@@ -810,6 +824,15 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
           </p>
         )}
       </header>
+
+      <SummaryPanel
+        state={summary.state}
+        onAgain={() => void summary.ask()}
+        onDismiss={() => {
+          summary.dismiss();
+          queueMicrotask(() => summariseButton.current?.focus());
+        }}
+      />
 
       {notice ? (
         <div className="px-4 pt-3">

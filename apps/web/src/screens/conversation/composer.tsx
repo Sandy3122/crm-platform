@@ -24,6 +24,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { NAME_ONLY, Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { t } from '@/records/t';
+import { type AiResult, assist, draftReply } from './ai-actions';
+import { AiMenu, AiNote, ASSIST_MAX } from './ai-tools';
 import { ComposerTools, useCaretInsert } from './composer-tools';
 import { type Suggestion, SuggestList } from './note-parts';
 import { type Attachment, addNote, notReady, uploadAttachment, useQuickReplies } from './notes-data';
@@ -86,6 +88,11 @@ export function Composer(p: ComposerProps) {
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  // AI help (group C): one action at a time; `aiBefore` is what was typed before AI text took the box (kept for Undo, in memory only)
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiBefore, setAiBefore] = useState<string | null>(null);
+  const chat = useRef(id);
+  chat.current = id;
   const box = useRef<HTMLTextAreaElement>(null);
   const quickSearch = useRef<HTMLInputElement>(null);
   const listId = useId();
@@ -229,6 +236,50 @@ export function Composer(p: ComposerProps) {
     box.current?.focus();
   };
 
+  // --- AI help: the answer goes into the box to read and change; nothing is sent -----------------------------------------------
+  const runAi = async (ask: () => Promise<AiResult>) => {
+    if (aiBusy || busy) return;
+    const asked = id;
+    const before = replyText;
+    setAiBusy(true);
+    onNotice(null);
+    onAnnounce(t('ai.announce.working', 'AI is working.'));
+    const r = await ask();
+    setAiBusy(false);
+    if (chat.current !== asked) return;
+    if (!r.ok) {
+      onNotice(r.words);
+      return;
+    }
+    setAiBefore(before);
+    setReplyText(r.text);
+    onAnnounce(
+      t('ai.announce.done', 'AI text is in the message box. Read it and change it before you send.'),
+    );
+    queueMicrotask(() => box.current?.focus());
+  };
+  const aiDraft = () => void runAi(() => draftReply(id));
+  const aiAssist = (kind: Parameters<typeof assist>[1], language?: string) => {
+    const typed = replyText.trim();
+    if (typed === '') return;
+    if (typed.length > ASSIST_MAX) {
+      onNotice(
+        t(
+          'ai.tooLong',
+          'This text is too long for AI help. Make it shorter first (4,096 characters at most).',
+        ),
+      );
+      return;
+    }
+    void runAi(() => assist(id, kind, typed, language));
+  };
+  const undoAi = () => {
+    if (aiBefore === null) return;
+    setReplyText(aiBefore);
+    setAiBefore(null);
+    box.current?.focus();
+  };
+
   // --- sending ----------------------------------------------------------------------------------------------------------
   const sendNote = async () => {
     const body = noteText.trim();
@@ -271,6 +322,7 @@ export function Composer(p: ComposerProps) {
       if (await p.send({ attachment_id: up.id, ...(caption ? { text: caption } : {}) })) {
         setFile(null);
         setReplyText('');
+        setAiBefore(null);
         uploaded.current = null;
       }
     } catch (error) {
@@ -284,7 +336,10 @@ export function Composer(p: ComposerProps) {
     if (file) return sendFile();
     const body = replyText.trim();
     if (!body || busy) return;
-    if (await p.send({ text: body })) setReplyText('');
+    if (await p.send({ text: body })) {
+      setReplyText('');
+      setAiBefore(null);
+    }
   };
 
   const audio = file?.type.startsWith('audio/') === true;
@@ -313,6 +368,7 @@ export function Composer(p: ComposerProps) {
           if (next !== 'reply' && next !== 'note') return;
           setMode(next);
           setQuickOpen(false);
+          setAiBefore(null);
           // the chosen box takes the focus, so typing goes on at once
           queueMicrotask(() => box.current?.focus());
         }}
@@ -474,6 +530,15 @@ export function Composer(p: ComposerProps) {
             onEmoji={insert.insert}
             onEmojiDone={insert.refocus}
             note={note}
+            extra={
+              <AiMenu
+                disabled={!canSend || file !== null}
+                busy={aiBusy}
+                hasText={replyText.trim() !== ''}
+                onDraft={aiDraft}
+                onAssist={aiAssist}
+              />
+            }
             onFile={chooseFile}
             quick={{
               open: quickOpen,
@@ -499,6 +564,7 @@ export function Composer(p: ComposerProps) {
           </Button>
         </div>
       </div>
+      {!note && aiBefore !== null ? <AiNote onUndo={undoAi} /> : null}
       {note || windowOpen || detached ? null : (
         <p className="flex flex-wrap items-center gap-x-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
           <span id={p.reasonId}>

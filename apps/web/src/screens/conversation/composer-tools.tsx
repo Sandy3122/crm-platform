@@ -3,7 +3,16 @@
 // customer). The Send button stays at the end of the same row (composer.tsx). The emoji picker is a lazy chunk, loaded the
 // first time the button is pressed.
 import { FileText, MessageSquareText, Paperclip, Smile } from 'lucide-react';
-import { lazy, type RefObject, Suspense, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  type ReactNode,
+  type RefObject,
+  Suspense,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Dialog } from 'react-aria-components';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -73,6 +82,7 @@ export function ComposerTools({
   note,
   onFile,
   quick,
+  extra,
 }: {
   /** false while the window is closed or the thread has no person: emoji is then off too */
   canType: boolean;
@@ -90,6 +100,8 @@ export function ComposerTools({
   onFile: (file: File) => void;
   /** the quick-reply list: whether it is open, its id and the press that opens or closes it */
   quick: { open: boolean; controls: string; onToggle: () => void };
+  /** more tools after the emoji button (the AI menu, M15-IX group C); none in a note */
+  extra?: ReactNode;
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -200,6 +212,7 @@ export function ComposerTools({
           </Dialog>
         </Popover>
       </PopoverTrigger>
+      {note ? null : extra}
       {note ? null : (
         <Button
           size="sm"
