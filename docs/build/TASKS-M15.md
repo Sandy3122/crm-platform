@@ -1217,3 +1217,28 @@ check in `test/tracking-intake.test.ts` (the intake's `already_here` carries the
 Owner: approve the additive oasdiff lines (`LeadLogDetail.attribution`: `campaign_id`, `ad_set_id`, `ad_id`); decide whether to
 keep Meta ad names (the schema change above). Reviewers due: `isolation-auditor` (erasure path, a route's answer).
 Browser specs: none new; the Lead log spec runs at the milestone close.
+
+## M15-IB: three inbox fixes (owner, 2027-01-01)
+Status: built 2027-01-01 (branch `m15-inbox-fixes`, from `m15-delete` @ a0c4f0de) · No migration · Contract unchanged
+
+Why: in the live staff inbox a WhatsApp chat said "WhatsApp is not connected for this conversation." on Send, the bubble said
+"From the patient", and the customer's text began with the website's own visitor id (`v_…`).
+
+1. **No sending number, said plainly and before typing.** Cause: the chat's Location has no row in `inbound.connection_location`
+   (no number chosen under Integrations > WhatsApp > "Which number each Location sends from"). The refusal `no_connection` now says
+   that and tells who can fix it. A new warning line in the thread (`screens/conversation/sending-number.tsx`) shows it before anyone
+   types, with a link to Integrations > WhatsApp; it reads the list the settings page reads (same query key, `integrations.view`),
+   so a person without that right gets nothing extra and still sees the refusal in words. A warning only: nothing is blocked.
+2. **"customer", not "patient".** The inbox's person word (`inbox.word.patient`, the words seam of `nav/labels.ts`) now defaults to
+   "customer"/"customers"; the ids stay, so a tenant's own word keeps working. Every inbox sentence uses it ("From the customer",
+   "Pick the customer", ...). `apps/web/tests/inbox.spec.ts` follows the new words.
+3. **The website's visitor id is hidden.** New messages: `src/platform/inbound/staff-body.ts` cuts an id at the very start of the
+   body when it matches the pattern of one of the business's `site_id` websites, in the inbox adapter (`src/app/inbound-identity.ts`,
+   `recordMessage`); the match still reads the raw text (`process.ts` is unchanged), so it works exactly as before. A body that
+   would be left empty stays as it came. Messages saved before: `screens/conversation/message-body.ts` hides the chat's matched id
+   (`website_match.site_visitor_id`) at the start of an incoming bubble. An id in the middle or at the end is left (only the start
+   was reported). Our own `Ref: XXXXX-XXXXX` line stays: PADR-105 decision 1 puts it in the text on purpose and nothing calls it internal.
+
+Tests (synthetic data, real PostgreSQL 18): two added in `test/whatsapp-site-visit.test.ts` (a leading id is cut and the visit still
+joins and the chat is marked; a body without a leading id is saved as it came). Command: `npx vitest run test/whatsapp-site-visit.test.ts`.
+Items 1-2 are wording: no tests. Browser spec: `apps/web/tests/inbox.spec.ts` (runs at the milestone close).
