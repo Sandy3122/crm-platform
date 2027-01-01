@@ -10,9 +10,12 @@ function DialogContent({
   onOpenChange,
   isKeyboardDismissDisabled,
   role,
+  wide = false,
   ...props
 }: Omit<ComponentProps<typeof Modal>, 'children' | 'className'> & {
   className?: string;
+  /** a two-column dialog (a form beside its preview): wider than the default on a large screen */
+  wide?: boolean;
   /** `alertdialog` for a question that must be answered (the confirm dialog): it is announced as an alert */
   role?: 'dialog' | 'alertdialog';
   children: ComponentProps<typeof Dialog>['children'];
@@ -28,7 +31,10 @@ function DialogContent({
     >
       <Modal
         {...props}
-        className="w-full max-w-lg transition-[opacity,transform] duration-[var(--duration-normal)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0"
+        className={cn(
+          'w-full transition-[opacity,transform] duration-[var(--duration-normal)] data-[entering]:scale-95 data-[entering]:opacity-0 data-[exiting]:scale-95 data-[exiting]:opacity-0',
+          wide ? 'max-w-4xl' : 'max-w-lg',
+        )}
       >
         <Dialog
           {...(role ? { role } : {})}
