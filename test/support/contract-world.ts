@@ -460,6 +460,20 @@ async function fill(
     available: true,
     updated_at: now,
   });
+  // M15-IX group B: a staff note on the conversation and a quick reply, so GET /v1/conversations/{id}/notes and
+  // GET /v1/quick-replies name a record of the clinic (synthetic words only)
+  await insert('conversation.note', {
+    conversation_id: conversation,
+    author_membership_id: adminMembershipId,
+    body: `Synthetic note ${country}`,
+    created_at: now,
+  });
+  await insert('conversation.quick_reply', {
+    shortcut: `synthetic-${country.toLowerCase()}`,
+    body: `Synthetic quick reply ${country}`,
+    created_at: now,
+    updated_at: now,
+  });
   const field = await insert('platform.field_definition', {
     entity_type: 'contact',
     key: 'synthetic_note',
