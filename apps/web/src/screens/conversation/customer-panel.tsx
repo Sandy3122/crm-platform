@@ -28,8 +28,8 @@ import { lower, t } from '@/records/t';
 import { type Conversation, isRefused, useThread } from './data';
 import { detachedWords, Patient } from './words';
 
-const PickPatientDialog = lazy(() => import('./pick-patient-dialog'));
-const LinkLeadDialog = lazy(() => import('./link-lead-dialog'));
+const PickPatientDialog = lazy(() => import('./overlays').then((m) => ({ default: m.PickPatientDialog })));
+const LinkLeadDialog = lazy(() => import('./overlays').then((m) => ({ default: m.LinkLeadDialog })));
 
 type Contact = components['schemas']['Contact'];
 

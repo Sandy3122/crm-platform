@@ -65,12 +65,12 @@ import {
   staleWords,
 } from './words';
 
-// the three overlays are chunks of their own, loaded when their button is pressed
-const TemplateDialog = lazy(() => import('./template-dialog'));
-const PickPatientDialog = lazy(() => import('./pick-patient-dialog'));
-const BookVisit = lazy(() => import('./book-visit'));
-const SentTwiceDialog = lazy(() => import('./sent-twice-dialog'));
-const LinkLeadDialog = lazy(() => import('./link-lead-dialog'));
+// the overlays share one chunk (overlays.ts), loaded when the first of them is opened, never with the page
+const TemplateDialog = lazy(() => import('./overlays').then((m) => ({ default: m.TemplateDialog })));
+const PickPatientDialog = lazy(() => import('./overlays').then((m) => ({ default: m.PickPatientDialog })));
+const BookVisit = lazy(() => import('./overlays').then((m) => ({ default: m.BookVisit })));
+const SentTwiceDialog = lazy(() => import('./overlays').then((m) => ({ default: m.SentTwiceDialog })));
+const LinkLeadDialog = lazy(() => import('./overlays').then((m) => ({ default: m.LinkLeadDialog })));
 
 const FOCUS =
   'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
