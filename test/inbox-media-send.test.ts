@@ -1,13 +1,15 @@
 // M15-IX group B, IX-10 (PADR-111 points 1 and 3): a staff member sends a photo or file. The upload is stored encrypted through
 // the files helper; the reply sends it through the one send path (simulated provider); the provider fetches it through the
 // public one-time link GET /v1/media-links/{token}. What is tested (AGENTS.md "What we test": a message that reaches a
-// customer, an external system, tenant isolation): it works end to end; the link expires and is used up; a link serves its
-// one file only; a token naming another business answers 404; the link carries nothing but the opaque token; outside the
-// 24-hour window the file is refused like a text; the wrong caller, another business and a Location outside scope are
-// refused. Synthetic data only (invented names, example.invalid, +97150... test digits).
+// customer, an external system, tenant isolation): it works end to end, through its own send kind (messaging.send_media); the
+// link expires and is used up; a link serves its one file only; a token naming another business, or with a forged tag, answers
+// 404; the link carries nothing but the opaque token; a HEAD uses up no fetch; a business that is not active gets no file;
+// outside the 24-hour window the file is refused like a text; the wrong caller, another business and a Location outside scope
+// are refused; a failure after the file was written leaves no file; an unsent upload is gone after a day.
+// Synthetic data only (invented names, example.invalid, +97150... test digits).
 
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,6 +17,8 @@ import { createInboundIdentity } from '../src/app/inbound-identity.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
 import { registerContactPermissions } from '../src/modules/contact/index.ts';
 import {
+  ATTACHMENT_EXPIRE_KIND,
+  registerConversationKinds,
   registerConversationPermissions,
   registerConversationRoutes,
 } from '../src/modules/conversation/index.ts';
@@ -31,10 +35,13 @@ import { enqueueInboxProcessing, inboundProcessKind } from '../src/platform/inbo
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import {
   createSimulatedChannel,
+  mediaLinkKey,
   mintMediaLink,
+  newMediaToken,
   type SimulatedChannel,
+  tenantOfMediaToken,
 } from '../src/platform/messaging/index.ts';
-import { createSendPath, sendKind } from '../src/platform/messaging/send.ts';
+import { createSendPath, SEND_MEDIA_KIND, sendKind, sendMediaKind } from '../src/platform/messaging/send.ts';
 import { platformPermissions } from '../src/platform/policy/index.ts';
 import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { type ApiHarness, grantPermissions, makeSession, startApi, withSession } from './support/api.ts';
@@ -69,9 +76,11 @@ let api: ApiHarness;
 let keys: IdentityKeys;
 let pool: WorkerPool;
 let sendPool: WorkerPool;
+let bulkPool: WorkerPool;
 let dir: string;
 const files = () => createFiles({ dir: join(dir, 'files'), encryptionKey: FILES_KEY });
 const FILES_KEY = randomBytes(32);
+const LINK_KEY = mediaLinkKey(FILES_KEY);
 const sims = new Map<string, SimulatedChannel>();
 
 beforeAll(async () => {
@@ -89,6 +98,7 @@ beforeAll(async () => {
       logger: createLogger({ clock, destination: { write: () => true } as never }),
       metrics: new MetricsRegistry(),
       publicBaseUrl: PUBLIC,
+      mediaLinkKey: LINK_KEY,
     }),
     channelFor: (connectionId: string) => {
       const s = sims.get(connectionId);
@@ -97,12 +107,16 @@ beforeAll(async () => {
     },
   };
   registry.register(sendKind(sendDeps));
+  registry.register(sendMediaKind(sendDeps));
   const sendPath = createSendPath(sendDeps);
   const f = files();
+  // the module's kinds: the end of an unsent upload and the file's deletion
+  registerConversationKinds(registry, { clock, media: { files: f, download: undefined } });
   api = await startApi(t.db, clock, {
     registry,
     permissions,
     files: f,
+    mediaLinkKey: LINK_KEY,
     configure: (server) =>
       registerConversationRoutes(server.app, server.pipeline, {
         clock,
@@ -114,6 +128,7 @@ beforeAll(async () => {
   });
   pool = new WorkerPool(t.db, registry, clock, { pool: 'b', workerId: 'w-media-in', concurrency: 2 });
   sendPool = new WorkerPool(t.db, registry, clock, { pool: 'a', workerId: 'w-media-out', concurrency: 2 });
+  bulkPool = new WorkerPool(t.db, registry, clock, { pool: 'd', workerId: 'w-media-bulk', concurrency: 2 });
 }, 60_000);
 afterAll(async () => {
   await api?.stop();
@@ -294,9 +309,28 @@ describe('a staff photo or file, through the one send path and the one-time link
       mimeType: 'image/png',
       caption: 'Your appointment card',
     });
-    // the link is the public address and the opaque token, nothing else: no number, no id, no tenant, no text
-    expect(link).toMatch(/^https:\/\/crm\.example\.invalid\/v1\/media-links\/[A-Za-z0-9_-]{64}$/);
-    for (const v of [th.digits, th.id, up.json.id, A.tenantId, 'appointment']) expect(link).not.toContain(v);
+    // the link is the public address and the opaque token, nothing else: no query, no fragment, no further path, no number,
+    // no chat, upload or message id, no text. The token names the business in its first 16 bytes (base64url, not hidden);
+    // the rest is 32 random bytes and the server's tag.
+    const url = new URL(link);
+    expect(`${url.origin}`).toBe(PUBLIC);
+    expect([url.search, url.hash, url.username, url.password]).toEqual(['', '', '', '']);
+    const m = /^\/v1\/media-links\/([A-Za-z0-9_-]{86})$/.exec(url.pathname);
+    expect(m).not.toBeNull();
+    const token = m?.[1] as string;
+    expect(link).toBe(`${PUBLIC}/v1/media-links/${token}`);
+    for (const v of [th.digits, th.id, up.json.id, 'appointment', 'Your']) expect(link).not.toContain(v);
+    const raw = Buffer.from(token, 'base64url');
+    expect(raw).toHaveLength(64);
+    expect(raw.subarray(0, 16).toString('hex')).toBe(A.tenantId.replaceAll('-', ''));
+    expect(tenantOfMediaToken(token, LINK_KEY)).toBe(A.tenantId);
+    // the file went through its own send kind (an older worker never claims it), through the one send path
+    const kinds = await t.db.withTenant(A.tenantId, (tx) =>
+      sql<{ kind: string }>`select w.kind from platform.work_item w
+        join inbound.message_attempt a on a.work_item_id = w.id
+        where a.id = ${A.sim.controls.messages.at(-1)?.attemptId ?? ''}`.execute(tx.db),
+    );
+    expect(kinds.rows.map((r) => r.kind)).toEqual([SEND_MEDIA_KIND]);
 
     const got = await fetchLink(link);
     expect(got.status).toBe(200);
@@ -328,7 +362,12 @@ describe('a staff photo or file, through the one send path and the one-time link
     ];
     const mint = (id: string, mime: string) =>
       t.db.withTenant(A.tenantId, (tx) =>
-        mintMediaLink(tx, clock, { fileKey: `conversation-media/${id}`, mime, baseUrl: PUBLIC }),
+        mintMediaLink(tx, clock, {
+          fileKey: `conversation-media/${id}`,
+          mime,
+          baseUrl: PUBLIC,
+          key: LINK_KEY,
+        }),
       );
     // the files are stored; a link names one of them
     await reply(A.agent, th.id, { attachment_id: one.json.id });
@@ -337,6 +376,11 @@ describe('a staff photo or file, through the one send path and the one-time link
     const l2 = await mint(two.json.id, 'application/pdf');
     unusedLink = l2;
     expect((await fetchLink(l2)).bytes.equals(PDF)).toBe(true);
+    // a HEAD is no route (404) and uses up no fetch: five GETs still follow
+    for (let i = 0; i < 6; i++) {
+      const head = await fetch(`${api.base}${l1.slice(PUBLIC.length)}`, { method: 'HEAD' });
+      expect(head.status).toBe(404);
+    }
     for (let i = 0; i < 5; i++) expect((await fetchLink(l1)).bytes.equals(PNG)).toBe(true);
     const used = await fetchLink(l1);
     expect(used.status).toBe(404);
@@ -353,13 +397,23 @@ describe('a staff photo or file, through the one send path and the one-time link
         fileKey: `conversation-media/${up.json.id}`,
         mime: 'image/png',
         baseUrl: PUBLIC,
+        key: LINK_KEY,
       }),
     );
     const token = link.slice(link.lastIndexOf('/') + 1);
     const raw = Buffer.from(token, 'base64url');
     const bTenant = Buffer.from(B.tenantId.replaceAll('-', ''), 'hex');
+    // the business part changed, the tag left as it was: refused by the tag, before any database work
     const moved = Buffer.concat([bTenant, raw.subarray(16)]).toString('base64url');
+    expect(tenantOfMediaToken(moved, LINK_KEY)).toBeUndefined();
     expect((await fetchLink(`${PUBLIC}/v1/media-links/${moved}`)).status).toBe(404);
+    // a well-tagged token naming B with A's random part: B has no such row (row level security)
+    const retagged = newMediaToken(LINK_KEY, B.tenantId, raw.subarray(16, 48));
+    expect(tenantOfMediaToken(retagged, LINK_KEY)).toBe(B.tenantId);
+    expect((await fetchLink(`${PUBLIC}/v1/media-links/${retagged}`)).status).toBe(404);
+    // a token tagged with another key is refused
+    const foreignKey = newMediaToken(randomBytes(32), A.tenantId, raw.subarray(16, 48));
+    expect((await fetchLink(`${PUBLIC}/v1/media-links/${foreignKey}`)).status).toBe(404);
     // the real token still works: the 404 was the other business's
     expect((await fetchLink(link)).status).toBe(200);
   });
@@ -391,10 +445,95 @@ describe('a staff photo or file, through the one send path and the one-time link
     expect((await reply(B.agent, th.id, { attachment_id: up.json.id })).status).toBe(404);
   });
 
+  it('a business that is not active gets no file, and its refused fetches are not counted', async () => {
+    const th = await thread(A);
+    const up = await upload(A.agent, th.id, PNG, 'image/png');
+    await reply(A.agent, th.id, { attachment_id: up.json.id });
+    const link = await t.db.withTenant(A.tenantId, (tx) =>
+      mintMediaLink(tx, clock, {
+        fileKey: `conversation-media/${up.json.id}`,
+        mime: 'image/png',
+        baseUrl: PUBLIC,
+        key: LINK_KEY,
+      }),
+    );
+    const root = await t.raw('postgres');
+    await root.query(`update platform.tenant set state = 'suspended' where id = $1`, [A.tenantId]);
+    try {
+      for (let i = 0; i < 6; i++) expect((await fetchLink(link)).status).toBe(404);
+    } finally {
+      await root.query(`update platform.tenant set state = 'active' where id = $1`, [A.tenantId]);
+    }
+    for (let i = 0; i < 5; i++) expect((await fetchLink(link)).status).toBe(200);
+  });
+
+  it('a failure after the file was written (here: at commit) leaves no file and answers the error', async () => {
+    const th = await thread(A);
+    const stored = () =>
+      (readdirSync(join(dir, 'files'), { recursive: true }) as string[]).filter((f) =>
+        statSync(join(dir, 'files', f)).isFile(),
+      ).length;
+    const before = stored();
+    const root = await t.raw('postgres');
+    await root.query(`create or replace function conversation.m15ix_refuse() returns trigger language plpgsql as
+      $$begin raise exception 'injected failure'; end$$`);
+    await root.query(`create constraint trigger m15ix_refuse after insert on conversation.attachment
+      deferrable initially deferred for each row execute function conversation.m15ix_refuse()`);
+    try {
+      const up = await upload(A.agent, th.id, PNG, 'image/png');
+      expect(up.status).toBe(500);
+    } finally {
+      await root.query('drop trigger m15ix_refuse on conversation.attachment');
+      await root.query('drop function conversation.m15ix_refuse()');
+    }
+    expect(stored()).toBe(before);
+    // and with the failure gone, the same upload is stored
+    expect((await upload(A.agent, th.id, PNG, 'image/png')).status).toBe(201);
+    expect(stored()).toBe(before + 1);
+  });
+
   // last: the clock moves past the sessions' hour
   it('a link expires after an hour, fetched or not', async () => {
     expect((await fetchLink(unusedLink)).status).toBe(200);
     clock.advance(61 * MIN);
     expect((await fetchLink(unusedLink)).status).toBe(404);
+  });
+
+  // after the hour: the clock moves a day
+  it('an upload that is not sent is gone a day later: its end item deletes the row and the file', async () => {
+    const agent = await staff(A.tenantId, FULL);
+    const th = await thread(A);
+    const up = await upload(agent, th.id, PDF, 'application/pdf');
+    expect(up.status).toBe(201);
+    const row = () =>
+      t.db.withTenant(
+        A.tenantId,
+        async (tx) =>
+          (await sql`select 1 from conversation.attachment where id = ${up.json.id}`.execute(tx.db)).rows
+            .length,
+      );
+    const fileThere = async () =>
+      files()
+        .get(A.tenantId, `conversation-media/${up.json.id}`)
+        .then(
+          () => true,
+          () => false,
+        );
+    const item = await t.db.withTenant(A.tenantId, async (tx) =>
+      sql<{ not_before: Date }>`select not_before from platform.work_item
+        where kind = ${ATTACHMENT_EXPIRE_KIND} and ref_id = ${up.json.id}`.execute(tx.db),
+    );
+    expect(new Date(item.rows[0]?.not_before as Date).getTime()).toBe(
+      new Date(up.json.created_at).getTime() + 24 * HOUR,
+    );
+    // before the day is over nothing happens
+    await drain(bulkPool);
+    expect(await row()).toBe(1);
+    expect(await fileThere()).toBe(true);
+    clock.advance(24 * HOUR + MIN);
+    await drain(bulkPool); // the end item, then the file's media_delete
+    await drain(bulkPool);
+    expect(await row()).toBe(0);
+    expect(await fileThere()).toBe(false);
   });
 });

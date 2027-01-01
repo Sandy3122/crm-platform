@@ -6,8 +6,9 @@
 //  * A note has its author's text (1-4000 characters, trimmed; staff's words about a customer, personal data like a message body):
 //    never in the feed, an event, the audit, an error or a log. The audit rows hold ids and counts only.
 //  * A note names people by their Membership id (`mention_ids`, at most 20; the composer picks them, nothing is read out of the
-//    text). Each must be an active staff member who may see the chat's Location, asked of the one permission point; anyone else is
-//    refused 400 `mention_cannot_view` on `mention_ids`, and nothing is written. The author naming themselves is dropped.
+//    text). Each must be an active staff member who may read the note, asked of the one permission point by the route's check
+//    (the chat's Location, its message bodies and, on a held Contact's chat, `retention_hold.view`); anyone else is refused 400
+//    `mention_cannot_view` on `mention_ids`, and nothing is written. The author naming themselves is dropped.
 //  * Only its author edits or deletes a note (403 otherwise). Deleting clears the text and the note's mentions; the row stays.
 //  * A chat of an erased person (detached) takes no new note (409 conversation_closed); a resolved chat does (notes are internal).
 //  * A note changes no version of the chat and writes no feed entry (nothing a partner program acts on).
@@ -51,7 +52,7 @@ function checkBody(value: unknown): string {
   return v;
 }
 
-/** The people a note names: unique, at most 20, each an active staff member who may see the Location. */
+/** The people a note names: unique, at most 20, each an active staff member who may read the note (`mayView`). */
 async function checkMentions(
   tx: TenantTx,
   value: unknown,

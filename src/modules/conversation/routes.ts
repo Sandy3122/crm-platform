@@ -1283,6 +1283,29 @@ export function registerConversationRoutes(
         locationId,
       );
 
+  /**
+   * M15-IX group B: may this Membership be named on a note of this chat. A note's text is read like a message body, so the
+   * person sees the chat (`conversations.view` in its Location), its bodies (`bodiesVisibleTo`) and, when the chat's Contact
+   * is on hold, held records (`retention_hold.view`, as `visible` asks). Grants from the one permission point.
+   */
+  const noteReadersOf = (tx: TenantTx, rec: ConversationRecord): AssigneeCheck => {
+    let held: Promise<false | string | null> | undefined;
+    // false: no hold; otherwise the held Contact's Location (null: a Contact without one)
+    const heldAt = () => {
+      held ??= (async () => {
+        if (rec.contactId === null || !(await activeHold(tx, 'contact', rec.contactId))) return false;
+        return (await getContact(tx, rec.contactId))?.locationId ?? null;
+      })();
+      return held;
+    };
+    return async (member, locationId) => {
+      const g = await loadGrants(tx, deps.permissions, { kind: 'membership', id: member }, clock.now());
+      if (!g.has('conversations.view', locationId) || !bodiesVisibleTo(g, locationId)) return false;
+      const at = await heldAt();
+      return at === false || g.has('retention_hold.view', at ?? undefined);
+    };
+  };
+
   async function manageable(
     p: PipelineContext,
     req: FastifyRequest,
@@ -1657,7 +1680,8 @@ export function registerConversationRoutes(
     visible,
     manageable,
     locationsOf,
-    mayViewIn,
+    noteReadersOf,
+    bodiesVisibleTo,
     files: deps.files,
   });
 }

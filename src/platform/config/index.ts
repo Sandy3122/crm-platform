@@ -210,6 +210,8 @@ export interface Config {
       uiPerMinute: number;
       preAuthPerMinute: number;
       webhookPerMinute?: number;
+      /** public media link fetches per source address per minute (M15-IX group B); default in src/platform/http/rate-limit.ts */
+      mediaLinkPerMinute?: number;
       /** staff invites per admin and per tenant per hour (M10-20); defaults in src/platform/http/rate-limit.ts */
       invitesPerInviterPerHour?: number;
       invitesPerTenantPerHour?: number;

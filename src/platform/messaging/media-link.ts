@@ -1,10 +1,15 @@
 // The short-lived media link (PADR-111 points 2, 3 and 5; M15-IX group B): how a provider that fetches media by link (Gallabox's
 // send body takes a `path`) reaches a file that the one files helper keeps encrypted in the application. Provider-neutral.
 //
-//  * The token: 48 random-looking bytes in base64url (64 characters): the business's id (16 bytes, so the public route knows which
-//    tenant transaction to open; the token "names the business", PADR-111 Security) and 32 random bytes (256 bits). Only its
-//    SHA-256 is stored, with the file's key and type, the expiry and a fetch count. The file comes from the row, never from the
-//    request. A token whose business part names another business finds no row there (row level security): the same 404.
+//  * The token: 64 bytes in base64url (86 characters): the business's id (16 bytes, readable by anyone who decodes the token, so
+//    the public route knows which tenant transaction to open; the token "names the business", PADR-111 Security), 32 random
+//    bytes (256 bits) and a 16-byte tag, HMAC-SHA256 over the first 48 bytes with a server key. The route checks the tag before
+//    any database work, so a forged or changed token costs nothing. Only the token's SHA-256 is stored, with the file's key and
+//    type, the expiry and a fetch count. The file comes from the row, never from the request. A well-tagged token naming another
+//    business finds no row there (row level security): the same 404.
+//  * The server key (`mediaLinkKey`) is derived (HKDF, its own label) from the files encryption key, which the API (the route)
+//    and the worker (the send that mints links) both hold wherever files are kept; no new secret. Changing that key ends the
+//    links in flight (they live an hour at most).
 //  * Valid for the ops-console setting `media_link_minutes` (default 60) and at most `media_link_fetches` fetches (default 5),
 //    read live from the platform settings each time a link is made (PADR-111 point 3: applied live, no restart).
 //  * An unknown, expired or used-up token answers the same 404 (the route). Each fetch is counted in ONE statement, so two fetches
@@ -13,9 +18,9 @@
 //    request only. The link carries no file name or message text.
 //  * Purge (PADR-111 point 5): each new link of a business first deletes that business's expired and used-up rows; an erasure
 //    deletes the rows of the files it clears (deleteMediaLinksOf).
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Clock } from '../clock/index.ts';
-import type { TenantTx } from '../db/index.ts';
+import { sql, type TenantTx } from '../db/index.ts';
 import { isUuid } from '../ids.ts';
 import {
   DEFAULT_MEDIA_LINK_FETCHES,
@@ -25,9 +30,19 @@ import {
 
 /** The public route's path; the link is `<public base URL>/v1/media-links/<token>`. */
 export const MEDIA_LINK_PATH = '/v1/media-links/:token';
-/** 16 bytes of business id and 32 random bytes, in base64url without padding */
-export const MEDIA_TOKEN_SHAPE = /^[A-Za-z0-9_-]{64}$/;
+/** 16 bytes of business id, 32 random bytes and a 16-byte tag, in base64url without padding */
+export const MEDIA_TOKEN_SHAPE = /^[A-Za-z0-9_-]{86}$/;
 const RANDOM_BYTES = 32;
+const TAG_BYTES = 16;
+const BODY_BYTES = 16 + RANDOM_BYTES;
+
+/** The media links' server key: derived from the files encryption key with its own label (32 bytes). */
+export function mediaLinkKey(filesEncryptionKey: Buffer): Buffer {
+  return Buffer.from(hkdfSync('sha256', filesEncryptionKey, Buffer.alloc(0), 'crm.media_link.v1', 32));
+}
+
+const tagOf = (key: Buffer, body: Buffer): Buffer =>
+  createHmac('sha256', key).update(body).digest().subarray(0, TAG_BYTES);
 /** a file key a link may name: a message's own media (ids only) */
 const FILE_KEY = /^conversation-media\/[0-9a-f-]{36}$/;
 const PLAIN_TYPE = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/;
@@ -38,19 +53,42 @@ const uuidOf = (b: Buffer): string => {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
 };
 
-/** A new token for one business. */
-export function newMediaToken(tenantId: string): string {
+/** A new token for one business, tagged with the server key (`random` is for tests only). */
+export function newMediaToken(key: Buffer, tenantId: string, random = randomBytes(RANDOM_BYTES)): string {
   if (!isUuid(tenantId)) throw new Error('tenant id must be a uuid');
-  return Buffer.concat([uuidBytes(tenantId), randomBytes(RANDOM_BYTES)]).toString('base64url');
+  if (random.length !== RANDOM_BYTES) throw new Error('media token: 32 random bytes');
+  const body = Buffer.concat([uuidBytes(tenantId), random]);
+  return Buffer.concat([body, tagOf(key, body)]).toString('base64url');
 }
 
-/** The business a token names, or undefined for anything that is not a token of ours. Says nothing about validity. */
-export function tenantOfMediaToken(token: unknown): string | undefined {
+/**
+ * The business a token names, or undefined for anything that is not a token of ours: the wrong shape, or a tag the server key
+ * did not make (checked in constant time, before any database work). Says nothing about expiry or use.
+ */
+export function tenantOfMediaToken(token: unknown, key: Buffer): string | undefined {
   if (typeof token !== 'string' || !MEDIA_TOKEN_SHAPE.test(token)) return undefined;
   const raw = Buffer.from(token, 'base64url');
-  if (raw.length !== 16 + RANDOM_BYTES) return undefined;
+  if (raw.length !== BODY_BYTES + TAG_BYTES) return undefined;
+  const body = raw.subarray(0, BODY_BYTES);
+  if (!timingSafeEqual(raw.subarray(BODY_BYTES), tagOf(key, body))) return undefined;
   const id = uuidOf(raw.subarray(0, 16));
   return isUuid(id) ? id : undefined;
+}
+
+/** The schema that has inbound.media_link (M15-IX group B, 115); below it the route answers 404, the same as an unknown token. */
+export const MEDIA_LINK_SCHEMA = 115;
+let ready = false;
+export async function mediaLinksReady(tx: TenantTx): Promise<boolean> {
+  if (ready) return true;
+  const r = await sql<{ v: number | null }>`select platform.schema_version() as v`.execute(tx.db);
+  ready = (r.rows[0]?.v ?? 0) >= MEDIA_LINK_SCHEMA;
+  return ready;
+}
+
+/** Whether the business may be served: an active one (a suspended, offboarding or deleted business's links answer 404). */
+export async function businessServes(tx: TenantTx): Promise<boolean> {
+  const t = await tx.db.selectFrom('platform.tenant').select('state').executeTakeFirst();
+  return t?.state === 'active';
 }
 
 export const mediaTokenDigest = (token: string): string =>
@@ -77,7 +115,7 @@ export async function mediaLinkLimits(tx: TenantTx): Promise<MediaLinkLimits> {
 export async function mintMediaLink(
   tx: TenantTx,
   clock: Clock,
-  a: { fileKey: string; mime: string; baseUrl: string },
+  a: { fileKey: string; mime: string; baseUrl: string; key: Buffer },
 ): Promise<string> {
   if (!FILE_KEY.test(a.fileKey)) throw new Error('media link: not a media key');
   if (!PLAIN_TYPE.test(a.mime) || a.mime.length > 100) throw new Error('media link: not a plain type');
@@ -85,7 +123,7 @@ export async function mintMediaLink(
   const now = clock.now();
   await purgeMediaLinks(tx, now);
   const limits = await mediaLinkLimits(tx);
-  const token = newMediaToken(tx.tenantId);
+  const token = newMediaToken(a.key, tx.tenantId);
   await tx.db
     .insertInto('inbound.media_link')
     .values({

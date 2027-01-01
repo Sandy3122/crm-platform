@@ -89,6 +89,7 @@ import {
   assertMessagingKindsRegistered,
   createSilenceAlert,
   ensureMessagingChecks,
+  mediaLinkKey,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
 import { armNoticeMails, registerNoticeMail } from '../platform/notices/index.ts';
@@ -405,6 +406,8 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     ...(d.gallaboxBaseUrl ? { gallaboxBaseUrl: d.gallaboxBaseUrl } : {}),
     // M15-IX group B (PADR-111): a staff file is sent as a short-lived link on this public address
     ...(config.http.publicBaseUrl ? { publicBaseUrl: config.http.publicBaseUrl } : {}),
+    // its links are tagged with the key the API's media link route checks (both from the files encryption key)
+    ...(config.files ? { mediaLinkKey: mediaLinkKey(config.files.encryptionKey) } : {}),
   });
   // the connection checks (M4-06): template sync, health, reconcile and the webhook rotation, with real alerts (the API
   // registers the same kinds); the rotation builds the webhook address from the public base URL

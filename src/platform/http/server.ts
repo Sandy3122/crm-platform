@@ -203,6 +203,11 @@ export function buildServer(deps: {
    * before the S3 adapter): the export routes still exist, and starting or downloading an export answers 503.
    */
   files?: Files;
+  /**
+   * M15-IX group B (PADR-111): the media links' server key (`mediaLinkKey` of the files encryption key). With `files`, the public
+   * media link route is served; without it, not.
+   */
+  mediaLinkKey?: Buffer;
   /** M12-16: where the usage counts of service clients are written; absent: nothing is counted */
   clientUsage?: UsageFlushPort;
   /**
@@ -483,7 +488,8 @@ export function buildServer(deps: {
     ...(deps.files ? { files: deps.files } : {}),
   });
   // M15-IX group B (PADR-111): the short-lived link a messaging provider fetches a staff file through (no login; the token)
-  if (deps.files) registerMediaLinkRoute(app, { db, clock, files: deps.files, limiter });
+  if (deps.files && deps.mediaLinkKey)
+    registerMediaLinkRoute(app, { db, clock, files: deps.files, limiter, key: deps.mediaLinkKey });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
     pipeline,

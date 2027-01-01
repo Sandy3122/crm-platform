@@ -3,6 +3,7 @@
 // logic and no sending (M4). Other modules use these, never the tables.
 
 // M15-IX: the automatic sharing of new chats (the worker passes the real alert)
+export { ATTACHMENT_EXPIRE_KIND, attachmentExpireKind, startsAsType } from './attachments.ts';
 export { AUTO_ASSIGN_KIND, autoAssignAlert, autoAssignConversation } from './auto-assign.ts';
 // M16-06: the 90-day deletion of a thread's click ids (the API registers the kind, the worker arms and runs it)
 export {

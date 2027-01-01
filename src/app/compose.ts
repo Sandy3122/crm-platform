@@ -134,6 +134,7 @@ import {
   assertConnectionRequestKindRegistered,
   assertMessagingKindsRegistered,
   deleteContactTimePreferences,
+  mediaLinkKey,
   moveContactTimePreference,
   registerMessagingKinds,
 } from '../platform/messaging/index.ts';
@@ -619,6 +620,8 @@ export function composeApi(deps: {
     permissions,
     feedRules,
     ...(files ? { files } : {}),
+    // M15-IX group B: the media links' key, from the files encryption key (the worker derives the same one)
+    ...(config.files ? { mediaLinkKey: mediaLinkKey(config.files.encryptionKey) } : {}),
     webhookEndpoints: {
       egress: createWebhookEgress({ clock, localReceivers: config.webhookLocalReceivers ?? [] }),
       secrets: deps.secrets,
