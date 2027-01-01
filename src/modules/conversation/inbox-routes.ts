@@ -125,7 +125,11 @@ const settingsSchema = {
 const availabilitySchema = {
   type: 'object',
   required: ['membership_id', 'available'],
-  properties: { membership_id: { type: 'string' }, available: { type: 'boolean' } },
+  properties: {
+    membership_id: { type: 'string' },
+    available: { type: 'boolean' },
+    display_name: { type: ['string', 'null'] },
+  },
 } as const;
 
 /** A schema nothing matches: an unknown body field is 400 instead of being stripped. */
@@ -516,24 +520,43 @@ export function registerInboxRoutes(app: FastifyInstance, pipeline: Pipeline, h:
 
   // ---- a person's "available" switch ----------------------------------------------------------------------------------------
 
-  /** The inbox manager sees every recorded switch; anyone else only their own. People not listed are available. */
+  /**
+   * The inbox manager sees every recorded switch; anyone else only their own. People not listed are available. Each row
+   * carries the person's sign-in address (`display_name`) for a staff caller, null for a service client.
+   */
   app.get(
     '/v1/inbox/availability',
     { schema: { response: { 200: listOf(availabilitySchema) } } },
     async (req, reply) => {
-      const body = await pipeline.run(req, async (p) => {
+      const { tenantId, staff, rows } = await pipeline.run(req, async (p) => {
         await reader(p);
         await requireInbox(p.tx);
+        const base = { tenantId: p.principal.tenantId, staff: p.principal.kind === 'membership' };
         if (await p.access.can(MANAGE)) {
           const all = await listAvailability(p.tx);
-          return { data: [...all].map(([membership_id, available]) => ({ membership_id, available })) };
+          return {
+            ...base,
+            rows: [...all].map(([membership_id, available]) => ({ membership_id, available })),
+          };
         }
         const me = memberOf(p);
         return {
-          data: me === null ? [] : [{ membership_id: me, available: await availabilityOf(p.tx, me) }],
+          ...base,
+          rows: me === null ? [] : [{ membership_id: me, available: await availabilityOf(p.tx, me) }],
         };
       });
-      return reply.header('cache-control', 'no-store').send(body);
+      // as the assignable read: after the tenant transaction, a person's sign-in address for a staff caller only; a service
+      // client (an API integration) gets null, never an e-mail address
+      const names =
+        staff && h.staffEmails && rows.length > 0
+          ? await h.staffEmails(
+              tenantId,
+              rows.map((r) => r.membership_id),
+            )
+          : new Map<string, string | null>();
+      return reply.header('cache-control', 'no-store').send({
+        data: rows.map((r) => ({ ...r, display_name: names.get(r.membership_id) ?? null })),
+      });
     },
   );
 

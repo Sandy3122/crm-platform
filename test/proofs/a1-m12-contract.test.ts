@@ -260,6 +260,11 @@ describe('A1 M12: a list holds nothing of the other clinic', () => {
       'test/whatsapp-tracking-settings.test.ts',
       'isolation: another business keeps its own setting, both ways',
     ],
+    // M15-IX group A: the inbox folder counts are numbers only; the case compares two businesses and two Locations
+    '/v1/conversations/counts': [
+      'test/inbox-assign.test.ts',
+      'counts never cross businesses or Locations, and follow the folders',
+    ],
     // no case elsewhere: compared below, in this file
     '/v1/notification-types/{code}/backfill': [import.meta.filename, 'has no id and no other test'],
     '/v1/inquiry-settings/inactivity': [import.meta.filename, 'has no id and no other test'],

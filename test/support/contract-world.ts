@@ -442,6 +442,24 @@ async function fill(
     added_at: now,
     added_by_origin: 'user',
   });
+  // M15-IX group A: a team with the administrator in it, a chat tag and the administrator's "available" switch, so the
+  // inbox lists (GET /v1/teams, /v1/conversation-tags, /v1/inbox/availability) name a record of the clinic
+  const team = await insert('conversation.team', {
+    name: `Synthetic team ${country}`,
+    created_at: now,
+    updated_at: now,
+  });
+  await insert('conversation.team_member', {
+    team_id: team,
+    membership_id: adminMembershipId,
+    added_at: now,
+  });
+  await insert('conversation.chat_tag', { label: `Synthetic ${country}`, created_at: now, updated_at: now });
+  await insert('conversation.agent_availability', {
+    membership_id: adminMembershipId,
+    available: true,
+    updated_at: now,
+  });
   const field = await insert('platform.field_definition', {
     entity_type: 'contact',
     key: 'synthetic_note',

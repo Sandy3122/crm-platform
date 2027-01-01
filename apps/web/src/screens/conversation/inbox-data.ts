@@ -13,9 +13,8 @@ export type Counts = S['ConversationCounts'];
 export type InboxSettings = S['InboxSettings'];
 export type Availability = S['AgentAvailability'];
 
-/** The folders of the inbox's left column, in the order they are drawn. `all` sends no folder. */
-export const FOLDERS = ['all', 'unassigned', 'mine', 'mentions', 'pinned', 'open', 'resolved'] as const;
-export type Folder = (typeof FOLDERS)[number];
+/** The folders (the inbox's one set of filters) live with the list read (data.ts). */
+export { FOLDERS, type Folder } from './data';
 
 export const INBOX_ROOT = 'inbox-setup';
 const newKey = (): { 'Idempotency-Key': string } => ({ 'Idempotency-Key': crypto.randomUUID() });
@@ -89,8 +88,6 @@ export const createTeam = (name: string) =>
   api().POST('/v1/teams', { params: { header: newKey() }, body: { name } });
 export const renameTeam = (id: string, name: string) =>
   api().PUT('/v1/teams/{id}', { params: { path: { id }, header: newKey() }, body: { name } });
-export const deleteTeam = (id: string) =>
-  api().DELETE('/v1/teams/{id}', { params: { path: { id }, header: newKey() } });
 export const teamMember = (id: string, membershipId: string, on: boolean) =>
   on
     ? api().PUT('/v1/teams/{id}/members/{membership_id}', {

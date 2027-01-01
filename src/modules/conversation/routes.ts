@@ -611,12 +611,14 @@ export function registerConversationRoutes(
     const pins = inbox && me !== null ? await pinnedOf(p.tx, me, ids) : undefined;
     const tags = inbox ? await tagsOf(p.tx, ids) : undefined;
     // PADR-109 (owner 2027-01-01): a list row's preview text for every STAFF member who sees the row; lists only (withNames).
-    // A service client (an API integration) never read message text before and does not now: it gets the kind only.
+    // A service client (an API integration) never read message text before and does not now: it gets the kind only. So does
+    // an operator's hand-off session (a support view or a founder look, `principal.view`): its templates hold no message
+    // body permission, so the preview's text is message text it may not read, and its transaction is read only, so the
+    // `conversation.previews_read` row could not be written (as `conversation.messages_read`: no text, no audit row).
+    const textAllowed = p.principal.kind === 'membership' && p.principal.view === undefined;
     const found = inbox && withNames && (await previewOn(p.tx)) ? await previewsOf(p.tx, ids) : undefined;
     const previews =
-      found && p.principal.kind !== 'membership'
-        ? new Map([...found].map(([id, v]) => [id, { kind: v.kind }]))
-        : found;
+      found && !textAllowed ? new Map([...found].map(([id, v]) => [id, { kind: v.kind }])) : found;
     const out = new Map<string, InboxFacts>();
     for (const r of rows) {
       let contactName: string | undefined;

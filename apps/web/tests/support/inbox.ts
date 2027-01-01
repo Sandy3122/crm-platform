@@ -78,7 +78,7 @@ export interface SceneOpts {
 
 const written = (n: number): Answer => json({ id: inboxId('conversation', 1), version: n });
 
-/** What the server does with the list filters, so a tab can show a true empty state. */
+/** What the server does with the list filters (Held and Needs reply are flags), so a folder can show a true empty state. */
 function serverList(rows: S['Conversation'][]): Answer & { urls: URL[] } {
   return seen((route: Route) => {
     const q = new URL(route.request().url()).searchParams;
@@ -87,7 +87,26 @@ function serverList(rows: S['Conversation'][]): Answer & { urls: URL[] } {
       .filter((r) => !on('mine') || r.assignee_membership_id === ME)
       .filter((r) => !on('unassigned') || r.assignee_membership_id == null)
       .filter((r) => !on('held') || r.identity_state === 'held_for_staff')
-      .filter((r) => !on('needs_reply') || r.needs_reply === true);
+      .filter((r) => !on('needs_reply') || r.needs_reply === true)
+      .filter((r) => {
+        switch (q.get('folder')) {
+          case 'mine':
+            return r.status !== 'closed' && r.assignee_membership_id === ME;
+          case 'unassigned':
+            return r.status !== 'closed' && r.assignee_membership_id == null;
+          case 'mentions':
+            return false;
+          case 'pinned':
+            return r.pinned === true;
+          case 'open':
+            return r.status !== 'closed';
+          case 'resolved':
+            return r.status === 'closed';
+          default:
+            return true;
+        }
+      })
+      .filter((r) => !q.get('tag_id') || (r.tag_ids ?? []).includes(q.get('tag_id') ?? ''));
     return page1(out)(route);
   });
 }
@@ -273,4 +292,17 @@ export async function indexedDbText(page: Page): Promise<string> {
 
 /** The thread pane and the list pane (data-pane hooks, see the header of inbox.spec.ts). */
 export const listPane = (page: Page) => page.locator('[data-pane="list"]');
+/** The folder column (a listbox, drawn while no thread squeezes it) and one of its folders or chat tags, by its name. */
+export const folderColumn = (page: Page) => page.getByRole('listbox', { name: 'Folders' });
+export const folderOption = (page: Page, name: string) =>
+  folderColumn(page).getByRole('option', { name: new RegExp(`^${name}`) });
+/** Open a folder or chat tag from whichever look is drawn: the column, or the compact menu at the top of the list pane. */
+export async function chooseFolder(page: Page, name: string): Promise<void> {
+  if (await folderColumn(page).isVisible()) {
+    await folderOption(page, name).click();
+    return;
+  }
+  await listPane(page).locator('[data-action="folder-menu"]').click();
+  await page.getByRole('menu', { name: 'Folders' }).getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
+}
 export const threadPane = (page: Page) => page.locator('[data-pane="thread"]');

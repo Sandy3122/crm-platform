@@ -3,6 +3,10 @@
 // M15-IX-7: a third pane on the inline-end side, the customer panel, that the thread's header can hide and show again; on a
 // narrower screen the same panel opens as a drawer from that side instead.
 //
+// Widths (M15-IX review): the thread must keep room to read and write. The customer panel is a pane of its own only from
+// 100rem, where the thread still keeps about 480 px beside it; below that it is the drawer. While a thread is open below
+// 96rem (or beside the panel pane below 112rem) the folder column folds into a compact folder menu at the top of the list.
+//
 // Privacy (PADR-070 §7): the chosen conversation is React state (an id and the name of the row, in memory); the address is
 // always /inbox, the page title is the fixed one, and nothing of a message, a name or a number is stored by the browser.
 // M15-IX-5: the search words are React state of this screen only (never the address, a query key, the title or storage); the
@@ -26,12 +30,12 @@ import { ListHeader } from '@/records/display';
 import { t } from '@/records/t';
 import { useMediaQuery } from '../calendar/clock';
 import { CustomerPanel, customerPanelTitle } from './customer-panel';
-import { type Conversation, type Filter, isRefused, useConversations, useMyMembership } from './data';
-import { FolderColumn } from './folders';
+import { type Conversation, isRefused, useConversations, useMyMembership } from './data';
+import { emptyWords, type FolderChoice, FolderColumn, ListPaneTop, useFolderName } from './folders';
 import { useInboxSearch } from './inbox-search';
 import { ConversationList, SearchBox, SearchResults } from './list';
 import { Thread } from './thread';
-import { type InboxFilters, NO_FILTERS } from './views';
+import { NO_FILTERS } from './views';
 
 function subscribeOnline(onChange: () => void) {
   window.addEventListener('online', onChange);
@@ -57,7 +61,7 @@ function OfflineLine() {
   );
 }
 
-/** The name of one conversation by id: the current tab's rows first, then every other list that is held in memory. */
+/** The name of one conversation by id: the current folder's rows first, then every other list that is held in memory. */
 function nameFromLists(
   queryClient: QueryClient,
   id: string,
@@ -76,30 +80,36 @@ function nameFromLists(
 }
 
 function Inbox() {
-  // the tab of the list pane, and the folder, chat tag and team of the left column (M15-IX); ids in memory only, never in the
-  // address. A saved view (M15-IX-6) sets all four at once.
-  const [narrow, setNarrow] = useState<InboxFilters>(NO_FILTERS);
-  const { filter, folder, tagId, teamId } = narrow;
-  const setFilter = useCallback((next: Filter) => setNarrow((n) => ({ ...n, filter: next })), []);
+  // the one set of filters (M15-IX): a folder, a team, a chat tag or a saved view (M15-IX-6); codes and ids in memory only,
+  // never in the address
+  const [choice, setChoice] = useState<FolderChoice>(NO_FILTERS);
   // the search words (M15-IX-5): React state only
   const [words, setWords] = useState('');
   const search = useInboxSearch(words);
   // the id of the open conversation; the name is read from the current rows on every render (a picked patient arrives there)
   const [chosen, setChosen] = useState<{ id: string; name: string | null } | null>(null);
   const queryClient = useQueryClient();
-  const list = useConversations(filter, folder, tagId, teamId);
-  // a tab is a live view: opening it reads it again, even when it was read a moment ago
-  const changeFilter = useCallback(
-    (next: Filter) => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations', 'list', next], refetchType: 'none' });
-      setFilter(next);
+  const list = useConversations(choice.folder, choice.tagId, choice.teamId);
+  // a folder is a live view: opening it reads it again, even when it was read a moment ago
+  const choose = useCallback(
+    (next: FolderChoice) => {
+      void queryClient.invalidateQueries({
+        queryKey: ['conversations', 'list', next.folder, next.tagId, next.teamId],
+        refetchType: 'none',
+      });
+      setChoice(next);
     },
-    [queryClient, setFilter],
+    [queryClient],
   );
+  const folderName = useFolderName(choice);
   const me = useMyMembership();
   const online = useSyncExternalStore(subscribeOnline, isOnline, () => true);
-  // the customer panel: a pane of its own on a wide screen (shown until the person hides it), a drawer on a narrower one
-  const wide = useMediaQuery('(min-width: 88rem)');
+  // the customer panel: a pane of its own where the thread keeps room beside it (shown until the person hides it), a drawer
+  // on a narrower screen
+  const wide = useMediaQuery('(min-width: 100rem)');
+  const roomy = useMediaQuery('(min-width: 96rem)');
+  const widest = useMediaQuery('(min-width: 112rem)');
+  const tablet = useMediaQuery('(min-width: 48rem)');
   const [panelShown, setPanelShown] = useState(true);
   const [drawer, setDrawer] = useState(false);
   const panelId = useId();
@@ -110,9 +120,12 @@ function Inbox() {
     onToggle: () => (wide ? setPanelShown((shown) => !shown) : setDrawer(true)),
   };
 
-  const choose = useCallback((row: Conversation) => {
+  const open = useCallback((row: Conversation) => {
     setChosen({ id: row.id, name: row.contact_display_name ?? null });
   }, []);
+  const panelPane = chosen !== null && wide && panelShown;
+  // the folder column folds into the list pane's folder menu on a phone, and where it would squeeze an open thread
+  const compact = !tablet || (chosen !== null && (!roomy || (panelPane && !widest)));
   const back = useCallback(() => {
     const id = chosen?.id;
     setChosen(null);
@@ -123,8 +136,8 @@ function Inbox() {
       }, 0);
   }, [chosen]);
 
-  // the name comes from the rows as they are now, in any tab read so far (a picked patient leaves the Held tab but is in
-  // All); the name the row had when it was opened is the last resort
+  // the name comes from the rows as they are now, in any folder read so far (a picked patient leaves Held but is in All
+  // chats); the name the row had when it was opened is the last resort
   const chosenName = chosen ? nameFromLists(queryClient, chosen.id, chosen.name, list.rows) : null;
 
   const title = label({ id: 'nav.inbox', message: 'Inbox' });
@@ -158,25 +171,22 @@ function Inbox() {
         <div
           className={cn('min-w-0 flex-col md:flex md:flex-row', chosen ? 'hidden' : 'flex w-full md:w-auto')}
         >
-          <FolderColumn current={narrow} me={me.data ?? null} onChange={setNarrow} />
+          {compact ? null : <FolderColumn choice={choice} onChoose={choose} />}
           <section
             data-pane="list"
             aria-label={t('inbox.pane.list', 'Conversation list')}
-            className={cn(
-              'flex min-h-0 min-w-0 flex-1 flex-col md:w-80 md:flex-none md:shrink-0 md:border-e md:border-[var(--color-line)] lg:w-96',
-            )}
+            className="flex min-h-0 min-w-0 flex-1 flex-col md:w-72 md:flex-none md:shrink-0 md:border-e md:border-[var(--color-line)] xl:w-80 2xl:w-96"
           >
+            <ListPaneTop choice={choice} onChoose={choose} compact={compact} me={me.data ?? null} />
             <SearchBox value={words} onChange={setWords} />
             {search.active ? (
-              <SearchResults search={search} selectedId={chosen?.id ?? null} onChoose={choose} />
+              <SearchResults search={search} selectedId={chosen?.id ?? null} onChoose={open} />
             ) : (
               <ConversationList
                 list={list}
-                filter={filter}
-                onFilter={changeFilter}
+                empty={emptyWords(choice, folderName)}
                 selectedId={chosen?.id ?? null}
-                onChoose={choose}
-                narrowed={folder !== 'all' || tagId !== null || teamId !== null}
+                onChoose={open}
               />
             )}
           </section>
@@ -202,7 +212,7 @@ function Inbox() {
             </p>
           )}
         </section>
-        {chosen && wide && panelShown ? (
+        {chosen && panelPane ? (
           <aside
             id={panelId}
             data-pane="customer"

@@ -5,7 +5,7 @@
 // A conversation with no Contact offers the existing ways to link one: "Pick the customer" for a held thread, and for a
 // Contact "Link to a lead". Every text here is the person's data: it never reaches an address, a title or storage.
 import { useQuery } from '@tanstack/react-query';
-import { ExternalLink, UserRoundSearch } from 'lucide-react';
+import { ArrowUpRight, UserRoundSearch } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router';
 import { api, unwrap } from '@/api/client';
@@ -71,7 +71,7 @@ function Tags({ contactId }: { contactId: string }) {
   });
   if (tags.isError && refusedOrGone(tags.error)) return null;
   return (
-    <Section title={t('inbox.customer.tags', 'Tags')}>
+    <Section title={t('inbox.customer.tags', '{Contact} tags', { Contact: entityLabel('contact', 'one') })}>
       {tags.isPending ? (
         <Skeleton className="h-5 w-2/3" />
       ) : tags.isError ? (
@@ -281,7 +281,7 @@ function ContactDetails({ contactId, thread }: { contactId: string; thread: Conv
             className={cn(textLink, 'inline-flex items-center gap-1 text-[length:var(--text-sm)]')}
           >
             {t('inbox.customer.open', 'Open {contact}', { contact: contactWord })}
-            <Icon icon={ExternalLink} name="ExternalLink" className="size-3.5" />
+            <Icon icon={ArrowUpRight} name="ArrowUpRight" className="size-3.5 rtl:-scale-x-100" />
           </Link>
           {thread.identity_state === 'resolved' ? (
             <Button

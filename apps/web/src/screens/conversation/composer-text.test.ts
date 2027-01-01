@@ -8,14 +8,14 @@ beforeAll(() => {
 });
 
 describe('the inbox composer helpers', () => {
-  it('the window chip shows whole hours, then whole minutes, then under a minute, then Closed', () => {
+  it('the window chip shows whole hours, then whole minutes, then under a minute, then Window closed', () => {
     expect(windowChipText(true, 22 * 60 + 59)).toBe('22h');
     expect(windowChipText(true, 60)).toBe('1h');
     expect(windowChipText(true, 59.9)).toBe('59m');
     expect(windowChipText(true, 45)).toBe('45m');
     expect(windowChipText(true, 0.5)).toBe('<1m');
     expect(windowChipText(true, 0)).toBe('<1m');
-    expect(windowChipText(false, 300)).toBe('Closed');
+    expect(windowChipText(false, 300)).toBe('Window closed');
   });
 
   it('an emoji goes in at the caret or in place of the selection, and the caret lands after it', () => {

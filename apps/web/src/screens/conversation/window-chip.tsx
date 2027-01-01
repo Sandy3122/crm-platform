@@ -1,5 +1,5 @@
 // The 24-hour window as a small chip beside the name in the thread's header (M15-IX-7): a clock and the time left ("22h",
-// "45m"), or a lock and "Closed". It comes from the window state the conversation answer already carries and counts down
+// "45m"), or a lock and "Window closed" (the list badge's words). It comes from the window state the conversation answer already carries and counts down
 // on the platform clock once a minute, with no new read. The chip says the time in short; a screen reader hears the whole
 // sentence ("Reply window open, 21 h 40 min left"). The closed window keeps its banner above the messages as well.
 import { Clock, Lock } from 'lucide-react';

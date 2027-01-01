@@ -1585,7 +1585,7 @@ export interface paths {
         };
         /**
          * List conversations
-         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (none yet), `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's preview (`last_message_preview`) unless the business switched it off; its text for every staff member who sees the row (owner, 2027-01-01), never for a service client (an API integration gets the kind only), and a page that carries preview text is audited once (`conversation.previews_read`, the chats' ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id` find nothing.
+         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (none yet), `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's preview (`last_message_preview`) unless the business switched it off; its text for every staff member who sees the row (owner, 2027-01-01), never for a service client (an API integration gets the kind only) or an operator's support view or founder look (kind only), and a page that carries preview text is audited once (`conversation.previews_read`, the chats' ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id` find nothing.
          */
         get: operations["listConversations"];
         put?: never;
@@ -2101,7 +2101,7 @@ export interface paths {
         };
         /**
          * Who is available for the automatic sharing
-         * @description With `inbox.manage` every recorded switch; otherwise only the caller's own. A person not listed is available.
+         * @description With `inbox.manage` every recorded switch; otherwise only the caller's own. A person not listed is available. `display_name` is the person's sign-in address for a staff caller, or null when none can be read, and always null for a service client (an API integration never receives a person's e-mail address). Read-only, no-store; the names are never logged.
          */
         get: operations["listInboxAvailability"];
         put?: never;
@@ -10207,6 +10207,8 @@ export interface components {
             /** Format: uuid */
             membership_id: string;
             available: boolean;
+            /** @description In `GET /v1/inbox/availability` only: the person's sign-in address for a staff caller, null for a service client or when none can be read. */
+            display_name?: string | null;
         };
         AgentAvailabilityList: {
             data: components["schemas"]["AgentAvailability"][];

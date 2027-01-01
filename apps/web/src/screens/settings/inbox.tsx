@@ -3,11 +3,13 @@
 // /v1/inbox/availability, /v1/teams, /v1/conversation-tags (a person who may use the inbox may read them) and their writes
 // (`inbox.manage`; a person's own availability needs only the inbox). The browser has no list of a person's rights: every
 // control is drawn and a refusal (403) is said in words where it happened.
-// People are listed by their e-mail from GET /v1/members (needs `members.manage`); without it a team shows how many people it
-// has and the member picker says who may change it.
+// People are listed by their sign-in address: availability carries it for a staff caller; a team's member picker reads
+// GET /v1/members (needs `members.manage`), and without it a team shows how many people it has and says who may change it.
+// A team is deleted through the one Delete dialog (PADR-107): an automatic-sharing rule that names it blocks the delete.
 import { useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, type RefObject, useId, useRef, useState } from 'react';
+import { api } from '@/api/client';
 import { apiErrorFrom } from '@/api/errors';
 import { LoadingState } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
@@ -19,6 +21,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/toast';
+import { DeleteDialog } from '@/records/delete-dialog';
 import { useLocations } from '@/records/lookups';
 import { t } from '@/records/t';
 import { HEADING, PANEL, QUIET, SectionProblem } from '../ads/parts';
@@ -26,7 +29,6 @@ import { useMembers, useMyMembership } from '../conversation/data';
 import {
   createChatTag,
   createTeam,
-  deleteTeam,
   INBOX_ROOT,
   renameTeam,
   setAvailable,
@@ -44,7 +46,7 @@ import { refusalWords } from '../conversation/words';
 import { SettingsPage } from './frame';
 
 type Result = { response: Response; error?: unknown };
-const ERROR = 'text-[length:var(--text-sm)] text-[var(--color-danger)]';
+const ERROR = 'text-[length:var(--text-sm)] text-[color:var(--color-danger)]';
 
 /** One write at a time per section; a refusal is kept for the section to show; the inbox reads are read again after it. */
 function useRun() {
@@ -132,10 +134,11 @@ function AvailabilityPanel() {
   const me = useMyMembership();
   const { members } = useMembers();
   const { busy, message, run } = useRun();
-  const emailOf = (id: string) =>
+  // the name comes with the row (a staff caller's read); the members list is the fallback for an older answer
+  const nameOf = (id: string, shown: string | null | undefined) =>
     id === me.data
       ? t('settings.inbox.available.you', 'You')
-      : (members.find((m) => m.id === id)?.email ?? null);
+      : (shown ?? members.find((m) => m.id === id)?.email ?? null);
   return (
     <section
       aria-labelledby="available-h"
@@ -160,7 +163,7 @@ function AvailabilityPanel() {
       ) : (
         <ul className="flex flex-col gap-2">
           {list.data.map((row) => {
-            const who = emailOf(row.membership_id);
+            const who = nameOf(row.membership_id, row.display_name);
             return (
               <li key={row.membership_id}>
                 <Switch
@@ -180,12 +183,71 @@ function AvailabilityPanel() {
   );
 }
 
+function SharingRow({
+  rule,
+  teams,
+  busy,
+  run,
+}: {
+  rule: { location_id: string; mode: 'off' | 'round_robin'; team_id: string | null };
+  teams: Team[];
+  busy: boolean;
+  run: ReturnType<typeof useRun>['run'];
+}) {
+  const locations = useLocations();
+  const placeId = useId();
+  const ANY = '__any__';
+  // a rule for a Location the person's own list does not have (outside their access): said so, never left blank
+  const place =
+    locations.nameOf(rule.location_id) ??
+    t('settings.inbox.sharing.unknownLocation', 'A Location outside your access');
+  return (
+    <li>
+      {/* one group per Location, named by the Location (a fieldset is the native group) */}
+      <fieldset
+        aria-labelledby={placeId}
+        className="grid min-w-0 gap-2 sm:grid-cols-[1fr_12rem_14rem] sm:items-end"
+      >
+        <span id={placeId} className="text-[length:var(--text-sm)] font-medium text-[color:var(--color-ink)]">
+          {place}
+        </span>
+        <Select
+          label={t('settings.inbox.sharing.mode', 'Sharing')}
+          selectedKey={rule.mode}
+          isDisabled={busy}
+          onSelectionChange={(key) =>
+            void run(() =>
+              setSharing(rule.location_id, key === 'round_robin' ? 'round_robin' : 'off', rule.team_id),
+            )
+          }
+        >
+          <SelectItem id="off">{t('settings.inbox.sharing.off', 'Off')}</SelectItem>
+          <SelectItem id="round_robin">{t('settings.inbox.sharing.turns', 'Take turns')}</SelectItem>
+        </Select>
+        <Select
+          label={t('settings.inbox.sharing.team', 'Among')}
+          selectedKey={rule.team_id ?? ANY}
+          isDisabled={busy}
+          onSelectionChange={(key) =>
+            void run(() => setSharing(rule.location_id, rule.mode, key === ANY ? null : String(key)))
+          }
+        >
+          <SelectItem id={ANY}>{t('settings.inbox.sharing.anyone', 'Everyone at the Location')}</SelectItem>
+          {teams.map((x) => (
+            <SelectItem key={x.id} id={x.id}>
+              {x.name}
+            </SelectItem>
+          ))}
+        </Select>
+      </fieldset>
+    </li>
+  );
+}
+
 function SharingPanel() {
   const settings = useInboxSettings();
   const teams = useTeams();
-  const locations = useLocations();
   const { busy, message, run } = useRun();
-  const ANY = '__any__';
   return (
     <section aria-labelledby="sharing-h" className={`${PANEL} flex flex-col gap-3`} data-part="sharing">
       <div>
@@ -203,53 +265,18 @@ function SharingPanel() {
         <LoadingState variant="list" rows={2} />
       ) : settings.status === 'error' ? (
         <SectionProblem error={settings.error} onRetry={() => void settings.refetch()} />
+      ) : settings.data.auto_assign.length === 0 ? (
+        <p className={QUIET}>
+          {t(
+            'settings.inbox.sharing.none',
+            'No Locations to set up yet. Once the business has a Location, choose here how its new chats are shared.',
+          )}
+        </p>
       ) : (
         <ul className="flex flex-col gap-3">
-          {settings.data.auto_assign.map((rule) => {
-            const place =
-              locations.nameOf(rule.location_id) ?? t('settings.inbox.sharing.location', 'Location');
-            return (
-              <li key={rule.location_id} className="grid gap-2 sm:grid-cols-[1fr_12rem_14rem] sm:items-end">
-                <span className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
-                  {place}
-                </span>
-                <Select
-                  label={t('settings.inbox.sharing.mode', 'Sharing')}
-                  selectedKey={rule.mode}
-                  isDisabled={busy}
-                  onSelectionChange={(key) =>
-                    void run(() =>
-                      setSharing(
-                        rule.location_id,
-                        key === 'round_robin' ? 'round_robin' : 'off',
-                        rule.team_id,
-                      ),
-                    )
-                  }
-                >
-                  <SelectItem id="off">{t('settings.inbox.sharing.off', 'Off')}</SelectItem>
-                  <SelectItem id="round_robin">{t('settings.inbox.sharing.turns', 'Take turns')}</SelectItem>
-                </Select>
-                <Select
-                  label={t('settings.inbox.sharing.team', 'Among')}
-                  selectedKey={rule.team_id ?? ANY}
-                  isDisabled={busy}
-                  onSelectionChange={(key) =>
-                    void run(() => setSharing(rule.location_id, rule.mode, key === ANY ? null : String(key)))
-                  }
-                >
-                  <SelectItem id={ANY}>
-                    {t('settings.inbox.sharing.anyone', 'Everyone at the Location')}
-                  </SelectItem>
-                  {(teams.data ?? []).map((x) => (
-                    <SelectItem key={x.id} id={x.id}>
-                      {x.name}
-                    </SelectItem>
-                  ))}
-                </Select>
-              </li>
-            );
-          })}
+          {settings.data.auto_assign.map((rule) => (
+            <SharingRow key={rule.location_id} rule={rule} teams={teams.data ?? []} busy={busy} run={run} />
+          ))}
         </ul>
       )}
       <Problem message={message} />
@@ -257,10 +284,11 @@ function SharingPanel() {
   );
 }
 
-function TeamRow({ team }: { team: Team }) {
+function TeamRow({ team, focusAfter }: { team: Team; focusAfter: RefObject<HTMLInputElement | null> }) {
   const { members, available } = useMembers();
   const { busy, message, run } = useRun();
   const [name, setName] = useState(team.name);
+  const [deleting, setDeleting] = useState(false);
   const inTeam = new Set(team.member_ids);
   const rename = (e: FormEvent) => {
     e.preventDefault();
@@ -287,9 +315,7 @@ function TeamRow({ team }: { team: Team }) {
           variant="outline"
           isDisabled={busy}
           aria-label={t('settings.inbox.teams.delete', 'Delete the team {team}', { team: team.name })}
-          onPress={() =>
-            void run(() => deleteTeam(team.id), t('settings.inbox.teams.deleted', 'Team deleted.'))
-          }
+          onPress={() => setDeleting(true)}
         >
           <Icon icon={Trash2} name="Trash2" className="size-4" />
         </Button>
@@ -324,6 +350,26 @@ function TeamRow({ team }: { team: Team }) {
         </p>
       )}
       <Problem message={message} />
+      <DeleteDialog
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        name={team.name}
+        thing={t('settings.inbox.teams.thing', 'team')}
+        resource={INBOX_ROOT}
+        also={[['conversations']]}
+        remove={(h) =>
+          api().DELETE('/v1/teams/{id}', {
+            params: { path: { id: team.id }, header: { 'Idempotency-Key': h.idempotencyKey } },
+          })
+        }
+        warnings={[
+          t(
+            'settings.inbox.teams.delete.chats',
+            'Chats shared with this team leave it. A chat assigned to a person stays with that person.',
+          ),
+        ]}
+        fallbackFocus={() => focusAfter.current}
+      />
     </li>
   );
 }
@@ -332,6 +378,7 @@ function TeamsPanel() {
   const teams = useTeams();
   const { busy, message, run } = useRun();
   const [name, setName] = useState('');
+  const newTeam = useRef<HTMLInputElement>(null);
   const add = async (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -358,7 +405,7 @@ function TeamsPanel() {
           maxLength={60}
           className="min-w-0 flex-1"
         >
-          <Input />
+          <Input ref={newTeam} />
         </Field>
         <Button type="submit" size="sm" isDisabled={busy || !name.trim()}>
           {t('settings.inbox.teams.add', 'Add team')}
@@ -374,7 +421,7 @@ function TeamsPanel() {
       ) : (
         <ul className="flex flex-col gap-3">
           {teams.data.map((x) => (
-            <TeamRow key={`${x.id}:${x.version}`} team={x} />
+            <TeamRow key={`${x.id}:${x.version}`} team={x} focusAfter={newTeam} />
           ))}
         </ul>
       )}
@@ -430,7 +477,7 @@ function ChatTagsPanel() {
         <ul className="flex flex-col gap-2">
           {tags.data.map((tag) => (
             <li key={tag.id} className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] text-[var(--color-ink)]">
+              <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] text-[color:var(--color-ink)]">
                 {tag.label}
               </span>
               {tag.retired ? (
