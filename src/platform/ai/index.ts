@@ -1,0 +1,42 @@
+// The one AI gateway (PADR-110, PADR-072 Decision 4, PADR-054): the only place that calls a model vendor.
+export {
+  type AutoReplyOutcome,
+  type ComposeAutoReplyInput,
+  composeAutoReply,
+  readAutoReplyStop,
+} from './auto-reply.ts';
+export {
+  type AiBusinessSwitches,
+  type AiJobConfig,
+  type AiTenantConfig,
+  type AiTenantConfigStore,
+  DEFAULT_AI_SWITCHES,
+  InMemoryAiConfigStore,
+} from './config-store.ts';
+export {
+  AI_INPUT_CAPS,
+  AI_JOB_MAX_OUTPUT_TOKENS,
+  type AiGateway,
+  type AiGatewayOptions,
+  type AiInteraction,
+  type AiRunInput,
+  type AiRunResult,
+  createAiGateway,
+  defaultAdapters,
+  modelWarning,
+} from './gateway.ts';
+export { AI_DEFAULT_RETRIES, AI_DEFAULT_TIMEOUT_MS, type AiHttpOptions } from './http.ts';
+export { AI_KEY_PURPOSE, checkAiKeyValue, keyLast4 } from './keys.ts';
+export {
+  AI_ALL_OFF,
+  AI_PLATFORM_SETTING,
+  AI_SWITCH_CACHE_MS,
+  type AiPlatformState,
+  type AiPlatformSwitches,
+  type AiPlatformSwitchName,
+  aiPlatformSwitchResolver,
+  memoryAiPlatformSwitches,
+  setAiPlatformSwitch,
+} from './platform-switches.ts';
+export * from './safety.ts';
+export * from './types.ts';

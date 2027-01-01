@@ -35,6 +35,21 @@ export function patientText(
 }
 
 /**
+ * M15-IX-11 (PADR-110 point 11, PADR-054 K as amended): the words put before an AI reply to tell the customer it comes from an
+ * automated assistant, by the Location's language (a BCP 47 tag, as `patientText`). A language with no entry falls back to
+ * English. NOT checked by a native speaker yet: `ar`.
+ */
+const AI_DISCLOSURE: Readonly<Record<string, string>> = {
+  en: 'Automated assistant: ',
+  ar: 'مساعد آلي: ',
+};
+
+export function aiDisclosurePrefix(formatLocale: string | undefined): string {
+  const lang = (formatLocale ?? '').split(/[-_]/)[0]?.toLowerCase() ?? '';
+  return Object.hasOwn(AI_DISCLOSURE, lang) ? (AI_DISCLOSURE[lang] as string) : (AI_DISCLOSURE.en as string);
+}
+
+/**
  * M16-08f (05f §47 point 6): the neutral word that stands in a message for a first name nobody gave (a lead stored as
  * "Lead"), by the template's language (`en`, `en_US`, `ar` ...): "Hello there" instead of "Hello Lead". A language with no
  * word falls back to English. Never a person's data.

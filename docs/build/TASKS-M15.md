@@ -1553,3 +1553,106 @@ Review fixes (2027-01-02, isolation-auditor and migration-reviewer findings, bac
 Tests after the fixes: `test/inbox-notes.test.ts` (9), `test/inbox-media-send.test.ts` (9), `test/inbox-upload-types.test.ts`
 (18, new, no database); `test/inbox-quick-replies.test.ts`, `test/inbox-api.test.ts`, `test/inbox-assign.test.ts`,
 `test/proofs/a1-m12-contract.test.ts` and `test/api-docs.test.ts` still green.
+
+## M15-IX-11 core: the one AI gateway and the auto-reply safety rules (PADR-110, owner 2027-01-01)
+
+Status: built on branch `m15-ix-ai` (from c7ba7cb9), not pushed, not merged. **No migration**: the business's settings sit
+behind a storage interface with an in-memory implementation; the tables below are a proposal for the agent that writes
+the migration. Auto-reply is NOT wired into the inbox yet, and no route or screen exists yet (follow-ups below).
+
+What was built (`src/platform/ai`, the only place that calls a model vendor):
+- `providers/`: adapters for Anthropic (Messages API), OpenAI (Chat Completions), Google Gemini (generateContent) and
+  OpenRouter (OpenAI-compatible), plain `fetch`, no vendor SDK. Each has `listModels(key)` and
+  `complete({model, system, messages, maxTokens, temperature})` answering `{text, usage:{in,out}, stopReason}`. Endpoints,
+  headers and versions were read from each vendor's own documentation on 2027-01-01; the URLs are in each file's header.
+  Anthropic uses API version `2026-10-21`, which removes `temperature` (a request with it is a 400), so it is never sent there.
+- `http.ts`: one call helper: a deadline per attempt (default 30 s, body included; a timeout is not retried), at most 2
+  retries on 429/500/502/503/504/529 and on a failed connection (400 ms, 800 ms; a Retry-After over 8 s ends the retries),
+  a size cap on answers, no redirects, the key only in a header. Errors are `AiGatewayError` codes (`key_refused`,
+  `quota_exhausted`, `rate_limited`, `model_not_found`, `bad_request`, `vendor_error`, `timeout`, `network`,
+  `invalid_answer`, `blocked`, ...) with the HTTP status only, never a URL, body, key or prompt.
+- `gateway.ts`: `createAiGateway(...).run({tenant, job, input})` for the jobs `summary`, `reply_draft`, `assist`,
+  `auto_reply`. Order, each failing closed: input caps (output tokens per job: 1024 / 1024 / 2048 / 600) -> platform-wide
+  switch -> the business's own kill switch -> the job's provider and model, switched on -> the provider switch -> the key ->
+  the vendor (an empty answer or the vendor's safety stop is `blocked`). A settings read that throws is
+  `config_unavailable`. Also `canRun` (the same checks without a call, for a queued auto-reply right before it is sent),
+  `listModels` (with the stored key), `checkKey` (PADR-110 point 4) and `modelWarning` (a model not on the vendor's list
+  is a warning, never a refusal). One log line per call: `ai_provider`, `ai_model` (a plain code or `other`), `ai_job`,
+  `status_class`, `tokens_in`, `tokens_out`, `duration_ms`, `error_code` (new allow-listed log fields). An
+  `onInteraction` hook gets the same facts for the metering record (no content).
+- `config-store.ts`: the interface `AiTenantConfigStore.forTenant(id)` with `getKey(provider)`, `getJobConfig(job)` and
+  `getSwitches()` (`aiEnabled`, off by default; `disclosure`, on by default), and `InMemoryAiConfigStore` (keys through the
+  secret store, last 4 characters kept).
+- `keys.ts`: the one file of the gateway that reads a key's value (`revealAiKey`), added to `test/secrets-boundary.test.ts`.
+- `platform-switches.ts`: the operator's switches as rows of `platform.platform_setting` (no migration: the table takes
+  any name of its pattern; names `ai_platform_enabled`, `ai_provider_anthropic`, `ai_provider_openai`,
+  `ai_provider_gemini`, `ai_provider_openrouter`; 1 = on). Read live with a cache of at most 30 s (so a kill switch acts
+  within the minute of point 8); no row is OFF; a failed read is all OFF. `setAiPlatformSwitch(tx, ...)` for the console.
+- `safety.ts` (pure) and `auto-reply.ts`: the prompt builder (each chat message between markers carrying a random word;
+  the customer cannot close them; last 20 messages; the business's approved instructions and knowledge in the system
+  prompt), the output validator (no link unless the business allows the host; a length cap, default 1,000, at most
+  4,096; no phone number or e-mail the business did not supply, in any digit script; the forbidden categories marketing,
+  payment details and medical advice, English and Arabic; the business's own forbidden words; a leaked prompt or marker;
+  control and direction characters), urgent words and "asking for a person" (English and Arabic defaults plus the
+  business's own list), the cap of 10 AI replies per chat per hour, two-bots detection (repeated turns, an echo of our
+  reply, answers within 4 s three times, 8 messages in a minute), the "Automated assistant:" words (locale component,
+  `aiDisclosurePrefix`), and `planAutoReply` / `composeAutoReply`: only a free-form `reply` to the customer's own last
+  message inside the 24-hour window, never to a shared or unresolved contact point; STOP (the one keyword list) and any
+  opt-out (`readAutoReplyStop` = `saidStopAnywhere`) stop it with no holding reply; every gateway error and every validator
+  hit is a hand-off, never a send. A bot loop gets no holding reply (the loop is not fed).
+
+Tests (run 2027-01-01, all green): `test/ai-gateway.test.ts` (35: each adapter's request and parsing against a stubbed
+fetch, retries and timeouts, every switch and every missing setting refused with no vendor call, no key/prompt/output in
+log lines or the metering record, the platform switches on PostgreSQL), `test/ai-safety.test.ts` (37: the AI proof's
+auto-reply safety tests of PADR-110 point 8), `test/secrets-boundary.test.ts` (3, extended). Static checks green: lint,
+typecheck, boundaries, check:repo, gitleaks on the new files.
+
+### Proposed tables for the later migration (each with ENABLE + FORCE row level security and exactly the standard policy)
+
+A new schema `ai`, every table with `tenant_id uuid not null default platform.current_tenant_id()` first in its key,
+uniques including `tenant_id`, composite foreign keys, grants column by column, no delete unless said.
+- `ai.provider_key` (the brief's `ai_provider_key`): `id uuid default uuidv7()`, `provider text` (check: the four),
+  `secret_ref text not null` (the secret store's reference, pattern as `platform.platform_key.secret_ref`; listed in
+  `src/app/secret-references.ts`), `key_last4 text not null` (1 to 4 characters), `disclosure_accepted_by uuid not null`
+  (the admin's Membership) and `disclosure_accepted_at timestamptz not null` (gate 1, PADR-110 point 5),
+  `checked_at timestamptz`, `check_result text` (`ok` or a gateway code), `created_at`, `changed_at`, `changed_by`.
+  PK `(tenant_id, id)`, unique `(tenant_id, provider)` and `(tenant_id, secret_ref)`. Delete allowed (removing a key; the
+  store value is removed after the row, as `savePlatformKey` orders it). Export: `key_last4` and the provider only, never
+  the reference.
+- `ai.job_config` (`ai_job_config`): `job text` (check: the four), `provider text` (check: the four), `model text`
+  (pattern `^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$`), `enabled boolean not null default false` (gate 4),
+  `model_listed boolean` (the warning of point 3), `changed_at`, `changed_by`. PK `(tenant_id, job)`.
+- `ai.settings` (`ai_settings`), one row per business: `ai_enabled boolean not null default false` (the business kill
+  switch), `disclosure boolean not null default true` (point 11), `instructions text` (at most 8,000), `knowledge text` (at
+  most 20,000), `reply_max_length int default 1000` (1 to 4,096), `reply_cap_per_hour int default 10` (1 to 10),
+  `link_hosts text[]`, `allowed_emails text[]`, `urgent_words text[]`, `urgent_include_defaults boolean default true`,
+  `person_words text[]`, `forbidden_words text[]`, `changed_at`, `changed_by`. PK `(tenant_id)`. The business's own phone
+  numbers come from the Location settings, not stored twice.
+- `ai.reply_log` (`ai_reply_log`), ids, counts and times only (PADR-054 F, the cap of point 8, metering of point 10):
+  `id uuid default uuidv7()`, `conversation_id uuid` (composite FK to the conversation, null for staff jobs), `job`,
+  `provider`, `model` (the code), `outcome text` (`sent`, a hand-off reason or a gateway code; pattern), `tokens_in int`,
+  `tokens_out int`, `duration_ms int`, `at timestamptz not null`. PK `(tenant_id, id)`, index
+  `(tenant_id, conversation_id, at desc)` for the cap. Insert and select only; a retention job removes rows after 90 days
+  (PADR-054 F); `NOT_EXPORTED` (no business value, no content).
+
+### Proposed repository rule (NOT added: `tools/checks` and `.dependency-cruiser.cjs` need the owner's approval)
+
+`ai-vendor-only-in-platform-ai` (PADR-054 B's CI check, kept by PADR-110 point 2): no file under `src/` or `apps/` outside
+`src/platform/ai/` may name a vendor host (`api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`,
+`openrouter.ai`) or import a vendor SDK (`@anthropic-ai/sdk`, `openai`, `@google/genai`, `@google/generative-ai`,
+`@openrouter/*`); and a dependency-cruiser rule: `src/platform/ai/providers/*` and `src/platform/ai/http.ts` are imported
+only from `src/platform/ai/`. Until then `test/secrets-boundary.test.ts` keeps the key reads to `src/platform/ai/keys.ts`.
+
+### Follow-ups (not in this task)
+- The migration above and the database `AiTenantConfigStore` (reads inside the business's transaction, keys through
+  `revealAiKey`); `reply_log` writes through `onInteraction`.
+- Routes: the ops console switches (`settings.change`, activity-log row, `invalidate()` on the process that changed it);
+  the business's key card (enter with the disclosure, check, replace, remove; audited with ids only), the model per job,
+  the job switches and `ai.settings` (permission `ai.assistant.manage`, PADR-054 C); `ai.usage.view` for the counts.
+- Wiring auto-reply into inbox processing: a work kind in pool (e), P0, `drop_after` 15 minutes, `canRun` again before
+  the send, the send through the one send path as a `reply`, the "Sent by AI" marker, the emergency holding reply text
+  (the business's phone and the Location country's emergency number, 05e §2.2) and the flagged hand-off.
+- Staff jobs (summary, reply draft, assist) as the requesting user under their own scope.
+- The per-business per-minute AI rate of point 10 (not built: needs a shared counter).
+- A native speaker checks the Arabic word lists and "مساعد آلي: ".
+- The owner's team checks Meta's own text on AI chatbots (PADR-110 Risks; unverified).

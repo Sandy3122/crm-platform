@@ -939,13 +939,20 @@ export interface OperatorLookReadTable {
   path_ids: ColumnType<string[], string[] | undefined, string[]>;
 }
 
+// M15-IX-11 (PADR-110): the AI switches of the operator console, whole numbers 1 = on, 0 = off (src/platform/ai/platform-switches.ts);
+// no migration: the table takes any name of its pattern
 type PlatformSettingName =
   | 'signup_daily_cap'
   | 'unite_sandbox_url'
   | 'unite_production_url'
   // M15-IX group B (PADR-111 point 3): the media link's minutes and fetches
   | 'media_link_minutes'
-  | 'media_link_fetches';
+  | 'media_link_fetches'
+  | 'ai_platform_enabled'
+  | 'ai_provider_anthropic'
+  | 'ai_provider_openai'
+  | 'ai_provider_gemini'
+  | 'ai_provider_openrouter';
 
 /**
  * M17-20 (PADR-102): a platform-wide setting an owner sets in the operator console (no row = the deployment setting): a number,
