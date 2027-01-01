@@ -122,8 +122,8 @@ export function blockedWords(reason: BlockedReason | null): string | null {
       return null;
     case 'awaiting_platform_category':
       return t(
-        'whatsapp.blocked.awaiting',
-        'Waiting for you to set its category. Nothing is sent with it until you do.',
+        'whatsapp.blocked.awaitingSync',
+        'Its category is taken from WhatsApp at the next check. You can set it yourself now if you prefer.',
       );
     case 'not_approved':
       return t(
@@ -141,7 +141,7 @@ export function blockedWords(reason: BlockedReason | null): string | null {
 export function whyWords(why: CategoryWhy): string {
   switch (why) {
     case 'waiting':
-      return t('whatsapp.why.waiting', 'Not set yet');
+      return t('whatsapp.why.waitingSync', 'Taken from WhatsApp at the next check');
     case 'platform_set':
       return t('whatsapp.why.platformSet', 'Set in the CRM');
     case 'follows_provider':
