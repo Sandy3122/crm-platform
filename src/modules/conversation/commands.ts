@@ -38,6 +38,7 @@ import { attemptFailedSql } from '../../platform/messaging/delivery.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 import { chatHasFill, fillFromChat } from '../inquiry/index.ts';
+import { enqueueAutoAssign } from './auto-assign-queue.ts';
 import {
   enqueueMediaDelete,
   enqueueMediaFetch,
@@ -45,6 +46,7 @@ import {
   mediaReady,
   mediaWorkRegistered,
 } from './media.ts';
+import { inboxReady } from './ready.ts';
 import { chatFillOf, type VisitMarks, writeConversationVisit, writeVisitMarks } from './visit.ts';
 
 /**
@@ -119,6 +121,8 @@ export interface ConversationRecord {
   status: ConversationStatus;
   /** the staff member the thread is assigned to (M4-08), or null */
   assigneeMembershipId: string | null;
+  /** M15-IX (schema 114; null below it): the team the thread is given to, or null */
+  assigneeTeamId: string | null;
   version: number;
   createdAt: Date;
   updatedAt: Date;
@@ -159,7 +163,7 @@ const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
 };
 
-interface Row {
+export interface Row {
   id: string;
   channel: ConversationChannel;
   contact_id: string | null;
@@ -170,6 +174,8 @@ interface Row {
   flagged_for_staff: boolean;
   status: ConversationStatus;
   assignee_membership_id: string | null;
+  // M15-IX: present from schema 114 (selectAll)
+  assignee_team_id?: string | null;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -202,6 +208,7 @@ const toRecord = (r: Row): ConversationRecord => ({
   flaggedForStaff: r.flagged_for_staff,
   status: r.status,
   assigneeMembershipId: r.assignee_membership_id,
+  assigneeTeamId: r.assignee_team_id ?? null,
   version: r.version,
   createdAt: new Date(r.created_at),
   updatedAt: new Date(r.updated_at),
@@ -249,7 +256,7 @@ const selectMessage = (tx: TenantTx) =>
   tx.db.selectFrom('conversation.message_stub').selectAll().select(ARRIVAL_KEY.as('arrival_key'));
 
 /** Feed entry (ids and version) and audit row (ids, codes and counts) for one change. No business event in M1. */
-async function log(
+export async function log(
   c: ConversationCtx,
   action: string,
   id: string,
@@ -485,7 +492,11 @@ async function lockRow(c: ConversationCtx, id: string, expectedVersion?: number)
  * Lock a thread for a change the way erasure and merge lock: its Contact first (FOR SHARE, which also refuses a
  * merged Contact with 409 and an erased one with 410 during the lag, then 404), then the thread (FOR UPDATE).
  */
-async function lockWithContact(c: ConversationCtx, id: string, expectedVersion?: number): Promise<Row> {
+export async function lockWithContact(
+  c: ConversationCtx,
+  id: string,
+  expectedVersion?: number,
+): Promise<Row> {
   const seen = isUuid(id)
     ? await c.tx.db
         .selectFrom('conversation.conversation')
@@ -764,9 +775,16 @@ export async function assignConversation(
   if (membershipId !== null && mayView && !(await mayView(membershipId, cur.location_id)))
     bad('membership_id', 'assignee_cannot_view');
   const version = cur.version + 1;
+  // M15-IX: "unassign" takes the chat from its team too (schema 114); assigning a person leaves the team as it is
+  const clearTeam = membershipId === null && (await inboxReady(c.tx));
   await c.tx.db
     .updateTable('conversation.conversation')
-    .set({ assignee_membership_id: membershipId, version, updated_at: c.clock.now() })
+    .set({
+      assignee_membership_id: membershipId,
+      ...(clearTeam ? { assignee_team_id: null } : {}),
+      version,
+      updated_at: c.clock.now(),
+    })
     .where('id', '=', cur.id)
     .execute();
   await log(
@@ -1014,6 +1032,15 @@ export async function recordInboundMessage(
   });
   const cur = await lockWithContact(c, id);
   if (cur.identity_state === 'detached') return undefined;
+  // M15-IX: the first message of a new thread that nobody has yet is shared out automatically (the Location's rule)
+  const first =
+    cur.assignee_membership_id === null &&
+    (await c.tx.db
+      .selectFrom('conversation.message_stub')
+      .select('id')
+      .where('conversation_id', '=', cur.id)
+      .limit(1)
+      .executeTakeFirst()) === undefined;
   const k = input.content;
   // schema 111 holds the kind, the file name and the media state; on 110 the message is written as before
   const content: InboundContent | undefined =
@@ -1027,7 +1054,14 @@ export async function recordInboundMessage(
           media: MEDIA_KINDS.has(k.kind) && mediaWorkRegistered(c.registry),
         }
       : undefined;
-  return insertMessage(c, cur, m, { skipDuplicate: true, reopen: true, ...(content ? { content } : {}) });
+  const recorded = await insertMessage(c, cur, m, {
+    skipDuplicate: true,
+    reopen: true,
+    ...(content ? { content } : {}),
+  });
+  // in this same transaction (ids only); the item reads the rule again when it runs and never overrides a person's choice
+  if (recorded && first) await enqueueAutoAssign(c, cur.id, cur.location_id);
+  return recorded;
 }
 
 export interface MessageQuery {
@@ -1127,6 +1161,13 @@ export interface ConversationQuery {
   assigneeMembershipId?: string;
   unassigned?: boolean;
   needsReply?: boolean;
+  /**
+   * M15-IX (schema 114; the caller asks inboxReady first): the threads this Membership pinned, the threads that carry this chat
+   * tag, the threads given to this team
+   */
+  pinnedBy?: string;
+  tagId?: string;
+  teamId?: string;
 }
 
 /**
@@ -1135,7 +1176,8 @@ export interface ConversationQuery {
  */
 export async function listConversations(tx: TenantTx, q: ConversationQuery): Promise<ConversationRecord[]> {
   if (q.locations !== 'all' && q.locations.length === 0) return [];
-  for (const v of [q.after, q.contactId]) if (v !== undefined && !isUuid(v)) return [];
+  for (const v of [q.after, q.contactId, q.pinnedBy, q.tagId, q.teamId])
+    if (v !== undefined && !isUuid(v)) return [];
   let query = tx.db.selectFrom('conversation.conversation').selectAll().orderBy('id').limit(q.limit);
   if (q.locations !== 'all') query = query.where('location_id', 'in', q.locations);
   if (q.after) query = query.where('id', '>', q.after);
@@ -1147,6 +1189,29 @@ export async function listConversations(tx: TenantTx, q: ConversationQuery): Pro
     if (!isUuid(q.assigneeMembershipId)) return [];
     query = query.where('assignee_membership_id', '=', q.assigneeMembershipId);
   }
+  if (q.teamId) query = query.where('assignee_team_id', '=', q.teamId);
+  const pinnedBy = q.pinnedBy;
+  if (pinnedBy)
+    query = query.where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('conversation.conversation_pin as cp')
+          .select('cp.conversation_id')
+          .whereRef('cp.conversation_id', '=', 'conversation.conversation.id')
+          .where('cp.membership_id', '=', pinnedBy),
+      ),
+    );
+  const tagId = q.tagId;
+  if (tagId)
+    query = query.where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('conversation.conversation_tag as ct')
+          .select('ct.conversation_id')
+          .whereRef('ct.conversation_id', '=', 'conversation.conversation.id')
+          .where('ct.tag_id', '=', tagId),
+      ),
+    );
   // unassigned: nobody, or a Membership that is no longer active (a leaver's threads go back to the team)
   if (q.unassigned)
     query = query.where((eb) =>

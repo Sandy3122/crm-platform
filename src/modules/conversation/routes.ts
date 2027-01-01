@@ -13,6 +13,11 @@
 // read that includes bodies writes one audit row `conversation.messages_read` (ids and a count). Bodies are never a
 // filter, never in a URL, a log, an error or the idempotency store.
 //
+// M15-IX group A (owner 2027-01-01, PADR-109 being drafted): folders (unassigned, mine, mentions, pinned, open, resolved), a filter
+// by team and by chat tag, and on every row of the list the team, the caller's pin, the chat's tags and the last message's
+// preview. PADR-109 reverses M4-08's "a row never carries message text": the preview is read live from the newest message, on
+// by default; the business's switch (inbox.message_preview) turns it off, and then no preview is sent at all. Its text follows
+// the body rule (bodiesVisibleTo) of the thread's Location; without it, only the kind ("photo", "voice", ...).
 // Shared inbox (M4-08; PADR-014, 028, 035, 048): list filters (mine, unassigned, held, needs reply) and inbox fields on
 // every thread (assignee, last message time and direction, the 24-hour window, opt-out, needs reply, the Contact's
 // name with `contacts.view` only), messages newest first on request, assign and unassign, resolve and reopen (If-Match),
@@ -72,7 +77,19 @@ import {
   StaleConversationVersion,
   updateConversation,
 } from './commands.ts';
+import {
+  assignConversationTeam,
+  FOLDERS,
+  type Folder,
+  type Preview,
+  pinnedOf,
+  previewOn,
+  previewsOf,
+  tagsOf,
+} from './inbox.ts';
+import { registerInboxRoutes } from './inbox-routes.ts';
 import { storedMediaOf } from './media.ts';
+import { inboxReady } from './ready.ts';
 import { chatMarksOf } from './visit.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -138,6 +155,15 @@ const conversationSchema = {
     updated_at: { type: 'string' },
     // M4-08 inbox fields (optional: an omitted key is not readable for the caller)
     assignee_membership_id: { type: ['string', 'null'] },
+    // M15-IX (schema 114; left out below it): the team, the caller's pin, the chat's tags and the last message's preview
+    assignee_team_id: { type: ['string', 'null'] },
+    pinned: { type: 'boolean' },
+    tag_ids: { type: 'array', items: { type: 'string' } },
+    last_message_preview: {
+      type: 'object',
+      required: ['kind'],
+      properties: { kind: { type: 'string' }, text: { type: 'string' } },
+    },
     last_message_at: { type: ['string', 'null'] },
     last_message_direction: { type: ['string', 'null'] },
     window_open: { type: 'boolean' },
@@ -313,6 +339,8 @@ interface InboxFacts {
   windowOpen: boolean;
   /** present only when the caller may read the Contact's name */
   contactName: string | undefined;
+  /** M15-IX (schema 114 only): the caller's pin, the chat's tags, and the preview when the business shows it */
+  inbox?: { pinned: boolean | undefined; tagIds: string[]; preview: Preview | undefined };
 }
 
 const present = (r: ConversationRecord, f?: InboxFacts) => ({
@@ -338,6 +366,14 @@ const present = (r: ConversationRecord, f?: InboxFacts) => ({
         opted_out: f.channel?.optedOut ?? false,
         needs_reply: r.status === 'open' && (f.last?.direction === 'inbound' || f.lastReplyFailed),
         ...(f.contactName !== undefined ? { contact_display_name: f.contactName } : {}),
+        ...(f.inbox
+          ? {
+              assignee_team_id: r.assigneeTeamId,
+              ...(f.inbox.pinned !== undefined ? { pinned: f.inbox.pinned } : {}),
+              tag_ids: f.inbox.tagIds,
+              ...(f.inbox.preview !== undefined ? { last_message_preview: f.inbox.preview } : {}),
+            }
+          : {}),
       }
     : {}),
 });
@@ -517,6 +553,16 @@ export function registerConversationRoutes(
       p.tx,
       [...last.values()].flatMap((m) => (m.direction === 'outbound' && m.attemptId ? [m.attemptId] : [])),
     );
+    // M15-IX: the pins of a person (a service client has none), the tags, and the preview when the business shows it
+    const inbox = await inboxReady(p.tx);
+    const me = p.principal.kind === 'membership' ? p.principal.id : null;
+    const pins = inbox && me !== null ? await pinnedOf(p.tx, me, ids) : undefined;
+    const tags = inbox ? await tagsOf(p.tx, ids) : undefined;
+    const locationOf = new Map(rows.map((r) => [r.id, r.locationId]));
+    const previews =
+      inbox && (await previewOn(p.tx))
+        ? await previewsOf(p.tx, ids, (id) => bodiesVisibleTo(grants, locationOf.get(id) ?? ''))
+        : undefined;
     const out = new Map<string, InboxFacts>();
     for (const r of rows) {
       let contactName: string | undefined;
@@ -535,6 +581,15 @@ export function registerConversationRoutes(
         channel,
         windowOpen: channel ? isWindowOpen(channel.windowExpiresAt, clock) : false,
         contactName,
+        ...(inbox
+          ? {
+              inbox: {
+                pinned: pins ? pins.has(r.id) : undefined,
+                tagIds: tags?.get(r.id) ?? [],
+                preview: previews?.get(r.id),
+              },
+            }
+          : {}),
       });
     }
     return out;
@@ -629,6 +684,9 @@ export function registerConversationRoutes(
       unassigned?: boolean;
       held?: boolean;
       needs_reply?: boolean;
+      folder?: Folder;
+      team_id?: string;
+      tag_id?: string;
     };
   }>(
     '/v1/conversations',
@@ -648,6 +706,10 @@ export function registerConversationRoutes(
             unassigned: { type: 'boolean' },
             held: { type: 'boolean' },
             needs_reply: { type: 'boolean' },
+            // M15-IX (schema 114): a folder of the inbox, and the chats of one team or with one chat tag (ids only)
+            folder: { type: 'string', enum: FOLDERS },
+            team_id: ID,
+            tag_id: ID,
           },
         },
         response: { 200: pageOf(conversationSchema) },
@@ -664,17 +726,33 @@ export function registerConversationRoutes(
         if (qy.mine && p.principal.kind !== 'membership') return none;
         if (qy.held && qy.identity_state !== undefined && qy.identity_state !== 'held_for_staff') return none;
         const identityState = qy.held ? 'held_for_staff' : qy.identity_state;
+        // M15-IX folders: mentions finds nothing until notes exist; below schema 114 the new filters find nothing
+        const folder = qy.folder;
+        const newFilters = folder !== undefined || qy.team_id !== undefined || qy.tag_id !== undefined;
+        if (folder === 'mentions' || (newFilters && !(await inboxReady(p.tx)))) return none;
+        if ((folder === 'mine' || folder === 'pinned') && p.principal.kind !== 'membership') return none;
+        const folderStatus =
+          folder === 'unassigned' || folder === 'mine' || folder === 'open'
+            ? ('open' as const)
+            : folder === 'resolved'
+              ? ('closed' as const)
+              : undefined;
+        if (folderStatus && qy.status && qy.status !== folderStatus) return none;
+        const status = folderStatus ?? qy.status;
         const rows = await listConversations(p.tx, {
           limit: limit + 1,
           locations: await locationsOf(p),
           ...(after ? { after } : {}),
           ...(qy.contact_id ? { contactId: qy.contact_id } : {}),
-          ...(qy.status ? { status: qy.status } : {}),
+          ...(status ? { status } : {}),
           ...(identityState ? { identityState } : {}),
           ...(qy.channel ? { channel: qy.channel } : {}),
-          ...(qy.mine ? { assigneeMembershipId: p.principal.id } : {}),
-          ...(qy.unassigned ? { unassigned: true } : {}),
+          ...(qy.mine || folder === 'mine' ? { assigneeMembershipId: p.principal.id } : {}),
+          ...(qy.unassigned || folder === 'unassigned' ? { unassigned: true } : {}),
           ...(qy.needs_reply ? { needsReply: true } : {}),
+          ...(folder === 'pinned' ? { pinnedBy: p.principal.id } : {}),
+          ...(qy.team_id ? { teamId: qy.team_id } : {}),
+          ...(qy.tag_id ? { tagId: qy.tag_id } : {}),
         });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
@@ -1054,23 +1132,40 @@ export function registerConversationRoutes(
     );
   }
 
+  const idIn = (v: unknown, field: string): string | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v !== 'string' || v.length === 0 || v.length > 200) return bad(field, 'invalid');
+    return v;
+  };
   versionedAction(
     '/v1/conversations/:id/assign',
     (body) => {
-      const b = objectBody(body, ['membership_id']);
-      const m = b.membership_id;
-      if (typeof m !== 'string' || m.length === 0 || m.length > 200) return bad('membership_id', 'invalid');
-      return m;
+      const b = objectBody(body, ['membership_id', 'team_id']);
+      const membershipId = idIn(b.membership_id, 'membership_id');
+      const teamId = idIn(b.team_id, 'team_id');
+      // a person, a team, or a person of a team (M15-IX)
+      if (membershipId === undefined && teamId === undefined) return bad('membership_id', 'invalid');
+      return { membershipId, teamId };
     },
     // the assignee must be able to see the thread: `conversations.view` in its Location, asked of the one permission
-    // point for that Membership's own grants (fix pass, item 4)
-    (c, cur, v, membershipId) =>
-      assignConversation(c, cur.id, membershipId, v, async (assignee, locationId) =>
+    // point for that Membership's own grants (fix pass, item 4); a team needs a member who may (M15-IX)
+    async (c, cur, v, target) => {
+      const mayView = async (assignee: string, locationId: string) =>
         (await loadGrants(c.tx, deps.permissions, { kind: 'membership', id: assignee }, clock.now())).has(
           'conversations.view',
           locationId,
-        ),
-      ),
+        );
+      if (target.teamId === undefined)
+        return assignConversation(c, cur.id, target.membershipId as string, v, mayView);
+      if (!(await inboxReady(c.tx))) throw new ProblemError('schema_out_of_range');
+      return assignConversationTeam(
+        c,
+        cur.id,
+        { teamId: target.teamId, membershipId: target.membershipId ?? null },
+        v,
+        mayView,
+      );
+    },
   );
   versionedAction('/v1/conversations/:id/unassign', emptyBody, (c, cur, v) =>
     assignConversation(c, cur.id, null, v),
@@ -1318,4 +1413,7 @@ export function registerConversationRoutes(
       return result.body;
     },
   );
+
+  // M15-IX group A: teams, pins, counts, chat tags, the preview switch, automatic sharing and availability
+  registerInboxRoutes(app, pipeline, { clock, ctxOf, visible, locationsOf });
 }
