@@ -21,6 +21,7 @@ import {
 type S = components['schemas'];
 
 export const NOW = new Date(INBOX_NOW);
+const C1_ID = inboxId('conversation', 1);
 /** The signed-in member (the API names no "me": see the report, a contract gap for "Assign to me"). */
 export const ME = inboxId('membership', 1);
 export const COLLEAGUE = inboxId('membership', 2);
@@ -74,6 +75,13 @@ export interface SceneOpts {
   create?: Answer[];
   /** replaces the whole list answer */
   list?: Answer;
+  /** the chat's notes (M15-IX group B; default none) and replies to the 1st, 2nd... note written */
+  notes?: S['ConversationNote'][];
+  addNote?: Answer[];
+  /** the quick replies (default none) */
+  quickReplies?: S['QuickReply'][];
+  /** replies to the 1st, 2nd... upload */
+  upload?: Answer[];
 }
 
 const written = (n: number): Answer => json({ id: inboxId('conversation', 1), version: n });
@@ -154,6 +162,14 @@ export function inboxScene(opts: SceneOpts = {}) {
     }),
   );
   const counts = seen(json(COUNTS));
+  // group B: the chat's notes and their writes, the mention mark, quick replies and uploads (nothing by default)
+  const notes = recordWrites(byMethod({ GET: json({ data: opts.notes ?? [], next_cursor: null }), POST: json({ id: inboxId('message', 701) }, 201) }), opts.addNote);
+  const noteOne = recordWrites(byMethod({ PUT: json({ id: inboxId('message', 701) }), DELETE: (route) => route.fulfill({ status: 204 }) }));
+  const mentionsRead = recordWrites((route) => route.fulfill({ status: 204 }));
+  const upload = recordWrites(
+    json({ id: inboxId('message', 801), conversation_id: C1_ID, kind: 'image', mime: 'image/png', bytes: 70, created_at: INBOX_NOW }, 201),
+    opts.upload,
+  );
   const handlers: Record<string, Answer> = {
     '/v1/conversations': opts.list ?? list,
     '/v1/conversations/:id': detail,
@@ -170,6 +186,11 @@ export function inboxScene(opts: SceneOpts = {}) {
     '/v1/members': refuse(403, 'forbidden', 'Forbidden'),
     '/v1/conversations/:id/assignable': assignable,
     '/v1/conversations/counts': counts,
+    '/v1/conversations/:id/notes': notes,
+    '/v1/conversations/:id/notes/:id': noteOne,
+    '/v1/conversations/:id/mentions/read': mentionsRead,
+    '/v1/conversations/:id/attachments': upload,
+    '/v1/quick-replies': json({ data: opts.quickReplies ?? [] }),
     '/v1/conversation-tags': json({
       data: [
         { id: TAG_FOLLOW_UP, label: 'Follow up', retired: false },
@@ -201,6 +222,10 @@ export function inboxScene(opts: SceneOpts = {}) {
     bookings,
     assignable,
     counts,
+    notes,
+    noteOne,
+    mentionsRead,
+    upload,
     detailReads,
     setVersion: (cid: string, v: number) => versions.set(cid, v),
     handlers,
