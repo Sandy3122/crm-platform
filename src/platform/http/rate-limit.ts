@@ -24,6 +24,8 @@ export interface RateLimitConfig {
   searchPerUserPerMinute?: number;
   /** "try it" checks of the automation builder per minute per person (M16-08e; default 20) */
   workflowTriesPerUserPerMinute?: number;
+  /** fetches of the public media links per minute per source address (M15-IX group B; default 1200) */
+  mediaLinkPerMinute?: number;
   /** staff invites one admin may send per hour (M10-20; default 30) */
   invitesPerInviterPerHour?: number;
   /** staff invites one tenant may send per hour, all admins together (M10-20; default 100) */
@@ -116,6 +118,9 @@ export function sourceKey(source: string): string {
     .join(':')}::/64`;
 }
 
+/** M15-IX group B: public media link fetches per source address per minute (the provider's servers share one address). */
+const DEFAULT_MEDIA_LINK_PER_MINUTE = 1200;
+
 /** M17-21: exact-address delivery lookups per operator per minute (the console's E-mail page). */
 const OPS_MAIL_LOOKUPS_PER_MINUTE = 10;
 
@@ -200,6 +205,17 @@ export class RateLimiter {
   /** Before any database work, for a session cookie whose tenant part is only a selector. */
   preAuth(source: string, selector: string): void {
     this.#take([[`pre:${source}:${selector}`, this.#cfg.preAuthPerMinute]]);
+  }
+
+  /**
+   * One fetch of a short-lived media link (PADR-111), before any database work: its own bucket per source address (IPv6 by its
+   * /64), lower than the pre-auth one. A provider fetches a link once or a few times, so the default sits well above a busy
+   * platform's file sends; a forged token is refused by its tag before any database work anyway.
+   */
+  mediaLink(source: string): void {
+    this.#take([
+      [`media_link:${sourceKey(source)}`, this.#cfg.mediaLinkPerMinute ?? DEFAULT_MEDIA_LINK_PER_MINUTE],
+    ]);
   }
 
   /**
