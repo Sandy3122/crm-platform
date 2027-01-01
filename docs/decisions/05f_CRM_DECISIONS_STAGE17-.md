@@ -5245,3 +5245,472 @@ later. A short undo window or bin, only if businesses ask. Deleting several item
 Build for launch: points 1 to 14 for the whole scope. Design the seam now: the batched move work kind; `deleted` entries for kinds not
 yet in the feed. Not needed until measured: the batched move itself (trigger: the first move over the cap); an undo window or bin
 (trigger: businesses ask).
+
+## 58. PADR-108 — Teams and automatic sharing of chats: a chat goes to a team, a person or both; new chats can be shared in turns per Location (NEW; M15-IX group A)
+
+Status: **NEW, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Accept all four (Recommended)", for the inbox decisions
+PADR-108 to PADR-111, after the owner's request of the same day: "We should be able to assign the chats to the sales people").
+On the owner-decision list (`docs/status/STAGE17.md`, item 167). Built on branch `m15-ix-assign` (M15-IX group A, IX-1 and IX-2;
+schema 114, the migration in `migrations/current.sql`, committed only by the owner's `db:commit` after `migration-reviewer`).
+
+### Exact text that changes
+- No accepted PADR text changes. The M4-08 shared inbox API (`docs/build/TASKS-M4.md`, M4-08) assigned a chat to one person only;
+  from this record a chat may also carry a team (`conversation.assignee_team_id`). Unassign clears both.
+
+### Decision
+1. **Teams are a reusable platform capability.** Two tenant tables in the `conversation` schema: `conversation.team` (a name,
+   unique per business ignoring case) and `conversation.team_member` (a team and a Membership). Both have forced row-level security
+   with the standard policy, `tenant_id` first in every key and composite foreign keys `(tenant_id, id)`, so a team can never hold
+   another business's Membership. Creating, renaming and deleting teams and changing their members needs `inbox.manage` for the
+   whole business (the Tenant admin role gets it; a business admin can give it to another role).
+2. **A chat can be assigned to a team, to a person, or to both.** Assigning needs `conversations.manage` at the chat's Location,
+   asked of the one permission point. The person must be able to see the chat's Location (`conversations.view` there). With a team
+   and a person together, the person must be a member of that team. A team alone: the chat waits in the team's queue with no
+   person. Another business's team or Membership answers 404, like an unknown one. Assignments and unassignments are audited with
+   ids only.
+3. **Automatic sharing is off by default and set per Location.** One rule per Location: `off`, or `round_robin`, optionally only
+   among one team's members. The business switches it in Settings > Inbox > Inbox setup (`inbox.manage`).
+4. **Who may take a turn:** an active staff Membership in good standing (never an operator), with `conversations.view` at the
+   chat's Location, marked available (the availability switch; no row means available), and, with a team rule, a member of that
+   team. A person changes their own availability; the inbox manager may change anyone's.
+5. **Whose turn it is:** round robin among the people who may take a turn. The one who has waited longest since their last
+   automatic chat goes first; a person never picked goes before anyone; ties go to fewer turns, then to the lower id. The turns are
+   read from the audit rows of this action (`conversation.auto_assigned`, ids only). One pick at a time per Location (an advisory
+   lock); the chat is locked and read again under it, so two work items never take the same chat or the same turn.
+6. **It never overrides a manual assignment.** The work item reads the chat when it runs: a chat that already has a person is left
+   alone, and a rule switched off meanwhile shares nothing.
+7. **Nobody eligible: the chat stays unassigned** (it shows in the Unassigned folder) and the metric
+   `conversation_auto_assign_no_assignee_total` counts it, with no personal data in its labels.
+8. **When a Membership ends, that person's open chats go back to the team queue**: the team stays and the person is cleared; a
+   chat with no team becomes Unassigned. It is a business action (audited, ids only) and emits no message to the customer.
+9. **The work kind `conversation.auto_assign`**: pool b, ordering key = the conversation (also its dedupe key), queued in the same
+   transaction that records a NEW chat's first inbound message, ids only in the item, completion fenced by the attempt (the
+   assignment and the completion are one transaction, so a worker that lost its claim rolls its assignment back), held during
+   maintenance and suspension. Its full declaration (priority, expiry, retry, lease, timeout, dead-letter owner) is in
+   `src/modules/conversation/auto-assign.ts`, as PADR-005/049 require.
+
+### Five layers
+Core platform capability: the work kind, the fenced completion, the one permission point and the audit. Reusable platform
+capability: teams and team members, assignment to a team or a person, the round-robin pick and the availability switch, for every
+business and every channel. Tenant configuration: the teams, their members, the rule per Location, availability. Domain logic: the
+eligibility rules (Location visibility, team membership, active Membership). Vertical module: none.
+
+### Problem/Context
+The owner compared the inbox with Gallabox's and asked for chats to be given to salespeople and to teams, and for new chats to be
+shared automatically. The M4 inbox assigned a chat to one person by hand only. A business with several Locations and a sales team
+needs a queue per team and an even share of new chats, without anyone seeing a chat of a Location they may not see.
+
+### Alternatives
+1. Keep assignment to a person only (M4-08). Strongest case: nothing new to build or secure. Rejected: the owner asked for teams and
+   automatic sharing.
+2. Teams as a role or a Location group in Identity & Access. Strongest case: one place for "who belongs where". Rejected: a team is
+   an inbox queue, not a right; mixing it with roles would let a team change what someone may see.
+3. Share by the fewest open chats (load-based). Strongest case: fairer when chats differ in length. Not chosen for launch: it needs
+   a live count per person and a definition of "open" per business; kept as a later rule mode.
+4. One rule for the whole business. Strongest case: simpler screen. Rejected: Locations have different staff; a per-Location rule
+   keeps every pick inside the people who may see that Location.
+5. Chosen: points 1 to 9.
+
+### Reason
+Round robin from the audit of earlier turns is simple, needs no new counter table, and is checked against the same permission
+point as every read, so automatic sharing can never widen who sees a chat.
+
+### Trade-offs
+Round robin ignores how busy a person is. The turn order depends on the audit rows of earlier turns: if they are purged, the order
+restarts (harmless). A person who forgets to mark themselves unavailable still gets chats.
+
+### Risks
+- A chat shared to someone who may not see its Location: prevented by asking the permission point at the time of the pick, not when
+  the rule was saved.
+- Two work items racing for one chat or one turn: the advisory lock per Location and the re-read under the chat's lock.
+- Chats left with a person who has left: point 8. Until point 8 is built, such chats count as Unassigned in the folders (the
+  Unassigned folder already includes chats whose Membership is no longer active).
+- A team rule where no member may see the Location: nobody eligible, the chat stays unassigned and the metric shows it.
+
+### Operational Impact
+One migration (schema 114; the owner commits it). The metric `conversation_auto_assign_no_assignee_total` is watched per
+deployment; a steady rise means a business's rule has nobody available. No new alert page.
+
+### Security/Scalability Impact
+Every team, member, rule and pick is read and written inside the tenant transaction under row-level security; composite keys stop
+cross-business references; the tenant comes from the session or the work item, never from the request body. One pick per Location
+at a time is enough at launch sizes; the lock is per Location, so Locations do not wait for each other.
+
+### Future Migration Path
+A load-based rule mode; working hours per person instead of a manual switch; skills-based routing (by tag or language); sharing of
+reopened chats, not only new ones. Each is a new rule mode behind the same work kind.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-005/049 (work kinds), PADR-007 and PADR-040 (one permission point), PADR-003/019/020 (isolation).
+- Build: `docs/build/TASKS-M4.md` (M4-08, M4-09), `docs/build/TASKS-M15.md` (M15-IX group A, IX-1 and IX-2).
+- Code: `src/modules/conversation/auto-assign.ts`, `auto-assign-queue.ts`, `inbox.ts`, `inbox-routes.ts`, `permissions.ts`;
+  `migrations/current.sql` (schema 114).
+- Market reference, not a rule: the owner's Gallabox inbox screenshot of 2027-01-01.
+
+### Classification
+Build for launch: points 1 to 9 (points 1 to 7 and 9 built on `m15-ix-assign`; point 8 is still to build). Design the seam now:
+the rule mode field for later modes. Not needed until measured: load-based or skills-based sharing (trigger: businesses ask).
+
+## 59. PADR-109 — Inbox previews, message-text search and folder counts: the list shows the last message, staff can search inside message text, folders show how many (AMENDMENT of PADR-053 and of the M4-08/M4-09 inbox design decisions)
+
+Status: **AMENDMENT, ACCEPTED by the owner on 2027-01-01** (multiple choice, each "Recommended": "Show preview, business can turn
+off"; search by "Name, phone and message text"; "Yes, show counts"; then "Accept all four (Recommended)" for PADR-108 to PADR-111).
+**Owner's change from the draft** (multiple choice, same day, "Who may see message previews and search inside message text?"):
+"Everyone who can see the chat", not only holders of the health-data permission. On the owner-decision list
+(`docs/status/STAGE17.md`, item 167).
+
+### Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+- `05d` PADR-053, Future Migration Path: "message-body search only with an engine and a legal check" becomes "message-text search
+  in the inbox by a bounded scan (`05f` §59); its next step is a PADR-080 token table; an engine only on the triggers above".
+- `05d` PADR-053, "result cap (50 per page, cursor paging, no totals)": unchanged for search results. Added: "Inbox folder counts,
+  capped at 999+, are not search totals (`05f` §59)."
+- `05d` PADR-053, measurement triggers, "large free-text corpora such as message bodies": stays an engine trigger; the first step
+  for message text is the trigger in point 7 below.
+- `docs/build/TASKS-M4.md`, M4-09 design decision 2: "the list never shows message text, only who, when, window state, opt-out and
+  held badges" becomes "the list shows a last-message preview unless the business turned it off (PADR-109), and who, when, window
+  state, opt-out and held badges".
+- M4-08 (the conversation list answer): "a row never carries message text" becomes "a row carries `last_message_preview` unless the
+  business turned it off (PADR-109)"; the API description "a message body is never a filter" becomes "message text is searched
+  only through the inbox search in the body of a POST (PADR-109)".
+- M4-08/M8 "no totals" for the inbox: the folder counts of point 8 are added.
+- Not changed: PADR-053's rules on search text (body only, never logged, no URLs, no query history, no result caching); opening a
+  chat's full messages (point 3).
+
+### Decision
+1. **The list shows a last-message preview.** About 80 characters of the newest message by arrival, or its kind when it is not
+   text: "Photo", "Voice note", "File" (and the other kinds the chat already shows), never a file's name. On by default; the
+   business turns it off with the tenant parameter `inbox.message_preview` (`inbox.manage`); off, no preview is sent at all.
+2. **Who sees previews and may search message text: everyone who can see the chat in the list** (owner's change from the draft):
+   `conversations.view` at the chat's Location, with the held-customer rule of the list (a held Contact's chats are left out without
+   `retention_hold.view`). The health-data permission is not needed for the preview or for search.
+3. **Opening a chat's full messages keeps its existing permission rule** (message bodies need `health_data.view` or
+   `clinical_record.view`, M4-08). So a person without it sees previews and search hits in the list but not the full thread.
+4. **The preview is read live and never stored.** It comes from the newest message row when the page is read (the index
+   `message_stub (tenant_id, conversation_id, created_at, id)`); nothing is copied into the conversation row, a cache, the change
+   feed or a webhook. A list page that carries previews writes **one audit row** with the ids on the page and a count, never text.
+5. **Search covers name, phone and message text.** The words go in the body of a POST, are never logged, never put in a URL, a page
+   title or browser storage, and never cached in the browser (no query key holds them; the inbox caches are cleared on lock,
+   switch and logout). Telemetry holds length, latency and a result-count range only, as PADR-053.
+6. **The first version of message-text search is a bounded scan**: the viewer's Location scope, messages of the last 180 days, at
+   least 3 characters, the search statement timeout, 50 results per page with a cursor. The 180 days and the 3 characters are
+   ops-console platform settings, applied live without a restart. A scan, because PADR-080 measured that GIN and trigram indexes
+   cannot be used by the application role under row-level security.
+7. **The next step is measured.** Trigger: message-text search p95 above 1,000 ms, or more than 1% of message-text searches timing
+   out for one business over a week. The step: a PADR-080 token table for message words (B-tree ranges, which work under
+   row-level security), written by the one search layer.
+8. **Folders show counts**, capped at 999+, for the chats the viewer may open (their `conversations.view` Locations, the held rule
+   of point 2). "Mentions" is 0 until internal notes with @mentions exist.
+9. **Narrowed after the isolation review (2027-01-01).** Preview text and message-text matches go to staff (a Membership) only;
+   a service client gets the message kind, never text, and never a person's display name. When the business turns previews off,
+   message text is searched only for a caller who may read message bodies (point 3). A match on name, phone or WhatsApp number
+   needs a Contact the caller may see (`contacts.view`), so a number cannot be guessed digit by digit.
+10. **Where the first version lives.** The bounded scan of point 6 is in the conversation module
+   (`src/modules/conversation/search.ts`) and reads the Contact name and phone in the same tenant transaction, as the list
+   already does. This is a recorded exception to "one search layer" for the scan only: it holds no index, no cache and no copy of
+   text. The measured next step of point 7 (the token table) is written and read by the one search layer in `src/platform/search`,
+   and the scan moves there with it.
+
+### Five layers
+Core platform capability: the one search layer, the audit, the ops-console settings. Reusable platform capability: the preview,
+the message-text scan and the folder counts for every channel. Tenant configuration: the preview switch. Domain logic: which
+message kinds have a label, the held rule. Vertical module: none.
+
+### Problem/Context
+The M4 inbox and PADR-053 kept message text out of the list, search and totals, a privacy choice made when the first business was
+a clinic and messages were treated as health data. The owner compared the inbox with Gallabox's, which shows the last message
+("Image", "Welcome to ...") and counts per folder ("Unassigned 197"), and chose a preview, search inside message text and counts.
+This is one general CRM for every business (owner's rule of 2026-12-23): the business decides, with a switch.
+
+### Alternatives
+1. Keep the M4 rules (no text, no totals). Strongest case: the least data shown to the most people. Rejected by the owner.
+2. Preview and search only for holders of the health-data permission (the draft). Strongest case: a clinic's receptionist without
+   that permission never reads message text. Rejected by the owner ("Everyone who can see the chat"); a business that wants the
+   stricter rule turns the preview off.
+3. Store the preview on the conversation row. Strongest case: a cheaper list read. Rejected: a second copy of message text to keep
+   in step with edits, erasure and holds.
+4. A search engine for message text now. Rejected: PADR-053's triggers are not met; a second store of message text.
+5. Chosen: points 1 to 8.
+
+### Reason
+It gives staff what they need to work the inbox, keeps message text in one place (the message row), and leaves the business the
+switch. Search stays in PostgreSQL under row-level security, bounded so it cannot load the database.
+
+### Trade-offs
+More people read some message text (the preview and search hits) than before. Message-text search is a scan: slower than name
+search, limited to 180 days and 3 characters until the token table exists. Counts cost one query per folder per refresh.
+
+### Risks
+- **Health content in previews for people without the health-data permission**: by the owner's choice; the audit row per page
+  records who saw which chats; the business can turn the preview off. To raise with the first business at onboarding.
+- Search text leaking through logs or URLs: the rules of point 5, checked by the existing privacy scan (proof A11).
+- A slow scan on a big business: the statement timeout, the 180-day window, the minimum length, and the trigger of point 7.
+- Erased or held messages: the preview and search read live rows, so erased messages are gone and held Contacts follow the rule of
+  point 2.
+
+### Operational Impact
+Two ops-console settings (the window and the minimum length). Watch message-text search p95 and timeouts per business (no query
+text). No migration for the preview (built on the existing index); the counts and preview ship with schema 114 (PADR-108).
+
+### Security/Scalability Impact
+Every preview, count and search runs inside the tenant transaction under row-level security and the Location scope of the one
+permission point. No message text in logs, metrics, traces, URLs, the change feed, webhooks or audit rows. The scan is bounded per
+business; the token table is the measured next step.
+
+### Future Migration Path
+The PADR-080 token table for message words (point 7), then an engine only on PADR-053's triggers. A per-role preview rule, if
+businesses ask for it.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-053 (`05d`:274-317), PADR-080 (`05f` §14), PADR-042 (holds), PADR-007/040.
+- Build: `docs/build/TASKS-M4.md` M4-08 and M4-09 design decision 2; `docs/build/TASKS-M15.md` M15-IX group A (IX-3).
+- Code: `src/modules/conversation/inbox.ts`, `routes.ts`, `permissions.ts`; `src/platform/search/index.ts`;
+  `src/platform/settings/index.ts`.
+
+### Classification
+Build for launch: points 1 to 8. State on 2027-01-01: the preview (point 1) and the counts (point 8) are built on `m15-ix-assign`,
+but with the draft's rule (preview text only for a person who may read message bodies) and without the audit row; the owner's
+change (point 2), the audit row (point 4) and message-text search (points 5 to 7) are still to build. Design the seam now: the token
+table behind the search layer. Not needed until measured: the token table itself (point 7 trigger) and any engine.
+
+## 60. PADR-110 — Each business brings its own AI key and picks a model per job; AI may auto-reply to customers once the safety tests pass (AMENDMENT of PADR-054 A, B, C, J and K, and of PADR-072 Decision 3)
+
+Status: **AMENDMENT, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Also allow auto-reply"; providers "Anthropic (Claude),
+OpenAI (GPT), Google (Gemini), OpenRouter", with the owner's words "From complete CRM admin panel we should be able to set which
+provider should we use"; then "Accept all four (Recommended)" for PADR-108 to PADR-111). **Owner's change from the draft**
+(multiple choice, same day, "When may a business switch on AI auto-reply?"): "As soon as safety tests pass", not after a two-week
+wait. The owner's request: "AI replies. they can also able to setup there own api key from the setting and which model to choose
+for what". This record is also gate 2 of PADR-054 A (the owner's sign-off), once and platform-wide. On the owner-decision list
+(`docs/status/STAGE17.md`, item 167). Under 05f > 05e > Part 2 it governs where it differs.
+
+### Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+- PADR-054 A, gate 1 (as amended by PADR-072: "Vendor terms are confirmed in writing and recorded in the sub-processor register")
+  becomes: "The business admin accepts the disclosure when entering the business's own key (`05f` §60 point 5)."
+- PADR-054 A, gate 2 (as read with `05e`:218: the owner's sign-off) becomes: "This record (`05f` §60), one platform-wide
+  sign-off." Gates 3 (the AI proof, now including the auto-reply safety tests of point 8) and 4 (the business switches each job on)
+  stay.
+- PADR-054 A, feature set, "Patient assistant on WhatsApp (autonomous)": reads "AI auto-reply on WhatsApp (autonomous), under
+  `05f` §60 point 8"; "answers from a clinic-approved knowledge set" reads "from the business's approved instructions and knowledge
+  text and the last 20 messages of the same chat".
+- PADR-054 B, "Allow-list: exact model IDs ... configuration-as-code" (as amended by PADR-072: "The allow-list lists exact
+  providers and model IDs, as reviewed code, never a runtime or tenant setting") becomes: "Providers are adapters in the one
+  gateway, reviewed code; the platform operator turns each on or off in the ops console; each business picks the model per job
+  from its vendor's list (`05f` §60 points 2 to 4)."
+- PADR-054 B, the daily contract check ("still offered, still on the allow-list and still within the vendor terms recorded")
+  becomes: "a model the vendor no longer lists shows a warning to the business; a call the vendor refuses fails closed".
+- PADR-054 B, retention and "Never a vendor that trains on customer data": becomes "The vendor's terms, retention and training
+  settings are the business's own contract, on its own key; the disclosure says so."
+- PADR-054 C, context minimization for the assistant: adds "auto-reply may read the last 20 messages of the same chat; never
+  internal notes, Tasks, other customers' data or sensitive and health fields".
+- PADR-054 J: "AI usage is a monthly consumption allowance per plan" becomes "AI use is billed by the business's vendor on the
+  business's key; the gateway still meters it and keeps the protective limits (`05f` §60 point 10)".
+- PADR-054 K: "Patients are told at the start that they are talking to an automated assistant" becomes "Telling the customer that
+  they are talking to an automated assistant is a business setting, on by default, with a warning when turned off"; adds "a 'Sent
+  by AI' marker on each AI message for staff".
+- PADR-072 Decision 3, "Allow-list of providers and model IDs as reviewed code": as PADR-054 B above. "No vendor that trains on
+  customer data; zero retention ...; a sub-processor register entry for the AI provider": becomes "the vendor is the business's
+  own, under its own contract; the platform records which provider each business uses". "Gates 2, 3 and 4 per tenant": becomes
+  "gate 2 once, platform-wide (this record); gates 3 and 4 per business". The switch-on disclosure moves to key entry (point 5).
+- Not changed: the one gateway (PADR-072 Decision 4); PADR-054 D (propose, validate, confirm, execute), E (untrusted content,
+  output validation, hand-off, loop protection), F (no prompts or outputs in logs; interaction records without content), G, H (pool
+  e) and I; the never-autonomous list; the emergency holding reply (05e §2.2).
+
+### Decision
+1. **One key per provider per business.** A business admin enters the business's own API key for a provider. It is stored
+   encrypted through the secret store (`src/platform/secrets`; the database keeps only the reference), never shown again, and only
+   its last 4 characters are displayed. Replacing or removing it is audited with ids only. Only the gateway reads the value.
+2. **Providers: Anthropic, OpenAI, Google Gemini and OpenRouter.** Each is an adapter of reviewed code in ONE gateway,
+   `src/platform/ai`; no other module calls a model vendor (the CI check of PADR-054 B stays). The platform operator turns each
+   provider on or off in the ops console, applied live with no restart. A provider turned off stops every business's jobs on it
+   (fail closed, with a notice to the business).
+3. **A model per job.** Each business picks a provider and a model for each job: summary, reply draft, assist, auto-reply. The model
+   list comes from each vendor's own list endpoint, called with the business's key. A model not on the vendor's list is saved with
+   a warning (warn, don't block; owner's rule of 2026-12-23).
+4. **The key is checked when entered** by reading the vendor's model list with it; a failed read shows a warning on the card.
+5. **Gate 1 is the business admin's disclosure.** When entering a key, the admin accepts a disclosure: customer messages and the
+   context of point 9 are sent to the named vendor under the business's own contract with it, and may be processed outside the
+   hosting country (as PADR-072's switch-on line). The acceptance is audited (who, when, provider; no content).
+6. **Gate 2 is this record**, one platform-wide sign-off by the owner. **Gates 3 and 4 stay**: the AI proof must pass, and the
+   business switches each job on, one switch per job.
+7. **AI auto-reply to customers is allowed.** A business may switch it on **as soon as the auto-reply safety tests (the AI proof,
+   gate 3) pass**; there is no waiting period (owner's change from the draft).
+8. **The auto-reply safety tests** (all in the AI proof, all green before any business may switch it on):
+   - only inside the 24-hour customer service window, only free-form replies, never marketing (category `reply`); it never starts
+     a conversation;
+   - STOP and any opt-out stop it at once;
+   - the prompt-injection rules and the output validator of PADR-054 E; a reply that fails is held for staff, not sent;
+   - hand-off on urgent words, with the emergency holding reply (the business's phone number and the Location country's
+     emergency number, 05e §2.2);
+   - at most 10 AI replies per chat per hour, then hand-off;
+   - detecting two bots answering each other, then hand-off;
+   - a "Sent by AI" marker on each AI message for staff;
+   - kill switches at business, provider and platform level, each stopping AI sends within 1 minute (a queued reply reads the
+     switches again before it is sent);
+   - fail closed: no key, a refused key, a vendor error or timeout, an exhausted quota, a switch off or a validator hit means no AI
+     reply; the chat goes to staff with the holding reply of PADR-054 B and E.
+9. **What auto-reply may read:** the business's approved instructions and knowledge text, the customer's first name, and the last
+   20 messages of the same chat. Never internal notes, Tasks, other customers' data, or sensitive and health custom fields. A shared
+   or unresolved contact point gets no auto-reply (PADR-054 C). Staff jobs (summary, reply draft, assist) act as the requesting user
+   under their own scope (PADR-054 C, unchanged).
+10. **Cost (PADR-054 J):** the business's vendor bills the business on its own key; the platform does not resell AI. The gateway
+    still meters tokens per business and job in the interaction record (no content), shows them to `ai.usage.view` holders, and
+    keeps the protective limits (per-request token caps, the reply cap of point 8, a per-business per-minute AI rate).
+11. **Telling the customer it is an automated assistant** is a business setting, on by default; turning it off shows a warning and
+    is allowed (PADR-054 K as amended).
+
+### Five layers
+Core platform capability: the one gateway with its adapters, the secret store, the kill switches, metering, fail closed. Tenant
+configuration: the keys, the model per job, the switches per job, the disclosure setting, the instructions and knowledge text.
+Domain logic: the auto-reply rules of point 8, the context of point 9, the hand-off. Reusable platform capability: interaction
+records, the output validator. Vertical module: none.
+
+### Problem/Context
+PADR-054 and PADR-072 built AI around a platform-chosen allow-list of models, with the platform paying a plan allowance and a
+written vendor confirmation per tenant. The owner wants each business to use its own AI account and key, to choose which model does
+which job, and to let AI answer customers by itself, as competing inboxes do. This moves the vendor contract, its terms and its cost
+to the business, and makes the safety of auto-reply the platform's main duty.
+
+### Alternatives
+1. Keep the platform's own keys and allow-list (PADR-054/072). Strongest case: one reviewed set of models and vendor terms for
+   everyone. Rejected: the owner wants businesses to bring their own keys and choose models.
+2. Draft-only AI (staff always sends). Strongest case: no AI message reaches a customer unchecked. Rejected by the owner ("Also
+   allow auto-reply"); it stays available as a business's choice.
+3. A fixed model list per provider in code. Strongest case: only tested models. Rejected: vendors add models often; the vendor's own
+   list with a warning for unknown models follows the owner's warn-don't-block rule.
+4. Auto-reply only after a two-week observation period (the draft). Rejected by the owner: "As soon as safety tests pass".
+5. Chosen: points 1 to 11.
+
+### Reason
+The business owns its vendor relationship and cost; the platform keeps what it must own: one gateway, the safety tests, the kill
+switches, the context rules and fail closed. The safety of an auto-reply does not depend on which model answers, because the
+output validator, the caps and the hand-off are deterministic code.
+
+### Trade-offs
+Models are no longer tested by the platform one by one; a weak model gives weak answers within the safety limits. Four adapters to
+keep working as vendors change their APIs. Vendor terms (training, retention, location) vary by business.
+
+### Risks
+- **WhatsApp's terms**: WhatsApp's terms bar general-purpose AI chatbots from 15 January 2026, while business-support use is
+  reported as allowed. **Unverified against Meta's own text.** Mitigation: auto-reply answers only inside the business's own
+  instructions and knowledge, hands off otherwise; the owner's team checks Meta's text.
+- A business key leaked: stored only in the secret store, never in logs, URLs, the database, work items or answers; only the last 4
+  characters shown.
+- Prompt injection from a customer's message: PADR-054 E, the output validator and the 20-message context limit; safety holds even
+  if the model is hijacked.
+- Message text sent to a vendor outside the hosting country, including health content: by the business's disclosure (point 5).
+- OpenRouter forwards a prompt to another company's model; the terms are those of OpenRouter and that company, under the business's
+  own choice. The disclosure names the provider.
+- A runaway loop or a flood of AI replies: the 10-per-hour cap, bot detection, the per-business rate and the kill switches.
+- Turning the disclosure off may break a customer's trust or a local rule: a warning, the business's choice.
+
+### Operational Impact
+The ops console gets a provider on/off switch per provider and a platform-wide AI kill switch, applied live. Watch per provider:
+error and timeout rates, fail-closed counts, hand-off rates, validator and injection hits (counts only). No vendor account for the
+platform itself. A migration for the key references, the model per job and the switches (committed by the owner).
+
+### Security/Scalability Impact
+Keys through the one secret store; the gateway is the only reader. Every AI job reads tenant data inside the tenant transaction,
+as the requesting user or as the assistant actor bound to one Contact. No prompts or outputs in logs, traces, metrics, errors, the
+change feed or webhooks (PADR-054 F). AI work stays in pool (e), so slow vendors never delay sends in pool (a).
+
+### Future Migration Path
+More providers as new adapters; a platform-paid plan option for businesses without their own key (the old allowance of PADR-054 J);
+other channels for auto-reply behind the same actor; per-Location instructions.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-054 (Part 2:28-187; `05e`:26-28 and 218), PADR-072 (`05f` §5), PADR-035 (`05c`:5-30), PADR-081 (`05f` §15),
+  PADR-048, PADR-102 (ops console).
+- Code: `src/platform/secrets/index.ts`, `src/platform/settings/index.ts`, `src/platform/messaging/send.ts`.
+- External, unverified: Meta's WhatsApp Business terms on AI chatbots from 15 January 2026, as cited in PADR-054's Problem/Context
+  (secondary coverage; Meta's own text not re-read).
+
+### Classification
+Build for launch: points 1 to 11, with auto-reply switched off for every business until the safety tests pass. Design the seam now:
+a platform-paid option beside the business's own key. Not needed until measured: fine-tuning or embeddings (PADR-054 classification
+unchanged).
+
+## 61. PADR-111 — Staff send photos and files: the file is kept encrypted in the CRM and Gallabox fetches it through a short-lived link of our own (NEW; M15-IX)
+
+Status: **NEW, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Accept all four (Recommended)" for PADR-108 to PADR-111,
+after the owner's request of the same day: "We should have all the feature, Attach files, photo"). On the owner-decision list
+(`docs/status/STAGE17.md`, item 167).
+
+### Exact text that changes
+- No accepted PADR text changes. PADR-081 item 12 lists what is not used from Gallabox; sending media is not on it. This record
+  adds outbound photos and files to the `gallabox` adapter behind `MessagingChannel` (PADR-081 item 1).
+
+### Decision
+1. **Staff upload the file to the CRM** through the one files helper, `src/platform/files` (encrypted at rest in the application,
+   AES-256-GCM, one stream per object, bound to the business). The file belongs to the message and the chat shows it, as an
+   incoming photo or file already is (M15-S111). Its size and type are checked before upload against the limits the provider
+   documents for each kind (photo, video, audio, document).
+2. **Why a link of our own.** Gallabox's send body for a photo, video, audio or document takes a link (`path`) that Gallabox fetches.
+   Because the files helper encrypts in the application, a plain S3 presigned link would serve unreadable bytes. So the CRM hands
+   Gallabox its own link route, **`GET /v1/media-links/{token}`**, which decrypts and streams the file.
+3. **The token:** random, at least 256 bits, stored only as a hash (like the webhook path token of PADR-081 item 5), valid **60
+   minutes**, at most **5 fetches**. The 60 minutes and the 5 fetches are ops-console platform settings, applied live. The business
+   and the file come from the token's row, never from the request. An unknown, expired or used-up token gets **the same 404**. The
+   token is never logged, never put in the change feed, a webhook, an audit row or an error; the route's log line holds no path.
+   The answer carries the file's type, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; the route is rate-limited.
+4. **Sending goes through the one send path** (`src/platform/messaging/send.ts`), category `reply`, **inside the 24-hour window
+   only**; outside it only a template may be sent (PADR-035, PADR-048), and media templates are not in this record. Consent,
+   opt-out, the attempt written before the call and the `outcome_unknown` rule (PADR-081 item 6) apply unchanged.
+5. **Erasure and retention:** the file is erased with the person's messages (PADR-029); used-up and expired token rows are purged.
+6. **Confirm on the first live send whether Gallabox fetches the file at once.** If it fetches later or more often, the two
+   ops-console settings are raised, with no code change. Unverified until then.
+
+### Five layers
+Core platform capability: the files helper, the one send path, the ops-console settings. Reusable platform capability: the
+short-lived media link, for any provider that fetches media by link. Domain logic: the window rule and the kinds. Tenant
+configuration: none. Vertical module: none.
+
+### Problem/Context
+The owner asked for staff to attach photos and files in the inbox, as Gallabox's own inbox does. Incoming photos and voice notes are
+already saved and shown (M15-S111). Sending needs Gallabox to reach the file, but the CRM keeps every file encrypted in the
+application, so the storage's own links cannot be handed out.
+
+### Alternatives
+1. An S3 presigned link. Strongest case: no route to build. Rejected: it serves the encrypted bytes, which Gallabox cannot read.
+2. A second, unencrypted copy in a bucket with a presigned link. Strongest case: S3 serves it. Rejected: it weakens encryption at
+   rest and leaves a plain copy to track and erase.
+3. Upload the file to Gallabox first. Strongest case: no link of ours at all. Not chosen: no upload endpoint was found in the
+   Gallabox documentation read for the facts file (`docs/status/GALLABOX-CONTRACT-FACTS.md`); it would also keep a copy at the
+   provider. Kept as a path if Gallabox documents one.
+4. A long-lived link. Rejected: a leaked link would open a customer's file for days.
+5. Chosen: points 1 to 6.
+
+### Reason
+The file stays in one encrypted place; the link is short, hashed, counted and answers like an unknown one when it is not valid, so
+a leaked or guessed link is worth little.
+
+### Trade-offs
+One public route that decrypts on request; a link that expires before Gallabox fetches it fails the send (seen as a failed
+delivery, raised to staff). The file is read from storage for each fetch.
+
+### Risks
+- A leaked link opens the file until it expires or is used up: 60 minutes, 5 fetches, no-store, never logged.
+- Gallabox fetching late, more than 5 times, or from a cache: point 6; the settings are raised live.
+- A malicious or oversized upload: type and size checks before upload; the chat never runs a file.
+- Guessing tokens: 256 bits, the same 404 for every failure, the rate limit.
+
+### Operational Impact
+Two ops-console settings. A migration for the token table (hashed token, file, expiry, fetch count; standard row-level security),
+committed by the owner. Watch link fetch failures and sends that fail with an expired link (counts only).
+
+### Security/Scalability Impact
+The route runs without a staff session; the token is the only authority and it names the business, so the file is read inside that
+business's tenant transaction. The token is the only secret in the link, and the link carries no file name or message text; none of them reach logs, metrics,
+traces, the change feed or webhooks. Each fetch decrypts one file in memory (the files helper's chosen trade-off).
+
+### Future Migration Path
+Media templates outside the window; the `meta_cloud` adapter's media upload (PADR-081 future path) behind the same interface;
+batching large files through a verified temporary file if a measured file outgrows memory.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-081 (`05f` §15), PADR-035 (`05c`:5-30), PADR-048, PADR-029, PADR-030/058 (encryption at rest).
+- Facts: `docs/status/GALLABOX-CONTRACT-FACTS.md` section 3 (send types); `docs/build/TASKS-M15.md` M15-WA-M (Gallabox's send
+  bodies use `caption`, `path`, `mimeType`).
+- Code: `src/platform/files/crypto.ts`, `src/platform/files/index.ts`, `src/platform/messaging/send.ts`.
+
+### Classification
+Build for launch: points 1 to 6. Design the seam now: the link route is provider-neutral. Not needed until measured: media
+templates and the temporary-file path.
