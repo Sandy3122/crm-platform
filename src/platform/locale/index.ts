@@ -23,6 +23,8 @@ export {
 } from './packs.ts';
 export {
   aiDisclosurePrefix,
+  aiEmergencyReplyText,
+  aiHoldingReplyText,
   type PatientTextKey,
   patientLanguage,
   patientText,

@@ -51,6 +51,9 @@ export const WORKFLOW_TRIES_PER_USER_PER_MINUTE = 20;
  */
 export const PATTERN_CHECKS_PER_USER_PER_MINUTE = 30;
 
+/** M15-IX group C: AI calls staff ask for, per person and per business per minute (see `aiCall`). */
+export const AI_CALLS_PER_USER_PER_MINUTE = 20;
+export const AI_CALLS_PER_TENANT_PER_MINUTE = 60;
 /** Default invite limits (M10-20): enough to bring a clinic's whole team on in an afternoon, not to spam. */
 export const DEFAULT_INVITES_PER_INVITER_PER_HOUR = 30;
 export const DEFAULT_INVITES_PER_TENANT_PER_HOUR = 100;
@@ -263,6 +266,18 @@ export class RateLimiter {
         `try:${tenantId}:${principalId}`,
         this.#cfg.workflowTriesPerUserPerMinute ?? WORKFLOW_TRIES_PER_USER_PER_MINUTE,
       ],
+    ]);
+  }
+
+  /**
+   * One AI call a person asks for (M15-IX group C, PADR-110 point 10): a summary, a reply draft, an assist, a key check or a model
+   * list. Each one costs the business money at its vendor, so a person gets 20 a minute and the whole business 60 (the
+   * per-business per-minute AI rate; per API copy, divided by the copies like every bucket here).
+   */
+  aiCall(tenantId: string, principalId: string): void {
+    this.#take([
+      [`ai:${tenantId}:${principalId}`, AI_CALLS_PER_USER_PER_MINUTE],
+      [`ai:${tenantId}`, AI_CALLS_PER_TENANT_PER_MINUTE],
     ]);
   }
 

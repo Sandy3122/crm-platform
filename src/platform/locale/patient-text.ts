@@ -50,6 +50,24 @@ export function aiDisclosurePrefix(formatLocale: string | undefined): string {
 }
 
 /**
+ * M15-IX group C (PADR-110 point 8, PADR-054 B and E): what the automated assistant sends when it hands a chat to staff. The
+ * ordinary words, and the words for an urgent message with the Location country's emergency number (05e §2.2) and, when the
+ * business set one, its own phone. English only for now (any other language falls back to English); a native speaker writes
+ * the others. Nothing a person typed goes in here.
+ */
+export function aiHoldingReplyText(_formatLocale: string | undefined): string {
+  return 'Thank you for your message. A member of our team will reply to you soon.';
+}
+
+export function aiEmergencyReplyText(
+  _formatLocale: string | undefined,
+  v: { emergencyNumber: string; businessPhone: string | null },
+): string {
+  const call = v.businessPhone ? ` You can also call us on ${formatPhone(v.businessPhone, 'ZZ')}.` : '';
+  return `If this is an emergency, please call ${v.emergencyNumber} now.${call} A member of our team will reply to you soon.`;
+}
+
+/**
  * M16-08f (05f §47 point 6): the neutral word that stands in a message for a first name nobody gave (a lead stored as
  * "Lead"), by the template's language (`en`, `en_US`, `ar` ...): "Hello there" instead of "Hello Lead". A language with no
  * word falls back to English. Never a person's data.
