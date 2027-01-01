@@ -1,16 +1,22 @@
 // M15-L3 (PADR-106): where a lead came from, for the lead log's detail: the URL values of its first touch (the five utm_ names,
-// the latest touch where the first has none) and the NAMES of its click ids (never a value). The caller shows it only to a
-// viewer who may see the lead.
+// the latest touch where the first has none), the NAMES of its click ids (never a value) and (M15-L5c) the ad campaign, ad set
+// and ad ids its first touch keeps (a Meta lead ad's, or an ad chat's). No name of a campaign is kept anywhere (none is asked of
+// Meta), so the ids are what the log can show. The caller shows it only to a viewer who may see the lead.
 import type { TenantTx } from '../../platform/db/index.ts';
 import { isUuid } from '../../platform/ids.ts';
 
 const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as const;
 export type LeadUtm = Record<(typeof UTM)[number], string | null>;
+export interface LeadAdIds {
+  campaign_id: string | null;
+  ad_set_id: string | null;
+  ad_id: string | null;
+}
 
 export async function leadAttributionOf(
   tx: TenantTx,
   inquiryId: string,
-): Promise<{ utm: LeadUtm; clickIds: string[] } | undefined> {
+): Promise<{ utm: LeadUtm; clickIds: string[]; ads: LeadAdIds } | undefined> {
   if (!isUuid(inquiryId)) return undefined;
   const values = await tx.db
     .selectFrom('inquiry.touch_value')
@@ -23,8 +29,18 @@ export async function leadAttributionOf(
     .select('name')
     .where('inquiry_id', '=', inquiryId)
     .execute();
+  const first = await tx.db
+    .selectFrom('inquiry.first_touch')
+    .select(['campaign_id', 'adset_id', 'ad_id'])
+    .where('inquiry_id', '=', inquiryId)
+    .executeTakeFirst();
   const utm = Object.fromEntries(UTM.map((n) => [n, null])) as LeadUtm;
   for (const kind of ['latest', 'first'] as const)
     for (const v of values) if (v.kind === kind) utm[v.name as (typeof UTM)[number]] = v.value;
-  return { utm, clickIds: [...new Set(clicks.map((c) => c.name))] };
+  const id = (v: string | null | undefined) => (v ? v : null);
+  return {
+    utm,
+    clickIds: [...new Set(clicks.map((c) => c.name))],
+    ads: { campaign_id: id(first?.campaign_id), ad_set_id: id(first?.adset_id), ad_id: id(first?.ad_id) },
+  };
 }
