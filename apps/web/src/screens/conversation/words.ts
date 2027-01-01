@@ -5,10 +5,11 @@ import { ApiError, problemMessage } from '@/api/errors';
 import { entityLabel, label } from '@/nav/labels';
 import { lower, num, t } from '@/records/t';
 
-// The person who writes to the clinic. A tenant can rename it through the words seam (nav/labels.ts), so no sentence
-// below writes it by hand: it comes in as a placeholder (records/words.test.ts keeps it so).
-export const patientWord = (): string => label({ id: 'inbox.word.patient', message: 'patient' });
-export const patientsWord = (): string => label({ id: 'inbox.word.patients', message: 'patients' });
+// The person who writes to the business. A tenant can rename it through the words seam (nav/labels.ts), so no sentence
+// below writes it by hand: it comes in as a placeholder (records/words.test.ts keeps it so). The default is "customer"
+// (owner, 2027-01-01: one CRM for every business); the ids stay, so a tenant's own word keeps working.
+export const patientWord = (): string => label({ id: 'inbox.word.patient', message: 'customer' });
+export const patientsWord = (): string => label({ id: 'inbox.word.patients', message: 'customers' });
 /** The same word at the start of a sentence or a title. */
 export const upperFirst = (word: string): string =>
   word.charAt(0).toLocaleUpperCase(i18n.locale || undefined) + word.slice(1);
@@ -85,7 +86,13 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
         'This template cannot be sent right now. Pick another.',
       );
     case 'no_connection':
-      return t('inbox.refusal.no_connection', 'WhatsApp is not connected for this conversation.');
+      // M15-IB: the usual cause is a Location with no number chosen under Integrations > WhatsApp; a thread moved to a
+      // Location that sends from another number than the one the person wrote to is refused the same way
+      return t(
+        'inbox.refusal.no_connection',
+        'This Location has no WhatsApp number chosen for sending, or it sends from another number than the one this {patient} wrote to. Ask an admin to choose the number in Integrations > WhatsApp, under "Which number each Location sends from".',
+        { patient: patientWord() },
+      );
     case 'recipient_mismatch':
       return t(
         'inbox.refusal.recipient_mismatch',

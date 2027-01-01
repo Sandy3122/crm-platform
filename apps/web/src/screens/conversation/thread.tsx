@@ -37,6 +37,8 @@ import {
   useThread,
 } from './data';
 import { unknownSender } from './list';
+import { withoutSiteId } from './message-body';
+import { SendsFromLine } from './sending-number';
 import {
   deliveryWords,
   detachedWords,
@@ -144,9 +146,12 @@ function WindowLine({ open, expiresAt }: { open: boolean; expiresAt: string | nu
 function MessageItem({
   message,
   place,
+  siteId,
 }: {
   message: Message;
   place: ReturnType<ReturnType<typeof useLocations>['placeFor']>;
+  /** the website's visitor id the chat matched: hidden at the start of a body (M15-IB) */
+  siteId?: string | null;
 }) {
   const out = message.direction === 'outbound';
   const delivery = out ? deliveryWords(message.delivery_status) : null;
@@ -169,7 +174,7 @@ function MessageItem({
       </p>
       {typeof message.body === 'string' && message.body !== '' ? (
         <p className="whitespace-pre-wrap break-words text-[length:var(--text-base)] text-[color:var(--color-ink)]">
-          {message.body}
+          {out ? message.body : withoutSiteId(message.body, siteId)}
         </p>
       ) : null}
       {delivery ? (
@@ -194,7 +199,9 @@ function Messages({
   place,
   first,
   onNew,
+  siteId,
 }: {
+  siteId?: string | null;
   /** told once with the number of messages from the person that arrived after the ones already shown */
   onNew: (count: number) => void;
   id: string;
@@ -264,7 +271,7 @@ function Messages({
         ) : (
           <ul aria-label={t('inbox.messages', 'Messages')} className="flex flex-col gap-3">
             {messages.rows.map((m) => (
-              <MessageItem key={m.id} message={m} place={place} />
+              <MessageItem key={m.id} message={m} place={place} siteId={siteId} />
             ))}
           </ul>
         )}
@@ -650,6 +657,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       ) : null}
 
       <WindowLine open={windowOpen} expiresAt={thread.window_expires_at} />
+      <SendsFromLine locationId={thread.location_id} channel={thread.channel} />
       <p data-announce role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         <span key={announced.n}>{announced.text}</span>
       </p>
@@ -678,6 +686,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       <Messages
         id={id}
         place={place}
+        siteId={thread.website_match?.site_visitor_id}
         onNew={(count) => setAnnouncement(newMessagesWords(count))}
         first={thread.referral_headline ? <FirstContact headline={thread.referral_headline} /> : null}
       />

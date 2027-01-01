@@ -43,8 +43,8 @@
 //  Status    buttons "Resolve" (an open thread) and "Reopen" (a closed one), If-Match, no body.
 //  Badges    "Opted out of marketing" in the thread when opted_out. Region "First contact" with the referral headline
 //            only when the API returns referral_headline.
-//  Held      [data-state="held"] "This number is shared, or the sender has no phone number. Pick the patient to continue."
-//            with button "Pick the patient" (hook data-action="pick-patient") opening dialog "Pick the patient": textbox
+//  Held      [data-state="held"] "This number is shared, or the sender has no phone number. Pick the customer to continue."
+//            with button "Pick the customer" (hook data-action="pick-patient") opening dialog "Pick the customer": textbox
 //            "Search patients" (POST /v1/search {entity_type:'contact', name}), listbox "Patients found" (nothing before
 //            something is typed: never a candidate list), button "Use this patient" (disabled until one is chosen),
 //            "Cancel". Resolve-hold body {contact_id}; 409 "already has a patient"; 400 contact_does_not_use_number
@@ -249,9 +249,9 @@ test.describe('the thread: reading, the window, the composer', () => {
     await expect(items.nth(0)).toContainText('Test message 1');
     await expect(items.nth(1)).toContainText('Test message 2');
     await expect(items.nth(2)).toContainText('Test message 3');
-    await expect(items.nth(0)).toContainText('From the patient');
+    await expect(items.nth(0)).toContainText('From the customer');
     await expect(items.nth(1)).toContainText('From us');
-    await expect(items.nth(2)).toContainText('From the patient');
+    await expect(items.nth(2)).toContainText('From the customer');
     await expect(items.nth(0).locator('time')).toHaveAttribute('datetime', newestFirst()[2]?.sent_at ?? '');
     expect(s.messages.urls.at(-1)?.searchParams.get('order')).toBe('newest');
     expect(s.messages.urls.at(-1)?.pathname).toBe(`${THREAD}/messages`);
@@ -410,7 +410,7 @@ test.describe('the thread: reading, the window, the composer', () => {
     ['consent_missing', 'has not agreed to marketing messages'],
     ['opted_out', 'opted out of marketing messages'],
     ['template_not_sendable', 'cannot be sent right now'],
-    ['no_connection', 'WhatsApp is not connected'],
+    ['no_connection', 'has no WhatsApp number chosen for sending'],
   ] as const) {
     test(`template refusal ${code} is said in words in the dialog, the raw code is never shown, nothing else changes`, async ({ browser }) => {
       const { page, s } = await load(browser, { reply: [badRequest(code, 'template_name')] });
@@ -537,14 +537,14 @@ test.describe('a held thread: pick the patient', () => {
     const { page, s } = await load(browser, heldScene());
     await openHeld(page);
     await expect(threadPane(page).locator('[data-state="held"]')).toContainText(
-      'This number is shared, or the sender has no phone number. Pick the patient to link this conversation.',
+      'This number is shared, or the sender has no phone number. Pick the customer to link this conversation.',
     );
     await expect(threadPane(page)).not.toContainText('Test Contact One'); // never a candidate in the banner
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await expect(dlg.getByLabel('Search patients')).toBeVisible();
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await expect(dlg.getByLabel('Search customers')).toBeVisible();
     await expect(dlg.getByRole('option')).toHaveCount(0);
-    await expect(dlg.getByRole('button', { name: 'Use this patient' })).toBeDisabled();
+    await expect(dlg.getByRole('button', { name: 'Use this customer' })).toBeDisabled();
     await page.waitForTimeout(500); // longer than any debounce
     expect(s.search.sent, 'no search before something is typed').toHaveLength(0);
   });
@@ -553,16 +553,16 @@ test.describe('a held thread: pick the patient', () => {
     const { page, s } = await load(browser, heldScene());
     await openHeld(page);
     const reads = s.detailReads.length;
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
-    await expect(dlg.getByRole('listbox', { name: 'Patients found' }).getByRole('option')).toHaveCount(2);
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
+    await expect(dlg.getByRole('listbox', { name: 'Customers found' }).getByRole('option')).toHaveCount(2);
     expect(s.search.sent).toHaveLength(1);
     expect(s.search.sent[0]?.method).toBe('POST');
     expect(s.search.sent[0]?.path).toBe('/v1/search');
     expect(s.search.sent[0]?.body).toMatchObject({ entity_type: 'contact', name: 'Test Con' });
     await dlg.getByRole('option', { name: /Test Contact One/ }).click();
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(s.resolveHold.sent).toHaveLength(1);
     expectInboxWrite(s.resolveHold.sent[0], { path: `/v1/conversations/${HELD}/resolve-hold`, ifMatch: null, body: { contact_id: id('contact', 1) } });
@@ -573,24 +573,24 @@ test.describe('a held thread: pick the patient', () => {
   test('409 says the conversation already has a patient and reads the thread again; the dialog does not claim success', async ({ browser }) => {
     const { page, s } = await load(browser, heldScene({ resolveHold: [refuse(409, 'conversation_already_linked', 'Conflict')] }));
     await openHeld(page);
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
     await dlg.getByRole('option', { name: /Test Contact One/ }).click();
     const reads = s.detailReads.length;
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'already has a patient' })).toBeVisible();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'already has a customer' })).toBeVisible();
     await expect.poll(() => s.detailReads.length).toBeGreaterThan(reads);
   });
 
   test('a patient who does not use the number is refused in words, and the dialog stays open to pick another', async ({ browser }) => {
     const { page } = await load(browser, heldScene({ resolveHold: [badRequest('contact_does_not_use_number', 'contact_id')] }));
     await openHeld(page);
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
     await dlg.getByRole('option', { name: /Test Contact Two/ }).click();
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
     await expect(dlg.getByRole('alert')).toContainText('does not use this phone number');
     await expect(dlg.getByRole('alert')).not.toContainText('contact_does_not_use_number');
     await expect(dlg).toBeVisible();
@@ -599,21 +599,21 @@ test.describe('a held thread: pick the patient', () => {
   test('Escape closes the picker with nothing sent and focus back on the button that opened it', async ({ browser }) => {
     const { page, s } = await load(browser, heldScene());
     await openHeld(page);
-    const trigger = threadPane(page).getByRole('button', { name: 'Pick the patient' });
+    const trigger = threadPane(page).getByRole('button', { name: 'Pick the customer' });
     await trigger.focus();
     await page.keyboard.press('Enter');
-    await expect(dialog(page, 'Pick the patient')).toBeVisible();
+    await expect(dialog(page, 'Pick the customer')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(trigger).toBeFocused();
     expect(s.resolveHold.sent).toHaveLength(0);
   });
 
-  test('a resolved thread shows no held banner and no Pick the patient', async ({ browser }) => {
+  test('a resolved thread shows no held banner and no Pick the customer', async ({ browser }) => {
     const { page } = await load(browser, heldScene());
     await openThread(page);
     await expect(threadPane(page).locator('[data-state="held"]')).toHaveCount(0);
-    await expect(threadPane(page).getByRole('button', { name: 'Pick the patient' })).toHaveCount(0);
+    await expect(threadPane(page).getByRole('button', { name: 'Pick the customer' })).toHaveCount(0);
   });
 });
 
@@ -695,8 +695,8 @@ test.describe('quick booking from a conversation (PADR-078)', () => {
     await row(page, 'Unknown sender').click();
     const button = threadPane(page).getByRole('button', { name: 'Book appointment' });
     await expect(button).toBeDisabled();
-    await expect(button).toHaveAccessibleDescription(/Pick the patient first/);
-    await expect(threadPane(page).getByText('Pick the patient first')).toBeVisible();
+    await expect(button).toHaveAccessibleDescription(/Pick the customer first/);
+    await expect(threadPane(page).getByText('Pick the customer first')).toBeVisible();
     await button.click({ force: true }).catch(() => undefined);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(s.bookings.sent).toHaveLength(0);
@@ -787,12 +787,12 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     const { page, s } = await load(browser, { rows: [heldConversation(9)] });
     await row(page, 'Unknown sender').click();
     await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender', level: 2 })).toBeVisible();
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
     await dlg.getByRole('option', { name: /Test Contact One/ }).click();
     s.rows[0] = conversation(9, { contact_id: id('contact', 1), contact_display_name: 'Test Contact One' }); // what the server answers next
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
     await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeVisible();
     await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender' })).toHaveCount(0);
   });
@@ -802,12 +802,12 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await page.getByRole('tab', { name: 'All', exact: true }).click(); // All is read once, so its rows are in memory
     await page.getByRole('tab', { name: 'Held', exact: true }).click();
     await row(page, 'Unknown sender').click();
-    await threadPane(page).getByRole('button', { name: 'Pick the patient' }).click();
-    const dlg = dialog(page, 'Pick the patient');
-    await dlg.getByLabel('Search patients').fill('Test Con');
+    await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
+    const dlg = dialog(page, 'Pick the customer');
+    await dlg.getByLabel('Search customers').fill('Test Con');
     await dlg.getByRole('option', { name: /Test Contact One/ }).click();
     s.rows[0] = conversation(9, { contact_id: id('contact', 1), contact_display_name: 'Test Contact One' });
-    await dlg.getByRole('button', { name: 'Use this patient' }).click();
+    await dlg.getByRole('button', { name: 'Use this customer' }).click();
     await expect(listPane(page).getByText('No held conversations.')).toBeVisible();
     await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeVisible();
   });
@@ -880,7 +880,7 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await expect(send(page)).toBeDisabled();
     await expect(threadPane(page).getByRole('button', { name: 'Send a template' })).toBeDisabled();
     await expect(threadPane(page).locator('[data-state="detached"]')).toContainText('no longer linked');
-    await expect(threadPane(page)).not.toContainText('Pick the patient first');
+    await expect(threadPane(page)).not.toContainText('Pick the customer first');
     await expect(threadPane(page)).not.toContainText('Reopen it first');
     await expect(threadPane(page).getByRole('button', { name: 'Book appointment' })).toBeDisabled();
   });

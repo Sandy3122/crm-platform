@@ -243,6 +243,37 @@ describe('a message with the id', () => {
   });
 });
 
+describe('the id is not kept in the message the staff read (M15-IB, owner 2027-01-01)', () => {
+  const bodiesOf = async (chat: string) =>
+    (
+      await pg.query(
+        "select body from conversation.message_stub where conversation_id = $1 and direction = 'inbound' order by sent_at",
+        [chat],
+      )
+    ).rows.map((r: { body: string | null }) => r.body);
+
+  it('a leading id is cut from the saved body, and the message still joins its visit and marks the chat', async () => {
+    const id = newId();
+    const visit = await siteTap(siteA, id);
+    rig.clock.advance(2 * MIN);
+    const r = await message(A, `${id} Hi, I would like to book an appointment. Ref: 13WV5-74TM3`);
+    expect(await bodiesOf(r.chat)).toEqual(['Hi, I would like to book an appointment. Ref: 13WV5-74TM3']);
+    expect((await visitOf(pg, r.chat))?.visit.visitor_id, 'the match works as before').toBe(visit.visitor_id);
+    expect((await marksOf(r.chat))?.site_visitor_id).toBe(id);
+  });
+
+  it('a body with no id at its start is saved as it came', async () => {
+    const id = newId();
+    const plain = await message(A, 'Hello, I want to book a visit');
+    expect(await bodiesOf(plain.chat)).toEqual(['Hello, I want to book a visit']);
+    // an id in the middle is left where it is (only the start is cut); it still joins as before
+    await siteTap(siteA, id);
+    rig.clock.advance(2 * MIN);
+    const middle = await message(A, `Hi (${id}) see you Monday`);
+    expect(await bodiesOf(middle.chat)).toEqual([`Hi (${id}) see you Monday`]);
+  });
+});
+
 describe('the time of the visit, and two messages at once (review L4)', () => {
   it('a visit recorded within 2 minutes after the message joins; one recorded 3 minutes after does not', async () => {
     const id = newId();
