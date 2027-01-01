@@ -21,6 +21,7 @@
 // `outside_failed`, so a connection is never silently left behind; one with none passes. Routing entries the removals
 // leave (and any other) go with the tenant's tables, so a later notification for that Page or number is parked.
 import { type ConnectionRun, endEveryAdConnection, finishGooglePicks } from '../modules/adresult/index.ts';
+import { isAiGatewayError, removeEveryAiKey } from '../platform/ai/index.ts';
 import { endAutoRenewalNow, PAYMENT_SUBSCRIPTIONS } from '../platform/billing/index.ts';
 import type { Clock } from '../platform/clock/index.ts';
 import type { Database } from '../platform/db/index.ts';
@@ -42,6 +43,7 @@ import { forgetOperatorViewsOf } from '../platform/ops/index.ts';
 import { SecretError, type SecretStore } from '../platform/secrets/index.ts';
 import {
   AD_RESULT_CONNECTIONS,
+  AI_KEYS,
   type OffboardingActor,
   OffboardingRefused,
   type OutsideSystemStep,
@@ -173,6 +175,18 @@ export function offboardingOutsideSteps(o: OffboardingOutsideOptions): OutsideSy
         if (!secrets) throw new Unreachable('unite');
         for (const { credential_ref } of refs) await removeSecret(secrets, credential_ref, tenantId);
         return refs.length;
+      },
+    },
+    {
+      // M15-IX group C: the business's own AI keys, each secret first, then its row
+      system: AI_KEYS,
+      async run(tenantId) {
+        try {
+          return await removeEveryAiKey((fn) => db.withTenant(tenantId, fn), secrets, tenantId);
+        } catch (e) {
+          if (isAiGatewayError(e)) throw new Unreachable(AI_KEYS);
+          throw e;
+        }
       },
     },
     {
