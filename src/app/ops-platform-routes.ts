@@ -10,6 +10,13 @@
 // import.
 import type { FastifyRequest } from 'fastify';
 import { AD_RESULT_STOP_REASONS, type AdResultStopReason } from '../modules/adresult/index.ts';
+import {
+  AI_PLATFORM_SETTING,
+  AI_PROVIDERS,
+  type AiPlatformSwitches,
+  type AiPlatformSwitchName,
+  setAiPlatformSwitch,
+} from '../platform/ai/index.ts';
 import type { Config } from '../platform/config/index.ts';
 import type { Database, PlatformTx } from '../platform/db/index.ts';
 import { OpsProblem, type OpsRoutes } from '../platform/http/ops/router.ts';
@@ -82,7 +89,15 @@ export interface OpsPlatformDeps {
   uniteHosts?: UniteHostResolver | undefined;
   /** the deployment's UNITE_SANDBOX_URL / UNITE_PRODUCTION_URL (config.unite) */
   uniteServer?: { sandboxUrl?: string | undefined; productionUrl?: string | undefined } | undefined;
+  /**
+   * M15-IX group C (PADR-110 points 2 and 8): the API's own AI switches, so a change applies on this process at once (the
+   * workers read it again within 30 seconds). Absent: nothing to forget here.
+   */
+  aiSwitches?: AiPlatformSwitches | undefined;
 }
+
+/** The AI switch names of the console: the platform-wide one, then one per provider. */
+const AI_SWITCH_NAMES: readonly AiPlatformSwitchName[] = ['platform', ...AI_PROVIDERS];
 
 const reasonProps = {
   reason: { type: 'string', maxLength: 64 },
@@ -290,6 +305,73 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
           },
         );
         return reply.send(await db.withPlatform((tx) => mediaLinkView(tx)));
+      },
+    );
+
+    // M15-IX group C (PADR-110 points 2 and 8): the platform-wide AI kill switch and the switch of each provider, from
+    // platform.platform_setting (no row = off). Applied live: this process forgets its cached value at once, the workers read it
+    // again within 30 seconds, so a switch turned off stops AI calls and queued automatic replies within the minute.
+    const aiView = async (tx: PlatformTx) => {
+      const rows = await tx.db
+        .selectFrom('platform.platform_setting')
+        .select(['name', 'value_int', 'changed_at'])
+        .where('name', 'in', Object.values(AI_PLATFORM_SETTING))
+        .execute();
+      const of = (n: AiPlatformSwitchName) => rows.find((r) => r.name === AI_PLATFORM_SETTING[n]);
+      const at = (n: AiPlatformSwitchName) => of(n)?.changed_at?.toISOString() ?? null;
+      return {
+        platformEnabled: of('platform')?.value_int === 1,
+        platformChangedAt: at('platform'),
+        providers: AI_PROVIDERS.map((provider) => ({
+          provider,
+          enabled: of(provider)?.value_int === 1,
+          changedAt: at(provider),
+        })),
+      };
+    };
+
+    router.route('GET', '/platform/ai', 'settings.read', {}, async (_req, reply) =>
+      reply.send(await db.withPlatform((tx) => aiView(tx))),
+    );
+
+    router.route<{ on: boolean; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/ai/switches/:name',
+      'settings.change',
+      {
+        schema: {
+          params: {
+            type: 'object',
+            required: ['name'],
+            properties: { name: { type: 'string', maxLength: 32 } },
+          },
+          body: {
+            type: 'object',
+            required: ['on', 'reason'],
+            additionalProperties: false,
+            properties: { on: { type: 'boolean' }, ...reasonProps },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const { name } = req.params as { name: string };
+        if (!(AI_SWITCH_NAMES as readonly string[]).includes(name)) throw new OpsProblem('not_found');
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: `settings.ai_${name}`, reasonCode: ctx.reason, ticket: ctx.ticket },
+          (tx) =>
+            setAiPlatformSwitch(tx, {
+              name: name as AiPlatformSwitchName,
+              on: req.body.on,
+              operatorId: ctx.actor.operatorId,
+              at,
+            }),
+        );
+        p.aiSwitches?.invalidate();
+        return reply.send(await db.withPlatform((tx) => aiView(tx)));
       },
     );
 
@@ -935,6 +1017,7 @@ export function opsPlatformDepsOf(
   secrets: SecretStore | undefined,
   catalogue: PermissionCatalogue,
   uniteHosts?: UniteHostResolver,
+  aiSwitches?: AiPlatformSwitches,
 ): OpsPlatformDeps {
   const inDeployment: Record<PlatformKeyName, boolean> = {
     meta_app_secret: config.meta !== undefined,
@@ -956,5 +1039,6 @@ export function opsPlatformDepsOf(
       : null,
     uniteServer: config.unite,
     ...(uniteHosts ? { uniteHosts } : {}),
+    ...(aiSwitches ? { aiSwitches } : {}),
   };
 }
