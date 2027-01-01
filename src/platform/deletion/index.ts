@@ -18,6 +18,7 @@ import type { Clock } from '../clock/index.ts';
 import { sql, type TenantTx } from '../db/index.ts';
 import { type FeedEntityType, recordChanges } from '../feed/index.ts';
 import { ProblemError, type UsageCount } from '../http/problems.ts';
+import { createLogger } from '../log/index.ts';
 import type { WorkRegistry } from '../work/index.ts';
 
 export type { UsageCount };
@@ -415,22 +416,41 @@ export async function deleteIfUnused(
   id: string,
   audited: Record<string, string | number> = {},
 ): Promise<DeleteOutcome> {
-  return refusedNotLost(() => deleteNow(c0, kind, id, audited));
+  return refusedNotLost(c0, kind, () => deleteNow(c0, kind, id, audited));
 }
 
 /**
  * A guard of the database that refuses a write the delete makes (a check or a trigger, 23514: a row the declarations treat
  * wrongly) is answered as `in_use` (kind `other`), like a reference nobody declared, never as a 500. The transaction is
- * rolled back by the caller.
+ * rolled back by the caller. M15-DEL-F: the guard's name is logged (the constraint, or the trigger function that raised it),
+ * so the declaration can be fixed; never the error message or a value, which can hold a name.
  */
-async function refusedNotLost<T>(run: () => Promise<T>): Promise<T> {
+async function refusedNotLost<T>(c0: DeletionCtx, kind: DeletableKind, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (e) {
-    if ((e as { code?: string }).code === '23514')
+    if ((e as { code?: string }).code === '23514') {
+      createLogger({ clock: c0.clock })
+        .with({ tenantId: c0.tx.tenantId, correlationId: c0.correlationId })
+        .warn('deletion.refused_by_guard', {
+          error_code: '23514',
+          ref_type: kind.name,
+          reason_code: guardName(e),
+        });
       throw new ProblemError('in_use', { usage: [{ kind: 'other', count: 1, action: 'block' }] });
+    }
     throw e;
   }
+}
+
+/** The database object that refused: a CHECK constraint's name, or `schema.function` of a trigger that raised; a code only. */
+export function guardName(e: unknown): string {
+  const err = e as { constraint?: unknown; where?: unknown };
+  const ident = /^[a-z_][a-z0-9_.]{0,62}$/;
+  if (typeof err.constraint === 'string' && ident.test(err.constraint)) return err.constraint;
+  const fn =
+    typeof err.where === 'string' ? /function ([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)\(/.exec(err.where) : null;
+  return fn?.[1] ?? 'unknown';
 }
 
 async function deleteNow(
@@ -465,7 +485,7 @@ export async function moveAndDelete(
   id: string,
   replacementId: string,
 ): Promise<MoveOutcome> {
-  return refusedNotLost(() => moveNow(c0, kind, id, replacementId));
+  return refusedNotLost(c0, kind, () => moveNow(c0, kind, id, replacementId));
 }
 
 async function moveNow(
