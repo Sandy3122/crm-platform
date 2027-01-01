@@ -23,7 +23,13 @@ import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { ErrorState } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+} from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/ui/icon';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
@@ -51,7 +57,7 @@ import { unknownSender } from './list';
 import { MessageMedia } from './media';
 import { withoutSiteId } from './message-body';
 import { SendsFromLine } from './sending-number';
-import { ThreadInboxControls } from './thread-inbox';
+import { ChatChips, ChatNotice, useChatInbox } from './thread-inbox';
 import { WindowChip } from './window-chip';
 import {
   deliveryWords,
@@ -319,6 +325,8 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   // who the thread can be given to: the people and teams who may see its Location (conversations.manage reads it)
   const assignable = useAssignable(id);
   const { members, available: membersAvailable } = assignable;
+  // the pin, the team share and the chat tags (the "…" menu and the chips under the name line)
+  const inbox = useChatInbox(read.data?.record ?? null);
   const locations = useLocations();
   const heading = useRef<HTMLHeadingElement>(null);
   const hintId = useId();
@@ -583,20 +591,17 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
             </Button>
           ) : null}
         </div>
-        <p
-          ref={assignedLine}
-          tabIndex={-1}
-          className={cn('text-[length:var(--text-sm)] text-[color:var(--color-muted)]', FOCUS)}
-        >
-          {assignedWord}
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p
+            ref={assignedLine}
+            tabIndex={-1}
+            className={cn('text-[length:var(--text-sm)] text-[color:var(--color-muted)]', FOCUS)}
+          >
+            {assignedWord}
+          </p>
+          <ChatChips inbox={inbox} />
+        </div>
         <WebsiteMatchLine match={thread.website_match} returning={returningOf(thread)} />
-        <ThreadInboxControls
-          thread={thread}
-          acting={acting}
-          teams={assignable.teams}
-          onAssignTeam={(teamId) => void act('assign', undefined, teamId)}
-        />
         <div className="flex flex-wrap items-center gap-2">
           {me !== null && !assignedToMe ? (
             <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('assign', me)}>
@@ -659,10 +664,57 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
               aria-label={t('inbox.more.menu', 'More actions')}
               placement="bottom end"
               onAction={(key) => {
+                if (key === 'pin') inbox.togglePin();
                 if (key === 'sent-twice') setSentTwice(true);
                 if (key === 'link-lead') setLinking(true);
               }}
             >
+              {inbox.canPin ? (
+                <DropdownMenuItem id="pin" data-action="pin" isDisabled={inbox.busy}>
+                  {inbox.pinned ? t('inbox.unpin', 'Unpin') : t('inbox.pin', 'Pin for me')}
+                </DropdownMenuItem>
+              ) : null}
+              {assignable.teams.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuItem
+                    id="assign-team"
+                    data-action="assign-team"
+                    isDisabled={acting || inbox.busy}
+                  >
+                    {t('inbox.assignTeam', 'Share with a team…')}
+                  </DropdownMenuItem>
+                  <DropdownMenuContent
+                    aria-label={t('inbox.assignTeam.menu', 'Teams')}
+                    onAction={(key) => void act('assign', undefined, String(key))}
+                  >
+                    {assignable.teams.map((x) => (
+                      <DropdownMenuItem key={x.id} id={x.id} textValue={x.name}>
+                        {x.name}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuSub>
+              ) : null}
+              {inbox.addable.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuItem id="add-tag" data-action="add-tag" isDisabled={inbox.busy}>
+                    {t('inbox.addTag', 'Add chat tag')}
+                  </DropdownMenuItem>
+                  <DropdownMenuContent
+                    aria-label={t('inbox.addTag.menu', 'Chat tags')}
+                    onAction={(key) => inbox.addTag(String(key))}
+                  >
+                    {inbox.addable.map((tag) => (
+                      <DropdownMenuItem key={tag.id} id={tag.id} textValue={tag.label}>
+                        {tag.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuSub>
+              ) : null}
+              {inbox.canPin || assignable.teams.length > 0 || inbox.addable.length > 0 ? (
+                <DropdownMenuSeparator />
+              ) : null}
               {canBook ? (
                 <DropdownMenuItem id="link-lead" data-action="link-lead">
                   {thread.inquiry_id
@@ -680,6 +732,7 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <ChatNotice inbox={inbox} />
         {canBook ? null : (
           <p id={hintId} className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
             {detached
