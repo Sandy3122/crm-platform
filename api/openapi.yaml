@@ -3537,7 +3537,7 @@ paths:
         `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one
         chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's
         preview (`last_message_preview`) unless the business switched it off; its text for every staff member who sees the
-        row (owner, 2027-01-01), never for a service client (an API integration gets the kind only), and a page that carries
+        row (owner, 2027-01-01), never for a service client (an API integration gets the kind only) or an operator's support view or founder look (kind only), and a page that carries
         preview text is audited once (`conversation.previews_read`, the chats' ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id`
         find nothing.
       parameters:
