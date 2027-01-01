@@ -20,6 +20,8 @@
 //   * the marks and the label only on the single read by a person; a chat's only for a reader of its bodies there (M5, L8);
 //     the earlier lead of a held person named only to who may see held people (L8)
 //   * a form lead keeps its visit's checked marks and gets the label the same way (M6)
+// M15-WA-M (owner, 2027-01-01): a photo or a voice note as the first message makes the lead exactly as a text does; a
+// caption is the message body; the media link and id are kept nowhere but the raw inbox entry.
 // Not covered: schema 107 (no test database of 107 exists); the screen (S7-5).
 import type { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -190,6 +192,54 @@ describe('a new chat makes one lead', () => {
     const unknown = (await leadOfChat(plain.chat)) as string;
     expect(unknown, 'a lead all the same').not.toBeNull();
     expect((await lead(unknown)).source_category).toBe('unknown');
+  });
+});
+
+describe('a message that is not text (M15-WA-M; owner, 2027-01-01)', () => {
+  it('a photo as the first message makes the lead as a text does; its caption is the message, the media link is kept nowhere', async () => {
+    const from = phone();
+    const link = 'https://media.synthetic.invalid/signed/photo-link-wam1';
+    const sent = await rig.receive(A, {
+      from,
+      media: {
+        type: 'image',
+        image: {
+          id: 'media-id-synthetic-wam1',
+          mime_type: 'image/jpeg',
+          caption: 'Synthetic caption wam1',
+          url: link,
+        },
+      },
+    });
+    const chat = await chatOf(pg, A, from);
+    if (!chat) throw new Error('no chat after the photo');
+    const made = await leadOfChat(chat);
+    expect(made, 'a lead, exactly as for a text').not.toBeNull();
+    expect(await leadsOfContact(await contactOfChat(pg, chat))).toHaveLength(1);
+    expect(await outcomeOf(sent.inboxId)).toBe('created');
+    const bodies = (
+      await pg.query('select body from conversation.message_stub where conversation_id = $1', [chat])
+    ).rows.map((r) => r.body as string | null);
+    expect(bodies, 'the caption is the message on the thread').toEqual(['Synthetic caption wam1']);
+    // the signed link and the media id are in no table but the raw inbox entry (blanked by the 30-day clearing)
+    const hits = await scanTables(pg, [link, 'media-id-synthetic-wam1']);
+    expect(Object.keys(hits).filter((t) => t !== 'inbound.inbox')).toEqual([]);
+    expect(rig.logged.join('\n')).not.toContain('Synthetic caption wam1');
+  });
+
+  it('a voice note with no caption still makes the lead; its line on the thread has no body', async () => {
+    const from = phone();
+    await rig.receive(A, {
+      from,
+      media: { type: 'audio', audio: { id: 'media-id-synthetic-wam2', voice: true } },
+    });
+    const chat = await chatOf(pg, A, from);
+    if (!chat) throw new Error('no chat after the voice note');
+    expect(await leadOfChat(chat)).not.toBeNull();
+    const rows = (
+      await pg.query('select body from conversation.message_stub where conversation_id = $1', [chat])
+    ).rows;
+    expect(rows).toEqual([{ body: null }]);
   });
 });
 

@@ -117,6 +117,8 @@ export interface JoinRig {
       /** the id the inbox stores it under (default: the message id); two entries with one message id make a redelivery that dedupe does not catch */
       vendorEventId?: string;
       type?: 'text' | 'button';
+      /** M15-WA-M: a message that is not text, as the provider's type and its own object (replaces `type` and `text`) */
+      media?: { type: string; [field: string]: unknown };
       referral?: Record<string, string>;
       name?: string;
     },
@@ -305,10 +307,14 @@ export async function startJoinRig(now = '2026-12-25T09:00:00Z'): Promise<JoinRi
         whatsapp: {
           from: m.from,
           time: at.toISOString(),
-          type,
-          ...(type === 'text'
-            ? { text: { body: m.text ?? 'hello there' } }
-            : { button: { text: 'Yes', payload: 'x' } }),
+          ...(m.media
+            ? m.media
+            : {
+                type,
+                ...(type === 'text'
+                  ? { text: { body: m.text ?? 'hello there' } }
+                  : { button: { text: 'Yes', payload: 'x' } }),
+              }),
           ...(m.referral ? { referral: m.referral } : {}),
         },
         contact: { name: m.name ?? `Join Synthetic ${m.from.slice(-4)}` },
