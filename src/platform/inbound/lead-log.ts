@@ -493,6 +493,10 @@ export interface LeadLogAttribution {
   campaign_name: string | null;
   ad_set_name: string | null;
   ad_name: string | null;
+  /** M15-L5c: the ids a made lead's first touch keeps (no campaign name is kept; none is asked of Meta) */
+  campaign_id: string | null;
+  ad_set_id: string | null;
+  ad_id: string | null;
 }
 
 export const NO_ATTRIBUTION: LeadLogAttribution = {
@@ -505,6 +509,9 @@ export const NO_ATTRIBUTION: LeadLogAttribution = {
   campaign_name: null,
   ad_set_name: null,
   ad_name: null,
+  campaign_id: null,
+  ad_set_id: null,
+  ad_id: null,
 };
 
 export interface LeadLogDetail {

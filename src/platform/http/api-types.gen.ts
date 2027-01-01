@@ -12134,6 +12134,12 @@ export interface components {
                 campaign_name: string | null;
                 ad_set_name: string | null;
                 ad_name: string | null;
+                /** @description The ad campaign id a made lead keeps (a Meta lead ad or an ad chat). No campaign name is kept, so campaign_name stays null when only the id is known. */
+                campaign_id: string | null;
+                /** @description The ad set id a made lead keeps. */
+                ad_set_id: string | null;
+                /** @description The ad id a made lead keeps. */
+                ad_id: string | null;
             };
         };
         LeadLogSendAgain: {

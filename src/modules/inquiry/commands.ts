@@ -31,6 +31,7 @@ import {
 } from '../../platform/fields/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../../platform/ids.ts';
+import { clearLeadLogLinks } from '../../platform/inbound/lead-outcome.ts';
 import { websiteWhatsappReady, whatsappTrackingReady } from '../../platform/inbound/websites.ts';
 import type { ParameterTemplate } from '../../platform/parameters/index.ts';
 import { type FieldCatalogue, Grants } from '../../platform/policy/index.ts';
@@ -723,15 +724,21 @@ async function writeIdentifiers(
     .execute();
 }
 
-/** Whether an Inquiry of this tenant came from this Meta lead (M12-05). An erasure deletes the id with its row. */
-export async function hasLeadOfMetaLead(tx: TenantTx, metaLeadId: string): Promise<boolean> {
+/** The Inquiry of this tenant that came from this Meta lead (M12-05), if any. An erasure deletes the id with its row. */
+export async function leadOfMetaLead(tx: TenantTx, metaLeadId: string): Promise<string | undefined> {
   const r = await tx.db
     .selectFrom('inquiry.first_touch_identifier')
     .select('inquiry_id')
     .where('meta_lead_id', '=', metaLeadId)
+    .orderBy('inquiry_id')
     .limit(1)
     .executeTakeFirst();
-  return r !== undefined;
+  return r?.inquiry_id;
+}
+
+/** Whether an Inquiry of this tenant came from this Meta lead (M12-05). */
+export async function hasLeadOfMetaLead(tx: TenantTx, metaLeadId: string): Promise<boolean> {
+  return (await leadOfMetaLead(tx, metaLeadId)) !== undefined;
 }
 
 export interface InquiryQuery {
@@ -1490,6 +1497,7 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     inquiry_touches: 0,
     inquiry_touch_values: 0,
     inquiry_other_click_ids: 0,
+    lead_log_links: 0,
   };
   if (e.erasedIds.length === 0) return { ...none, referrers_retired: 0 };
   // an erased person refers nobody any more: their Referrer row is retired (past credit stays as a count)
@@ -1539,6 +1547,9 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     .where('inquiry_id', 'in', ids)
     .returning('inquiry_id')
     .execute();
+  // M15-L5a (PADR-106): the lead log no longer links these leads (same transaction; the log then shows no lead and nothing of
+  // the person)
+  const logLinks = await clearLeadLogLinks(c.tx, ids);
   const keep = new Set(
     (await listFieldDefinitions(c.tx, 'inquiry'))
       .filter((d) => d.erasureClass === 'keep_for_counts')
@@ -1572,6 +1583,7 @@ export const inquiryErasureHook: ErasureHook = async (ctx, e) => {
     inquiry_touches: touches.length,
     inquiry_touch_values: values.length,
     inquiry_other_click_ids: others.length,
+    lead_log_links: logLinks,
     referrers_retired: retired.length,
   };
 };

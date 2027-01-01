@@ -75,6 +75,9 @@ const detailSchema = obj({
     campaign_name: NS,
     ad_set_name: NS,
     ad_name: NS,
+    campaign_id: NS,
+    ad_set_id: NS,
+    ad_id: NS,
   }),
 });
 const idParams = {
@@ -208,7 +211,7 @@ export function registerLeadLogRoutes(
         let attribution = d.attribution;
         if (d.entry.inquiryId !== null && visible.has(d.entry.inquiryId)) {
           const a = await leadAttributionOf(p.tx, d.entry.inquiryId);
-          if (a) attribution = { ...attribution, ...a.utm, click_ids: a.clickIds };
+          if (a) attribution = { ...attribution, ...a.utm, click_ids: a.clickIds, ...a.ads };
         }
         return {
           row: present(d.entry, visible, manage),

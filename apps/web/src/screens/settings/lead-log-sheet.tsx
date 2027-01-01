@@ -170,10 +170,11 @@ function Body({ d, onClose }: { d: LeadLogDetail; onClose: () => void }) {
     [t('leadLog.utm.term', 'Term'), a.utm_term],
     [t('leadLog.utm.content', 'Content'), a.utm_content],
   ];
+  // no ad name is kept for a lead (none is asked of Meta): its id is shown where the name would be
   const ads: [string, string | null][] = [
-    [t('leadLog.ad.campaign', 'Ad campaign'), a.campaign_name],
-    [t('leadLog.ad.set', 'Ad set'), a.ad_set_name],
-    [t('leadLog.ad.ad', 'Ad'), a.ad_name],
+    [t('leadLog.ad.campaign', 'Ad campaign'), a.campaign_name ?? a.campaign_id],
+    [t('leadLog.ad.set', 'Ad set'), a.ad_set_name ?? a.ad_set_id],
+    [t('leadLog.ad.ad', 'Ad'), a.ad_name ?? a.ad_id],
   ];
   const known = [...utm, ...ads].some(([, v]) => v) || a.click_ids.length > 0;
 

@@ -184,7 +184,10 @@ export async function processMetaLead(
               ...(result.unmapped ?? []),
             ]),
           }
-        : {}),
+        : result.outcome === 'already_here' && result.inquiryId !== undefined
+          ? // M15-L5b: the Lead that was already here, so the log links it like a made one
+            { inquiryId: result.inquiryId }
+          : {}),
     });
     // Unmapped answers are listed for the admin. Raw values are kept only with a Contact (so an erasure can find and
     // remove them); without one only the field and the reason are kept (counts); an erased person's lead keeps nothing.

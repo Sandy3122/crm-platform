@@ -38,8 +38,8 @@ import {
 } from '../modules/contact/index.ts';
 import {
   createInquiry,
-  hasLeadOfMetaLead,
   type LeadSiteMarks,
+  leadOfMetaLead,
   mapWritable,
   noteUnknownUrlNames,
   type ResolvedVisit,
@@ -207,8 +207,11 @@ export function createLeadIntake(deps: {
       };
       // M12-05: the inbox entry is the dedupe, but a restore can lose it and keep the Lead. The sweep then brings the lead
       // again: a second Lead, and the clinic's own workflow could write to the patient twice
-      if (req.channel === 'meta_form' && (await hasLeadOfMetaLead(tx, req.leadRef)))
-        return { outcome: 'already_here' };
+      if (req.channel === 'meta_form') {
+        const here = await leadOfMetaLead(tx, req.leadRef);
+        // M15-L5b: with the Lead that holds it, so the lead log links it
+        if (here !== undefined) return { outcome: 'already_here', inquiryId: here };
+      }
       // one rule for the submit route and for processing (lead-identity.ts): a mapped Location must exist in this tenant
       const who = await leadIdentity(tx, intake);
       if (!isIdentified(who)) return { outcome: 'not_identified' };
