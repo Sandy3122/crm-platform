@@ -18,7 +18,8 @@
 //    parameter `inbox.message_preview` (on by default); off, no preview at all is sent. Its text goes to everyone who may see
 //    the chat in a list (owner, 2027-01-01); the route audits a page that carries it (ids and a count).
 //  * Counts: the chats the person may see (their `conversations.view` Locations; a held Contact's chats are left out unless the
-//    person holds `retention_hold.view` for the whole business), each capped at COUNT_CAP. "Mentions" is 0 until notes exist.
+//    person holds `retention_hold.view` for the whole business), each capped at COUNT_CAP. "Mentions" (M15-IX group B, schema
+//    115): the chats with an unread mention of the person in a note; 0 below schema 115 and for a service client.
 
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
@@ -43,7 +44,8 @@ import {
   log,
 } from './commands.ts';
 import { mediaReady } from './media.ts';
-import { inboxReady } from './ready.ts';
+import { dropMentionsOf, unreadMentionOf } from './notes.ts';
+import { inboxReady, notesReady } from './ready.ts';
 
 const bad = (field: string, code: string): never => {
   throw new ProblemError('bad_request', { errors: [{ field, code }] });
@@ -386,6 +388,8 @@ export async function releaseChatsOf(c: ConversationCtx, membershipId: string): 
     .deleteFrom('conversation.auto_assign_turn')
     .where('membership_id', '=', membershipId)
     .execute();
+  // M15-IX group B (schema 115): nor any mention waiting for them
+  if (await notesReady(c.tx)) await dropMentionsOf(c.tx, membershipId);
   return rows.length;
 }
 
@@ -695,6 +699,7 @@ export async function folderCounts(
   tx: TenantTx,
   q: { locations: 'all' | string[]; membershipId: string | null; heldVisible: boolean },
 ): Promise<FolderCounts> {
+  const withMentions = await notesReady(tx);
   const zero: FolderCounts = { unassigned: 0, mine: 0, mentions: 0, pinned: 0, open: 0, resolved: 0 };
   if (q.locations !== 'all' && q.locations.length === 0) return zero;
   const scope = sql.join(
@@ -717,7 +722,7 @@ export async function folderCounts(
   const r = await sql<FolderCounts>`
     select ${capped(unassigned)} as unassigned,
            ${me === null ? sql`0` : capped(sql`c.status = 'open' and c.assignee_membership_id = ${me}`)} as mine,
-           0 as mentions,
+           ${me === null || !withMentions ? sql`0` : capped(unreadMentionOf(me))} as mentions,
            ${
              me === null
                ? sql`0`
@@ -733,7 +738,7 @@ export async function folderCounts(
   return {
     unassigned: Number(row.unassigned),
     mine: Number(row.mine),
-    mentions: 0,
+    mentions: Number(row.mentions),
     pinned: Number(row.pinned),
     open: Number(row.open),
     resolved: Number(row.resolved),

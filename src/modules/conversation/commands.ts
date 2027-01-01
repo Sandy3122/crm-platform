@@ -35,6 +35,7 @@ import { isUuid, uuidv7 } from '../../platform/ids.ts';
 import { CLICK_ID_MAX_AGE_MS } from '../../platform/inbound/visit-envelope.ts';
 import { websiteWhatsappReady } from '../../platform/inbound/websites.ts';
 import { attemptFailedSql } from '../../platform/messaging/delivery.ts';
+import { deleteMediaLinksOf } from '../../platform/messaging/media-link.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { type ContactCtx, type ErasureHook, lockContactShared, type MergeMover } from '../contact/index.ts';
 import { chatHasFill, fillFromChat } from '../inquiry/index.ts';
@@ -43,10 +44,11 @@ import {
   enqueueMediaDelete,
   enqueueMediaFetch,
   MEDIA_KINDS,
+  mediaKeyOf,
   mediaReady,
   mediaWorkRegistered,
 } from './media.ts';
-import { inboxReady } from './ready.ts';
+import { inboxReady, notesReady } from './ready.ts';
 import { chatFillOf, type VisitMarks, writeConversationVisit, writeVisitMarks } from './visit.ts';
 
 /**
@@ -832,6 +834,11 @@ interface InsertOptions {
   attemptId?: string;
   /** M15-S111: what an inbound message that is not text was (written only on schema 111) */
   content?: InboundContent;
+  /**
+   * M15-IX group B (PADR-111): a staff file sent with the reply: the message takes the upload's id, so the stored file
+   * (`conversation-media/<id>`) is its own, and is written `stored` with its kind, type and size (schema 115 only)
+   */
+  sentFile?: { id: string; kind: MessageContentKind; mime: string; bytes: number };
 }
 
 /** A message written, with the thread's version after it (the version `message.received` carries). */
@@ -851,7 +858,7 @@ async function insertMessage(
   m: ReturnType<typeof checkMessage>,
   o: InsertOptions,
 ): Promise<RecordedMessage | undefined> {
-  const messageId = uuidv7();
+  const messageId = o.sentFile?.id ?? uuidv7();
   const values = {
     id: messageId,
     conversation_id: cur.id,
@@ -861,6 +868,15 @@ async function insertMessage(
     sent_at: m.sentAt,
     attempt_id: o.attemptId ?? null,
     ...(o.content ? contentColumns(o.content) : {}),
+    ...(o.sentFile
+      ? {
+          content_kind: o.sentFile.kind,
+          media_status: 'stored' as const,
+          media_mime: o.sentFile.mime,
+          media_bytes: o.sentFile.bytes,
+          media_key: mediaKeyOf(messageId),
+        }
+      : {}),
   };
   if (o.skipDuplicate) {
     const inserted = await c.tx.db
@@ -952,7 +968,12 @@ export async function recordMessageStub(
 export async function recordReply(
   c: ConversationCtx,
   id: string,
-  input: { body: string | null; sentAt?: Date },
+  input: {
+    body: string | null;
+    sentAt?: Date;
+    /** M15-IX group B: the staff file this reply sends (the upload the caller took; its id becomes the message's) */
+    file?: { id: string; kind: MessageContentKind; mime: string; bytes: number };
+  },
   send: () => Promise<string>,
 ): Promise<MessageStubRecord> {
   const m = checkMessage(c, {
@@ -963,7 +984,13 @@ export async function recordReply(
   const cur = await lockWritable(c, id);
   const attemptId = await send();
   if (!isUuid(attemptId)) throw new Error('conversation reply: the send path gave no attempt id');
-  return ((await insertMessage(c, cur, m, { skipDuplicate: false, attemptId })) as RecordedMessage).message;
+  return (
+    (await insertMessage(c, cur, m, {
+      skipDuplicate: false,
+      attemptId,
+      ...(input.file ? { sentFile: input.file } : {}),
+    })) as RecordedMessage
+  ).message;
 }
 
 /** The longest prefix of a text within the body limit that does not end inside a surrogate pair. */
@@ -1168,6 +1195,8 @@ export interface ConversationQuery {
   pinnedBy?: string;
   tagId?: string;
   teamId?: string;
+  /** M15-IX group B (schema 115; the caller asks notesReady first): the threads with an unread mention of this Membership */
+  mentionedBy?: string;
 }
 
 /**
@@ -1176,7 +1205,7 @@ export interface ConversationQuery {
  */
 export async function listConversations(tx: TenantTx, q: ConversationQuery): Promise<ConversationRecord[]> {
   if (q.locations !== 'all' && q.locations.length === 0) return [];
-  for (const v of [q.after, q.contactId, q.pinnedBy, q.tagId, q.teamId])
+  for (const v of [q.after, q.contactId, q.pinnedBy, q.tagId, q.teamId, q.mentionedBy])
     if (v !== undefined && !isUuid(v)) return [];
   let query = tx.db.selectFrom('conversation.conversation').selectAll().orderBy('id').limit(q.limit);
   if (q.locations !== 'all') query = query.where('location_id', 'in', q.locations);
@@ -1199,6 +1228,18 @@ export async function listConversations(tx: TenantTx, q: ConversationQuery): Pro
           .select('cp.conversation_id')
           .whereRef('cp.conversation_id', '=', 'conversation.conversation.id')
           .where('cp.membership_id', '=', pinnedBy),
+      ),
+    );
+  const mentionedBy = q.mentionedBy;
+  if (mentionedBy)
+    query = query.where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom('conversation.note_mention as nm')
+          .select('nm.conversation_id')
+          .whereRef('nm.conversation_id', '=', 'conversation.conversation.id')
+          .where('nm.membership_id', '=', mentionedBy)
+          .where('nm.read_at', 'is', null),
       ),
     );
   const tagId = q.tagId;
@@ -1308,8 +1349,41 @@ export async function siteVisitorIdsOfContacts(
  * stay. A second run finds nothing (the threads no longer name the erased ids). Restore never re-links and never
  * brings bodies back.
  */
+// M15-IX group B (schema 115): the erasure's parts for staff notes and unsent uploads (here, not in notes.ts and
+// attachments.ts, which build on this file)
+/**
+ * The erasure's part (inside conversationErasureHook): every note of these chats loses its text (marked deleted) and every
+ * mention goes. Answers how many notes were cleared.
+ */
+async function clearNotesOf(c: ConversationCtx, conversationIds: readonly string[]): Promise<number> {
+  if (conversationIds.length === 0) return 0;
+  await c.tx.db
+    .deleteFrom('conversation.note_mention')
+    .where('conversation_id', 'in', [...conversationIds])
+    .execute();
+  const cleared = await c.tx.db
+    .updateTable('conversation.note')
+    .set({ body: null, deleted_at: c.clock.now() })
+    .where('conversation_id', 'in', [...conversationIds])
+    .where('deleted_at', 'is', null)
+    .returning('id')
+    .execute();
+  return cleared.length;
+}
+
+/** The erasure's part: the unsent uploads of these chats go; answers their ids (the caller queues the file deletions). */
+async function dropAttachmentsOf(tx: TenantTx, conversationIds: readonly string[]): Promise<string[]> {
+  if (conversationIds.length === 0) return [];
+  const gone = await tx.db
+    .deleteFrom('conversation.attachment')
+    .where('conversation_id', 'in', [...conversationIds])
+    .returning('id')
+    .execute();
+  return gone.map((g) => g.id);
+}
+
 export const conversationErasureHook: ErasureHook = async (c, e) => {
-  const none = { conversations: 0, message_bodies: 0, identifiers: 0, visits: 0, media: 0 };
+  const none = { conversations: 0, message_bodies: 0, identifiers: 0, visits: 0, media: 0, notes: 0 };
   if (e.erasedIds.length === 0) return none;
   const threads = await c.tx.db
     .selectFrom('conversation.conversation')
@@ -1348,7 +1422,21 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     // it stored): a file may exist before its key is written, and deleting a file that is not there is harmless
     for (const r of cleared) await enqueueMediaDelete(c.tx, c.registry, c.clock, r.id, c.actor.correlationId);
     media = cleared.length;
+    // M15-IX group B (schema 115): the links a provider could still fetch those files through go now, and the staff uploads not
+    // sent yet go with their files (the same media_delete item: their key is `conversation-media/<id>` too)
+    if (await notesReady(c.tx)) {
+      await deleteMediaLinksOf(
+        c.tx,
+        cleared.map((r) => mediaKeyOf(r.id)),
+      );
+      for (const id of await dropAttachmentsOf(c.tx, ids)) {
+        await enqueueMediaDelete(c.tx, c.registry, c.clock, id, c.actor.correlationId);
+        media += 1;
+      }
+    }
   }
+  // M15-IX group B: staff's notes on the person's chats lose their text, and their mentions go
+  const notes = (await notesReady(c.tx)) ? await clearNotesOf(c, ids) : 0;
   const gone = await c.tx.db
     .deleteFrom('conversation.conversation_identifier')
     .where('conversation_id', 'in', ids)
@@ -1389,6 +1477,7 @@ export const conversationErasureHook: ErasureHook = async (c, e) => {
     identifiers: gone.length,
     visits: visits.length,
     media,
+    notes,
   };
 };
 
