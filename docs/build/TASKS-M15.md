@@ -1582,8 +1582,15 @@ Status: built on branch `m15-ix-b-web` (after merging `m15-delete`), not merged;
   the caption; Send uploads (once, kept if the send is refused) and replies with `attachment_id`. Type, size and window refusals
   are said in plain words. An outbound photo shows in the thread like an inbound one.
 - 503 below schema 115 is a calm "not available yet" in each place.
-- Bundle: all JavaScript 758.56 kB gzip (limit 760, unchanged); four small settings pages joined `small-pages.ts` to pay for it.
+- Bundle: all JavaScript 756.90 kB gzip (limit 760, unchanged); seven small settings pages joined `small-pages.ts` to pay for it.
 - Tests: `notes-rules.test.ts` (logic), `tests/inbox-notes.spec.ts` (3 browser specs, written, not run); the inbox scene
   (`tests/support/inbox.ts`) answers the new routes with empty defaults.
 - Not done: screenshots (light, dark, right-to-left) and the browser run (milestone close); no notice to a mentioned person
   (backend follow-up).
+- UI review fixes (2027-01-02): contrast of the "Mentions you" badge, the active option scrolls into view, a chat whose newest
+  item is a note opens at the bottom, a file attached in Reply is shown in Reply only, placeholders, own note tokens, delete
+  of a note through the confirm dialog, drag and paste rules, the mention list leaves out the signed-in person and says when
+  the people could not be loaded.
+- Backend follow-up (not changed here): a person without `conversations.manage` cannot read `GET .../assignable` or the members
+  list, so the names of note authors show as "a colleague" for them. The notes read should carry the author's display name
+  (like `AgentAvailability.display_name`) for a staff caller.
