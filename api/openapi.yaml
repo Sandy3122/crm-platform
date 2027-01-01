@@ -4731,7 +4731,7 @@ paths:
         - name: token
           in: path
           required: true
-          schema: { type: string, pattern: '^[A-Za-z0-9_-]{64}$' }
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{86}$' }
       responses:
         '200':
           description: The file's bytes.
