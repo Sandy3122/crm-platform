@@ -40,6 +40,7 @@ import { outsideKind } from '../tenancy/outside.ts';
 import { enqueue, type Outcome, type WorkContext, type WorkKind, type WorkRegistry } from '../work/index.ts';
 import { isMessagingError } from './errors.ts';
 import { MESSAGING_SILENCE_KIND, scheduleSilenceCheck } from './silence.ts';
+import { shapeToParams } from './template-shape.ts';
 import {
   type ChannelHealth,
   type MessageStatusRead,
@@ -639,6 +640,8 @@ export async function applyTemplates(
           provider_template_id: p.providerTemplateId,
           last_synced_at: now,
           awaiting_platform_category: false,
+          // M15-TPL-SEND: the body and its named variables, so staff can fill them and the reply route can check them
+          ...(p.shape ? { params: JSON.stringify(shapeToParams(p.shape)) } : {}),
         },
         deps.clock,
       );
@@ -680,7 +683,13 @@ export async function applyTemplates(
     }
     await tx.db
       .updateTable('inbound.whatsapp_template')
-      .set({ provider_template_id: p.providerTemplateId, last_synced_at: now })
+      .set({
+        provider_template_id: p.providerTemplateId,
+        last_synced_at: now,
+        // M15-TPL-SEND: the body as the provider lists it now (an edited template gets its new variables); a list that
+        // carries no body leaves the stored one as it is
+        ...(p.shape ? { params: JSON.stringify(shapeToParams(p.shape)) } : {}),
+      })
       .where('id', '=', row.id)
       .execute();
   }

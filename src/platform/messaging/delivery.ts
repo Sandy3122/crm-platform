@@ -32,17 +32,47 @@ export async function deliveryStatusesOf(
   tx: TenantTx,
   attemptIds: readonly string[],
 ): Promise<Map<string, DeliveryStatus>> {
-  const ids = [...new Set(attemptIds.filter(isUuid))];
   const out = new Map<string, DeliveryStatus>();
+  for (const [id, d] of await deliveryOf(tx, attemptIds)) out.set(id, d.status);
+  return out;
+}
+
+/**
+ * M15-TPL-SEND: a delivery state with, for a failed attempt, why: our own code (`delivery_failed` when WhatsApp failed
+ * it, `expired`, a refusal code...) and WhatsApp's first error code when the provider sent one (131047, 132000...).
+ * Codes only: never the provider's text.
+ */
+export interface Delivery {
+  status: DeliveryStatus;
+  errorCode?: string;
+  failureCode?: number;
+}
+
+export async function deliveryOf(
+  tx: TenantTx,
+  attemptIds: readonly string[],
+): Promise<Map<string, Delivery>> {
+  const ids = [...new Set(attemptIds.filter(isUuid))];
+  const out = new Map<string, Delivery>();
   if (ids.length === 0) return out;
   const rows = await tx.db
     .selectFrom('inbound.message_attempt')
-    .select(['id', 'status'])
+    .select(['id', 'status', 'error_code', 'failure_codes'])
     .where('id', 'in', ids)
     .execute();
   for (const r of rows) {
     const s = STATE[r.status];
-    if (s !== undefined) out.set(r.id, s);
+    if (s === undefined) continue;
+    if (s !== 'failed') {
+      out.set(r.id, { status: s });
+      continue;
+    }
+    const code = (r.failure_codes ?? []).find((n) => Number.isInteger(n) && n > 0);
+    out.set(r.id, {
+      status: s,
+      ...(r.error_code ? { errorCode: r.error_code } : {}),
+      ...(code !== undefined ? { failureCode: code } : {}),
+    });
   }
   return out;
 }

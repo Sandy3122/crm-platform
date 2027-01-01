@@ -9,6 +9,7 @@ import type {
   WhatsAppConsentTable,
   WhatsAppTemplateTable,
 } from '../db/schema.ts';
+import { shapeFromParams, type TemplateShape } from '../messaging/template-shape.ts';
 
 // ---------------------------------------------------------------------------
 // Signature verification (criterion a)
@@ -637,14 +638,27 @@ export async function threadChannelsOf(
   return out;
 }
 
-/** The templates of a connection that may be sent now (approved, not made stricter by Meta), by name and language. */
+/**
+ * The templates of a connection that may be sent now (approved, not made stricter by Meta), by name and language, each
+ * with its body and named variables once the template sync has read them (M15-TPL-SEND; absent before).
+ */
 export async function sendableTemplates(
   tx: TenantTx,
   connectionId: string,
-): Promise<{ name: string; language: string; category: string }[]> {
+): Promise<
+  { name: string; language: string; category: string; metaCategory: string; shape?: TemplateShape }[]
+> {
   const rows = await tx.db
     .selectFrom('inbound.whatsapp_template')
-    .select(['template_name', 'language', 'effective_category', 'platform_category', 'meta_status'])
+    .select([
+      'template_name',
+      'language',
+      'effective_category',
+      'platform_category',
+      'meta_status',
+      'meta_category',
+      'params',
+    ])
     .where('connection_id', '=', connectionId)
     .orderBy('template_name')
     .orderBy('language')
@@ -658,7 +672,42 @@ export async function sendableTemplates(
           platformCategory: r.platform_category,
         }).allowed,
     )
-    .map((r) => ({ name: r.template_name, language: r.language, category: r.effective_category }));
+    .map((r) => {
+      const shape = shapeFromParams(r.params);
+      return {
+        name: r.template_name,
+        language: r.language,
+        category: r.effective_category,
+        metaCategory: r.meta_category,
+        ...(shape ? { shape } : {}),
+      };
+    });
+}
+
+/**
+ * M15-TPL-SEND: the body and named variables of ONE template that may be sent now on the connection; undefined when it
+ * is unknown, not sendable (the send path then refuses it with its own code) or not read by the sync yet.
+ */
+export async function sendableTemplateShape(
+  tx: TenantTx,
+  connectionId: string,
+  templateName: string,
+  language: string,
+): Promise<TemplateShape | undefined> {
+  const r = await tx.db
+    .selectFrom('inbound.whatsapp_template')
+    .select(['effective_category', 'platform_category', 'meta_status', 'params'])
+    .where('connection_id', '=', connectionId)
+    .where('template_name', '=', templateName)
+    .where('language', '=', language)
+    .executeTakeFirst();
+  if (!r) return undefined;
+  const allowed = canSendTemplate({
+    effectiveCategory: r.effective_category,
+    metaStatus: r.meta_status,
+    platformCategory: r.platform_category,
+  }).allowed;
+  return allowed ? shapeFromParams(r.params) : undefined;
 }
 
 // ---------------------------------------------------------------------------
