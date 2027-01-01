@@ -3,6 +3,10 @@
 // M15-IX-7: a third pane on the inline-end side, the customer panel, that the thread's header can hide and show again; on a
 // narrower screen the same panel opens as a drawer from that side instead.
 //
+// Widths (M15-IX review): the thread must keep room to read and write. The customer panel is a pane of its own only from
+// 100rem, where the thread still keeps about 480 px beside it; below that it is the drawer. While a thread is open below
+// 96rem (or beside the panel pane below 112rem) the folder column folds into a compact folder menu at the top of the list.
+//
 // Privacy (PADR-070 §7): the chosen conversation is React state (an id and the name of the row, in memory); the address is
 // always /inbox, the page title is the fixed one, and nothing of a message, a name or a number is stored by the browser.
 import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
@@ -24,9 +28,8 @@ import { ListHeader } from '@/records/display';
 import { t } from '@/records/t';
 import { useMediaQuery } from '../calendar/clock';
 import { CustomerPanel, customerPanelTitle } from './customer-panel';
-import { type Conversation, type Filter, isRefused, useConversations, useMyMembership } from './data';
-import { FolderColumn } from './folders';
-import type { Folder } from './inbox-data';
+import { type Conversation, isRefused, useConversations, useMyMembership } from './data';
+import { emptyWords, type FolderChoice, FolderColumn, ListPaneTop, useFolderName } from './folders';
 import { ConversationList } from './list';
 import { Thread } from './thread';
 
@@ -54,7 +57,7 @@ function OfflineLine() {
   );
 }
 
-/** The name of one conversation by id: the current tab's rows first, then every other list that is held in memory. */
+/** The name of one conversation by id: the current folder's rows first, then every other list that is held in memory. */
 function nameFromLists(
   queryClient: QueryClient,
   id: string,
@@ -73,26 +76,32 @@ function nameFromLists(
 }
 
 function Inbox() {
-  const [filter, setFilter] = useState<Filter>('all');
-  // the folder of the left column and the chat tag chosen there (M15-IX); ids in memory only, never in the address
-  const [folder, setFolder] = useState<Folder>('all');
-  const [tagId, setTagId] = useState<string | null>(null);
+  // the one set of filters (M15-IX): a folder or a chat tag; codes and ids in memory only, never in the address
+  const [choice, setChoice] = useState<FolderChoice>({ folder: 'all', tagId: null });
   // the id of the open conversation; the name is read from the current rows on every render (a picked patient arrives there)
   const [chosen, setChosen] = useState<{ id: string; name: string | null } | null>(null);
   const queryClient = useQueryClient();
-  const list = useConversations(filter, folder, tagId);
-  // a tab is a live view: opening it reads it again, even when it was read a moment ago
-  const changeFilter = useCallback(
-    (next: Filter) => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations', 'list', next], refetchType: 'none' });
-      setFilter(next);
+  const list = useConversations(choice.folder, choice.tagId);
+  // a folder is a live view: opening it reads it again, even when it was read a moment ago
+  const choose = useCallback(
+    (next: FolderChoice) => {
+      void queryClient.invalidateQueries({
+        queryKey: ['conversations', 'list', next.folder, next.tagId],
+        refetchType: 'none',
+      });
+      setChoice(next);
     },
     [queryClient],
   );
+  const folderName = useFolderName(choice);
   const me = useMyMembership();
   const online = useSyncExternalStore(subscribeOnline, isOnline, () => true);
-  // the customer panel: a pane of its own on a wide screen (shown until the person hides it), a drawer on a narrower one
-  const wide = useMediaQuery('(min-width: 88rem)');
+  // the customer panel: a pane of its own where the thread keeps room beside it (shown until the person hides it), a drawer
+  // on a narrower screen
+  const wide = useMediaQuery('(min-width: 100rem)');
+  const roomy = useMediaQuery('(min-width: 96rem)');
+  const widest = useMediaQuery('(min-width: 112rem)');
+  const tablet = useMediaQuery('(min-width: 48rem)');
   const [panelShown, setPanelShown] = useState(true);
   const [drawer, setDrawer] = useState(false);
   const panelId = useId();
@@ -103,9 +112,12 @@ function Inbox() {
     onToggle: () => (wide ? setPanelShown((shown) => !shown) : setDrawer(true)),
   };
 
-  const choose = useCallback((row: Conversation) => {
+  const open = useCallback((row: Conversation) => {
     setChosen({ id: row.id, name: row.contact_display_name ?? null });
   }, []);
+  const panelPane = chosen !== null && wide && panelShown;
+  // the folder column folds into the list pane's folder menu on a phone, and where it would squeeze an open thread
+  const compact = !tablet || (chosen !== null && (!roomy || (panelPane && !widest)));
   const back = useCallback(() => {
     const id = chosen?.id;
     setChosen(null);
@@ -116,8 +128,8 @@ function Inbox() {
       }, 0);
   }, [chosen]);
 
-  // the name comes from the rows as they are now, in any tab read so far (a picked patient leaves the Held tab but is in
-  // All); the name the row had when it was opened is the last resort
+  // the name comes from the rows as they are now, in any folder read so far (a picked patient leaves Held but is in All
+  // chats); the name the row had when it was opened is the last resort
   const chosenName = chosen ? nameFromLists(queryClient, chosen.id, chosen.name, list.rows) : null;
 
   const title = label({ id: 'nav.inbox', message: 'Inbox' });
@@ -151,21 +163,18 @@ function Inbox() {
         <div
           className={cn('min-w-0 flex-col md:flex md:flex-row', chosen ? 'hidden' : 'flex w-full md:w-auto')}
         >
-          <FolderColumn folder={folder} tagId={tagId} onFolder={setFolder} onTag={setTagId} />
+          {compact ? null : <FolderColumn {...choice} onChoose={choose} />}
           <section
             data-pane="list"
             aria-label={t('inbox.pane.list', 'Conversation list')}
-            className={cn(
-              'flex min-h-0 min-w-0 flex-1 flex-col md:w-80 md:flex-none md:shrink-0 md:border-e md:border-[var(--color-line)] lg:w-96',
-            )}
+            className="flex min-h-0 min-w-0 flex-1 flex-col md:w-72 md:flex-none md:shrink-0 md:border-e md:border-[var(--color-line)] xl:w-80 2xl:w-96"
           >
+            <ListPaneTop {...choice} onChoose={choose} compact={compact} />
             <ConversationList
               list={list}
-              filter={filter}
-              onFilter={changeFilter}
+              empty={emptyWords(choice.folder, choice.tagId ? folderName : null)}
               selectedId={chosen?.id ?? null}
-              onChoose={choose}
-              narrowed={folder !== 'all' || tagId !== null}
+              onChoose={open}
             />
           </section>
         </div>
@@ -190,7 +199,7 @@ function Inbox() {
             </p>
           )}
         </section>
-        {chosen && wide && panelShown ? (
+        {chosen && panelPane ? (
           <aside
             id={panelId}
             data-pane="customer"
