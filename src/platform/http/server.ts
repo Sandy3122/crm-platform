@@ -60,6 +60,7 @@ import { type DeliveryStatusPort, registerGallaboxWebhookRoute } from './routes/
 import { registerInviteRoutes } from './routes/invites.ts';
 import { registerIpAllowlistRoutes } from './routes/ip-allowlist.ts';
 import { registerLocationRoutes } from './routes/locations.ts';
+import { registerMediaLinkRoute } from './routes/media-links.ts';
 import { registerMemberRoutes } from './routes/members.ts';
 import { registerNoticeRoutes } from './routes/notices.ts';
 import { registerOperatorAccessRoutes } from './routes/operator-access.ts';
@@ -481,6 +482,8 @@ export function buildServer(deps: {
     ...(deps.registry ? { registry: deps.registry } : {}),
     ...(deps.files ? { files: deps.files } : {}),
   });
+  // M15-IX group B (PADR-111): the short-lived link a messaging provider fetches a staff file through (no login; the token)
+  if (deps.files) registerMediaLinkRoute(app, { db, clock, files: deps.files, limiter });
   // Custom field definitions (UI1-12)
   registerCustomFieldRoutes(app, {
     pipeline,
