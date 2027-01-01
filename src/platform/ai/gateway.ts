@@ -112,9 +112,9 @@ export function defaultAdapters(http: AiHttpOptions = {}): Record<AiProvider, Pr
   };
 }
 
-/** A model id as the logs may carry it: the vendor's code, or 'other'. */
+/** A model id as the logs may carry it: the vendor's code, or 'other' (an id with '@' could carry an address or an account). */
 const loggedModel = (m: string | null | undefined): string =>
-  typeof m === 'string' && m.length <= 64 && MODEL_ID.test(m) ? m : 'other';
+  typeof m === 'string' && m.length <= 64 && MODEL_ID.test(m) && !m.includes('@') ? m : 'other';
 
 function checkInput(job: AiJob, input: AiRunInput): { maxTokens: number } {
   const cap = AI_JOB_MAX_OUTPUT_TOKENS[job];
