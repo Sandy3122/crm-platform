@@ -43,9 +43,9 @@ type ServerFolder = NonNullable<
  * The list of one folder of the inbox's one set of filters (M15-IX): `all` sends nothing, Held and Needs reply their one
  * boolean, every other folder `folder`, and a chat tag its id. The cursor stays in memory; the key holds codes and ids only.
  */
-export function useConversations(folder: Folder, tagId: string | null = null) {
+export function useConversations(folder: Folder, tagId: string | null = null, teamId: string | null = null) {
   return useCursorList<Conversation>({
-    key: ['conversations', 'list', folder, tagId],
+    key: ['conversations', 'list', folder, tagId, teamId],
     poll: POLL_MS,
     fetcher: (cursor) =>
       api().GET('/v1/conversations', {
@@ -59,6 +59,7 @@ export function useConversations(folder: Folder, tagId: string | null = null) {
                 ? { [folder]: true }
                 : { folder: folder as ServerFolder }),
             ...(tagId ? { tag_id: tagId } : {}),
+            ...(teamId ? { team_id: teamId } : {}),
           },
         },
       }),

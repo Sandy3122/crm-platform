@@ -15,7 +15,10 @@ import {
   MessageSquareMore,
   Phone,
   Pin,
+  Search,
+  SearchX,
 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { ApiError, problemMessage } from '@/api/errors';
 import { ErrorState, LoadingState } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
@@ -27,11 +30,13 @@ import {
   EmptyStateTitle,
 } from '@/components/ui/empty-state';
 import { Icon } from '@/components/ui/icon';
+import { Input } from '@/components/ui/input';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useLocations } from '@/records/lookups';
 import { t } from '@/records/t';
 import type { Conversation, useConversations } from './data';
+import { MIN_CHARS, SEARCH_MAX, type useInboxSearch } from './inbox-search';
 
 /** The channel of a row: its icon and its word (read by a screen reader, shown when there is no preview). */
 const CHANNELS: Record<Conversation['channel'], [LucideIcon, string, () => string]> = {
@@ -83,15 +88,18 @@ function Row({
   row,
   selected,
   onChoose,
+  snippet,
 }: {
   row: Conversation;
   selected: boolean;
   onChoose: (row: Conversation) => void;
+  /** a search hit inside message text: the words around it, in place of the preview */
+  snippet?: string | undefined;
 }) {
   const locations = useLocations();
   const place = locations.placeFor(row.location_id);
   const held = row.identity_state === 'held_for_staff';
-  const preview = previewOf(row.last_message_preview);
+  const preview = snippet ?? previewOf(row.last_message_preview);
   const [channelIcon, channelIconName, channelWord] = CHANNELS[row.channel] ?? CHANNELS.other;
   return (
     <li className="border-b border-[var(--color-line)] last:border-b-0">
@@ -228,5 +236,139 @@ export function ConversationList({
         </div>
       ) : null}
     </>
+  );
+}
+
+/**
+ * The search box of the list pane (M15-IX-5). A `search` landmark with a labelled field; results appear as the person types
+ * (no Enter handling, so an IME's confirming Enter never sends anything). The words stay in the screen's React state only.
+ */
+export function SearchBox({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  return (
+    <search className="border-b border-[var(--color-line)] p-2">
+      <label htmlFor="inbox-search" className="sr-only">
+        {t('inbox.search.label', 'Search chats')}
+      </label>
+      <div className="relative">
+        <Icon
+          icon={Search}
+          name="Search"
+          className="pointer-events-none absolute inset-y-0 start-2.5 my-auto size-3.5 text-[color:var(--color-muted)]"
+        />
+        <Input
+          id="inbox-search"
+          type="search"
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="search"
+          maxLength={SEARCH_MAX}
+          placeholder={t('inbox.search.placeholder', 'Name, phone or message')}
+          value={value}
+          onChange={(e) => onChange(e.target.value.slice(0, SEARCH_MAX))}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && value !== '') {
+              e.preventDefault();
+              onChange('');
+            }
+          }}
+          className="ps-8"
+        />
+      </div>
+    </search>
+  );
+}
+
+/** The search's answer in the list pane: too short, searching, nothing found, the hits (with "Load more") or an error. */
+export function SearchResults({
+  search,
+  selectedId,
+  onChoose,
+}: {
+  search: ReturnType<typeof useInboxSearch>;
+  selectedId: string | null;
+  onChoose: (row: Conversation) => void;
+}) {
+  const s = search.state;
+  let body: ReactNode = null;
+  let status = '';
+  if (s.phase === 'short') {
+    status = t('inbox.search.short', 'Type at least {count} characters to search.', { count: MIN_CHARS });
+    body = (
+      <p data-state="too-short" className="p-4 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+        {status}
+      </p>
+    );
+  } else if (s.phase === 'loading' || s.phase === 'idle') {
+    status = t('inbox.search.searching', 'Searching…');
+    body = <LoadingState variant="list" rows={4} className="p-3" />;
+  } else if (s.phase === 'error') {
+    body = (
+      <ErrorState
+        title={t('inbox.search.error', 'The search did not finish.')}
+        description={s.error instanceof ApiError ? problemMessage(s.error) : undefined}
+        onRetry={search.retry}
+        className="m-3"
+      />
+    );
+  } else if (s.hits.length === 0) {
+    status = t('inbox.search.none', 'No chats match.');
+    body = (
+      <EmptyState data-state="no-results">
+        <EmptyStateIcon>
+          <Icon icon={SearchX} name="SearchX" />
+        </EmptyStateIcon>
+        <EmptyStateTitle>{status}</EmptyStateTitle>
+        <EmptyStateDescription>
+          {t('inbox.search.noneHint', 'Search finds a name, a phone number, or words of recent messages.')}
+        </EmptyStateDescription>
+      </EmptyState>
+    );
+  } else {
+    status = t('inbox.search.found', '{count, plural, one {# chat found} other {# chats found}}', {
+      count: s.hits.length,
+    });
+    body = (
+      <>
+        <ul
+          aria-label={t('inbox.search.results', 'Search results')}
+          className="min-h-0 flex-1 overflow-y-auto"
+        >
+          {s.hits.map((h) => (
+            <Row
+              key={h.conversation.id}
+              row={h.conversation}
+              snippet={h.snippet}
+              selected={h.conversation.id === selectedId}
+              onChoose={onChoose}
+            />
+          ))}
+        </ul>
+        {s.next ? (
+          <div className="border-t border-[var(--color-line)] p-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              isDisabled={s.more === 'loading'}
+              onPress={search.more}
+            >
+              {s.more === 'error'
+                ? t('inbox.search.moreAgain', 'Try loading more again')
+                : t('inbox.loadMore', 'Load more')}
+            </Button>
+          </div>
+        ) : null}
+      </>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-state="search">
+      {body}
+      <p role="status" className="sr-only">
+        {status}
+      </p>
+    </div>
   );
 }

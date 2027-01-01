@@ -35,6 +35,7 @@ import {
 import {
   conversationErasureHook,
   conversationMergeMover,
+  INBOX_FOLDERS,
   registerConversationKinds,
   registerConversationPermissions,
   registerConversationRoutes,
@@ -192,9 +193,9 @@ import { registerWorkflowVisits } from './workflow-visits.ts';
 
 // The one place that knows every module's view permission and built-in list-filter keys (platform never
 // imports a module, so `platform/views` cannot build this itself). A key's value is 'id' (a UUID) or a fixed
-// list of codes -- never free text (PADR-053:300). Contact, Company, Task, Deal and Conversation have no
-// built-in list filters yet, only the `field_id` custom-field path every entity type gets.
-const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
+// list of codes -- never free text (PADR-053:300). Company, Task and Deal have no built-in list filters yet, only the
+// `field_id` custom-field path every entity type gets. Exported for the inbox saved-view test (M15-IX-6).
+export const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
   // the tag filter (PADR-086 point 8): a "list" of people IS a saved view filtered by a tag, so these two keys are
   // what makes a list. Ids only, as every built-in key here: a label never goes in a saved filter or a URL.
   contact: { viewPermission: 'contacts.view', keys: { tag: 'id', without_tag: 'id' } },
@@ -222,7 +223,21 @@ const SAVED_VIEW_SCHEMAS: SavedViewSchemas = {
   },
   task: { viewPermission: 'tasks.view', keys: {} },
   deal: { viewPermission: 'deals.view', keys: {} },
-  conversation: { viewPermission: 'conversations.view', keys: {} },
+  // M15-IX-6: an inbox view is the list route's own query (ids and fixed words): a folder, a team, a chat tag, a status and
+  // the list's tab filters ("true" only), so running one is calling GET /v1/conversations with exactly these values
+  conversation: {
+    viewPermission: 'conversations.view',
+    keys: {
+      folder: INBOX_FOLDERS,
+      team_id: 'id',
+      tag_id: 'id',
+      status: ['open', 'closed'],
+      mine: ['true'],
+      unassigned: ['true'],
+      held: ['true'],
+      needs_reply: ['true'],
+    },
+  },
 };
 
 /**
@@ -798,6 +813,9 @@ export function composeApi(deps: {
     files,
     // M15-IX: the names the "Assign to…" picker shows (the staff's sign-in addresses, the identity helper's one read)
     ...(invites ? { staffEmails: (tenantId, ids) => invites.signInEmails(tenantId, ids) } : {}),
+    // M15-IX-5: the inbox search spends from the same search bucket and shares the search telemetry (no words)
+    limiter: server.limiter,
+    searchTelemetry: searchMetrics,
   });
   // Deals: no business events in M1 (no consumer yet). No subject validator is registered: no vertical owns a subject
   // type yet (dental v1 has none, 05a:424), so subject links answer 404 subject_type_unknown until one does.

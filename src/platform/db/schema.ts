@@ -939,7 +939,13 @@ export interface OperatorLookReadTable {
   path_ids: ColumnType<string[], string[] | undefined, string[]>;
 }
 
-type PlatformSettingName = 'signup_daily_cap' | 'unite_sandbox_url' | 'unite_production_url';
+type PlatformSettingName =
+  | 'signup_daily_cap'
+  | 'unite_sandbox_url'
+  | 'unite_production_url'
+  // M15-IX-5 (PADR-109 point 6): the inbox search's message-text window and minimum length
+  | 'inbox_search_window_days'
+  | 'inbox_search_min_chars';
 
 /**
  * M17-20 (PADR-102): a platform-wide setting an owner sets in the operator console (no row = the deployment setting): a number,

@@ -766,6 +766,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/settings/inbox-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the inbox search's message-text window and minimum length (live, no restart)
+         * @description Owner only, with a reason. The inbox search reads message text of the last `windowDays` days (1 to 730) and needs at least `minChars` characters (3 to 20); the next search uses the new values. Until an owner sets them: 180 days and 3.
+         */
+        put: operations["opsSetInboxSearch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/settings/unite-hosts/{environment}": {
         parameters: {
             query?: never;
@@ -2208,6 +2228,20 @@ export interface components {
             reason: string;
             ticket?: string;
         };
+        InboxSearchSettings: {
+            windowDays: number;
+            minChars: number;
+            defaultWindowDays: number;
+            defaultMinChars: number;
+            /** Format: date-time */
+            changedAt: string | null;
+        };
+        InboxSearchChange: {
+            windowDays: number;
+            minChars: number;
+            reason: string;
+            ticket?: string;
+        };
         PlatformKeyState: {
             name: string;
             set: boolean;
@@ -2217,6 +2251,7 @@ export interface components {
         };
         PlatformSettings: {
             signupDailyLimit: components["schemas"]["SignupLimit"];
+            inboxSearch?: components["schemas"]["InboxSearchSettings"];
             keys: components["schemas"]["PlatformKeyState"][];
             secretStore: boolean;
             uniteHosts: {
@@ -4096,6 +4131,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignupLimit"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetInboxSearch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InboxSearchChange"];
+            };
+        };
+        responses: {
+            /** @description The values in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxSearchSettings"];
                 };
             };
             401: components["responses"]["Problem"];

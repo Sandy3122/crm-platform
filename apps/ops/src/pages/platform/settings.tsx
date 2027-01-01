@@ -4,6 +4,7 @@
 
 import { OpsError } from '@ops/api/client';
 import {
+  type InboxSearchSettings,
   type PlatformKeyState,
   type PlatformSettings,
   platform,
@@ -16,6 +17,7 @@ import {
   isBusinessId,
   isKeyValue,
   parseSignupLimit,
+  parseWhole,
   type ReasonProblems,
   reasonBody,
   type SwitchState,
@@ -87,6 +89,7 @@ function SettingsBody() {
       {state.kind === 'ready' && (
         <>
           <SignupLimit data={state.data} onSaved={reload} />
+          {state.data.inboxSearch ? <InboxSearch current={state.data.inboxSearch} onSaved={reload} /> : null}
           <UniteHosts data={state.data} onSaved={reload} />
           <Keys data={state.data} onSaved={reload} />
           <Switches />
@@ -186,6 +189,136 @@ function SignupLimit({ data, onSaved }: { data: PlatformSettings; onSaved: () =>
         <div>
           <ActionButton type="submit" busy={busy}>
             {t('ops.platform.signup.save', 'Save limit')}
+          </ActionButton>
+        </div>
+      </form>
+    </Section>
+  );
+}
+
+/** M15-IX-5 (PADR-109 point 6): how far back the inbox search reads message text, and how many characters it needs. */
+function InboxSearch({ current, onSaved }: { current: InboxSearchSettings; onSaved: () => void }) {
+  const [days, setDays] = useState(String(current.windowDays));
+  const [chars, setChars] = useState(String(current.minChars));
+  const [reason, setReason] = useState('');
+  const [ticket, setTicket] = useState('');
+  const [problems, setProblems] = useState<ReasonProblems & { days?: boolean; chars?: boolean }>({});
+  const [result, setResult] = useState<{ tone: 'ok' | 'problem'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const invalid = useFocusInvalid();
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const d = parseWhole(days, 1, 730);
+    const c = parseWhole(chars, 3, 20);
+    const p = {
+      ...checkReason({ reason, ticket }, false),
+      ...(d === null ? { days: true } : {}),
+      ...(c === null ? { chars: true } : {}),
+    };
+    setProblems(p);
+    if (Object.keys(p).length > 0 || d === null || c === null) {
+      invalid.refuse();
+      return;
+    }
+    setBusy(true);
+    setResult(null);
+    try {
+      await platform.setInboxSearch(d, c, reasonBody({ reason, ticket }));
+      setResult({
+        tone: 'ok',
+        text: t('ops.platform.inboxSearch.saved', 'Saved. The next inbox search uses these values.'),
+      });
+      onSaved();
+    } catch (err) {
+      setResult({ tone: 'problem', text: problemWords(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Section
+      title={t('ops.platform.inboxSearch.title', 'Inbox search')}
+      description={t(
+        'ops.platform.inboxSearch.description',
+        'How far back the inbox search reads message text, and how many characters a search needs. Applies to every business.',
+      )}
+    >
+      <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
+        {current.changedAt
+          ? t(
+              'ops.platform.inboxSearch.changed',
+              'Last changed {date}. The defaults are {days} days and {chars} characters.',
+              {
+                date: whenInText(current.changedAt),
+                days: current.defaultWindowDays,
+                chars: current.defaultMinChars,
+              },
+            )
+          : t('ops.platform.inboxSearch.default', 'Using the defaults: {days} days and {chars} characters.', {
+              days: current.defaultWindowDays,
+              chars: current.defaultMinChars,
+            })}
+      </p>
+      <form ref={invalid.ref} className="flex flex-col gap-4" onSubmit={submit} noValidate>
+        <div className="flex flex-wrap gap-4">
+          <FormField
+            name="inbox-search-days"
+            label={t('ops.platform.inboxSearch.days', 'Days of messages searched')}
+            value={days}
+            onChange={(v) => {
+              setDays(v);
+              setProblems((p) => ({ ...p, days: undefined }));
+            }}
+            isRequired
+            validationBehavior="aria"
+            error={
+              problems.days
+                ? t('ops.platform.inboxSearch.daysInvalid', 'Enter a whole number from 1 to 730.')
+                : undefined
+            }
+            className="max-w-56"
+          >
+            <Input inputMode="numeric" dir="ltr" autoComplete="off" />
+          </FormField>
+          <FormField
+            name="inbox-search-chars"
+            label={t('ops.platform.inboxSearch.chars', 'Shortest search (characters)')}
+            value={chars}
+            onChange={(v) => {
+              setChars(v);
+              setProblems((p) => ({ ...p, chars: undefined }));
+            }}
+            isRequired
+            validationBehavior="aria"
+            error={
+              problems.chars
+                ? t('ops.platform.inboxSearch.charsInvalid', 'Enter a whole number from 3 to 20.')
+                : undefined
+            }
+            className="max-w-56"
+          >
+            <Input inputMode="numeric" dir="ltr" autoComplete="off" />
+          </FormField>
+        </div>
+        <ReasonFields
+          name="inbox-search"
+          reason={reason}
+          ticket={ticket}
+          onReason={setReason}
+          onTicket={setTicket}
+          problems={problems}
+        />
+        {result && (
+          <Result tone={result.tone} focusKey={result}>
+            {result.text}
+          </Result>
+        )}
+        <div>
+          <ActionButton type="submit" busy={busy}>
+            {t('ops.platform.inboxSearch.save', 'Save inbox search')}
           </ActionButton>
         </div>
       </form>

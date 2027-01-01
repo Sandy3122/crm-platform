@@ -9,6 +9,8 @@
 //
 // Privacy (PADR-070 §7): the chosen conversation is React state (an id and the name of the row, in memory); the address is
 // always /inbox, the page title is the fixed one, and nothing of a message, a name or a number is stored by the browser.
+// M15-IX-5: the search words are React state of this screen only (never the address, a query key, the title or storage); the
+// screen is emptied when the session ends, so they go with a tenant switch, a lock or a logout.
 import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { Lock, WifiOff, X } from 'lucide-react';
 import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'react';
@@ -30,8 +32,10 @@ import { useMediaQuery } from '../calendar/clock';
 import { CustomerPanel, customerPanelTitle } from './customer-panel';
 import { type Conversation, isRefused, useConversations, useMyMembership } from './data';
 import { emptyWords, type FolderChoice, FolderColumn, ListPaneTop, useFolderName } from './folders';
-import { ConversationList } from './list';
+import { useInboxSearch } from './inbox-search';
+import { ConversationList, SearchBox, SearchResults } from './list';
 import { Thread } from './thread';
+import { NO_FILTERS } from './views';
 
 function subscribeOnline(onChange: () => void) {
   window.addEventListener('online', onChange);
@@ -76,17 +80,21 @@ function nameFromLists(
 }
 
 function Inbox() {
-  // the one set of filters (M15-IX): a folder or a chat tag; codes and ids in memory only, never in the address
-  const [choice, setChoice] = useState<FolderChoice>({ folder: 'all', tagId: null });
+  // the one set of filters (M15-IX): a folder, a team, a chat tag or a saved view (M15-IX-6); codes and ids in memory only,
+  // never in the address
+  const [choice, setChoice] = useState<FolderChoice>(NO_FILTERS);
+  // the search words (M15-IX-5): React state only
+  const [words, setWords] = useState('');
+  const search = useInboxSearch(words);
   // the id of the open conversation; the name is read from the current rows on every render (a picked patient arrives there)
   const [chosen, setChosen] = useState<{ id: string; name: string | null } | null>(null);
   const queryClient = useQueryClient();
-  const list = useConversations(choice.folder, choice.tagId);
+  const list = useConversations(choice.folder, choice.tagId, choice.teamId);
   // a folder is a live view: opening it reads it again, even when it was read a moment ago
   const choose = useCallback(
     (next: FolderChoice) => {
       void queryClient.invalidateQueries({
-        queryKey: ['conversations', 'list', next.folder, next.tagId],
+        queryKey: ['conversations', 'list', next.folder, next.tagId, next.teamId],
         refetchType: 'none',
       });
       setChoice(next);
@@ -163,19 +171,24 @@ function Inbox() {
         <div
           className={cn('min-w-0 flex-col md:flex md:flex-row', chosen ? 'hidden' : 'flex w-full md:w-auto')}
         >
-          {compact ? null : <FolderColumn {...choice} onChoose={choose} />}
+          {compact ? null : <FolderColumn choice={choice} onChoose={choose} />}
           <section
             data-pane="list"
             aria-label={t('inbox.pane.list', 'Conversation list')}
             className="flex min-h-0 min-w-0 flex-1 flex-col md:w-72 md:flex-none md:shrink-0 md:border-e md:border-[var(--color-line)] xl:w-80 2xl:w-96"
           >
-            <ListPaneTop {...choice} onChoose={choose} compact={compact} />
-            <ConversationList
-              list={list}
-              empty={emptyWords(choice.folder, choice.tagId ? folderName : null)}
-              selectedId={chosen?.id ?? null}
-              onChoose={open}
-            />
+            <ListPaneTop choice={choice} onChoose={choose} compact={compact} me={me.data ?? null} />
+            <SearchBox value={words} onChange={setWords} />
+            {search.active ? (
+              <SearchResults search={search} selectedId={chosen?.id ?? null} onChoose={open} />
+            ) : (
+              <ConversationList
+                list={list}
+                empty={emptyWords(choice, folderName)}
+                selectedId={chosen?.id ?? null}
+                onChoose={open}
+              />
+            )}
           </section>
         </div>
         <section

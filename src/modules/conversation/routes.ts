@@ -37,6 +37,7 @@ import type { EventBus } from '../../platform/events/index.ts';
 import { type Files, FilesError } from '../../platform/files/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
+import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import { isUuid } from '../../platform/ids.ts';
 import {
   isWindowOpen,
@@ -52,6 +53,8 @@ import type { OutboundContent } from '../../platform/messaging/types.ts';
 import { type Grants, loadGrants, type PermissionCatalogue } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
 import { activeHold } from '../../platform/retention/index.ts';
+import type { SearchTelemetry } from '../../platform/search/telemetry.ts';
+import { inboxSearchLimits } from '../../platform/settings/index.ts';
 import type { WorkRegistry } from '../../platform/work/index.ts';
 import {
   assertHeldVisible,
@@ -60,6 +63,7 @@ import {
   getContact,
   heldVisibleTo,
   listContactPoints,
+  runSearch,
 } from '../contact/index.ts';
 import { leadLabelsForViewer } from '../inquiry/index.ts';
 import {
@@ -71,6 +75,7 @@ import {
   type ConversationRecord,
   createConversation,
   getConversation,
+  getConversations,
   type LastMessage,
   lastMessagesOf,
   listConversations,
@@ -95,6 +100,13 @@ import {
 import { registerInboxRoutes } from './inbox-routes.ts';
 import { storedMediaOf } from './media.ts';
 import { inboxReady } from './ready.ts';
+import {
+  SEARCH_PAGE_MAX,
+  SEARCH_TEXT_MAX,
+  type SearchMatch,
+  searchConversations,
+  snippetsOf,
+} from './search.ts';
 import { chatMarksOf } from './visit.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -116,6 +128,21 @@ const BODY_PERMISSIONS = ['health_data.view', 'clinical_record.view'] as const;
 /** The one check for message bodies: the health tier permission in the thread's Location (M4 reuses it). */
 export function bodiesVisibleTo(grants: Grants, locationId: string): boolean {
   return BODY_PERMISSIONS.some((p) => grants.has(p, locationId));
+}
+
+/**
+ * M15-IX-5: where a staff member's search reads message text. The preview on (the default), every chat they see in the list
+ * (PADR-109, owner 2027-01-01); the business turned it off, only the Locations where they may read message bodies.
+ */
+async function textReach(p: PipelineContext, grants: Grants): Promise<'all' | string[]> {
+  if (await previewOn(p.tx)) return 'all';
+  const ids = new Set<string>();
+  for (const perm of BODY_PERMISSIONS) {
+    const r = grants.locations(perm);
+    if (r === 'all') return 'all';
+    if (r !== 'none') for (const id of r.locationIds) ids.add(id);
+  }
+  return [...ids];
 }
 
 const firstTouchSchema = {
@@ -192,6 +219,17 @@ const conversationSchema = {
         same_visitor_lead_id: { type: ['string', 'null'] },
       },
     },
+  },
+} as const;
+
+/** M15-IX-5: a search hit is a list row, with what it matched and, for a staff member's text match, a short snippet. */
+const searchHitSchema = {
+  type: 'object',
+  required: ['conversation', 'matched_on'],
+  properties: {
+    conversation: conversationSchema,
+    matched_on: { type: 'array', items: { type: 'string' } },
+    snippet: { type: 'string' },
   },
 } as const;
 
@@ -458,6 +496,10 @@ export interface ConversationRouteDeps {
    * the name the "Assign to…" picker shows. Absent, the picker's people carry `display_name: null`.
    */
   staffEmails?: (tenantId: string, membershipIds: readonly string[]) => Promise<Map<string, string | null>>;
+  /** M15-IX-5: the server's one rate limiter (the search bucket and slots every search route spends from) */
+  limiter?: RateLimiter;
+  /** M15-IX-5: the search telemetry every search route shares (latency, timeouts, result ranges; never the words) */
+  searchTelemetry?: SearchTelemetry;
 }
 
 /** Shown in the page (a photo, a voice note, a video); every other stored type is a download. */
@@ -786,6 +828,108 @@ export function registerConversationRoutes(
         return {
           data: await presentAll(p, req, await seeable(p, req, page, contacts), true, contacts),
           next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,
+        };
+      }),
+  );
+
+  /*
+   * M15-IX-5 (PADR-109 points 5 to 7): POST /v1/conversations/search. The words travel in the body only and are never logged,
+   * stored, put in a URL or in an audit row. The chats are the list's (the caller's `conversations.view` Locations, the held rule,
+   * the same rows and previews); a staff member also matches message text of the last days the ops console allows, and a text
+   * hit carries a snippet; a service client matches name and phone only and never gets text. The minimum length and the window
+   * are read live from the platform settings. One audit row per page, `conversation.searched`: the ids shown and a count.
+   */
+  app.post<{ Body: { text: string; limit?: number; cursor?: string } }>(
+    '/v1/conversations/search',
+    {
+      schema: {
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['text'],
+          properties: {
+            text: { type: 'string', maxLength: SEARCH_TEXT_MAX },
+            limit: { type: 'integer', minimum: 1, maximum: SEARCH_PAGE_MAX, default: SEARCH_PAGE_MAX },
+            cursor: PAGING.cursor,
+          },
+        },
+        response: { 200: pageOf(searchHitSchema) },
+      },
+    },
+    async (req) =>
+      runSearch(pipeline, deps.limiter, req, async (p) => {
+        const grants = await p.access.grants();
+        if (!grants.hasAny('conversations.view')) throw new ProblemError('forbidden');
+        const limits = await inboxSearchLimits(p.tx.db);
+        const text = req.body.text.normalize('NFKC').replace(/\s+/g, ' ').trim();
+        if ([...text].length < limits.minChars) bad('text', 'too_short');
+        const staff = p.principal.kind === 'membership';
+        const limit = req.body.limit ?? SEARCH_PAGE_MAX;
+        const before = req.body.cursor === undefined ? undefined : decodeCursor(req.body.cursor);
+        const since = new Date(clock.now().getTime() - limits.windowDays * 86_400_000);
+        const contactReach = grants.locations('contacts.view');
+        const telemetry = deps.searchTelemetry;
+        const started = clock.now().getTime();
+        let hits: Awaited<ReturnType<typeof searchConversations>>;
+        try {
+          hits = await searchConversations(p.tx, {
+            text,
+            locations: await locationsOf(p),
+            contactLocations:
+              contactReach === 'all' ? 'all' : contactReach === 'none' ? [] : contactReach.locationIds,
+            textLocations: staff ? await textReach(p, grants) : [],
+            since,
+            minChars: limits.minChars,
+            ...(before ? { before } : {}),
+            limit,
+          });
+        } catch (e) {
+          const code = (e as { code?: unknown } | null)?.code;
+          telemetry?.failed('text', clock.now().getTime() - started, code === '57014' ? 'timeout' : 'error');
+          // a search stopped at the statement limit is the retryable "Service not ready", never a 500 (no new code)
+          if (code === '57014') throw new ProblemError('database_unavailable', undefined, 5);
+          throw e;
+        }
+        const page = hits.slice(0, limit);
+        const on = new Map<string, SearchMatch[]>(page.map((h) => [h.id, h.on]));
+        const contacts = new Map<string, ContactRecord | undefined>();
+        const shown = await seeable(
+          p,
+          req,
+          await getConversations(
+            p.tx,
+            page.map((h) => h.id),
+          ),
+          contacts,
+        );
+        const rows = await presentAll(p, req, shown, true, contacts);
+        // a snippet for a staff member's text hit only, built live from the message row
+        const snippets = staff
+          ? await snippetsOf(
+              p.tx,
+              shown.filter((r) => on.get(r.id)?.includes('message')).map((r) => r.id),
+              text,
+              since,
+            )
+          : new Map<string, string>();
+        await audit(p.tx, {
+          ...actorOf(req, p),
+          action: 'conversation.searched',
+          entityType: 'conversation',
+          data: { conversation_ids: shown.map((r) => r.id), count: shown.length },
+        });
+        telemetry?.done('text', clock.now().getTime() - started, shown.length);
+        const last = page.at(-1);
+        return {
+          data: rows.map((r) => {
+            const s = snippets.get(r.id);
+            return {
+              conversation: r,
+              matched_on: on.get(r.id) ?? [],
+              ...(s !== undefined ? { snippet: s } : {}),
+            };
+          }),
+          next_cursor: hits.length > limit && last ? encodeCursor(last.id) : null,
         };
       }),
   );
