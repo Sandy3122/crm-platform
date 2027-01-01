@@ -18,8 +18,9 @@ import { EmptyPlace } from '@/records/display';
 import { FormSheet } from '@/records/form-sheet';
 import { RecordList } from '@/records/record-states';
 import { useMyAssignments, useRoles } from '@/records/roles';
-import { num, t } from '@/records/t';
+import { t } from '@/records/t';
 import { SettingsPage } from './frame';
+import { permissionArea } from './permission-words';
 import { RoleForm } from './role-editor';
 import { settingDeletion } from './setting-delete';
 
@@ -40,8 +41,6 @@ function Waiting() {
     </div>
   );
 }
-
-const capital = (word: string): string => word.charAt(0).toLocaleUpperCase() + word.slice(1);
 
 function RoleDelete({
   role,
@@ -117,7 +116,9 @@ function RoleRows({
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="break-words font-medium text-[var(--color-ink)]">{role.name}</span>
             <Badge variant="secondary" className="tabular-nums">
-              {t('settings.roles.members', '{count} people', { count: num(role.member_count) })}
+              {t('settings.roles.members', '{count, plural, one {# person} other {# people}}', {
+                count: role.member_count,
+              })}
             </Badge>
             {role.is_system ? (
               <Badge variant="outline">{t('settings.roles.builtIn', 'Built in')}</Badge>
@@ -238,7 +239,9 @@ export function Component() {
                     >
                       <span className="block">{r.name}</span>
                       <Badge variant="secondary" className="mt-1 tabular-nums">
-                        {t('settings.roles.members', '{count} people', { count: num(r.member_count) })}
+                        {t('settings.roles.members', '{count, plural, one {# person} other {# people}}', {
+                          count: r.member_count,
+                        })}
                       </Badge>
                     </th>
                   ))}
@@ -252,7 +255,7 @@ export function Component() {
                       colSpan={roles.length + 1}
                       className="bg-[color-mix(in_srgb,var(--color-canvas)_70%,var(--color-line))] px-3 py-1.5 text-start text-[length:var(--text-xs)] font-semibold tracking-wide text-[var(--color-muted)]"
                     >
-                      {capital(module)}
+                      {permissionArea(module)}
                     </th>
                   </tr>
                   {permissions.map((p) => (

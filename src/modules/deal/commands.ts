@@ -104,7 +104,9 @@ const toRecord = (r: DealRow): DealRecord => ({
   lostReason: r.lost_reason,
   assigneeMembershipId: r.assignee_membership_id,
   productId: r.product_id ?? null,
-  productName: r.product_name ?? null,
+  // M15-DEL-F: only while no product is set. The kept name is written once (schema 110 guard), so a Deal reopened after its
+  // product was deleted and then given another product still holds the old name: it must never be shown next to the new one
+  productName: r.product_id == null ? (r.product_name ?? null) : null,
   customValues: (r.custom_values as Record<string, unknown> | null) ?? {},
   version: r.version,
   createdAt: new Date(r.created_at),

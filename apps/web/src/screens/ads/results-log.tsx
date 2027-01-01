@@ -28,9 +28,9 @@ import {
 import { toast } from '@/components/ui/toast';
 import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
-import { deletedName } from '@/records/delete-words';
 import { EmptyPlace } from '@/records/display';
 import { NONE, SelectField } from '@/records/form-fields';
+import { deletedName } from '@/records/kept-name';
 import { textLink } from '@/records/link-style';
 import { LoadMoreFooter } from '@/records/load-more-table';
 import { useStages } from '@/records/lookups';

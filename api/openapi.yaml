@@ -16553,7 +16553,7 @@ components:
         location_id: { type: [string, 'null'], format: uuid }
     Member:
       type: object
-      required: [id, status, created_at, removed_at, etag, email, role_assignments]
+      required: [id, status, created_at, removed_at, etag, email, invite_pending, role_assignments]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -16566,6 +16566,11 @@ components:
         email:
           type: [string, 'null']
           description: The sign-in e-mail (null when none is on file). Never logged, audited or put in a URL.
+        invite_pending:
+          type: boolean
+          description: >-
+            True while an invite for this person is waiting (not used, not cancelled, not expired), so it can be cancelled
+            with DELETE /v1/memberships/invites/{id}. Always false on the caller's own row.
         role_assignments:
           type: array
           items: { $ref: '#/components/schemas/MemberRoleAssignment' }
@@ -18342,7 +18347,8 @@ components:
         product_name:
           type: [string, 'null']
           description: >
-            A deleted product's name, kept on a won Deal whose `product_id` was set to null by the delete. Null otherwise.
+            A deleted product's name, kept on a won Deal whose `product_id` was set to null by the delete. Null whenever
+            `product_id` is set (a reopened Deal given another product), and null otherwise.
         custom_fields: { type: object, additionalProperties: true }
         version: { type: integer }
         created_at: { type: string, format: date-time }

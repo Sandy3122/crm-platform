@@ -93,6 +93,8 @@ export interface DeleteDialogProps {
   onDone?: (how: 'deleted' | 'moved' | 'instead', answer: unknown) => void;
 }
 
+/** Blockers that never go away: the dialog does not say "yet" or what would move after them. */
+const PERMANENT_BLOCKS: ReadonlySet<string> = new Set(['past_bookings']);
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
 const LIST = 'list-disc ps-5 text-[length:var(--text-sm)] text-[var(--color-ink)]';
 const capital = (word: string): string => word.charAt(0).toLocaleUpperCase() + word.slice(1);
@@ -409,6 +411,8 @@ function ViewBody({
   }
 
   if (view.mode === 'blocked') {
+    // a resource that was ever booked can never be deleted (proof A8): no "yet", and nothing moves "after that"
+    const permanent = view.blocks.some((u) => PERMANENT_BLOCKS.has(u.kind));
     return (
       <>
         <Banner
@@ -418,14 +422,18 @@ function ViewBody({
           state="delete-blocked"
           className="rounded-[var(--radius-control)] border"
         >
-          <p className="font-medium">{t('delete.blocked', 'It cannot be deleted yet:')}</p>
+          <p className="font-medium">
+            {permanent
+              ? t('delete.blocked.permanent', 'It cannot be deleted:')
+              : t('delete.blocked', 'It cannot be deleted yet:')}
+          </p>
           <ul className={`${LIST} mt-1`}>
             {view.blocks.map((u) => (
               <li key={u.kind}>{blockerWords(u)}</li>
             ))}
           </ul>
         </Banner>
-        {view.others.length > 0 ? (
+        {view.others.length > 0 && !permanent ? (
           <div className="flex flex-col gap-1">
             <p className={QUIET}>
               {t('delete.blocked.after', 'After that, these move to another {thing} you pick:', { thing })}

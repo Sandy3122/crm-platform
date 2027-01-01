@@ -16,6 +16,7 @@ import { FieldErrorText } from '@/records/form-fields';
 import { SheetForm } from '@/records/form-sheet';
 import { num, t } from '@/records/t';
 import { useWrite } from '@/records/write';
+import { permissionArea } from './permission-words';
 import { heldForWorkspace, permissionGroups, roleChange } from './role-rules';
 
 type Role = components['schemas']['Role'];
@@ -23,7 +24,6 @@ type RoleList = components['schemas']['RoleList'];
 type Assignment = components['schemas']['MemberRoleAssignment'];
 
 const QUIET = 'text-[length:var(--text-sm)] text-[var(--color-muted)]';
-const capital = (word: string): string => word.charAt(0).toLocaleUpperCase() + word.slice(1);
 
 export function RoleForm({
   role,
@@ -174,7 +174,7 @@ export function RoleForm({
             className="m-0 flex min-w-0 flex-col gap-2 rounded-[var(--radius-control)] border border-[var(--color-line)] p-3"
           >
             <legend className="px-1 text-[length:var(--text-xs)] font-semibold tracking-wide text-[var(--color-muted)]">
-              {capital(group.module)}
+              {permissionArea(group.module)}
               <span className="sr-only">
                 {' '}
                 {t('settings.roles.form.groupCount', '({count} listed)', { count: num(group.items.length) })}

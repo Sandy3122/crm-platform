@@ -133,7 +133,7 @@ export function blockerWords(u: UsageCount): string {
     case 'past_bookings':
       return t(
         'delete.block.pastBookings',
-        '{count, plural, one {# booking was} other {# bookings were}} made on it, past ones too. A resource that was ever booked cannot be deleted, so its bookings stay true. There is no switch to retire it yet: rename it, for example to “Not in use”.',
+        '{count, plural, one {# booking was} other {# bookings were}} made on it, past ones too. A resource that was ever booked cannot be deleted, so its bookings stay true. To stop using it, rename it, for example to “Not in use”.',
         { count },
       );
     case 'slot_holds':
@@ -196,10 +196,8 @@ export function blockerWords(u: UsageCount): string {
   }
 }
 
-/** A name kept in history after its setting was deleted (PADR-107 point 5): "Consultation (deleted)". */
-export function deletedName(name: string): string {
-  return t('delete.keptName', '{name} (deleted)', { name });
-}
+/** A name kept in history after its setting was deleted (PADR-107 point 5): in kept-name.ts, shared with history screens. */
+export { deletedName } from './kept-name';
 
 /** A role the item plays that passes to the replacement (a warning, never a block). */
 export function roleWords(u: UsageCount, replacement: string | null): string {

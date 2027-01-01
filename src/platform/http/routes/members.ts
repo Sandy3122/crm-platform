@@ -82,7 +82,16 @@ const roleListSchema = {
 
 const memberSchema = {
   type: 'object',
-  required: ['id', 'status', 'created_at', 'removed_at', 'etag', 'email', 'role_assignments'],
+  required: [
+    'id',
+    'status',
+    'created_at',
+    'removed_at',
+    'etag',
+    'email',
+    'invite_pending',
+    'role_assignments',
+  ],
   properties: {
     id: { type: 'string' },
     status: { type: 'string' },
@@ -90,6 +99,8 @@ const memberSchema = {
     removed_at: { type: ['string', 'null'] },
     etag: { type: 'string' },
     email: { type: ['string', 'null'] },
+    // M15-DEL-F: an unused, unvoided, unexpired invite waits (what DELETE /v1/memberships/invites/{id} cancels)
+    invite_pending: { type: 'boolean' },
     role_assignments: {
       type: 'array',
       items: {
@@ -194,6 +205,24 @@ async function assignmentsOf(tx: TenantTx, membershipIds: string[]): Promise<Ass
  * The ETag of a Membership: a hash of its id, status and assignment rows (each new assignment row has a new id, so
  * giving back the same role later still moves it). Unquoted here; quoted in the header.
  */
+/**
+ * M15-DEL-F: the Memberships among these with an invite still waiting: not used, not voided, not expired. The same test as
+ * the cancel route (DELETE /v1/memberships/invites/{id}), so the list shows "Cancel invite" exactly where it would work.
+ */
+async function pendingInvites(tx: TenantTx, membershipIds: string[], now: Date): Promise<Set<string>> {
+  if (membershipIds.length === 0) return new Set();
+  const rows = await tx.db
+    .selectFrom('iam.membership_invite')
+    .select('membership_id')
+    .distinct()
+    .where('membership_id', 'in', membershipIds)
+    .where('used_at', 'is', null)
+    .where('voided_at', 'is', null)
+    .where('expires_at', '>', now)
+    .execute();
+  return new Set(rows.map((r) => r.membership_id));
+}
+
 function memberEtag(id: string, status: string, rows: AssignmentRow[]): string {
   const parts = rows
     .filter((r) => r.membership_id === id)
@@ -419,6 +448,11 @@ export function registerMemberRoutes(
           tx,
           page.map((m) => m.id),
         );
+        const pending = await pendingInvites(
+          tx,
+          page.map((m) => m.id),
+          clock.now(),
+        );
         const last = page.at(-1);
         return {
           tenantId: principal.tenantId,
@@ -429,6 +463,8 @@ export function registerMemberRoutes(
             created_at: iso(m.created_at) as string,
             removed_at: iso(m.removed_at),
             etag: memberEtag(m.id, m.status, assignments),
+            // the caller's own invite cannot be cancelled (the route answers 404), so it is never shown as waiting
+            invite_pending: pending.has(m.id) && !(principal.kind === 'membership' && principal.id === m.id),
             role_assignments: assignments
               .filter((a) => a.membership_id === m.id)
               .map((a) => ({

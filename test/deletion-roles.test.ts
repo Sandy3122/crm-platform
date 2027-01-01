@@ -240,28 +240,65 @@ describe('custom roles', () => {
   });
 });
 
+/** a staff member with one invite (synthetic secret); `expiresInMs` below 0 makes it an expired one */
+async function invite(x: World, expiresInMs = 86_400_000): Promise<{ id: string; token: string }> {
+  const m = await x.member([]);
+  const secret = randomBytes(32).toString('base64url');
+  const now = lab.clock.now().getTime();
+  await lab.root.query(
+    `insert into iam.membership_invite (tenant_id, membership_id, token_hash, created_at, expires_at)
+     values ($1, $2, $3, $4, $5)`,
+    [
+      x.tenant.tenantId,
+      m.id,
+      createHash('sha256').update(`invite:${secret}`).digest(),
+      new Date(Math.min(now, now + expiresInMs) - 60_000),
+      new Date(now + expiresInMs),
+    ],
+  );
+  return { id: m.id, token: `i1.${x.tenant.tenantId}.${secret}` };
+}
+
 describe('cancelling a pending invite', () => {
+  // M15-DEL-F: the member list says where an invite waits, with the cancel route's own test
+  it('GET /v1/members: invite_pending is true only while an unused, unexpired invite waits', async () => {
+    const w = await world(lab, 'inv-flag', { fields: false });
+    const admin = await sessionOf(w, ADMIN);
+    const waiting = await invite(w);
+    const expired = await invite(w, -86_400_000);
+    const none = await w.member([]);
+    const flags = async () => {
+      const res = await send(admin.cookie, 'GET', '/v1/members?limit=200');
+      expect(res.status).toBe(200);
+      return new Map((res.body.data as Json[]).map((m) => [m.id as string, m.invite_pending as boolean]));
+    };
+    const before = await flags();
+    expect(before.get(waiting.id)).toBe(true);
+    expect(before.get(expired.id)).toBe(false);
+    expect(before.get(none.id)).toBe(false);
+    expect(before.get(admin.id)).toBe(false);
+    expect((await send(admin.cookie, 'DELETE', `/v1/memberships/invites/${waiting.id}`)).status).toBe(204);
+    expect((await flags()).get(waiting.id)).toBe(false);
+  });
+
+  it('GET /v1/members: a caller without members.manage gets 403; another tenant never lists the waiting invite', async () => {
+    const w = await world(lab, 'inv-flag-iso', { fields: false });
+    const b = await world(lab, 'inv-flag-iso-b', { fields: false });
+    const plain = await sessionOf(w, ['inquiries.view']);
+    const adminB = await sessionOf(b, ADMIN);
+    const waiting = await invite(w);
+    expect((await send(plain.cookie, 'GET', '/v1/members')).status).toBe(403);
+    const listB = await send(adminB.cookie, 'GET', '/v1/members?limit=200');
+    expect(listB.status).toBe(200);
+    expect((listB.body.data as Json[]).length).toBeGreaterThan(0);
+    expect((listB.body.data as Json[]).map((m) => m.id)).not.toContain(waiting.id);
+  });
+
   it('erases the invite (the link answers like an unknown one) and removes the person who never joined; others get 403 or 404', async () => {
     const w = await world(lab, 'inv-cancel', { fields: false });
     const b = await world(lab, 'inv-cancel-b', { fields: false });
     const admin = await sessionOf(w, ADMIN);
     const plain = await sessionOf(w, ['inquiries.view']);
-    const invite = async (x: World) => {
-      const m = await x.member([]);
-      const secret = randomBytes(32).toString('base64url');
-      await lab.root.query(
-        `insert into iam.membership_invite (tenant_id, membership_id, token_hash, created_at, expires_at)
-         values ($1, $2, $3, $4, $5)`,
-        [
-          x.tenant.tenantId,
-          m.id,
-          createHash('sha256').update(`invite:${secret}`).digest(),
-          lab.clock.now(),
-          new Date(lab.clock.now().getTime() + 86_400_000),
-        ],
-      );
-      return { id: m.id, token: `i1.${x.tenant.tenantId}.${secret}` };
-    };
     const mine = await invite(w);
     const theirs = await invite(b);
     expect((await send(plain.cookie, 'DELETE', `/v1/memberships/invites/${mine.id}`)).status).toBe(403);

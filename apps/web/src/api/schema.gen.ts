@@ -8338,6 +8338,8 @@ export interface components {
             etag: string;
             /** @description The sign-in e-mail (null when none is on file). Never logged, audited or put in a URL. */
             email: string | null;
+            /** @description True while an invite for this person is waiting (not used, not cancelled, not expired), so it can be cancelled with DELETE /v1/memberships/invites/{id}. Always false on the caller's own row. */
+            invite_pending: boolean;
             role_assignments: components["schemas"]["MemberRoleAssignment"][];
         };
         MemberPage: {
@@ -9831,7 +9833,7 @@ export interface components {
              * @description The one product this Deal names, or null.
              */
             product_id: string | null;
-            /** @description A deleted product's name, kept on a won Deal whose `product_id` was set to null by the delete. Null otherwise. */
+            /** @description A deleted product's name, kept on a won Deal whose `product_id` was set to null by the delete. Null whenever `product_id` is set (a reopened Deal given another product), and null otherwise. */
             product_name?: string | null;
             custom_fields: {
                 [key: string]: unknown;
