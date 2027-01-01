@@ -1719,7 +1719,7 @@ export interface paths {
         put?: never;
         /**
          * Reply on a conversation through the send path
-         * @description Needs `conversations.manage` in the thread's Location. Either `text` (a reply, only inside the 24-hour window that the person's last message opened) or a template (`template_name`, `language`, `body_values`; sent as transactional, and the template's effective category applies: a marketing template needs marketing consent and is refused after a STOP). The outbound message is recorded on the thread and the send queued in one transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code` (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`, `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead. A reply leaves only from the connection the person wrote to: when the thread's Location is served by another connection (a thread moved between Locations) it is `no_connection`. 202: the recorded message's id only (no text, no number); accepted is not delivered.
+         * @description Needs `conversations.manage` in the thread's Location. Either `text` (a reply, only inside the 24-hour window that the person's last message opened) or a template (`template_name`, `language`, `body_values`; sent as transactional, and the template's effective category applies: a marketing template needs marketing consent and is refused after a STOP). The outbound message is recorded on the thread and the send queued in one transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code` (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`, `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead. Once the template sync has read a template, `body_values` needs one non-empty value for each of its `variables`, keyed by the variable's name: each missing one is an `errors[]` entry with the field `body_values.<name>` and the code `required`, and only the template's own variables are sent. A template whose `unsupported` is set is refused with `template_name`/`template_not_supported`. The thread then records the template's text with the values filled in, and a thread that nobody and no team has is given to the staff member who sent the template. A reply leaves only from the connection the person wrote to: when the thread's Location is served by another connection (a thread moved between Locations) it is `no_connection`. 202: the recorded message's id only (no text, no number); accepted is not delivered.
          */
         post: operations["replyToConversation"];
         delete?: never;
@@ -10257,6 +10257,10 @@ export interface components {
              * @enum {string}
              */
             delivery_status?: "queued" | "accepted" | "sent" | "delivered" | "read" | "failed";
+            /** @description Why a failed staff reply failed, as a code: `delivery_failed` (WhatsApp failed it after the provider took it; see `delivery_failure_code`), `expired`, or the send path's refusal code. Given only with `delivery_status` `failed`. */
+            delivery_error?: string;
+            /** @description WhatsApp's error code for a failed staff reply, when the provider sent one (for example 131047: more than 24 hours since the person's last message; 132000: the template's variables do not match). Codes only, never the provider's text. Given only with `delivery_status` `failed`. */
+            delivery_failure_code?: number;
             /**
              * @description What a received message that is not text was (a photo, a voice note, a file, a button reply...). Omitted for text and for messages received before this was kept.
              * @enum {string}
@@ -10291,6 +10295,27 @@ export interface components {
                 language: string;
                 /** @enum {string} */
                 category: "transactional" | "marketing";
+                /**
+                 * @description WhatsApp's own category of the template.
+                 * @enum {string}
+                 */
+                meta_category?: "UTILITY" | "MARKETING" | "AUTHENTICATION";
+                /** @description The template's body text, each variable written `{{name}}` as the provider names it (for example `{{variable_1}}`). The business's own text. Omitted until the template sync has read the template. */
+                body?: string;
+                /** @description The body's variable names without braces, in order of first use. A reply sends one non-empty value for each in `body_values`, keyed by these names. Given with `body`. */
+                variables?: string[];
+                /**
+                 * @description The template's header. Given with `body`.
+                 * @enum {string}
+                 */
+                header?: "none" | "text" | "image" | "video" | "document" | "other";
+                /** @description A sample template the provider made, not the business. Given with `body`. */
+                sample?: boolean;
+                /**
+                 * @description What a reply cannot fill yet: a header file (`media_header`), a variable in the header (`header_variable`), a button that needs a value (`buttons`) or another layout such as a carousel (`layout`). A reply with such a template is refused with `template_not_supported`. Omitted when a reply can send it.
+                 * @enum {string}
+                 */
+                unsupported?: "media_header" | "header_variable" | "buttons" | "layout";
             }[];
         };
         Deal: {
