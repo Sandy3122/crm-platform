@@ -30,6 +30,7 @@ import { isUuid } from '../../platform/ids.ts';
 import type { Grants } from '../../platform/policy/index.ts';
 import { storeAttachment, UPLOAD_MAX_BYTES, uploadType } from './attachments.ts';
 import type { AssigneeCheck, ConversationCtx, ConversationRecord } from './commands.ts';
+import { mediaKeyOf } from './media.ts';
 import {
   createNote,
   deleteNote,
@@ -431,10 +432,13 @@ export function registerNotesRoutes(app: FastifyInstance, pipeline: Pipeline, h:
     scope.post<{ Params: { id: string } }>(
       '/v1/conversations/:id/attachments',
       { schema: { response: { 201: attachmentSchema } } },
-      async (req, reply) =>
-        send(
-          reply,
-          await pipeline.runWrite(req, async (p) => {
+      async (req, reply) => {
+        // No file without a row: the key of the file written, so a failure after it (the row, the audit, the idempotency
+        // record, the commit) deletes the file again. The original error is what the caller gets.
+        let stored: { tenantId: string; key: string } | undefined;
+        let r: Awaited<ReturnType<Pipeline['runWrite']>>;
+        try {
+          r = await pipeline.runWrite(req, async (p) => {
             const rec = await h.manageable(p, req, req.params.id);
             const me = person(p);
             await requireNotes(p.tx);
@@ -447,6 +451,7 @@ export function registerNotesRoutes(app: FastifyInstance, pipeline: Pipeline, h:
               mime: uploadType(req.headers['content-type']),
               body: bytes,
             });
+            stored = { tenantId: p.tx.tenantId, key: mediaKeyOf(a.id) };
             return {
               status: 201,
               body: {
@@ -458,8 +463,13 @@ export function registerNotesRoutes(app: FastifyInstance, pipeline: Pipeline, h:
                 created_at: iso(a.createdAt),
               },
             };
-          }),
-        ),
+          });
+        } catch (e) {
+          if (stored && h.files) await h.files.delete(stored.tenantId, stored.key).catch(() => undefined);
+          throw e;
+        }
+        return send(reply, r);
+      },
     );
   });
 }
