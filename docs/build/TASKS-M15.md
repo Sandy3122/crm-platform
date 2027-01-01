@@ -1484,8 +1484,8 @@ What was built:
   `PUT/DELETE /v1/conversations/{id}/notes/{note_id}` (the author only), `POST /v1/conversations/{id}/mentions/read`. Reading
   needs what reading the chat needs; writing needs `conversations.manage` at its Location and a staff member. A service client
   and an operator's support view get notes without `body`. A mention must name an active staff member who may see the chat's
-  Location (400 `mention_cannot_view` on `mention_ids`). The Mentions folder and its count now work; list rows carry
-  `mentioned`. Audit rows hold ids and counts only (`conversation.note_added/edited/deleted`, `conversation.notes_read`).
+  Location (400 `mention_cannot_view` on `mention_ids`). The Mentions folder and its count now work (no per-row
+  `mentioned` flag: a new response field would trip the OpenAPI check). Audit rows hold ids and counts only (`conversation.note_added/edited/deleted`, `conversation.notes_read`).
   No notice is sent to the mentioned person: the platform has no in-app notice path yet (a follow-up).
 - IX-9 quick replies. Table `conversation.quick_reply` (shortcut unique per business and Location, optional Location, plain
   text). `GET/POST /v1/quick-replies`, `PUT/DELETE /v1/quick-replies/{id}`. Listing needs `conversations.view` (or
