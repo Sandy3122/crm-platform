@@ -307,7 +307,7 @@ function TemplateRow({
   template: Template;
   whenOf: (iso: string | null) => string | null;
 }) {
-  const [choice, setChoice] = useState<'transactional' | 'marketing' | null>(null);
+  const [choice, setChoice] = useState<'transactional' | 'marketing' | null>(template.platform_category);
   const write = useWhatsAppWrite(setTemplateCategory(template.id));
   const labelId = useId();
   const blocked = blockedWords(template.blocked_reason);
@@ -362,7 +362,8 @@ function TemplateRow({
           {t('whatsapp.templates.synced', 'Last checked with WhatsApp: {when}', { when: isolate(synced) })}
         </p>
       ) : null}
-      {template.awaiting_platform_category ? (
+      {/* M15-TPL-E (owner, 2027-01-01): staff may change the category in the CRM on every template, at any time */}
+      <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
             <span id={labelId} className="text-[length:var(--text-sm)] font-medium text-[var(--color-ink)]">
@@ -389,7 +390,7 @@ function TemplateRow({
           </div>
           <Button
             variant="outline"
-            isDisabled={choice === null}
+            isDisabled={choice === null || choice === template.platform_category}
             isPending={write.pending}
             onPress={() =>
               choice &&
@@ -407,7 +408,15 @@ function TemplateRow({
             {t('whatsapp.templates.setCategory', 'Set category')}
           </Button>
         </div>
-      ) : null}
+        {choice === 'transactional' && template.provider_category === 'MARKETING' ? (
+          <p data-category-warning className="text-[length:var(--text-sm)] text-[var(--color-ink)]">
+            {t(
+              'whatsapp.templates.marketingWins',
+              'WhatsApp calls this template Marketing, so it stays Marketing. If you choose Transactional, it is held back and not sent.',
+            )}
+          </p>
+        ) : null}
+      </div>
       <WriteMessage message={write.message} />
     </li>
   );
