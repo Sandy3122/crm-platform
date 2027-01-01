@@ -12,20 +12,40 @@ export type Conversation = S['Conversation'];
 export type Message = S['ConversationMessage'];
 export type Template = S['ConversationTemplateList']['data'][number];
 
-export const FILTERS = ['mine', 'unassigned', 'held', 'needs_reply', 'all'] as const;
-export type Filter = (typeof FILTERS)[number];
+/**
+ * The inbox's one set of filters (the folder column), in the order they are drawn. `all` sends no filter; Held and Needs
+ * reply are list flags, the others server folders (useConversations). Only the server folders have a count.
+ */
+export const FOLDERS = [
+  'all',
+  'unassigned',
+  'mine',
+  'needs_reply',
+  'held',
+  'mentions',
+  'pinned',
+  'open',
+  'resolved',
+] as const;
+export type Folder = (typeof FOLDERS)[number];
 
 const PAGE = 30;
 /** The inbox is a live view: the list and the open thread are read again this often (ms) while the tab is visible. */
 export const POLL_MS = 20_000;
 
+/** The list filters that are not server folders: each sends exactly one boolean (`?held=true`, `?needs_reply=true`). */
+const FLAG_FOLDERS = ['held', 'needs_reply'] as const;
+type ServerFolder = NonNullable<
+  NonNullable<paths['/v1/conversations']['get']['parameters']['query']>['folder']
+>;
+
 /**
- * The list of one tab inside one folder (M15-IX). The cursor stays in memory; the tab `all` sends no filter and the others
- * send exactly one boolean; the folder `all` sends no folder, a chosen one sends `folder` (and a tag its id).
+ * The list of one folder of the inbox's one set of filters (M15-IX): `all` sends nothing, Held and Needs reply their one
+ * boolean, every other folder `folder`, and a chat tag its id. The cursor stays in memory; the key holds codes and ids only.
  */
-export function useConversations(filter: Filter, folder = 'all', tagId: string | null = null) {
+export function useConversations(folder: Folder, tagId: string | null = null) {
   return useCursorList<Conversation>({
-    key: ['conversations', 'list', filter, folder, tagId],
+    key: ['conversations', 'list', folder, tagId],
     poll: POLL_MS,
     fetcher: (cursor) =>
       api().GET('/v1/conversations', {
@@ -33,15 +53,17 @@ export function useConversations(filter: Filter, folder = 'all', tagId: string |
           query: {
             limit: PAGE,
             ...(cursor ? { cursor } : {}),
-            ...(filter === 'all' ? {} : { [filter]: true }),
-            ...(folder === 'all' ? {} : { folder: folder as Folder }),
+            ...(folder === 'all'
+              ? {}
+              : (FLAG_FOLDERS as readonly string[]).includes(folder)
+                ? { [folder]: true }
+                : { folder: folder as ServerFolder }),
             ...(tagId ? { tag_id: tagId } : {}),
           },
         },
       }),
   });
 }
-type Folder = NonNullable<NonNullable<paths['/v1/conversations']['get']['parameters']['query']>['folder']>;
 
 export interface ThreadRead {
   record: Conversation;
