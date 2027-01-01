@@ -4143,8 +4143,10 @@ paths:
         The words travel in the JSON body only, never in the URL, and are never logged or stored. Read-only: no
         Idempotency-Key. Needs `conversations.view` (403 without it). Only the threads of the list: the caller's Locations,
         and a held Contact's threads only for a caller holding `retention_hold.view`. A thread matches by its Contact's name
-        or phone (only where the caller holds `contacts.view`, for an active Contact), by its own WhatsApp number, or, for a
-        staff member only, by the text of a message of the last days the platform allows (180 unless changed). A service
+        or phone (only where the caller holds `contacts.view`, for an active Contact), by its own WhatsApp number (a thread
+        with no Contact, or a Contact the caller may see), or, for a staff member only, by the text of a message of the last
+        days the platform allows (180 unless changed); when the business turned the message preview off, message text is
+        searched only where the caller may read message bodies. A search stopped at its time limit is 503. A service
         client never matches message text and never gets a `snippet`. `text` needs at least the platform's minimum length
         (3 unless changed): a shorter one is 400 `bad_request` with `text`/`too_short`. LIKE wildcards are matched as
         written. Newest threads first, at most 50 per page, with an opaque cursor and no totals; a page can hold fewer
