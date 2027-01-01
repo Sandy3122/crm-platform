@@ -150,6 +150,8 @@ export const ROLE_TEMPLATES: readonly RoleTemplate[] = [
       'ad_results.manage',
       // M15-IX (owner 2027-01-01): the inbox's set-up (teams, chat tags, automatic sharing, the message preview)
       'inbox.manage',
+      // M15-IX group C (PADR-110): the AI assistant's set-up (keys, models, automatic replies)
+      'ai.assistant.manage',
     ],
   },
   {
@@ -230,6 +232,7 @@ export const TEMPLATE_TOP_UPS: readonly TemplateTopUp[] = [
     ['tracking.manage'],
     ['ad_results.view', 'ad_results.manage'],
     ['inbox.manage'],
+    ['ai.assistant.manage'],
   ),
   topUp('Doctor', ['break_glass.use']),
   topUp('Marketing', ['tracking.manage'], ['ad_results.view', 'ad_results.manage']),
