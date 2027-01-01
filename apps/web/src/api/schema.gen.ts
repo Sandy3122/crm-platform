@@ -10232,8 +10232,6 @@ export interface components {
             assignee_team_id?: string | null;
             /** @description The caller pinned it. In lists, for a staff member; left out on an older database. */
             pinned?: boolean;
-            /** @description A note on it names the caller and they have not marked it read. In lists, for a staff member; left out on an older database. */
-            mentioned?: boolean;
             /** @description The chat tags it carries. In lists; left out on an older database. */
             tag_ids?: string[];
             last_message_preview?: components["schemas"]["ConversationLastMessagePreview"];

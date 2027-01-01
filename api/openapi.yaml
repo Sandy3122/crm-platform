@@ -19220,11 +19220,6 @@ components:
         pinned:
           type: boolean
           description: The caller pinned it. In lists, for a staff member; left out on an older database.
-        mentioned:
-          type: boolean
-          description: >
-            A note on it names the caller and they have not marked it read. In lists, for a staff member; left out on an
-            older database.
         tag_ids:
           type: array
           items: { type: string, format: uuid }
