@@ -534,7 +534,10 @@ export function registerInboxRoutes(app: FastifyInstance, pipeline: Pipeline, h:
         const base = { tenantId: p.principal.tenantId, staff: p.principal.kind === 'membership' };
         if (await p.access.can(MANAGE)) {
           const all = await listAvailability(p.tx);
-          return { ...base, rows: [...all].map(([membership_id, available]) => ({ membership_id, available })) };
+          return {
+            ...base,
+            rows: [...all].map(([membership_id, available]) => ({ membership_id, available })),
+          };
         }
         const me = memberOf(p);
         return {

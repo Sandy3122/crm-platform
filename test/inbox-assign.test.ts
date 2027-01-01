@@ -548,7 +548,11 @@ describe('the preview text goes to people only (service clients get the kind, ne
     const asClient = await integration(w, ['conversations.view', 'inbox.manage']);
     const byClient = await asClient('/v1/inbox/availability');
     expect(byClient.status).toBe(200);
-    expect(byClient.json.data).toContainEqual({ membership_id: w.agent.id, available: false, display_name: null });
+    expect(byClient.json.data).toContainEqual({
+      membership_id: w.agent.id,
+      available: false,
+      display_name: null,
+    });
     expect(byClient.text).not.toContain('@example.invalid');
   });
 });
