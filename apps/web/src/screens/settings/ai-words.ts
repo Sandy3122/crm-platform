@@ -140,10 +140,18 @@ const CODE = (code: string): string => {
 
 /** A refused save in words: a value outside its limits names the field; anything else goes through the shared words. */
 export function saveRefusalWords(error: unknown): string {
-  if (error instanceof ApiError && error.status === 400) {
+  if (error instanceof ApiError) {
     const f = error.fieldErrors[0];
-    if (f && f.field === 'ai') return aiCodeWords(f.code);
-    if (f) return `${FIELD[f.field]?.() ?? t('ai.field.other', 'A value')} ${CODE(f.code)}`;
+    // PADR-110 audit: saving a key and turning a job or the automatic reply on need the right to read message bodies (403)
+    if (f && f.field === 'permission' && f.code === 'message_bodies_required')
+      return t(
+        'ai.permission.bodies',
+        'Only people who can read customer messages can save a key or turn this on. Turning it off is always allowed.',
+      );
+    if (error.status === 400) {
+      if (f && f.field === 'ai') return aiCodeWords(f.code);
+      if (f) return `${FIELD[f.field]?.() ?? t('ai.field.other', 'A value')} ${CODE(f.code)}`;
+    }
   }
   return aiRefusalWords(error);
 }

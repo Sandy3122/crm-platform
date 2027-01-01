@@ -20,7 +20,7 @@ import { keyStatusWords, providerName, saveRefusalWords } from './ai-words';
 
 type Row = AiSetup['providers'][number];
 const ERROR = 'text-[length:var(--text-sm)] text-[color:var(--color-danger)]';
-const MIN_KEY = 8;
+const MIN_KEY = 20;
 
 function KeyForm({ provider, onDone }: { provider: Provider; onDone: (saved: boolean) => void }) {
   const [value, setValue] = useState('');
