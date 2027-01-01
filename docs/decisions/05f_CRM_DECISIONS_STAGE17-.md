@@ -5618,3 +5618,90 @@ other channels for auto-reply behind the same actor; per-Location instructions.
 Build for launch: points 1 to 11, with auto-reply switched off for every business until the safety tests pass. Design the seam now:
 a platform-paid option beside the business's own key. Not needed until measured: fine-tuning or embeddings (PADR-054 classification
 unchanged).
+
+## 61. PADR-111 — Staff send photos and files: the file is kept encrypted in the CRM and Gallabox fetches it through a short-lived link of our own (NEW; M15-IX)
+
+Status: **NEW, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Accept all four (Recommended)" for PADR-108 to PADR-111,
+after the owner's request of the same day: "We should have all the feature, Attach files, photo"). On the owner-decision list
+(`docs/status/STAGE17.md`, item 167).
+
+### Exact text that changes
+- No accepted PADR text changes. PADR-081 item 12 lists what is not used from Gallabox; sending media is not on it. This record
+  adds outbound photos and files to the `gallabox` adapter behind `MessagingChannel` (PADR-081 item 1).
+
+### Decision
+1. **Staff upload the file to the CRM** through the one files helper, `src/platform/files` (encrypted at rest in the application,
+   AES-256-GCM, one stream per object, bound to the business). The file belongs to the message and the chat shows it, as an
+   incoming photo or file already is (M15-S111). Its size and type are checked before upload against the limits the provider
+   documents for each kind (photo, video, audio, document).
+2. **Why a link of our own.** Gallabox's send body for a photo, video, audio or document takes a link (`path`) that Gallabox fetches.
+   Because the files helper encrypts in the application, a plain S3 presigned link would serve unreadable bytes. So the CRM hands
+   Gallabox its own link route, **`GET /v1/media-links/{token}`**, which decrypts and streams the file.
+3. **The token:** random, at least 256 bits, stored only as a hash (like the webhook path token of PADR-081 item 5), valid **60
+   minutes**, at most **5 fetches**. The 60 minutes and the 5 fetches are ops-console platform settings, applied live. The business
+   and the file come from the token's row, never from the request. An unknown, expired or used-up token gets **the same 404**. The
+   token is never logged, never put in the change feed, a webhook, an audit row or an error; the route's log line holds no path.
+   The answer carries the file's type, `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; the route is rate-limited.
+4. **Sending goes through the one send path** (`src/platform/messaging/send.ts`), category `reply`, **inside the 24-hour window
+   only**; outside it only a template may be sent (PADR-035, PADR-048), and media templates are not in this record. Consent,
+   opt-out, the attempt written before the call and the `outcome_unknown` rule (PADR-081 item 6) apply unchanged.
+5. **Erasure and retention:** the file is erased with the person's messages (PADR-029); used-up and expired token rows are purged.
+6. **Confirm on the first live send whether Gallabox fetches the file at once.** If it fetches later or more often, the two
+   ops-console settings are raised, with no code change. Unverified until then.
+
+### Five layers
+Core platform capability: the files helper, the one send path, the ops-console settings. Reusable platform capability: the
+short-lived media link, for any provider that fetches media by link. Domain logic: the window rule and the kinds. Tenant
+configuration: none. Vertical module: none.
+
+### Problem/Context
+The owner asked for staff to attach photos and files in the inbox, as Gallabox's own inbox does. Incoming photos and voice notes are
+already saved and shown (M15-S111). Sending needs Gallabox to reach the file, but the CRM keeps every file encrypted in the
+application, so the storage's own links cannot be handed out.
+
+### Alternatives
+1. An S3 presigned link. Strongest case: no route to build. Rejected: it serves the encrypted bytes, which Gallabox cannot read.
+2. A second, unencrypted copy in a bucket with a presigned link. Strongest case: S3 serves it. Rejected: it weakens encryption at
+   rest and leaves a plain copy to track and erase.
+3. Upload the file to Gallabox first. Strongest case: no link of ours at all. Not chosen: no upload endpoint was found in the
+   Gallabox documentation read for the facts file (`docs/status/GALLABOX-CONTRACT-FACTS.md`); it would also keep a copy at the
+   provider. Kept as a path if Gallabox documents one.
+4. A long-lived link. Rejected: a leaked link would open a customer's file for days.
+5. Chosen: points 1 to 6.
+
+### Reason
+The file stays in one encrypted place; the link is short, hashed, counted and answers like an unknown one when it is not valid, so
+a leaked or guessed link is worth little.
+
+### Trade-offs
+One public route that decrypts on request; a link that expires before Gallabox fetches it fails the send (seen as a failed
+delivery, raised to staff). The file is read from storage for each fetch.
+
+### Risks
+- A leaked link opens the file until it expires or is used up: 60 minutes, 5 fetches, no-store, never logged.
+- Gallabox fetching late, more than 5 times, or from a cache: point 6; the settings are raised live.
+- A malicious or oversized upload: type and size checks before upload; the chat never runs a file.
+- Guessing tokens: 256 bits, the same 404 for every failure, the rate limit.
+
+### Operational Impact
+Two ops-console settings. A migration for the token table (hashed token, file, expiry, fetch count; standard row-level security),
+committed by the owner. Watch link fetch failures and sends that fail with an expired link (counts only).
+
+### Security/Scalability Impact
+The route runs without a staff session; the token is the only authority and it names the business, so the file is read inside that
+business's tenant transaction. The token is the only secret in the link, and the link carries no file name or message text; none of them reach logs, metrics,
+traces, the change feed or webhooks. Each fetch decrypts one file in memory (the files helper's chosen trade-off).
+
+### Future Migration Path
+Media templates outside the window; the `meta_cloud` adapter's media upload (PADR-081 future path) behind the same interface;
+batching large files through a verified temporary file if a measured file outgrows memory.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-081 (`05f` §15), PADR-035 (`05c`:5-30), PADR-048, PADR-029, PADR-030/058 (encryption at rest).
+- Facts: `docs/status/GALLABOX-CONTRACT-FACTS.md` section 3 (send types); `docs/build/TASKS-M15.md` M15-WA-M (Gallabox's send
+  bodies use `caption`, `path`, `mimeType`).
+- Code: `src/platform/files/crypto.ts`, `src/platform/files/index.ts`, `src/platform/messaging/send.ts`.
+
+### Classification
+Build for launch: points 1 to 6. Design the seam now: the link route is provider-neutral. Not needed until measured: media
+templates and the temporary-file path.
