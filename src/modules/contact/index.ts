@@ -136,6 +136,7 @@ export {
 } from './search-rebuild.ts';
 export {
   registerContactSearchRoutes,
+  runSearch,
   type SearchEntity,
   type SearchHit,
   type SearchRouteDeps,
