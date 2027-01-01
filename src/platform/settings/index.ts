@@ -14,7 +14,14 @@ export const DEFAULT_SIGNUP_DAILY_CAP = 50;
 
 export const PLATFORM_SETTINGS = {
   signup_daily_cap: { min: 0, max: 100_000 },
+  // M15-IX group B (PADR-111 point 3): how long a media link lives, and how many fetches it allows (no row = the defaults below)
+  media_link_minutes: { min: 5, max: 1_440 },
+  media_link_fetches: { min: 1, max: 100 },
 } as const;
+
+/** PADR-111 point 3: a media link lives 60 minutes and answers 5 fetches until an owner changes them (operator console, live). */
+export const DEFAULT_MEDIA_LINK_MINUTES = 60;
+export const DEFAULT_MEDIA_LINK_FETCHES = 5;
 export type PlatformSettingName = keyof typeof PLATFORM_SETTINGS;
 
 /** A setting's value, or null when no owner has set it (the caller then uses the deployment setting). */
