@@ -1,7 +1,9 @@
-// The list pane of the inbox (M4-09): the five filter tabs, then one button per conversation. A row shows who, when,
-// the window state and the badges; it NEVER shows message text and the list never reads messages (PADR-070 §7).
+// The list pane of the inbox (M4-09): the five filter tabs, then one button per conversation. A row shows the initials, who,
+// when, the channel, the last message's preview, a pin and the badges. M15-IX (PADR-109, owner 2027-01-01) reverses the rule
+// that a row never shows message text: the preview comes with the list (the list still never reads messages), only when the
+// business left it on, and its text only for a person who may read the thread; a photo or a file says its kind.
 // States: loading (skeleton), empty (says what is empty for the tab), error (retry), not permitted (drawn by the screen).
-import { Inbox } from 'lucide-react';
+import { Inbox, MessageCircle, Pin } from 'lucide-react';
 import type { Key } from 'react-aria-components';
 import { ApiError, problemMessage } from '@/api/errors';
 import { ErrorState, LoadingState } from '@/components/patterns/states';
@@ -44,6 +46,33 @@ export const unknownSender = (): string => t('inbox.unknownSender', 'Unknown sen
 export const nameOfRow = (c: Pick<Conversation, 'contact_display_name'>): string =>
   c.contact_display_name || unknownSender();
 
+type Preview = NonNullable<Conversation['last_message_preview']>;
+const KIND_WORDS: Record<Preview['kind'], () => string> = {
+  text: () => t('inbox.preview.text', 'Message'),
+  photo: () => t('inbox.preview.photo', 'Photo'),
+  voice: () => t('inbox.preview.voice', 'Voice note'),
+  audio: () => t('inbox.preview.audio', 'Audio'),
+  video: () => t('inbox.preview.video', 'Video'),
+  file: () => t('inbox.preview.file', 'File'),
+  sticker: () => t('inbox.preview.sticker', 'Sticker'),
+  location: () => t('inbox.preview.location', 'Location'),
+  contact: () => t('inbox.preview.contact', 'Contact card'),
+  other: () => t('inbox.preview.other', 'Message'),
+};
+
+/** The preview line: the text when it came, else the kind of the message ("Photo"); nothing when there is none. */
+export const previewOf = (p: Conversation['last_message_preview']): string | null =>
+  p ? (p.text ?? KIND_WORDS[p.kind]()) : null;
+
+/** Up to two letters of the name, for the round mark; "?" for a sender nobody knows. */
+export const initialsOf = (name: string | undefined | null): string => {
+  const words = (name ?? '').trim().split(/\s+/u).filter(Boolean);
+  if (words.length === 0) return '?';
+  const first = [...(words[0] ?? '')][0] ?? '';
+  const last = words.length > 1 ? ([...(words[words.length - 1] ?? '')][0] ?? '') : '';
+  return (first + last).toLocaleUpperCase();
+};
+
 const ROW_FOCUS =
   'outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[color:var(--color-focus)]';
 
@@ -59,6 +88,7 @@ function Row({
   const locations = useLocations();
   const place = locations.placeFor(row.location_id);
   const held = row.identity_state === 'held_for_staff';
+  const preview = previewOf(row.last_message_preview);
   return (
     <li className="border-b border-[var(--color-line)] last:border-b-0">
       <button
@@ -73,18 +103,45 @@ function Row({
           ROW_FOCUS,
         )}
       >
-        <span className="flex items-baseline justify-between gap-3">
-          <span className="min-w-0 truncate text-[length:var(--text-base)] font-medium text-[color:var(--color-ink)]">
-            {nameOfRow(row)}
+        <span className="flex items-start gap-2.5">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-full)] bg-[var(--color-canvas)] text-[length:var(--text-xs)] font-semibold text-[color:var(--color-muted)]"
+          >
+            {initialsOf(row.contact_display_name)}
           </span>
-          {row.last_message_at ? (
-            <time
-              dateTime={row.last_message_at}
-              className="shrink-0 text-[length:var(--text-xs)] text-[color:var(--color-muted)]"
-            >
-              {formatDateTime(row.last_message_at, place)}
-            </time>
-          ) : null}
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 truncate text-[length:var(--text-base)] font-medium text-[color:var(--color-ink)]">
+                {nameOfRow(row)}
+              </span>
+              {row.last_message_at ? (
+                <time
+                  dateTime={row.last_message_at}
+                  className="shrink-0 text-[length:var(--text-xs)] text-[color:var(--color-muted)]"
+                >
+                  {formatDateTime(row.last_message_at, place)}
+                </time>
+              ) : null}
+            </span>
+            <span className="flex items-center gap-1.5 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+              <Icon icon={MessageCircle} name="MessageCircle" className="size-3.5 shrink-0" />
+              <span className="sr-only">{t('inbox.channel.whatsapp', 'WhatsApp')}</span>
+              {preview ? (
+                <span className="min-w-0 flex-1 truncate" data-part="preview">
+                  {preview}
+                </span>
+              ) : (
+                <span className="flex-1" />
+              )}
+              {row.pinned ? (
+                <>
+                  <Icon icon={Pin} name="Pin" className="size-3.5 shrink-0" />
+                  <span className="sr-only">{t('inbox.pinned', 'Pinned')}</span>
+                </>
+              ) : null}
+            </span>
+          </span>
         </span>
         <span className="flex flex-wrap gap-1">
           {row.window_open === undefined ? null : (
@@ -111,7 +168,10 @@ export function ConversationList({
   onFilter,
   selectedId,
   onChoose,
+  narrowed = false,
 }: {
+  /** a folder or a chat tag narrows the list: its empty state says so */
+  narrowed?: boolean;
   /** the read of the chosen tab (the screen holds it, because a refusal replaces the whole inbox) */
   list: ReturnType<typeof useConversations>;
   filter: Filter;
@@ -160,8 +220,12 @@ export function ConversationList({
             <EmptyStateIcon>
               <Icon icon={Inbox} name="Inbox" />
             </EmptyStateIcon>
-            <EmptyStateTitle>{EMPTY_WORDS[filter]()}</EmptyStateTitle>
-            {filter === 'all' ? (
+            <EmptyStateTitle>
+              {narrowed && filter === 'all'
+                ? t('inbox.empty.folder', 'Nothing in this folder.')
+                : EMPTY_WORDS[filter]()}
+            </EmptyStateTitle>
+            {filter === 'all' && !narrowed ? (
               <EmptyStateDescription>
                 {t('inbox.empty.hint', 'New messages from {patients} appear here.', {
                   patients: patientsWord(),

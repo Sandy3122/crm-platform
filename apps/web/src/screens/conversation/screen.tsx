@@ -27,6 +27,8 @@ import {
   useMembers,
   useMyMembership,
 } from './data';
+import { FolderColumn } from './folders';
+import type { Folder } from './inbox-data';
 import { ConversationList } from './list';
 import { Thread } from './thread';
 
@@ -74,10 +76,13 @@ function nameFromLists(
 
 function Inbox() {
   const [filter, setFilter] = useState<Filter>('all');
+  // the folder of the left column and the chat tag chosen there (M15-IX); ids in memory only, never in the address
+  const [folder, setFolder] = useState<Folder>('all');
+  const [tagId, setTagId] = useState<string | null>(null);
   // the id of the open conversation; the name is read from the current rows on every render (a picked patient arrives there)
   const [chosen, setChosen] = useState<{ id: string; name: string | null } | null>(null);
   const queryClient = useQueryClient();
-  const list = useConversations(filter);
+  const list = useConversations(filter, folder, tagId);
   // a tab is a live view: opening it reads it again, even when it was read a moment ago
   const changeFilter = useCallback(
     (next: Filter) => {
@@ -135,22 +140,27 @@ function Inbox() {
       <ListHeader title={title} />
       {online ? null : <OfflineLine />}
       <div className="flex h-[calc(100dvh-13rem)] min-h-[26rem] overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-surface)]">
-        <section
-          data-pane="list"
-          aria-label={t('inbox.pane.list', 'Conversation list')}
-          className={cn(
-            'min-w-0 flex-col md:flex md:w-80 md:shrink-0 md:border-e md:border-[var(--color-line)] lg:w-96',
-            chosen ? 'hidden' : 'flex w-full',
-          )}
+        <div
+          className={cn('min-w-0 flex-col md:flex md:flex-row', chosen ? 'hidden' : 'flex w-full md:w-auto')}
         >
-          <ConversationList
-            list={list}
-            filter={filter}
-            onFilter={changeFilter}
-            selectedId={chosen?.id ?? null}
-            onChoose={choose}
-          />
-        </section>
+          <FolderColumn folder={folder} tagId={tagId} onFolder={setFolder} onTag={setTagId} />
+          <section
+            data-pane="list"
+            aria-label={t('inbox.pane.list', 'Conversation list')}
+            className={cn(
+              'flex min-h-0 min-w-0 flex-1 flex-col md:w-80 md:flex-none md:shrink-0 md:border-e md:border-[var(--color-line)] lg:w-96',
+            )}
+          >
+            <ConversationList
+              list={list}
+              filter={filter}
+              onFilter={changeFilter}
+              selectedId={chosen?.id ?? null}
+              onChoose={choose}
+              narrowed={folder !== 'all' || tagId !== null}
+            />
+          </section>
+        </div>
         <section
           data-pane="thread"
           aria-label={t('inbox.pane.thread', 'Conversation')}
