@@ -19,3 +19,21 @@ export async function inboxReady(tx: TenantTx): Promise<boolean> {
 export async function requireInbox(tx: TenantTx): Promise<void> {
   if (!(await inboxReady(tx))) throw new ProblemError('schema_out_of_range');
 }
+
+// M15-IX group B (schema 115): internal notes and their mentions, quick replies, staff uploads and the media links. The same rule:
+// nothing reads or writes them before this answers yes; their routes answer 503 below it.
+export const NOTES_SCHEMA = 115;
+
+let notes = false;
+/** Whether the database holds schema 115. Asked once until it answers yes. */
+export async function notesReady(tx: TenantTx): Promise<boolean> {
+  if (notes) return true;
+  const r = await sql<{ v: number | null }>`select platform.schema_version() as v`.execute(tx.db);
+  notes = (r.rows[0]?.v ?? 0) >= NOTES_SCHEMA;
+  return notes;
+}
+
+/** For a route of group B: 503 schema_out_of_range below schema 115. */
+export async function requireNotes(tx: TenantTx): Promise<void> {
+  if (!(await notesReady(tx))) throw new ProblemError('schema_out_of_range');
+}
