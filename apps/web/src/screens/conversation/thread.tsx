@@ -63,6 +63,7 @@ import {
   deliveryWords,
   detachedWords,
   failedNextWords,
+  failureWords,
   isStale,
   newMessagesWords,
   patientWord,
@@ -203,7 +204,9 @@ function MessageItem({
           )}
         >
           {delivery}
-          {message.delivery_status === 'failed' ? ` ${failedNextWords()}` : null}
+          {message.delivery_status === 'failed'
+            ? ` ${[failureWords(message.delivery_error, message.delivery_failure_code), failedNextWords()].filter(Boolean).join(' ')}`
+            : null}
         </p>
       ) : null}
     </li>
@@ -827,8 +830,18 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
           </div>
         </div>
         {windowOpen || detached ? null : (
-          <p id={reasonId} className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
-            {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
+          <p className="flex flex-wrap items-center gap-x-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+            <span id={reasonId}>
+              {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
+            </span>
+            <Button
+              variant="link"
+              size="sm"
+              className="h-auto px-0"
+              onPress={() => setTemplates({ reason: null })}
+            >
+              {t('inbox.composer.chooseTemplate', 'Choose a template')}
+            </Button>
           </p>
         )}
       </form>
@@ -840,6 +853,8 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
             reason={templates.reason}
             optedOut={thread.opted_out === true}
             detached={detached}
+            contactId={thread.contact_id}
+            locationName={locations.nameOf(thread.location_id)}
             send={(body) => reply(body)}
             onClose={() => setTemplates(null)}
           />
