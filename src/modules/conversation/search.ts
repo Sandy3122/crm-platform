@@ -30,8 +30,11 @@ export interface InboxSearchQuery {
   locations: 'all' | string[];
   /** the caller's `contacts.view` reach: a name or a phone of the Contact matches only there */
   contactLocations: 'all' | string[];
-  /** message text too: a staff member only */
-  messageText: boolean;
+  /**
+   * where message text is searched too: a staff member only (a service client: `[]`). With the business's preview on, every
+   * Location of `locations`; with it off, only where the caller may read message bodies (PADR-109 point 5)
+   */
+  textLocations: 'all' | string[];
   /** the oldest message arrival the text scan reads (the platform clock's now less the window) */
   since: Date;
   minChars: number;
@@ -88,13 +91,21 @@ export async function searchConversations(tx: TenantTx, q: InboxSearchQuery): Pr
                 where k.id = c.contact_id and k.status = 'active' and ${within(sql.ref('k.location_id'), contacts)}
                   and p.kind = 'phone' and regexp_replace(p.value, '[^0-9]', '', 'g') like ${`%${digits}%`})`
             : sql<boolean>`false`
-        } or exists (select 1 from inbound.whatsapp_conversation w
+        } or (${
+          // the chat's WhatsApp number: for a chat with no Contact yet, or a Contact the caller may see (else a number could
+          // be guessed digit by digit through chats of Contacts the caller may not see)
+          byContact
+            ? sql<boolean>`c.contact_id is null or exists (select 1 from contact.contact k
+                 where k.id = c.contact_id and ${within(sql.ref('k.location_id'), contacts)})`
+            : sql<boolean>`c.contact_id is null`
+        }) and exists (select 1 from inbound.whatsapp_conversation w
                 where w.conversation_id = c.id and regexp_replace(w.contact_wa_id, '[^0-9]', '', 'g') like ${`%${digits}%`}))`;
   // message text of the window, through the arrival index (tenant_id, conversation_id, created_at, id): one chat at a time
-  const textMatch = q.messageText
-    ? sql<boolean>`exists (select 1 from conversation.message_stub m
+  const textMatch =
+    q.textLocations === 'all' || q.textLocations.length > 0
+      ? sql<boolean>`${within(sql.ref('c.location_id'), q.textLocations)} and exists (select 1 from conversation.message_stub m
          where m.conversation_id = c.id and m.created_at >= ${q.since} and m.body ilike ${pattern})`
-    : sql<boolean>`false`;
+      : sql<boolean>`false`;
 
   await sql`select pg_catalog.set_config('statement_timeout', ${String(SEARCH_STATEMENT_TIMEOUT_MS)}, true)`.execute(
     tx.db,

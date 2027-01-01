@@ -130,6 +130,21 @@ export function bodiesVisibleTo(grants: Grants, locationId: string): boolean {
   return BODY_PERMISSIONS.some((p) => grants.has(p, locationId));
 }
 
+/**
+ * M15-IX-5: where a staff member's search reads message text. The preview on (the default), every chat they see in the list
+ * (PADR-109, owner 2027-01-01); the business turned it off, only the Locations where they may read message bodies.
+ */
+async function textReach(p: PipelineContext, grants: Grants): Promise<'all' | string[]> {
+  if (await previewOn(p.tx)) return 'all';
+  const ids = new Set<string>();
+  for (const perm of BODY_PERMISSIONS) {
+    const r = grants.locations(perm);
+    if (r === 'all') return 'all';
+    if (r !== 'none') for (const id of r.locationIds) ids.add(id);
+  }
+  return [...ids];
+}
+
 const firstTouchSchema = {
   type: 'object',
   properties: {
@@ -828,6 +843,7 @@ export function registerConversationRoutes(
       schema: {
         body: {
           type: 'object',
+          additionalProperties: false,
           required: ['text'],
           properties: {
             text: { type: 'string', maxLength: SEARCH_TEXT_MAX },
@@ -859,7 +875,7 @@ export function registerConversationRoutes(
             locations: await locationsOf(p),
             contactLocations:
               contactReach === 'all' ? 'all' : contactReach === 'none' ? [] : contactReach.locationIds,
-            messageText: staff,
+            textLocations: staff ? await textReach(p, grants) : [],
             since,
             minChars: limits.minChars,
             ...(before ? { before } : {}),
@@ -868,6 +884,8 @@ export function registerConversationRoutes(
         } catch (e) {
           const code = (e as { code?: unknown } | null)?.code;
           telemetry?.failed('text', clock.now().getTime() - started, code === '57014' ? 'timeout' : 'error');
+          // a search stopped at the statement limit is the retryable "Service not ready", never a 500 (no new code)
+          if (code === '57014') throw new ProblemError('database_unavailable', undefined, 5);
           throw e;
         }
         const page = hits.slice(0, limit);
