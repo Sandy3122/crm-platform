@@ -19,6 +19,13 @@ import type { SecretStore } from '../secrets/index.ts';
 import { SecretError } from '../secrets/index.ts';
 import { MessagingError } from './errors.ts';
 import { parseGallaboxTime } from './gallabox-inbound.ts';
+import {
+  makeShape,
+  type TemplateHeader,
+  type TemplateShape,
+  type TemplateUnsupported,
+  variablesIn,
+} from './template-shape.ts';
 import type {
   ChannelCapabilities,
   ChannelHealth,
@@ -90,6 +97,50 @@ const CATEGORY: ReadonlyMap<string, TemplateCategory> = new Map([
   ['MARKETING', 'MARKETING'],
   ['AUTHENTICATION', 'AUTHENTICATION'],
 ]);
+const HEADER_FORMAT: ReadonlyMap<string, TemplateHeader> = new Map([
+  ['TEXT', 'text'],
+  ['IMAGE', 'image'],
+  ['VIDEO', 'video'],
+  ['DOCUMENT', 'document'],
+]);
+/** Buttons a template send needs no value for: a quick reply (its payload is optional), a call, a fixed link. */
+const PLAIN_BUTTONS: ReadonlySet<string> = new Set(['QUICK_REPLY', 'PHONE_NUMBER', 'URL']);
+
+/**
+ * M15-TPL-SEND: a listed template's body, variables and header, from its `components` (Gallabox's template record,
+ * Postman collection "List WhatsApp Templates", read 2027-01-02). The variables are read from the body text itself, the
+ * names Gallabox keys `bodyValues` by (its `variables` field lists the same names). A template whose send would need
+ * more than body values (a media header file, a header variable, a button with a value, a carousel) is marked so staff
+ * are told before WhatsApp refuses it. Undefined when the record carries no body.
+ */
+function shapeOf(raw: Obj): TemplateShape | undefined {
+  if (!Array.isArray(raw.components)) return undefined;
+  let body: string | undefined;
+  let header: TemplateHeader = 'none';
+  let unsupported: TemplateUnsupported | null = null;
+  const mark = (why: TemplateUnsupported) => {
+    unsupported ??= why;
+  };
+  for (const c of raw.components) {
+    if (!isObj(c)) continue;
+    const type = (str(c.type) ?? '').toUpperCase();
+    if (type === 'BODY') body = typeof c.text === 'string' ? c.text : body;
+    else if (type === 'HEADER') {
+      header = HEADER_FORMAT.get((str(c.format) ?? 'TEXT').toUpperCase()) ?? 'other';
+      if (header !== 'text') mark('media_header');
+      else if (typeof c.text === 'string' && variablesIn(c.text).length > 0) mark('header_variable');
+    } else if (type === 'BUTTONS') {
+      const buttons = Array.isArray(c.buttons) ? c.buttons : [];
+      for (const b of buttons) {
+        const kind = isObj(b) ? (str(b.type) ?? '').toUpperCase() : '';
+        const url = isObj(b) && typeof b.url === 'string' ? b.url : '';
+        if (!PLAIN_BUTTONS.has(kind) || variablesIn(url).length > 0) mark('buttons');
+      }
+    } else if (type !== 'FOOTER') mark('layout');
+  }
+  return makeShape({ body, header, sample: raw.isSystemTemplate === true, unsupported });
+}
+
 const TEMPLATE_STATUS: ReadonlyMap<string, TemplateStatus> = new Map([
   ['approved', 'APPROVED'],
   ['pending', 'PENDING'],
@@ -293,6 +344,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
     const channelId = str(raw.channelId) ?? str(nestedChannel?.id) ?? str(nestedChannel?._id);
     const accountId = str(raw.accountId) ?? str(nestedChannel?.accountId) ?? str(nestedAccount?.id);
     if (!id || !name || !language) return undefined;
+    const shape = shapeOf(raw);
     return {
       channelId,
       accountId,
@@ -302,6 +354,7 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         language,
         category: CATEGORY.get((str(raw.category) ?? '').toUpperCase()) ?? 'UNKNOWN',
         status: TEMPLATE_STATUS.get((str(raw.status) ?? '').toLowerCase()) ?? 'UNKNOWN',
+        ...(shape ? { shape } : {}),
       },
     };
   }
@@ -436,6 +489,11 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
       } else {
         const t = request.content;
         if (t.templateName.length === 0) throw new MessagingError('invalid_request');
+        // bodyValues are keyed by the template's variable NAMES ({{variable_1}} -> variable_1), never by position unless
+        // the template itself says {{1}}. An empty value is refused here, before any call: Gallabox accepts it and
+        // WhatsApp then fails the message (132000), which staff would only learn from a later status event.
+        if (Object.entries(t.bodyValues).some(([k, v]) => k.length === 0 || v.trim().length === 0))
+          throw new MessagingError('invalid_request');
         // Gallabox addresses a template by name alone; the language is checked against the registry by the send path
         const buttons = t.buttonPayloads ?? [];
         if (buttons.some((b) => b.length === 0 || b.length > BUTTON_PAYLOAD_MAX))
