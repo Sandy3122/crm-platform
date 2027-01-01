@@ -1301,8 +1301,11 @@ export function registerConversationRoutes(
         staleAs412(reply, async () => {
           const r = await pipeline.runWrite(req, async (p) => {
             const cur = await manageable(p, req, req.params.id);
-            const body = read(req.body);
+            // the precondition before the body (428, then 412, then 400), as every other versioned write; `act` checks
+            // the version again under its row lock
             const expectedVersion = ifMatch(req);
+            if (cur.version !== expectedVersion) throw new StaleConversationVersion(cur.version);
+            const body = read(req.body);
             const rec = await act(ctxOf(req, p), cur, expectedVersion, body);
             return { status: 200, body: { id: rec.id, version: rec.version } };
           });
