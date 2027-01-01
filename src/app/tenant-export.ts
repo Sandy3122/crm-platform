@@ -18,7 +18,13 @@ import {
   contactSearchRebuildKind,
   enqueueContactSearchRebuild,
 } from '../modules/contact/index.ts';
-import { conversationExportSources, conversationRestoreSinks } from '../modules/conversation/index.ts';
+import {
+  conversationExportSources,
+  conversationRestoreSinks,
+  PREVIEW_KEY,
+  PREVIEW_TEMPLATE,
+  previewParameters,
+} from '../modules/conversation/index.ts';
 import { dealExportSources, dealRestoreSinks } from '../modules/deal/index.ts';
 import {
   enqueueInquirySearchRebuild,
@@ -197,6 +203,8 @@ export function registerTenantRestore(keys?: FingerprintKeys): void {
     },
     // M15-S7: whether a new WhatsApp chat makes a lead
     { key: CHAT_LEADS_KEY, catalogue: chatLeadsParameters, template: CHAT_LEADS_TEMPLATE },
+    // M15-IX: whether the inbox list shows the last message
+    { key: PREVIEW_KEY, catalogue: previewParameters, template: PREVIEW_TEMPLATE },
   ]);
   useOutboxDiscard(deleteOutboxRows); // M12-02a: a move ends the source's unsent messages
 }

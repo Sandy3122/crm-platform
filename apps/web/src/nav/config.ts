@@ -371,6 +371,14 @@ export const NAV: NavItem[] = [
         ],
       },
       {
+        id: 'inbox-settings',
+        label: m('nav.inboxSettings', 'Inbox'),
+        icon: Settings,
+        iconName: 'Settings',
+        path: 'inbox',
+        children: [page('inbox-setup', 'setup', m('nav.inboxSetup', 'Inbox setup'), 'conversations.view')],
+      },
+      {
         id: 'data',
         label: m('nav.data', 'Data'),
         icon: Settings,

@@ -108,6 +108,26 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
       'inquiry.first_touch.ad_name',
     ],
   },
+  {
+    // M15-IX group A, for now: this build still runs on schema 108 and up, which has none of these, and the export names its
+    // tables and columns, so carrying them would fail every export there. They join the export in the change that moves
+    // SUPPORTED_SCHEMA.min to 114.
+    code: 'inbox_setup',
+    what:
+      "the inbox's teams and their members, the team a conversation was given to, each person's pinned conversations, the " +
+      'chat tags and the tags on conversations, the automatic sharing of new chats per Location and who is available for it',
+    tables: [
+      'conversation.team',
+      'conversation.team_member',
+      'conversation.conversation_pin',
+      'conversation.chat_tag',
+      'conversation.conversation_tag',
+      'conversation.auto_assign_rule',
+      'conversation.agent_availability',
+      'conversation.auto_assign_turn',
+    ],
+    columns: ['conversation.conversation.assignee_team_id'],
+  },
 ];
 
 /** What the export carries today and did not carry before format `since`. */

@@ -15,5 +15,14 @@ export function registerConversationPermissions(catalogue: PermissionCatalogue):
     module: 'conversations',
     description: 'Create and change conversations and log messages on them',
   });
+  // M15-IX (owner 2027-01-01): the inbox's set-up for the whole business: teams and their members, chat tags, the automatic
+  // sharing of new chats and the message preview. The Tenant admin role picks it up through its top-up (admin-role.ts), the
+  // Clinic admin template holds it (a new wave of TEMPLATE_TOP_UPS for businesses made before); a business admin gives it to
+  // another role on the Roles screen.
+  catalogue.register({
+    key: 'inbox.manage',
+    module: 'conversations',
+    description: 'Set up the inbox: teams, chat tags, automatic sharing and the message preview',
+  });
   return catalogue;
 }

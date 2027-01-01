@@ -13,7 +13,9 @@
 //
 //  GET /v1/conversations                          schema ConversationPage {data: Conversation[], next_cursor}
 //     query: limit (1..200, default 50), cursor, and the new booleans mine, unassigned, held, needs_reply (true = apply)
-//     (existing query params keep working). Filters combine with AND. No totals, never message text.
+//     (existing query params keep working). Filters combine with AND. No totals. Message text only as the row's
+//     `last_message_preview` (PADR-109, owner 2027-01-01): for every caller who sees the row while the business switch is on,
+//     never in the read of one thread's row.
 //     Conversation row = the existing fields plus: assignee_membership_id (string|null), last_message_at,
 //     last_message_direction ('inbound'|'outbound'), window_open (bool), window_expires_at, opted_out (bool),
 //     needs_reply (bool: last message inbound and status open), contact_display_name (OMITTED, not null, without
@@ -560,7 +562,7 @@ describe('list: filters, row fields, paging', () => {
     expect(await listIds(w.agent, '?unassigned=true')).toContain(x);
   });
 
-  it('a row carries ids, channel, identity state, assignee, last message, window, opt-out and needs-reply, and NEVER message text', async () => {
+  it('a row carries ids, channel, identity state, assignee, last message, window, opt-out and needs-reply, and the preview text for every caller who sees the row', async () => {
     const c = await get(w.agent, '/v1/conversations');
     const page = json(c, 200);
     validate('ConversationPage', page);
@@ -583,10 +585,69 @@ describe('list: filters, row fields, paging', () => {
     });
     expect(page.data.find((r: Json) => r.id === T5).needs_reply).toBe(false);
     expect(page.data.find((r: Json) => r.id === T3).identity_state).toBe('held_for_staff');
-    // no message text anywhere in the list, for the caller who may read bodies
-    for (const text of [texts.t1, texts.t2, 'Rosewood-answer']) expect(c.body).not.toContain(text);
+    // the preview: the newest message by arrival, text included, and nothing that looks like a message body field
+    expect(row.last_message_preview).toEqual({ kind: 'text', text: texts.t1 });
+    expect(page.data.find((r: Json) => r.id === T4).last_message_preview).toEqual({
+      kind: 'text',
+      text: 'Rosewood-answer',
+    });
     expect(c.body).not.toMatch(/"body"/);
     expect(page).not.toHaveProperty('total');
+    // the same for a caller WITHOUT the body permission (viewer) and one without even contacts.view (blind)
+    for (const who of [w.viewer, w.blind]) {
+      const seen = json(await get(who, '/v1/conversations'), 200);
+      expect(seen.data.find((r: Json) => r.id === T1).last_message_preview).toEqual({
+        kind: 'text',
+        text: texts.t1,
+      });
+    }
+  });
+
+  it('the read of ONE thread never carries the preview or the text, for the caller who may read bodies too; a caller who does not see the thread gets a 404 with nothing', async () => {
+    for (const who of [w.agent, w.viewer]) {
+      const one = await get(who, `/v1/conversations/${T1}`);
+      expect(one.status).toBe(200);
+      expect(JSON.parse(one.body)).not.toHaveProperty('last_message_preview');
+      expect(one.body).not.toContain(texts.t1);
+    }
+    const hidden = await get(w.elsewhere, `/v1/conversations/${T1}`);
+    expect(hidden.status).toBe(404);
+    expect(hidden.body).not.toContain(texts.t1);
+    // the list of a caller whose Locations exclude the chat carries no row and no text
+    const theirs = await get(w.elsewhere, '/v1/conversations');
+    expect(theirs.body).not.toContain(texts.t1);
+  });
+
+  it('switched off by the business (inbox.manage), no list row carries a preview or any message text; only that business', async () => {
+    const pw = await newWorld('Inbox preview off');
+    const keep = await newWorld('Inbox preview kept');
+    const manager = await staff(pw.tenantId, [...FULL, 'inbox.manage'], 'inboxmgr');
+    const th = await freshThread(pw, { text: 'Preview-switch-Walnut' });
+    const kept = await freshThread(keep, { text: 'Preview-kept-Walnut' });
+    // control: on by default, so the text is in the list before the switch
+    expect(json(await get(pw.agent, '/v1/conversations'), 200).data[0].last_message_preview.text).toBe(
+      'Preview-switch-Walnut',
+    );
+    // a caller without inbox.manage cannot switch it
+    expect(
+      (await call(pw.agent.cookie, 'PUT', '/v1/inbox/settings/message-preview', { message_preview: false }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await call(manager.cookie, 'PUT', '/v1/inbox/settings/message-preview', { message_preview: false }))
+        .status,
+    ).toBe(200);
+    for (const who of [pw.agent, pw.viewer]) {
+      const off = await get(who, '/v1/conversations');
+      expect(JSON.parse(off.body).data.find((r: Json) => r.id === th.id)).not.toHaveProperty(
+        'last_message_preview',
+      );
+      expect(off.body).not.toContain('Preview-switch-Walnut');
+    }
+    const other = json(await get(keep.agent, '/v1/conversations'), 200);
+    expect(other.data.find((r: Json) => r.id === kept.id).last_message_preview.text).toBe(
+      'Preview-kept-Walnut',
+    );
   });
 
   it('the Contact display name is present with contacts.view and OMITTED (not null) without it; a held thread has none', async () => {
@@ -1365,6 +1426,9 @@ describe('no personal data in URLs, logs, audit, change feed or work items', () 
     json(await assign(w.agent, th.id, w.agent2.membershipId), 200);
     await get(w.agent, `/v1/conversations/${th.id}/messages?order=newest`);
     await get(w.agent, '/v1/conversations?mine=true');
+    // the unfiltered list now carries the preview text (PADR-109): the text goes to the response only, never to an audit row
+    const previewed = await get(w.agent, '/v1/conversations');
+    expect(previewed.body).toContain('Privacy-answer-Walnut'); // the newest message of the thread
     await drain(sendPool);
     needles.add('Privacy-answer-Walnut');
     // needles shorter than 6 characters match inside any encoded cursor by chance: they are not strong evidence

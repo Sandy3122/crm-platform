@@ -2,6 +2,8 @@
 // person (linked to a Contact, held for staff, or detached by an erasure) and their logged message stubs. No channel
 // logic and no sending (M4). Other modules use these, never the tables.
 
+// M15-IX: the automatic sharing of new chats (the worker passes the real alert)
+export { AUTO_ASSIGN_KIND, autoAssignAlert, autoAssignConversation } from './auto-assign.ts';
 // M16-06: the 90-day deletion of a thread's click ids (the API registers the kind, the worker arms and runs it)
 export {
   CHAT_CLICK_ID_PURGE_KIND,
@@ -51,8 +53,16 @@ export {
 // M11-11: this module's entity types in the tenant export (the composition root hands them to the export kind)
 export { conversationExportSources, conversationRestoreSinks } from './export-sources.ts';
 export { conversationFeedRules } from './feed-rules.ts';
+export {
+  PREVIEW_KEY,
+  PREVIEW_TEMPLATE,
+  previewParameters,
+  RELEASED_ACTION,
+  releaseChatsOf,
+} from './inbox.ts';
 export { registerConversationPermissions } from './permissions.ts';
 export { unresolvedIdentityQueue } from './queues.ts';
+export { inboxReady } from './ready.ts';
 export { bodiesVisibleTo, type ConversationRouteDeps, registerConversationRoutes } from './routes.ts';
 // M15-S7: the label of a lead made from a chat looks for an earlier chat of the same website visitor
 export { earlierChatOfVisitor } from './visit.ts';

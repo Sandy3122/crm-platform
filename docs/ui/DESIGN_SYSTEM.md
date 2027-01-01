@@ -103,7 +103,7 @@ motion. No entrance animations, parallax or decorative motion.
   in place with explicit Save; version conflicts (412) explained with "reload and reapply".
 - **Forms**: labels above inputs, help text under, errors under the field in words that say how to fix it; client
   validation derived from the OpenAPI schema; the server's answer is final.
-- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07, M9-09, M12-15, M16-07, M16-08d and M16-12b): only
+- **Confirming an action** (owner decision 2026-11-12; list extended at M3-13, M4-10, M6-04a, M7-14, 2026-12-07, M9-09, M12-15, M16-07, M16-08d, M16-12b and M15-IX): only
   these actions ask first. The list is the set of screens that open `ConfirmDialog`; a new one is added here in the
   same change.
   - unlink a company, close a deal, cancel an activity;
@@ -118,7 +118,8 @@ motion. No entrance animations, parallax or decorative motion.
   - archive an automation (it stops for good and its waiting runs end; the main button is the red one);
   - archive a custom field (it cannot be turned back on; the main button is the red one; it names the automations that use it);
   - delete a setting through the one Delete dialog (M15-DEL-UI, PADR-107): Locations, automations, stages, sources, lost reasons,
-    Referrers, products, custom fields and their choices, and tags. Nothing uses it: a plain confirm that says it cannot be undone.
+    Referrers, products, custom fields and their choices, tags, and inbox teams (M15-IX; chats shared with the team leave it, a
+    Location whose automatic sharing names the team blocks). Nothing uses it: a plain confirm that says it cannot be undone.
     Records use it: the counts per kind, a replacement of the same kind and "Move and delete". A blocker (future bookings, a live
     automation, Unite, WhatsApp) is listed with what to do and turns the action off; warnings never do. The red button;
   - retire a stage that an automation uses (M16-08d B6): the dialog appears only then, names the automations (or says that running ones may use it) and offers "Retire anyway"; it is a warning, never a block, and a stage nothing uses is retired at once as before;

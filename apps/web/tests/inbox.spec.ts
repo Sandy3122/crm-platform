@@ -7,17 +7,19 @@
 //  Page      route /inbox; main has a level-1 heading "Inbox". Two panes, marked with the hooks `data-pane="list"` (region
 //            "Conversation list") and `data-pane="thread"` (region "Conversation"). The list stays on the inline-start
 //            side in both directions (so it is on the right in Arabic). At 375 px one pane shows at a time.
-//  Filters   a tablist "Conversation filters" with tabs Mine, Unassigned, Held, Needs reply, All (All is selected on
-//            load and sends no filter; the others send ?mine=true, ?unassigned=true, ?held=true, ?needs_reply=true and
-//            no other of the four).
+//  Filters   ONE set (M15-IX review): the folder column, a listbox "Folders" with options All chats, Unassigned, Assigned
+//            to me, Needs reply, Held, Mentions, Pinned, Open, Resolved, then the live chat tags (All chats is selected on
+//            load and sends no filter; Held and Needs reply send ?held=true and ?needs_reply=true, the other folders
+//            ?folder=<code>, a tag ?tag_id=). While a thread is open on a narrower screen the column folds into a menu
+//            "Folders" behind the button [data-action="folder-menu"] at the top of the list pane (chooseFolder).
 //  List      list "Conversations"; a row is ONE button whose name starts with the person ("Test Contact One", or "Unknown
 //            sender" when the API omits the name); the selected row has aria-current="true". A row shows a <time
 //            datetime=last_message_at> and the badges "Window open" | "Window closed", "Opted out of marketing", "Held",
 //            "Needs reply". A row NEVER shows message text and the list never reads messages. Button "Load more" while
 //            next_cursor is given (the same filter is sent with the cursor).
-//  States    [data-state="loading"] (skeleton), [data-state="empty"] with the text of the tab: Mine "No conversations
-//            assigned to you.", Unassigned "No unassigned conversations.", Held "No held conversations.", Needs reply
-//            "Nothing needs a reply.", All "No conversations yet."; [data-state="error"] "Conversations could not be
+//  States    [data-state="loading"] (skeleton), [data-state="empty"] with the text of the folder: Assigned to me "No
+//            conversations assigned to you.", Unassigned "No unassigned conversations.", Held "No held conversations.",
+//            Needs reply "Nothing needs a reply.", All chats "No conversations yet."; [data-state="error"] "Conversations could not be
 //            loaded." with a button "Try again"; [data-state="not-permitted"] "You do not have access to the inbox."
 //            (for 403 AND 404); [data-state="offline"] "You are offline. The inbox needs a connection." when the browser
 //            is offline.
@@ -38,7 +40,7 @@
 //            right now", no_connection "WhatsApp is not connected". The API gives no template variables, so the picker
 //            sends body_values: {} (a contract gap, see the report).
 //  Assign    buttons "Assign to me" (an unassigned thread), "Unassign" (an assigned one), "Assign to…" (a menu of the
-//            members from GET /v1/members, items named by e-mail). If-Match is the thread's ETag. 412 and 428 say
+//            people from GET /v1/conversations/{id}/assignable, items named by their display_name: no members.manage needed). If-Match is the thread's ETag. 412 and 428 say
 //            "Someone else changed this conversation" and read the thread again.
 //  Status    buttons "Resolve" (an open thread) and "Reopen" (a closed one), If-Match, no body.
 //  Badges    "Opted out of marketing" in the thread when opted_out. Region "First contact" with the referral headline
@@ -56,12 +58,15 @@
 //  Hooks     data-action="send-template" (the "Send a template" button), data-action="pick-patient", data-action="book-visit";
 //            used by the right-to-left specs, which must not depend on English words.
 import type { Page } from '@playwright/test';
-import { expect, expectWrite, SESSION, test } from './fixtures';
+import { byMethod, expect, expectWrite, recordWrites, SESSION, test } from './fixtures';
 import { storageText } from './support/forms';
 import {
   badRequest,
+  chooseFolder,
   COLLEAGUE,
   expectInboxWrite,
+  folderColumn,
+  folderOption,
   indexedDbText,
   inboxScene,
   listPane,
@@ -70,9 +75,10 @@ import {
   openInbox,
   threadPane,
   type SceneOpts,
+  TAG_FOLLOW_UP,
 } from './support/inbox';
 import { scenarioWindowText } from './support/inbox-text';
-import { conversation, heldConversation, id, inboxId, INBOX_NOW, json, message, paged, refuse, slow, template } from './support/synthetic';
+import { conversation, heldConversation, id, inboxId, INBOX_NOW, json, message, mockApi, page1, paged, refuse, slow, template } from './support/synthetic';
 
 const C1 = inboxId('conversation', 1);
 const THREAD = `/v1/conversations/${C1}`;
@@ -96,32 +102,34 @@ const send = (page: Page) => threadPane(page).getByRole('button', { name: 'Send'
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name });
 
 test.describe('the list: filters and rows', () => {
-  test('the five tabs exist, All is selected on load and asks for no filter', async ({ browser }) => {
+  test('the folders exist, All chats is selected on load and asks for no filter; there are no filter tabs', async ({ browser }) => {
     const { page, s } = await load(browser);
-    const tabs = page.getByRole('tablist', { name: 'Conversation filters' }).getByRole('tab');
-    await expect(tabs).toHaveText(['Mine', 'Unassigned', 'Held', 'Needs reply', 'All']);
-    await expect(page.getByRole('tab', { name: 'All', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(folderColumn(page).locator('[data-folder]')).toHaveText([
+      /^All chats/, /^Unassigned/, /^Assigned to me/, /^Needs reply/, /^Held/, /^Mentions/, /^Pinned/, /^Open/, /^Resolved/,
+    ]);
+    await expect(folderOption(page, 'All chats')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab')).toHaveCount(0); // one set of filters, not two
     await expect(listPane(page).getByRole('list', { name: 'Conversations' }).getByRole('listitem')).toHaveCount(2);
     const first = s.list.urls[0];
-    for (const k of ['mine', 'unassigned', 'held', 'needs_reply']) expect(first?.searchParams.has(k), `no ${k} on All`).toBe(false);
+    for (const k of ['mine', 'unassigned', 'held', 'needs_reply', 'folder']) expect(first?.searchParams.has(k), `no ${k} on All chats`).toBe(false);
   });
 
-  for (const [tab, param] of [
-    ['Mine', 'mine'],
-    ['Unassigned', 'unassigned'],
-    ['Held', 'held'],
-    ['Needs reply', 'needs_reply'],
+  for (const [name, param, value] of [
+    ['Assigned to me', 'folder', 'mine'],
+    ['Unassigned', 'folder', 'unassigned'],
+    ['Held', 'held', 'true'],
+    ['Needs reply', 'needs_reply', 'true'],
   ] as const) {
-    test(`the ${tab} tab asks for ?${param}=true and for no other filter`, async ({ browser }) => {
+    test(`the ${name} folder asks for ?${param}=${value} and for no other filter`, async ({ browser }) => {
       const { page, s } = await load(browser);
-      await page.getByRole('tab', { name: tab, exact: true }).click();
-      await expect(page.getByRole('tab', { name: tab, exact: true })).toHaveAttribute('aria-selected', 'true');
-      await expect.poll(() => s.list.urls.at(-1)?.searchParams.get(param)).toBe('true');
+      await folderOption(page, name).click();
+      await expect(folderOption(page, name)).toHaveAttribute('aria-selected', 'true');
+      await expect.poll(() => s.list.urls.at(-1)?.searchParams.get(param)).toBe(value);
       const last = s.list.urls.at(-1);
-      for (const other of ['mine', 'unassigned', 'held', 'needs_reply'].filter((k) => k !== param)) {
-        expect(last?.searchParams.has(other), `${other} is not sent on ${tab}`).toBe(false);
+      for (const other of ['mine', 'unassigned', 'held', 'needs_reply', 'folder'].filter((k) => k !== param)) {
+        expect(last?.searchParams.has(other), `${other} is not sent on ${name}`).toBe(false);
       }
-      await page.getByRole('tab', { name: 'All', exact: true }).click();
+      await folderOption(page, 'All chats').click();
       await expect.poll(() => s.list.urls.at(-1)?.searchParams.has(param)).toBe(false);
     });
   }
@@ -149,25 +157,26 @@ test.describe('the list: filters and rows', () => {
     expect(s.messages.urls, 'the list never reads messages').toHaveLength(0);
   });
 
-  test('an empty state per tab says what is empty, and the rows are there on All', async ({ browser }) => {
+  test('an empty state per folder says what is empty, the list pane names the folder, and the rows are there on All chats', async ({ browser }) => {
     const rows = [conversation(1, { assignee_membership_id: COLLEAGUE, needs_reply: false })];
     const { page } = await load(browser, { rows });
-    for (const [tab, text] of [
-      ['Mine', 'No conversations assigned to you.'],
+    for (const [name, text] of [
+      ['Assigned to me', 'No conversations assigned to you.'],
       ['Unassigned', 'No unassigned conversations.'],
       ['Held', 'No held conversations.'],
       ['Needs reply', 'Nothing needs a reply.'],
     ] as const) {
-      await page.getByRole('tab', { name: tab, exact: true }).click();
+      await folderOption(page, name).click();
       await expect(page.locator('[data-state="empty"]')).toContainText(text);
+      await expect(listPane(page).getByRole('heading', { name, level: 2 })).toBeVisible();
       await expect(listPane(page).getByRole('button')).toHaveCount(0);
     }
-    await page.getByRole('tab', { name: 'All', exact: true }).click();
+    await folderOption(page, 'All chats').click();
     await expect(row(page, 'Test Contact One')).toBeVisible();
     await expect(page.locator('[data-state="empty"]')).toHaveCount(0);
   });
 
-  test('no conversations at all: the All tab says "No conversations yet."', async ({ browser }) => {
+  test('no conversations at all: All chats says "No conversations yet."', async ({ browser }) => {
     const { page } = await load(browser, { rows: [] });
     await expect(page.locator('[data-state="empty"]')).toContainText('No conversations yet.');
   });
@@ -204,7 +213,7 @@ test.describe('the list: filters and rows', () => {
       await s.install(page, { '/v1/conversations': refuse(status, status === 403 ? 'forbidden' : 'not_found', 'x') });
       await page.goto('/inbox');
       await expect(page.locator('[data-state="not-permitted"]')).toContainText('You do not have access to the inbox.');
-      await expect(page.getByRole('tab')).toHaveCount(0);
+      await expect(folderColumn(page)).toHaveCount(0);
     });
   }
 
@@ -228,7 +237,7 @@ test.describe('the list: filters and rows', () => {
       },
     });
     await page.goto('/inbox');
-    await page.getByRole('tab', { name: 'Needs reply', exact: true }).click();
+    await folderOption(page, 'Needs reply').click();
     await expect(row(page, 'Test Contact One')).toBeVisible();
     await expect(row(page, 'Test Contact Two')).toHaveCount(0);
     await listPane(page).getByRole('button', { name: 'Load more' }).click();
@@ -447,11 +456,13 @@ test.describe('the thread: reading, the window, the composer', () => {
 });
 
 test.describe('assignment, resolve and reopen', () => {
-  test('Assign to… lists the members and assigns with If-Match and the exact body, then reads the thread again', async ({ browser }) => {
+  test('Assign to… lists the people of the thread\'s assignable read (GET /v1/members is refused for this caller) and assigns with If-Match and the exact body, then reads the thread again', async ({ browser }) => {
     const { page, s } = await load(browser);
     await openThread(page);
     const reads = s.detailReads.length;
     await threadPane(page).getByRole('button', { name: 'Assign to…' }).click();
+    // the menu came from the thread's own assignable route, for this thread, and the member list was never needed
+    await expect.poll(() => s.assignable.urls.map((u) => u.pathname)).toContain(`${THREAD}/assignable`);
     await page.getByRole('menuitem', { name: 'test.colleague@example.invalid' }).click();
     expect(s.assign.sent).toHaveLength(1);
     expectInboxWrite(s.assign.sent[0], { path: `${THREAD}/assign`, ifMatch: '"1"', body: { membership_id: COLLEAGUE } });
@@ -711,7 +722,7 @@ test.describe('privacy: nothing about a person is in the address, the title or t
   const DRAFT = 'quokka-draft';
   const bodies = () => [message(3, { body: `${MARK} three` }), message(2, { direction: 'outbound', body: `${MARK} two` }), message(1, { body: `${MARK} one` })];
   const older = [message(9, { body: `${MARK} older`, sent_at: minutes(-500) })];
-  const ALLOWED_KEYS = new Set(['limit', 'cursor', 'mine', 'unassigned', 'held', 'needs_reply', 'order', 'status', 'channel', 'identity_state', 'contact_id', 'location_id']);
+  const ALLOWED_KEYS = new Set(['limit', 'cursor', 'mine', 'unassigned', 'held', 'needs_reply', 'folder', 'tag_id', 'order', 'status', 'channel', 'identity_state', 'contact_id', 'location_id']);
 
   async function assertClean(page: Page, requested: string[]) {
     expect(page.url()).not.toMatch(/Test|zebra|quokka|9715000|Contact/i);
@@ -738,8 +749,8 @@ test.describe('privacy: nothing about a person is in the address, the title or t
     await threadPane(page).getByRole('button', { name: 'Load earlier messages' }).click();
     await expect(threadPane(page)).toContainText(`${MARK} older`);
     await composer(page).fill(DRAFT);
-    await page.getByRole('tab', { name: 'Mine', exact: true }).click();
-    await page.getByRole('tab', { name: 'All', exact: true }).click();
+    await chooseFolder(page, 'Assigned to me'); // a thread is open at 1280 px: the compact folder menu
+    await chooseFolder(page, 'All chats');
     await assertClean(page, requested);
     expect(requested.length).toBeGreaterThan(3); // the check saw real traffic
   });
@@ -797,10 +808,10 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await expect(threadPane(page).getByRole('heading', { name: 'Unknown sender' })).toHaveCount(0);
   });
 
-  test('picking the patient from the Held tab: the row leaves that tab, the heading still gets the name', async ({ browser }) => {
+  test('picking the patient from the Held folder: the row leaves that folder, the heading still gets the name', async ({ browser }) => {
     const { page, s } = await load(browser, { rows: [heldConversation(9), conversation(2)] });
-    await page.getByRole('tab', { name: 'All', exact: true }).click(); // All is read once, so its rows are in memory
-    await page.getByRole('tab', { name: 'Held', exact: true }).click();
+    // All chats is read on load, so its rows are in memory
+    await folderOption(page, 'Held').click();
     await row(page, 'Unknown sender').click();
     await threadPane(page).getByRole('button', { name: 'Pick the customer' }).click();
     const dlg = dialog(page, 'Pick the customer');
@@ -885,19 +896,37 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await expect(threadPane(page).getByRole('button', { name: 'Book appointment' })).toBeDisabled();
   });
 
-  test('the selected filter tab is clearly marked beyond its colour', async ({ browser }) => {
+  test('the open folder is marked beyond its colour, and the list pane names it', async ({ browser }) => {
     const { page } = await load(browser);
-    const all = page.getByRole('tab', { name: 'All', exact: true });
-    const mine = page.getByRole('tab', { name: 'Mine', exact: true });
-    const edge = (l: import('@playwright/test').Locator) =>
-      l.evaluate((el) => {
-        const c = getComputedStyle(el);
-        return `${c.borderBottomWidth} ${c.borderBottomColor}`;
-      });
-    expect(await edge(all)).toMatch(/^2px rgb/); // the open tab has an accent underline
-    expect(await edge(mine)).toMatch(/^2px rgba\(0, 0, 0, 0\)/); // the others keep the room but draw nothing
-    const track = await page.getByRole('tablist', { name: 'Conversation filters' }).evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(track).not.toBe('rgba(0, 0, 0, 0)'); // the track stays
+    await expect(folderOption(page, 'All chats')).toHaveAttribute('aria-selected', 'true');
+    await expect(folderOption(page, 'Assigned to me')).toHaveAttribute('aria-selected', 'false');
+    const weight = (name: string) => folderOption(page, name).evaluate((el) => Number(getComputedStyle(el).fontWeight));
+    expect(await weight('All chats')).toBeGreaterThan(await weight('Assigned to me')); // weight, not colour alone
+    await expect(listPane(page).getByRole('heading', { name: 'All chats', level: 2 })).toBeVisible();
+  });
+
+  test('the folder column is one tab stop: the arrow keys move between folders, Enter opens one', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    const reads = s.list.urls.length;
+    await folderOption(page, 'All chats').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(folderOption(page, 'Unassigned')).toBeFocused();
+    expect(s.list.urls.length, 'an arrow key alone reads nothing').toBe(reads);
+    await page.keyboard.press('Enter');
+    await expect(folderOption(page, 'Unassigned')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('folder')).toBe('unassigned');
+    await expect(folderColumn(page).locator('[tabindex="0"]')).toHaveCount(1);
+  });
+
+  test('with a thread open on a narrower screen the column folds into the folder menu, and the thread keeps its room', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    await openThread(page);
+    await expect(folderColumn(page)).toHaveCount(0);
+    const width = await threadPane(page).evaluate((el) => el.getBoundingClientRect().width);
+    expect(width).toBeGreaterThan(480);
+    await chooseFolder(page, 'Resolved');
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('folder')).toBe('resolved');
+    await expect(listPane(page).locator('[data-action="folder-menu"]')).toContainText('Resolved');
   });
 
   test('the book button and the sheet title are the same words', async ({ browser }) => {
@@ -972,5 +1001,55 @@ test.describe('review fixes: after an action focus stays and the change is annou
     await threadPane(page).getByRole('button', { name: 'Reopen' }).click();
     await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeFocused();
     await expect(announce(page)).toHaveText('Conversation reopened');
+  });
+});
+
+test.describe('the folder column and the inbox setup (M15-IX)', () => {
+  test('the folders show their counts from GET /v1/conversations/counts, and a folder asks the list for it', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    await expect(folderOption(page, 'Unassigned')).toContainText('197');
+    await expect(folderOption(page, 'Assigned to me')).toContainText('3');
+    await expect(folderOption(page, 'Resolved')).toContainText('12');
+    expect(s.counts.urls.length).toBeGreaterThan(0);
+    await folderOption(page, 'Unassigned').click();
+    await expect(folderOption(page, 'Unassigned')).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('folder')).toBe('unassigned');
+    // negative: the first read (All chats) sent no folder, and a count of 0 is still drawn (not hidden as "nothing")
+    expect(s.list.urls[0]?.searchParams.has('folder')).toBe(false);
+    await expect(folderOption(page, 'Mentions')).toContainText('0');
+  });
+
+  test('the chat tags are filters: a live tag asks the list for it, a retired tag is not offered', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    await expect(folderColumn(page).getByText('Chat tags')).toBeVisible();
+    await expect(folderOption(page, 'Old campaign')).toHaveCount(0);
+    await folderOption(page, 'Follow up').click();
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('tag_id')).toBe(TAG_FOLLOW_UP);
+    // no chat carries it: the empty state names the tag
+    await expect(page.locator('[data-state="empty"]')).toContainText('Follow up');
+    // choosing it again clears the filter
+    await folderOption(page, 'Follow up').click();
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.has('tag_id')).toBe(false);
+  });
+
+  test('Settings > Inbox setup: the preview switch is on, and turning it off sends exactly one PUT with the flag', async ({ browser }) => {
+    const page = await openInbox(browser);
+    const put = recordWrites(json({ message_preview: false, auto_assign: [] }));
+    await mockApi(page, {
+      '/v1/inbox/settings': byMethod({ GET: json({ message_preview: true, auto_assign: [] }) }),
+      '/v1/inbox/settings/message-preview': put,
+      '/v1/inbox/availability': json({ data: [] }),
+      '/v1/teams': json({ data: [] }),
+      '/v1/conversation-tags': json({ data: [] }),
+      '/v1/members': page1([]),
+    });
+    await page.goto('/settings/inbox/setup');
+    await expect(page.getByRole('heading', { name: 'Inbox setup' }).first()).toBeVisible();
+    const preview = page.getByRole('switch', { name: 'Show the last message in the chat list' });
+    await expect(preview).toBeChecked();
+    expect(put.sent).toHaveLength(0); // nothing is written by opening the page
+    await preview.click();
+    await expect.poll(() => put.sent.length).toBe(1);
+    expectWrite(put.sent[0], { method: 'PUT', path: '/v1/inbox/settings/message-preview', body: { message_preview: false } });
   });
 });

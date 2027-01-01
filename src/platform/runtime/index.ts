@@ -136,7 +136,8 @@ export interface Runtime {
  * M6-08: called inside the transaction that removes a Membership. The automations that person published keep
  * running - the engine acts as the system, not as them - so the tenant's administrators are told instead, because
  * the publish escalation rule is checked again at every resume. The composition root sets it
- * (`src/app/publisher-removed.ts`); the member route takes it from here.
+ * (`src/app/publisher-removed.ts`, and since M15-IX the person's open chats going back to their team's queue,
+ * PADR-108 point 8); the member route takes it from here.
  */
 export type MembershipRemovedNotice = (
   tx: TenantTx,

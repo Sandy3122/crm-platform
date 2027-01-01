@@ -3532,7 +3532,14 @@ paths:
         only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller),
         `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply`
         (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired);
-        `true` applies a filter, and filters combine with AND. No totals; a row never carries message text.
+        `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and
+        nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (none yet),
+        `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one
+        chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's
+        preview (`last_message_preview`) unless the business switched it off; its text for every staff member who sees the
+        row (owner, 2027-01-01), never for a service client (an API integration gets the kind only) or an operator's support view or founder look (kind only), and a page that carries
+        preview text is audited once (`conversation.previews_read`, the chats' ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id`
+        find nothing.
       parameters:
         - name: limit
           in: query
@@ -3564,6 +3571,15 @@ paths:
         - name: needs_reply
           in: query
           schema: { type: boolean }
+        - name: folder
+          in: query
+          schema: { type: string, enum: [unassigned, mine, mentions, pinned, open, resolved] }
+        - name: team_id
+          in: query
+          schema: { type: string }
+        - name: tag_id
+          in: query
+          schema: { type: string }
       responses:
         '200':
           description: A page of conversations.
@@ -3831,7 +3847,10 @@ paths:
         Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). The
         Membership must be an active one of this tenant: another tenant's and an unknown one answer the same 404.
         A Membership without `conversations.view` in the thread's Location is refused 400 `bad_request` with
-        `errors[].code` `assignee_cannot_view` and nothing changes. The answer holds the id and version only.
+        `errors[].code` `assignee_cannot_view` and nothing changes. With `team_id` the thread is given to a team: alone,
+        it waits in the team with nobody (a team none of whose members may see the Location is 400
+        `assignee_cannot_view` on `team_id`); with `membership_id` too, that person must be a member of the team
+        (`not_a_team_member`). Another business's team is 404. The answer holds the id and version only.
       parameters:
         - name: id
           in: path
@@ -3850,9 +3869,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [membership_id]
               properties:
                 membership_id: { type: string, minLength: 1, maxLength: 200 }
+                team_id: { type: string, minLength: 1, maxLength: 200 }
       responses:
         '200':
           description: The conversation's id and new version.
@@ -3876,7 +3895,8 @@ paths:
       tags: [Conversations]
       summary: Clear the assignee of a conversation
       description: >
-        Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale).
+        Needs `conversations.manage` in the thread's Location and `If-Match` (428 without, 412 when stale). Takes the
+        thread from its team too.
       parameters:
         - name: id
           in: path
@@ -4114,6 +4134,572 @@ paths:
         '410': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/counts:
+    get:
+      operationId: getConversationCounts
+      tags: [Conversations]
+      summary: Count the inbox folders
+      description: >
+        Needs `conversations.view`. Only the threads in the caller's Locations; a held Contact's threads count only for
+        a caller holding `retention_hold.view` for the whole business. Each count stops at `cap` (999): a count equal to
+        `cap` means that many or more. `mentions` is 0 until notes exist. 503 `schema_out_of_range` while the database is
+        older than this build.
+      responses:
+        '200':
+          description: The counts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationCounts' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/assignable:
+    get:
+      operationId: listConversationAssignable
+      tags: [Conversations]
+      summary: Who this conversation can be given to
+      description: >
+        The people and teams the "Assign to…" and "Share with a team…" pickers offer for one thread. Needs what assigning
+        needs: `conversations.manage` in the thread's Location (403 without it), not `members.manage`; a thread the caller
+        cannot see (another business's, another Location's, a held one) answers 404. `people` are the active staff who may
+        see the thread's Location (`conversations.view` there), in id order, at most 500 checked (`truncated` is true when
+        the business has more active staff than that, so some were not checked); `display_name` is their sign-in address
+        for a staff caller, or null when none can be read, and always null for a service client (an API integration never
+        receives a person's e-mail address). `teams` are the teams with at least one of those people (empty while the
+        database is older than the teams). Read-only, no-store; the names are never logged.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The people and teams.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationAssignable' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/pin:
+    put:
+      operationId: pinConversation
+      tags: [Conversations]
+      summary: Pin a conversation for yourself
+      description: >
+        A staff member's own pin (a service client has none: 403). Needs that the caller sees the thread; another
+        business's thread answers 404. Idempotent. 503 `schema_out_of_range` while the database is older than this build.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Pinned. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: unpinConversation
+      tags: [Conversations]
+      summary: Unpin a conversation
+      description: >
+        The caller's own pin. Idempotent.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Unpinned. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/tags/{tag_id}:
+    put:
+      operationId: addTagToConversation
+      tags: [Conversations]
+      summary: Put a chat tag on a conversation
+      description: >
+        Needs `conversations.manage` in the thread's Location. Idempotent: a tag the thread carries changes nothing. A
+        retired tag is 400 (`retired` on `tag_id`). Another business's tag or thread answers 404. A change gives the thread
+        a new version and a change-feed entry (ids only).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tag_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The thread's tags after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationTagIds' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeTagFromConversation
+      tags: [Conversations]
+      summary: Take a chat tag off a conversation
+      description: >
+        Needs `conversations.manage` in the thread's Location. Idempotent. A retired tag can be removed.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tag_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The thread's tags after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationTagIds' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversation-tags:
+    get:
+      operationId: listConversationTags
+      tags: [Conversations]
+      summary: List the chat tags
+      description: >
+        The business's closed list of chat tags, retired ones included. Needs `conversations.view` somewhere, or
+        `inbox.manage`.
+      responses:
+        '200':
+          description: The tags.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationTagList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createConversationTag
+      tags: [Conversations]
+      summary: Create a chat tag
+      description: >
+        Needs `inbox.manage` for the whole business. A label is 1-60 characters and unique without regard to case
+        (400 `already_used` on `label`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConversationTagCreate' }
+      responses:
+        '201':
+          description: The new tag.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationTag' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversation-tags/{id}:
+    put:
+      operationId: updateConversationTag
+      tags: [Conversations]
+      summary: Rename or retire a chat tag
+      description: >
+        Needs `inbox.manage`. A retired tag can no longer be added; threads that carry it keep it. A tag is never deleted.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConversationTagUpdate' }
+      responses:
+        '200':
+          description: The tag.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationTag' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/teams:
+    get:
+      operationId: listTeams
+      tags: [Conversations]
+      summary: List the inbox teams
+      description: >
+        Every team with its members (Membership ids). Needs `conversations.view` somewhere, or `inbox.manage`.
+      responses:
+        '200':
+          description: The teams.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createTeam
+      tags: [Conversations]
+      summary: Create a team
+      description: >
+        Needs `inbox.manage` for the whole business. A name is 1-60 characters and unique without regard to case (400
+        `already_used` on `name`).
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TeamName' }
+      responses:
+        '201':
+          description: The new team.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/teams/{id}:
+    put:
+      operationId: renameTeam
+      tags: [Conversations]
+      summary: Rename a team
+      description: >
+        Needs `inbox.manage`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TeamName' }
+      responses:
+        '200':
+          description: The team.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: deleteTeam
+      tags: [Conversations]
+      summary: Delete a team
+      description: >
+        Needs `inbox.manage`. Its threads leave the team (their person stays), each with a new version. A team that an
+        automatic-sharing rule names is 409 `in_use` (kind `auto_assign_rules`): change the rule first.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/teams/{id}/members/{membership_id}:
+    put:
+      operationId: addTeamMember
+      tags: [Conversations]
+      summary: Add a person to a team
+      description: >
+        Needs `inbox.manage`. An active staff Membership of this business; another business's, an unknown one or an
+        inactive one answers 404. Idempotent.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: membership_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The team.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: removeTeamMember
+      tags: [Conversations]
+      summary: Take a person off a team
+      description: >
+        Needs `inbox.manage`. Idempotent. Their threads stay theirs.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: membership_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The team.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/inbox/settings:
+    get:
+      operationId: getInboxSettings
+      tags: [Conversations]
+      summary: The inbox settings
+      description: >
+        Needs `inbox.manage`. Whether the list shows the last message (on by default), and the automatic sharing of new
+        chats for every Location (a Location with no rule is `off`).
+      responses:
+        '200':
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxSettings' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/inbox/settings/message-preview:
+    put:
+      operationId: setInboxMessagePreview
+      tags: [Conversations]
+      summary: Show or hide the last message in the list
+      description: >
+        Needs `inbox.manage`. Off, a list row carries no `last_message_preview` at all. A new parameter version.
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxPreviewSet' }
+      responses:
+        '200':
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxSettings' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/inbox/auto-assign/{location_id}:
+    put:
+      operationId: setInboxAutoAssign
+      tags: [Conversations]
+      summary: Set the automatic sharing of a Location
+      description: >
+        Needs `inbox.manage`. `round_robin` gives each new chat of the Location (at its first message) to the next person
+        in turn who may see the Location and is available, only among `team_id`'s members when given; `off` shares
+        nothing. A chat somebody already has is never taken from them; when nobody can take it, it stays unassigned.
+        Another business's Location or team answers 404.
+      parameters:
+        - name: location_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AutoAssignRuleSet' }
+      responses:
+        '200':
+          description: The rule.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutoAssignRule' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/inbox/availability:
+    get:
+      operationId: listInboxAvailability
+      tags: [Conversations]
+      summary: Who is available for the automatic sharing
+      description: >
+        With `inbox.manage` every recorded switch; otherwise only the caller's own. A person not listed is available.
+        `display_name` is the person's sign-in address for a staff caller, or null when none can be read, and always null
+        for a service client (an API integration never receives a person's e-mail address). Read-only, no-store; the names
+        are never logged.
+      responses:
+        '200':
+          description: The switches.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentAvailabilityList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/inbox/availability/{membership_id}:
+    put:
+      operationId: setInboxAvailability
+      tags: [Conversations]
+      summary: Switch a person's availability
+      description: >
+        A staff member switches their own with the inbox (`conversations.view`); anyone else's needs `inbox.manage`. An
+        unknown, inactive or other business's Membership answers 404.
+      parameters:
+        - name: membership_id
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentAvailabilitySet' }
+      responses:
+        '200':
+          description: The switch.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentAvailability' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /v1/contacts/{id}/conversations:
     get:
       operationId: listContactConversations
@@ -4121,7 +4707,8 @@ paths:
       summary: The conversations of a Contact
       description: >
         Needs `conversations.view` and the Contact visible to the caller. A merged Contact answers 301 to the
-        survivor's list; an erased one 410 during the erasure lag, then 404.
+        survivor's list; an erased one 410 during the erasure lag, then 404. A row may carry `last_message_preview` like
+        the inbox list: its text for a staff member who sees the row, the kind only for a service client.
       parameters:
         - name: id
           in: path
@@ -18270,6 +18857,18 @@ components:
           type: [string, 'null']
           format: uuid
           description: The staff member the thread is assigned to.
+        assignee_team_id:
+          type: [string, 'null']
+          format: uuid
+          description: The team the thread is given to. In lists; left out on an older database.
+        pinned:
+          type: boolean
+          description: The caller pinned it. In lists, for a staff member; left out on an older database.
+        tag_ids:
+          type: array
+          items: { type: string, format: uuid }
+          description: The chat tags it carries. In lists; left out on an older database.
+        last_message_preview: { $ref: '#/components/schemas/ConversationLastMessagePreview' }
         last_message_at: { type: [string, 'null'], format: date-time }
         last_message_direction: { type: [string, 'null'], enum: [inbound, outbound, null] }
         window_open:
@@ -18293,6 +18892,163 @@ components:
           description: >
             The click-to-WhatsApp ad's headline, on the read of one conversation only; omitted without
             `conversations.manage` in the thread's Location or when there is none.
+    ConversationLastMessagePreview:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      description: >
+        The last message by arrival, in lists only (the read of one thread has none); left out when the business switched the
+        preview off, when the thread has no message, and on an older database. `text` (its first 120 characters on one line)
+        only for a text, for every staff member who sees the row; a service client (an API integration) gets the kind only,
+        never the text. A photo, voice note or file is its kind, never a file's name. Read live, never stored.
+      properties:
+        kind: { type: string, enum: [text, photo, voice, audio, video, file, sticker, location, contact, other] }
+        text: { type: string, maxLength: 121 }
+    ConversationCounts:
+      type: object
+      required: [unassigned, mine, mentions, pinned, open, resolved, cap]
+      additionalProperties: false
+      properties:
+        unassigned: { type: integer }
+        mine: { type: integer }
+        mentions: { type: integer }
+        pinned: { type: integer }
+        open: { type: integer }
+        resolved: { type: integer }
+        cap: { type: integer, description: A count equal to this means this many or more. }
+    ConversationTag:
+      type: object
+      required: [id, label, retired]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string, maxLength: 60 }
+        retired: { type: boolean, description: 'Retired: cannot be added any more; stays on the threads that carry it.' }
+    ConversationTagList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ConversationTag' } }
+    ConversationTagCreate:
+      type: object
+      required: [label]
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 60 }
+    ConversationTagUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 60 }
+        retired: { type: boolean }
+    ConversationTagIds:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { type: string, format: uuid } }
+    Team:
+      type: object
+      required: [id, name, version, member_ids, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 60 }
+        version: { type: integer }
+        member_ids: { type: array, items: { type: string, format: uuid } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ConversationAssignable:
+      type: object
+      required: [people, teams]
+      additionalProperties: false
+      properties:
+        people:
+          type: array
+          items:
+            type: object
+            required: [id, display_name]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              display_name: { type: [string, 'null'] }
+        teams:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string, maxLength: 60 }
+        truncated:
+          type: boolean
+          description: True when the business has more active staff than the 500 checked, so the list may be incomplete.
+    TeamList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Team' } }
+    TeamName:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+    AutoAssignRule:
+      type: object
+      required: [location_id, mode, team_id]
+      additionalProperties: false
+      properties:
+        location_id: { type: string, format: uuid }
+        mode: { type: string, enum: ['off', round_robin] }
+        team_id: { type: [string, 'null'], format: uuid }
+    AutoAssignRuleSet:
+      type: object
+      required: [mode]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: ['off', round_robin] }
+        team_id: { type: [string, 'null'], maxLength: 200 }
+    InboxSettings:
+      type: object
+      required: [message_preview, auto_assign]
+      additionalProperties: false
+      properties:
+        message_preview: { type: boolean }
+        auto_assign: { type: array, items: { $ref: '#/components/schemas/AutoAssignRule' } }
+    InboxPreviewSet:
+      type: object
+      required: [message_preview]
+      additionalProperties: false
+      properties:
+        message_preview: { type: boolean }
+    AgentAvailability:
+      type: object
+      required: [membership_id, available]
+      additionalProperties: false
+      properties:
+        membership_id: { type: string, format: uuid }
+        available: { type: boolean }
+        display_name:
+          type: [string, 'null']
+          description: >
+            In `GET /v1/inbox/availability` only: the person's sign-in address for a staff caller, null for a service client
+            or when none can be read.
+    AgentAvailabilityList:
+      type: object
+      required: [data]
+      additionalProperties: false
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/AgentAvailability' } }
+    AgentAvailabilitySet:
+      type: object
+      required: [available]
+      additionalProperties: false
+      properties:
+        available: { type: boolean }
     ConversationPage:
       type: object
       required: [data, next_cursor]

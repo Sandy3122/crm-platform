@@ -19,10 +19,11 @@ import { NewDealButton } from '../deal/actions';
 import { appointmentWord, bookTitle } from './book-words';
 import { type Lead, useLeadRecord } from './shared';
 
-const LeadForm = lazy(() => import('./form'));
-const StageForm = lazy(() => import('./stage-form'));
-// the booking sheet is loaded when the button is pressed, never with the page (it carries the calendar's reads)
-const BookForm = lazy(() => import('./book-form'));
+// the forms share one chunk (overlays.ts), loaded when the first is opened, never with the page
+const LeadForm = lazy(() => import('./overlays').then((m) => ({ default: m.LeadForm })));
+const StageForm = lazy(() => import('./overlays').then((m) => ({ default: m.StageForm })));
+// the booking sheet too: it carries the calendar's reads, so it never comes with the page
+const BookForm = lazy(() => import('./overlays').then((m) => ({ default: m.BookForm })));
 
 /** "New lead" for the Contact's leads tab. After a save it opens the new Lead. */
 export function NewLeadButton({ contact }: { contact: { id: string; location_id?: string | null } }) {

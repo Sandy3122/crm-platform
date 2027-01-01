@@ -11,8 +11,16 @@
 // Message bodies are health data (a real column, not a custom field): the ONE check is `bodiesVisibleTo`, using the
 // same tier permissions the field registry maps health to. Without them the `body` key is omitted (not null); every
 // read that includes bodies writes one audit row `conversation.messages_read` (ids and a count). Bodies are never a
-// filter, never in a URL, a log, an error or the idempotency store.
+// filter, never in a URL, a log, an error or the idempotency store. The one exception is a list row's preview (below).
 //
+// M15-IX group A (owner 2027-01-01, PADR-109): folders (unassigned, mine, mentions, pinned, open, resolved), a filter by team
+// and by chat tag, and on every row of a list the team, the caller's pin, the chat's tags and the last message's preview.
+// PADR-109 reverses M4-08's "a row never carries message text": the preview is read live from the newest message and never
+// stored, on by default; the business's switch (inbox.message_preview) turns it off, and then no preview is sent at all. The
+// owner decided (2027-01-01) that its text is shown to EVERYONE who may see the chat in the list (`conversations.view` in its
+// Location, holds as for the row), not only to a reader of bodies. A list page that carries preview text writes one audit row
+// `conversation.previews_read` (the chats' ids and a count, never the text). Lists only: the read of one thread carries no
+// preview, and its full messages keep the body rule above. The text is never in a URL, a log, a page title or an error.
 // Shared inbox (M4-08; PADR-014, 028, 035, 048): list filters (mine, unassigned, held, needs reply) and inbox fields on
 // every thread (assignee, last message time and direction, the 24-hour window, opt-out, needs reply, the Contact's
 // name with `contacts.view` only), messages newest first on request, assign and unassign, resolve and reopen (If-Match),
@@ -23,6 +31,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
+import type { TenantTx } from '../../platform/db/index.ts';
 import type { ConversationChannel, ConversationIdentityState } from '../../platform/db/schema.ts';
 import type { EventBus } from '../../platform/events/index.ts';
 import { type Files, FilesError } from '../../platform/files/index.ts';
@@ -54,6 +63,7 @@ import {
 } from '../contact/index.ts';
 import { leadLabelsForViewer } from '../inquiry/index.ts';
 import {
+  type AssigneeCheck,
   assignConversation,
   CHANNELS,
   type ConversationCtx,
@@ -72,7 +82,19 @@ import {
   StaleConversationVersion,
   updateConversation,
 } from './commands.ts';
+import {
+  assignConversationTeam,
+  FOLDERS,
+  type Folder,
+  type Preview,
+  pinnedOf,
+  previewOn,
+  previewsOf,
+  tagsOf,
+} from './inbox.ts';
+import { registerInboxRoutes } from './inbox-routes.ts';
 import { storedMediaOf } from './media.ts';
+import { inboxReady } from './ready.ts';
 import { chatMarksOf } from './visit.ts';
 
 const DEFAULT_LIMIT = 50;
@@ -138,6 +160,15 @@ const conversationSchema = {
     updated_at: { type: 'string' },
     // M4-08 inbox fields (optional: an omitted key is not readable for the caller)
     assignee_membership_id: { type: ['string', 'null'] },
+    // M15-IX (schema 114; left out below it): the team, the caller's pin, the chat's tags and the last message's preview
+    assignee_team_id: { type: ['string', 'null'] },
+    pinned: { type: 'boolean' },
+    tag_ids: { type: 'array', items: { type: 'string' } },
+    last_message_preview: {
+      type: 'object',
+      required: ['kind'],
+      properties: { kind: { type: 'string' }, text: { type: 'string' } },
+    },
     last_message_at: { type: ['string', 'null'] },
     last_message_direction: { type: ['string', 'null'] },
     window_open: { type: 'boolean' },
@@ -313,6 +344,8 @@ interface InboxFacts {
   windowOpen: boolean;
   /** present only when the caller may read the Contact's name */
   contactName: string | undefined;
+  /** M15-IX (schema 114 only): the caller's pin, the chat's tags, and the preview when the business shows it */
+  inbox?: { pinned: boolean | undefined; tagIds: string[]; preview: Preview | undefined };
 }
 
 const present = (r: ConversationRecord, f?: InboxFacts) => ({
@@ -338,6 +371,14 @@ const present = (r: ConversationRecord, f?: InboxFacts) => ({
         opted_out: f.channel?.optedOut ?? false,
         needs_reply: r.status === 'open' && (f.last?.direction === 'inbound' || f.lastReplyFailed),
         ...(f.contactName !== undefined ? { contact_display_name: f.contactName } : {}),
+        ...(f.inbox
+          ? {
+              assignee_team_id: r.assigneeTeamId,
+              ...(f.inbox.pinned !== undefined ? { pinned: f.inbox.pinned } : {}),
+              tag_ids: f.inbox.tagIds,
+              ...(f.inbox.preview !== undefined ? { last_message_preview: f.inbox.preview } : {}),
+            }
+          : {}),
       }
     : {}),
 });
@@ -412,6 +453,11 @@ export interface ConversationRouteDeps {
   reporting?: Reporting;
   /** M15-S111: the one files helper, for a message's saved media; absent, that route answers 503 */
   files?: Files | undefined;
+  /**
+   * M15-IX: the sign-in address of staff Memberships (the identity helper's `signInEmails`, read after the tenant transaction),
+   * the name the "Assign to…" picker shows. Absent, the picker's people carry `display_name: null`.
+   */
+  staffEmails?: (tenantId: string, membershipIds: readonly string[]) => Promise<Map<string, string | null>>;
 }
 
 /** Shown in the page (a photo, a voice note, a video); every other stored type is a download. */
@@ -517,6 +563,20 @@ export function registerConversationRoutes(
       p.tx,
       [...last.values()].flatMap((m) => (m.direction === 'outbound' && m.attemptId ? [m.attemptId] : [])),
     );
+    // M15-IX: the pins of a person (a service client has none), the tags, and the preview when the business shows it
+    const inbox = await inboxReady(p.tx);
+    const me = p.principal.kind === 'membership' ? p.principal.id : null;
+    const pins = inbox && me !== null ? await pinnedOf(p.tx, me, ids) : undefined;
+    const tags = inbox ? await tagsOf(p.tx, ids) : undefined;
+    // PADR-109 (owner 2027-01-01): a list row's preview text for every STAFF member who sees the row; lists only (withNames).
+    // A service client (an API integration) never read message text before and does not now: it gets the kind only. So does
+    // an operator's hand-off session (a support view or a founder look, `principal.view`): its templates hold no message
+    // body permission, so the preview's text is message text it may not read, and its transaction is read only, so the
+    // `conversation.previews_read` row could not be written (as `conversation.messages_read`: no text, no audit row).
+    const textAllowed = p.principal.kind === 'membership' && p.principal.view === undefined;
+    const found = inbox && withNames && (await previewOn(p.tx)) ? await previewsOf(p.tx, ids) : undefined;
+    const previews =
+      found && !textAllowed ? new Map([...found].map(([id, v]) => [id, { kind: v.kind }])) : found;
     const out = new Map<string, InboxFacts>();
     for (const r of rows) {
       let contactName: string | undefined;
@@ -535,6 +595,15 @@ export function registerConversationRoutes(
         channel,
         windowOpen: channel ? isWindowOpen(channel.windowExpiresAt, clock) : false,
         contactName,
+        ...(inbox
+          ? {
+              inbox: {
+                pinned: pins ? pins.has(r.id) : undefined,
+                tagIds: tags?.get(r.id) ?? [],
+                preview: previews?.get(r.id),
+              },
+            }
+          : {}),
       });
     }
     return out;
@@ -559,14 +628,26 @@ export function registerConversationRoutes(
     };
   }
 
-  /** A list's rows (with the Contact's name where readable), or one thread's read (`withNames` false). */
+  /**
+   * A list's rows (with the Contact's name where readable and the preview), or one thread's read (`withNames` false). A list
+   * page that carries preview text writes ONE audit row `conversation.previews_read`: the chats' ids and their count.
+   */
   const presentAll = async (
     p: PipelineContext,
+    req: FastifyRequest,
     rows: ConversationRecord[],
     withNames = true,
     contacts = new Map<string, ContactRecord | undefined>(),
   ) => {
     const facts = await factsOf(p, rows, contacts, withNames);
+    const shown = rows.flatMap((r) => (facts.get(r.id)?.inbox?.preview?.text !== undefined ? [r.id] : []));
+    if (shown.length > 0)
+      await audit(p.tx, {
+        ...actorOf(req, p),
+        action: 'conversation.previews_read',
+        entityType: 'conversation',
+        data: { conversation_ids: shown, count: shown.length },
+      });
     return rows.map((r) => present(r, facts.get(r.id)));
   };
 
@@ -629,6 +710,9 @@ export function registerConversationRoutes(
       unassigned?: boolean;
       held?: boolean;
       needs_reply?: boolean;
+      folder?: Folder;
+      team_id?: string;
+      tag_id?: string;
     };
   }>(
     '/v1/conversations',
@@ -648,6 +732,10 @@ export function registerConversationRoutes(
             unassigned: { type: 'boolean' },
             held: { type: 'boolean' },
             needs_reply: { type: 'boolean' },
+            // M15-IX (schema 114): a folder of the inbox, and the chats of one team or with one chat tag (ids only)
+            folder: { type: 'string', enum: FOLDERS },
+            team_id: ID,
+            tag_id: ID,
           },
         },
         response: { 200: pageOf(conversationSchema) },
@@ -664,23 +752,39 @@ export function registerConversationRoutes(
         if (qy.mine && p.principal.kind !== 'membership') return none;
         if (qy.held && qy.identity_state !== undefined && qy.identity_state !== 'held_for_staff') return none;
         const identityState = qy.held ? 'held_for_staff' : qy.identity_state;
+        // M15-IX folders: mentions finds nothing until notes exist; below schema 114 the new filters find nothing
+        const folder = qy.folder;
+        const newFilters = folder !== undefined || qy.team_id !== undefined || qy.tag_id !== undefined;
+        if (folder === 'mentions' || (newFilters && !(await inboxReady(p.tx)))) return none;
+        if ((folder === 'mine' || folder === 'pinned') && p.principal.kind !== 'membership') return none;
+        const folderStatus =
+          folder === 'unassigned' || folder === 'mine' || folder === 'open'
+            ? ('open' as const)
+            : folder === 'resolved'
+              ? ('closed' as const)
+              : undefined;
+        if (folderStatus && qy.status && qy.status !== folderStatus) return none;
+        const status = folderStatus ?? qy.status;
         const rows = await listConversations(p.tx, {
           limit: limit + 1,
           locations: await locationsOf(p),
           ...(after ? { after } : {}),
           ...(qy.contact_id ? { contactId: qy.contact_id } : {}),
-          ...(qy.status ? { status: qy.status } : {}),
+          ...(status ? { status } : {}),
           ...(identityState ? { identityState } : {}),
           ...(qy.channel ? { channel: qy.channel } : {}),
-          ...(qy.mine ? { assigneeMembershipId: p.principal.id } : {}),
-          ...(qy.unassigned ? { unassigned: true } : {}),
+          ...(qy.mine || folder === 'mine' ? { assigneeMembershipId: p.principal.id } : {}),
+          ...(qy.unassigned || folder === 'unassigned' ? { unassigned: true } : {}),
           ...(qy.needs_reply ? { needsReply: true } : {}),
+          ...(folder === 'pinned' ? { pinnedBy: p.principal.id } : {}),
+          ...(qy.team_id ? { teamId: qy.team_id } : {}),
+          ...(qy.tag_id ? { tagId: qy.tag_id } : {}),
         });
         const page = rows.slice(0, limit);
         const last = page.at(-1);
         const contacts = new Map<string, ContactRecord | undefined>();
         return {
-          data: await presentAll(p, await seeable(p, req, page, contacts), true, contacts),
+          data: await presentAll(p, req, await seeable(p, req, page, contacts), true, contacts),
           next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,
         };
       }),
@@ -788,7 +892,7 @@ export function registerConversationRoutes(
       pipeline.run(req, async (p) => {
         const rec = await visible(p, req, req.params.id);
         reply.header('etag', `"${rec.version}"`);
-        const [out] = await presentAll(p, [rec], false);
+        const [out] = await presentAll(p, req, [rec], false);
         // the click-to-WhatsApp ad's headline: kept with the thread's identifiers (erasable), shown only to staff who
         // work the thread (`conversations.manage` in its Location), never to a reader with conversations.view alone
         const grants = await p.access.grants();
@@ -1012,6 +1116,15 @@ export function registerConversationRoutes(
   // ---- shared inbox actions (M4-08) --------------------------------------------------------------------------------
 
   /** A thread the caller may see AND change: 404 like an unknown one, then 403 without `conversations.manage` there. */
+  /** May this Membership see threads of this Location: its own grants, asked of the one permission point (fix pass, item 4). */
+  const mayViewIn =
+    (tx: TenantTx): AssigneeCheck =>
+    async (assignee, locationId) =>
+      (await loadGrants(tx, deps.permissions, { kind: 'membership', id: assignee }, clock.now())).has(
+        'conversations.view',
+        locationId,
+      );
+
   async function manageable(
     p: PipelineContext,
     req: FastifyRequest,
@@ -1054,23 +1167,36 @@ export function registerConversationRoutes(
     );
   }
 
+  const idIn = (v: unknown, field: string): string | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v !== 'string' || v.length === 0 || v.length > 200) return bad(field, 'invalid');
+    return v;
+  };
   versionedAction(
     '/v1/conversations/:id/assign',
     (body) => {
-      const b = objectBody(body, ['membership_id']);
-      const m = b.membership_id;
-      if (typeof m !== 'string' || m.length === 0 || m.length > 200) return bad('membership_id', 'invalid');
-      return m;
+      const b = objectBody(body, ['membership_id', 'team_id']);
+      const membershipId = idIn(b.membership_id, 'membership_id');
+      const teamId = idIn(b.team_id, 'team_id');
+      // a person, a team, or a person of a team (M15-IX)
+      if (membershipId === undefined && teamId === undefined) return bad('membership_id', 'invalid');
+      return { membershipId, teamId };
     },
     // the assignee must be able to see the thread: `conversations.view` in its Location, asked of the one permission
-    // point for that Membership's own grants (fix pass, item 4)
-    (c, cur, v, membershipId) =>
-      assignConversation(c, cur.id, membershipId, v, async (assignee, locationId) =>
-        (await loadGrants(c.tx, deps.permissions, { kind: 'membership', id: assignee }, clock.now())).has(
-          'conversations.view',
-          locationId,
-        ),
-      ),
+    // point for that Membership's own grants (fix pass, item 4); a team needs a member who may (M15-IX)
+    async (c, cur, v, target) => {
+      const mayView = mayViewIn(c.tx);
+      if (target.teamId === undefined)
+        return assignConversation(c, cur.id, target.membershipId as string, v, mayView);
+      if (!(await inboxReady(c.tx))) throw new ProblemError('schema_out_of_range');
+      return assignConversationTeam(
+        c,
+        cur.id,
+        { teamId: target.teamId, membershipId: target.membershipId ?? null },
+        v,
+        mayView,
+      );
+    },
   );
   versionedAction('/v1/conversations/:id/unassign', emptyBody, (c, cur, v) =>
     assignConversation(c, cur.id, null, v),
@@ -1303,7 +1429,7 @@ export function registerConversationRoutes(
         if (await activeHold(p.tx, 'contact', rec.id)) await auditHeldList(p, req, page.length, rec.id);
         return {
           body: {
-            data: await presentAll(p, page),
+            data: await presentAll(p, req, page),
             next_cursor: rows.length > limit && last ? encodeCursor(last.id) : null,
           },
         };
@@ -1318,4 +1444,15 @@ export function registerConversationRoutes(
       return result.body;
     },
   );
+
+  // M15-IX group A: teams, pins, counts, chat tags, the preview switch, automatic sharing and availability
+  registerInboxRoutes(app, pipeline, {
+    clock,
+    ctxOf,
+    visible,
+    locationsOf,
+    manageable,
+    mayViewIn,
+    ...(deps.staffEmails ? { staffEmails: deps.staffEmails } : {}),
+  });
 }

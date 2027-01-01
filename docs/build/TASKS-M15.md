@@ -1392,3 +1392,82 @@ What changed:
 Tests: the four existing tests that asserted the old rule (three in `test/whatsapp-settings-api.test.ts`, one in
 `test/proofs/a10-recategorization.test.ts`) and the new criterion tests need the test-writer (the builder does not edit
 `test/`); drafts are with the orchestrator.
+
+## M15-IX (group A): assign chats to people and teams, folders, preview, pins, chat tags, automatic sharing (owner, 2027-01-01)
+
+Status: built on branch `m15-ix-assign` (from `m15-delete` @ b9e328b5), not pushed, not merged. The migration is in
+`migrations/current.sql` (schema 114), not committed (the owner's `db:commit`, after `migration-reviewer`).
+
+The owner's decisions of 2027-01-01 (PADR-109, being drafted, reverses the old "a list row never shows message text" and
+"no totals" rules):
+- assign chats to salespeople and to teams; share new chats automatically;
+- folders with counts: Unassigned, Assigned to me, Mentions, Pinned, Open, Resolved;
+- a last-message preview in the list, on by default, that a business setting can turn off;
+- tags on chats (a closed list per business, managed in Settings).
+
+What changed:
+- Migration (schema 114): seven tenant tables in the `conversation` schema, each with forced row level security and the
+  standard policy, `tenant_id` first in the key, composite foreign keys: `team`, `team_member`, `conversation_pin`,
+  `chat_tag`, `conversation_tag`, `auto_assign_rule`, `agent_availability`; and `conversation.assignee_team_id`
+  (composite FK to the team). Grants column by column; `chat_tag` and `agent_availability` have no delete. `SUPPORTED_SCHEMA`
+  latest 114, min stays 108 (every new path waits for 114; the new tables are `NOT_EXPORTED` until min reaches 114).
+- IX-1 Teams: `GET/POST /v1/teams`, `PUT/DELETE /v1/teams/{id}`, `PUT/DELETE /v1/teams/{id}/members/{membership_id}`;
+  `POST /v1/conversations/{id}/assign` takes `team_id` (alone: the chat waits in the team; with a person: the person must be
+  in the team and see the Location); unassign clears the team. New permission `inbox.manage` (the Tenant admin role gets it
+  by itself).
+- IX-3: per-person pins (`PUT/DELETE /v1/conversations/{id}/pin`), the list's `folder`, `team_id` and `tag_id` filters,
+  `GET /v1/conversations/counts` (the caller's own Locations, capped at 999, held customers left out without
+  `retention_hold.view`), and `last_message_preview` on each row (photo, voice note, file... as a kind; text only for a person
+  who may read the chat; nothing when the business turned it off: `PUT /v1/inbox/settings/message-preview`).
+- IX-2 Automatic sharing: one rule per Location (`PUT /v1/inbox/auto-assign/{location_id}`, off or round robin, optionally
+  among one team), the availability switch (`GET /v1/inbox/availability`, `PUT /v1/inbox/availability/{membership_id}`), and
+  the work kind `conversation.auto_assign` (pool b, ordering key = the chat), queued in the same transaction that records a
+  NEW chat's first inbound message. It never overrides a person's choice, takes turns by the audit of earlier turns, and when
+  nobody may take the chat it leaves it unassigned and counts `conversation_auto_assign_no_assignee_total` (no personal data).
+- IX-4 Chat tags: `GET/POST /v1/conversation-tags`, `PUT /v1/conversation-tags/{id}` (rename, retire),
+  `PUT/DELETE /v1/conversations/{id}/tags/{tag_id}`.
+- Screens: the inbox has a folder column with counts and the chat tags as filters; rows show initials, name, time, channel,
+  preview and pin; the thread header has Pin, "Share with a team…", the tags with "Add tag". Settings > Inbox > Inbox setup
+  holds the preview switch, availability, automatic sharing per Location, teams with their people, and chat tags.
+- No new Problem code. OpenAPI additive only; types regenerated; changelog points added.
+
+Tests: `test/inbox-assign.test.ts` (9) and `test/proofs/a1-m15-inbox.test.ts` (17), both new files.
+
+Not done (follow-ups):
+- The Mentions folder is always 0 until internal notes with @mentions exist (group B).
+- The inbox browser specs were not run (milestone close); new specs for the folder column and the Inbox setup page are for
+  the test-writer.
+
+### Follow-ups after the owner accepted PADR-108 to 111 (2027-01-01)
+
+The owner's decisions: PADR-108 to 111 accepted, with one change: the message preview (and later the search in message text)
+is visible to everyone who can see the chat in the list. AI auto-reply may be switched on as soon as its safety tests pass
+(no two-week wait); nothing is built for it yet (group D).
+
+What changed:
+- Preview: its text goes to every caller who sees the row in a list (`conversations.view` in the chat's Location, holds as
+  for the row), no longer only to readers of message bodies. The business switch still turns it off. Lists only: the read
+  of one thread carries no preview; its full messages keep the body rule (`health_data.view` or `clinical_record.view`) and
+  their `conversation.messages_read` audit row. A list page that carries preview text writes ONE audit row
+  `conversation.previews_read` with the chats' ids and a count (never the text). Still read live, never stored, never in a
+  URL, a log or a page title.
+- `GET /v1/conversations/{id}/assignable` (schema `ConversationAssignable`): the people (id and `display_name`, today the
+  sign-in address, read after the transaction) who may see the chat's Location, and the teams with one of them. Needs
+  `conversations.manage` at that Location, like assigning; at most 500 people checked. The "Assign to…" and "Share with a
+  team…" pickers use it, so a salesperson with `conversations.manage` can assign without `members.manage`. No new Problem code.
+- The Clinic admin role template holds `inbox.manage` (and a new top-up wave for businesses made before).
+- PADR-108 point 8: when a Membership is removed (the member route and the cancelled invite), its OPEN chats go back to
+  their team's queue in the same transaction: the person is cleared, the team kept, nothing is shared again by itself.
+  Each chat gets a new version and an audit row `conversation.released_on_removal` (ids only). Below schema 114 nothing
+  happens. It rides the one "Membership removed" hook the composition root already sets for the automations notice.
+
+Tests the test-writer owes (these are red or missing until then):
+- `test/inbox-assign.test.ts` "the last message preview": a reader without the body permission now gets the text; add the
+  one `conversation.previews_read` row check.
+- `test/inbox-api.test.ts`: the "never message text" rule of the list no longer holds for the preview.
+- `test/role-templates.test.ts`: the Clinic admin matrix and its top-up waves now include `inbox.manage`.
+- New: `GET /v1/conversations/{id}/assignable` works for a `conversations.manage` holder without `members.manage`, lists only
+  people who may see the Location, and answers 404 for another business's chat and 403 without `conversations.manage`.
+- New: removing a Membership clears it from its open chats (team kept, closed chats untouched, no auto-assign item queued).
+- Browser: `apps/web/tests/inbox.spec.ts` and `apps/web/tests/support/inbox.ts` mock `GET /v1/members` for "Assign to…";
+  they need `GET /v1/conversations/{id}/assignable` instead.

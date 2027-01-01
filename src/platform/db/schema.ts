@@ -2802,9 +2802,77 @@ export interface ConversationTable {
   status: Generated<ConversationStatus>;
   /** the staff member the thread is assigned to (M4-08); composite key to iam.membership */
   assignee_membership_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** M15-IX (schema 114): the team the thread is given to; read through selectAll, written only after inboxReady */
+  assignee_team_id: ColumnType<string | null, string | null | undefined, string | null>;
   version: Generated<number>;
   created_at: ColumnType<Date, Date | string, never>;
   updated_at: Timestamp;
+}
+
+// M15-IX (schema 114): the inbox's teams, pins, chat tags and automatic sharing. Read and written only after inboxReady.
+export interface TeamTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  name: string;
+  version: Generated<number>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface TeamMemberTable {
+  tenant_id: TenantId;
+  team_id: ColumnType<string, string, never>;
+  membership_id: ColumnType<string, string, never>;
+  added_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface ConversationPinTable {
+  tenant_id: TenantId;
+  membership_id: ColumnType<string, string, never>;
+  conversation_id: ColumnType<string, string, never>;
+  pinned_at: ColumnType<Date, Date | string, never>;
+}
+
+export interface ChatTagTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  label: string;
+  retired: Generated<boolean>;
+  created_at: ColumnType<Date, Date | string, never>;
+  updated_at: Timestamp;
+}
+
+export interface ConversationTagTable {
+  tenant_id: TenantId;
+  conversation_id: ColumnType<string, string, never>;
+  tag_id: ColumnType<string, string, never>;
+  added_at: ColumnType<Date, Date | string, never>;
+}
+
+export type AutoAssignMode = 'off' | 'round_robin';
+
+export interface AutoAssignRuleTable {
+  tenant_id: TenantId;
+  location_id: ColumnType<string, string, never>;
+  mode: AutoAssignMode;
+  team_id: string | null;
+  updated_at: Timestamp;
+}
+
+export interface AgentAvailabilityTable {
+  tenant_id: TenantId;
+  membership_id: ColumnType<string, string, never>;
+  available: boolean;
+  updated_at: Timestamp;
+}
+
+/** A person's last automatic turn per Location (M15-IX): the rotation's order, written with each automatic assignment. */
+export interface AutoAssignTurnTable {
+  tenant_id: TenantId;
+  location_id: ColumnType<string, string, never>;
+  membership_id: ColumnType<string, string, never>;
+  last_at: Timestamp;
+  turns: ColumnType<number, number | undefined, number>;
 }
 
 export interface ConversationIdentifierTable {
@@ -3056,6 +3124,14 @@ export interface DB {
   'conversation.conversation_identifier': ConversationIdentifierTable;
   'conversation.conversation_visit': ConversationVisitTable;
   'conversation.message_stub': MessageStubTable;
+  'conversation.team': TeamTable;
+  'conversation.team_member': TeamMemberTable;
+  'conversation.conversation_pin': ConversationPinTable;
+  'conversation.chat_tag': ChatTagTable;
+  'conversation.conversation_tag': ConversationTagTable;
+  'conversation.auto_assign_rule': AutoAssignRuleTable;
+  'conversation.agent_availability': AgentAvailabilityTable;
+  'conversation.auto_assign_turn': AutoAssignTurnTable;
   'deal.deal': DealTable;
   'deal.deal_party': DealPartyTable;
   'deal.subject_link': DealSubjectLinkTable;

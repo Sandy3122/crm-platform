@@ -183,6 +183,12 @@ export function blockerWords(u: UsageCount): string {
         '{count, plural, one {# value does} other {# values do}} not fit the other field. Pick another field.',
         { count },
       );
+    case 'auto_assign_rules':
+      return t(
+        'delete.block.autoAssign',
+        '{count, plural, one {# Location shares its new chats among it} other {# Locations share their new chats among it}}. Change that under Automatic sharing of new chats first.',
+        { count },
+      );
     case 'notification_types':
       return t(
         'delete.block.standardMessage',

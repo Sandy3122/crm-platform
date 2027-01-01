@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (532 KB, 5248 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (570 KB, 5708 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1660,6 +1660,62 @@
     - 5226: Future Migration Path
     - 5231: Sources (read 2026-12-31)
     - 5244: Classification
+  - 5249: 58. PADR-108 — Teams and automatic sharing of chats: a chat goes to a team, a person or both; new chats can be shared in turns per Location 
+    - 5256: Exact text that changes
+    - 5260: Decision
+    - 5292: Five layers
+    - 5298: Problem/Context
+    - 5303: Alternatives
+    - 5314: Reason
+    - 5318: Trade-offs
+    - 5322: Risks
+    - 5330: Operational Impact
+    - 5334: Security/Scalability Impact
+    - 5339: Future Migration Path
+    - 5343: Sources (read 2027-01-01)
+    - 5350: Classification
+  - 5354: 59. PADR-109 — Inbox previews, message-text search and folder counts: the list shows the last message, staff can search inside message text,
+    - 5362: Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+    - 5379: Decision
+    - 5404: Five layers
+    - 5409: Problem/Context
+    - 5415: Alternatives
+    - 5425: Reason
+    - 5429: Trade-offs
+    - 5433: Risks
+    - 5441: Operational Impact
+    - 5445: Security/Scalability Impact
+    - 5450: Future Migration Path
+    - 5454: Sources (read 2027-01-01)
+    - 5460: Classification
+  - 5466: 60. PADR-110 — Each business brings its own AI key and picks a model per job; AI may auto-reply to customers once the safety tests pass (AME
+    - 5476: Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+    - 5508: Decision
+    - 5551: Five layers
+    - 5557: Problem/Context
+    - 5563: Alternatives
+    - 5573: Reason
+    - 5578: Trade-offs
+    - 5582: Risks
+    - 5596: Operational Impact
+    - 5601: Security/Scalability Impact
+    - 5606: Future Migration Path
+    - 5610: Sources (read 2027-01-01)
+    - 5617: Classification
+  - 5622: 61. PADR-111 — Staff send photos and files: the file is kept encrypted in the CRM and Gallabox fetches it through a short-lived link of our 
+    - 5628: Exact text that changes
+    - 5632: Decision
+    - 5652: Five layers
+    - 5657: Problem/Context
+    - 5662: Alternatives
+    - 5672: Reason
+    - 5676: Trade-offs
+    - 5680: Risks
+    - 5686: Operational Impact
+    - 5690: Security/Scalability Impact
+    - 5695: Future Migration Path
+    - 5699: Sources (read 2027-01-01)
+    - 5705: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)

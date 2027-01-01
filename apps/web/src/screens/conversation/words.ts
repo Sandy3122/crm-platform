@@ -104,6 +104,21 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
         'inbox.refusal.assignee_cannot_view',
         'That person cannot see conversations at this location, so it cannot be assigned to them.',
       );
+    // M15-IX: teams, chat tags and sharing
+    case 'not_a_team_member':
+      return t(
+        'inbox.refusal.not_a_team_member',
+        'That person is not in this team. Add them to the team first.',
+      );
+    case 'already_used':
+      return t('inbox.refusal.already_used', 'That name is already used. Pick another.');
+    case 'in_use':
+      return t(
+        'inbox.refusal.team_in_use',
+        'Automatic sharing at a Location uses this team. Choose another team there first.',
+      );
+    case 'retired':
+      return t('inbox.refusal.retired', 'That tag is retired and cannot be added any more.');
     case 'contact_does_not_use_number':
       return t(
         'inbox.refusal.contact_does_not_use_number',

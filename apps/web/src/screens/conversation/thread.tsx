@@ -6,7 +6,16 @@
 // as `bad_request` with `errors[0].code`, which must be said in words (words.ts), and an assign or resolve carries the live
 // ETag of the thread at the moment of the press, so the next try after a 412 sends the new one.
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarPlus, Clock, Ellipsis, Lock, Send, UserRoundSearch } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarPlus,
+  type Clock,
+  Ellipsis,
+  Lock,
+  PanelRight,
+  Send,
+  UserRoundSearch,
+} from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '@/api/client';
 import { ApiError, apiErrorFrom, problemMessage } from '@/api/errors';
@@ -14,7 +23,13 @@ import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { ErrorState } from '@/components/patterns/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+} from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/ui/icon';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
@@ -25,14 +40,16 @@ import { useLocations } from '@/records/lookups';
 import { lower, t } from '@/records/t';
 import { returningOf, WebsiteMatchLine } from '@/records/website-match';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
-import { nowMs, useNow } from '../calendar/clock';
+import { nowMs } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
+import { ComposerTools, useCaretInsert } from './composer-tools';
+import { customerPanelTitle } from './customer-panel';
 import {
   isRefused,
-  type Member,
   type Message,
   type ThreadRead,
   threadKey,
+  useAssignable,
   useMessages,
   useThread,
 } from './data';
@@ -40,6 +57,8 @@ import { unknownSender } from './list';
 import { MessageMedia } from './media';
 import { withoutSiteId } from './message-body';
 import { SendsFromLine } from './sending-number';
+import { ChatChips, ChatNotice, useChatInbox } from './thread-inbox';
+import { WindowChip } from './window-chip';
 import {
   deliveryWords,
   detachedWords,
@@ -50,15 +69,14 @@ import {
   refusalCode,
   refusalWords,
   staleWords,
-  timeLeftWords,
 } from './words';
 
-// the three overlays are chunks of their own, loaded when their button is pressed
-const TemplateDialog = lazy(() => import('./template-dialog'));
-const PickPatientDialog = lazy(() => import('./pick-patient-dialog'));
-const BookVisit = lazy(() => import('./book-visit'));
-const SentTwiceDialog = lazy(() => import('./sent-twice-dialog'));
-const LinkLeadDialog = lazy(() => import('./link-lead-dialog'));
+// the overlays share one chunk (overlays.ts), loaded when the first of them is opened, never with the page
+const TemplateDialog = lazy(() => import('./overlays').then((m) => ({ default: m.TemplateDialog })));
+const PickPatientDialog = lazy(() => import('./overlays').then((m) => ({ default: m.PickPatientDialog })));
+const BookVisit = lazy(() => import('./overlays').then((m) => ({ default: m.BookVisit })));
+const SentTwiceDialog = lazy(() => import('./overlays').then((m) => ({ default: m.SentTwiceDialog })));
+const LinkLeadDialog = lazy(() => import('./overlays').then((m) => ({ default: m.LinkLeadDialog })));
 
 const FOCUS =
   'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--color-focus)]';
@@ -127,19 +145,15 @@ function useWindowOpen(open: boolean, expiresAt: string | null | undefined): boo
   return open && !expired;
 }
 
-function WindowLine({ open, expiresAt }: { open: boolean; expiresAt: string | null | undefined }) {
-  const now = useNow();
-  if (!open) {
-    return (
-      <StatusLine tone="warning" state="window-closed" icon={Lock} iconName="Lock">
-        {t('inbox.window.closed', 'Reply window closed. Only a template can be sent.')}
-      </StatusLine>
-    );
-  }
-  const left = expiresAt ? (Date.parse(expiresAt) - now) / 60_000 : 0;
+/** The closed window as a banner above the messages (the open window is the chip beside the name: window-chip.tsx). */
+function WindowLine({ open }: { open: boolean }) {
+  if (open) return null;
   return (
-    <StatusLine tone="success" state="window-open" icon={Clock} iconName="Clock">
-      {t('inbox.window.open', 'Reply window open, {left}', { left: timeLeftWords(left) })}
+    <StatusLine tone="warning" state="window-closed" icon={Lock} iconName="Lock">
+      <p>{t('inbox.window.closed', 'Reply window closed. Only a template can be sent.')}</p>
+      <p className="text-[color:var(--color-muted)]">
+        {t('inbox.window.closed.how', 'Use "Send a template" under the message box.')}
+      </p>
     </StatusLine>
   );
 }
@@ -299,19 +313,26 @@ export interface ThreadProps {
   id: string;
   /** the name of the row that was chosen (the thread read does not carry it); null when the API sent none */
   name: string | null;
-  members: Member[];
-  membersAvailable: boolean;
   me: string | null;
   onBack: () => void;
+  /** the customer panel beside the thread (screen.tsx): shown or not, and the press that shows or hides it */
+  customer?: { open: boolean; controls: string | undefined; onToggle: () => void };
 }
 
-export function Thread({ id, name, members, membersAvailable, me, onBack }: ThreadProps) {
+export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   const queryClient = useQueryClient();
   const read = useThread(id);
+  // who the thread can be given to: the people and teams who may see its Location (conversations.manage reads it)
+  const assignable = useAssignable(id);
+  const { members, available: membersAvailable } = assignable;
+  // the pin, the team share and the chat tags (the "…" menu and the chips under the name line)
+  const inbox = useChatInbox(read.data?.record ?? null);
   const locations = useLocations();
   const heading = useRef<HTMLHeadingElement>(null);
   const hintId = useId();
   const [text, setText] = useState('');
+  const composerBox = useRef<HTMLTextAreaElement>(null);
+  const emoji = useCaretInsert(composerBox, text, setText);
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [acting, setActing] = useState(false);
@@ -414,7 +435,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
     setNotice(refusalWords(out.error, { detached }));
   };
 
-  const act = async (kind: Act, membershipId?: string) => {
+  const act = async (kind: Act, membershipId?: string, teamId?: string) => {
     if (actLock.current) return;
     actLock.current = true;
     setActing(true);
@@ -427,7 +448,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
         setNotice(staleWords());
         return;
       }
-      const body = { kind, membershipId: membershipId ?? null };
+      const body = { kind, membershipId: membershipId ?? null, teamId: teamId ?? null };
       const key = actKeys.current.begin(body);
       const header = { 'If-Match': etag, 'Idempotency-Key': key };
       const path = { id };
@@ -435,7 +456,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       if (kind === 'assign')
         result = await api().POST('/v1/conversations/{id}/assign', {
           params: { path, header },
-          body: { membership_id: membershipId ?? '' },
+          // M15-IX: a team alone shares the chat with the team (nobody in it yet); a person alone assigns the person
+          body: teamId ? { team_id: teamId } : { membership_id: membershipId ?? '' },
         });
       else if (kind === 'unassign')
         result = await api().POST('/v1/conversations/{id}/unassign', { params: { path, header } });
@@ -445,13 +467,15 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
       if (result.response.ok) {
         actKeys.current.settle('known');
         await reread();
-        if (kind === 'assign')
+        if (kind === 'assign' && teamId)
+          setAnnouncement(t('inbox.announce.assignedTeam', 'Conversation shared with the team'));
+        else if (kind === 'assign')
           setAnnouncement(
             membershipId === me
               ? t('inbox.announce.assignedMe', 'Conversation assigned to you')
               : t('inbox.announce.assigned', 'Conversation assigned to {who}', {
                   who:
-                    members.find((m) => m.id === membershipId)?.email ??
+                    members.find((m) => m.id === membershipId)?.name ??
                     t('inbox.assigned.colleague', 'a colleague'),
                 }),
           );
@@ -523,9 +547,11 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
     ? t('inbox.assigned.me', 'Assigned to you')
     : assignee
       ? t('inbox.assigned.other', 'Assigned to {who}', {
-          who: members.find((m) => m.id === assignee)?.email ?? t('inbox.assigned.colleague', 'a colleague'),
+          who: members.find((m) => m.id === assignee)?.name ?? t('inbox.assigned.colleague', 'a colleague'),
         })
-      : t('inbox.assigned.nobody', 'Not assigned');
+      : thread.assignee_team_id
+        ? t('inbox.assigned.team', 'Waiting in a team')
+        : t('inbox.assigned.nobody', 'Not assigned');
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -545,18 +571,36 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
           >
             {name || pickedName || unknownSender()}
           </h2>
+          <WindowChip open={windowOpen} expiresAt={thread.window_expires_at} />
           {thread.opted_out ? (
             <Badge variant="warning">{t('inbox.badge.optedOut', 'Opted out of marketing')}</Badge>
           ) : null}
           {closed ? <Badge variant="secondary">{t('inbox.badge.resolved', 'Resolved')}</Badge> : null}
+          {customer ? (
+            <Button
+              size="icon"
+              variant="ghost"
+              data-action="customer-panel"
+              aria-label={customerPanelTitle()}
+              aria-expanded={customer.open}
+              aria-controls={customer.controls}
+              className="ms-auto size-8"
+              onPress={customer.onToggle}
+            >
+              <Icon icon={PanelRight} name="PanelRight" className="size-4 rtl:-scale-x-100" />
+            </Button>
+          ) : null}
         </div>
-        <p
-          ref={assignedLine}
-          tabIndex={-1}
-          className={cn('text-[length:var(--text-sm)] text-[color:var(--color-muted)]', FOCUS)}
-        >
-          {assignedWord}
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p
+            ref={assignedLine}
+            tabIndex={-1}
+            className={cn('text-[length:var(--text-sm)] text-[color:var(--color-muted)]', FOCUS)}
+          >
+            {assignedWord}
+          </p>
+          <ChatChips inbox={inbox} />
+        </div>
         <WebsiteMatchLine match={thread.website_match} returning={returningOf(thread)} />
         <div className="flex flex-wrap items-center gap-2">
           {me !== null && !assignedToMe ? (
@@ -575,14 +619,14 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
                 onAction={(key) => void act('assign', String(key))}
               >
                 {members.map((m) => (
-                  <DropdownMenuItem key={m.id} id={m.id} textValue={m.email}>
-                    {m.email}
+                  <DropdownMenuItem key={m.id} id={m.id} textValue={m.name}>
+                    {m.name}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
-          {assignee ? (
+          {assignee || thread.assignee_team_id ? (
             <Button size="sm" variant="outline" isDisabled={acting} onPress={() => void act('unassign')}>
               {t('inbox.unassign', 'Unassign')}
             </Button>
@@ -620,10 +664,57 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
               aria-label={t('inbox.more.menu', 'More actions')}
               placement="bottom end"
               onAction={(key) => {
+                if (key === 'pin') inbox.togglePin();
                 if (key === 'sent-twice') setSentTwice(true);
                 if (key === 'link-lead') setLinking(true);
               }}
             >
+              {inbox.canPin ? (
+                <DropdownMenuItem id="pin" data-action="pin" isDisabled={inbox.busy}>
+                  {inbox.pinned ? t('inbox.unpin', 'Unpin') : t('inbox.pin', 'Pin for me')}
+                </DropdownMenuItem>
+              ) : null}
+              {assignable.teams.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuItem
+                    id="assign-team"
+                    data-action="assign-team"
+                    isDisabled={acting || inbox.busy}
+                  >
+                    {t('inbox.assignTeam', 'Share with a team…')}
+                  </DropdownMenuItem>
+                  <DropdownMenuContent
+                    aria-label={t('inbox.assignTeam.menu', 'Teams')}
+                    onAction={(key) => void act('assign', undefined, String(key))}
+                  >
+                    {assignable.teams.map((x) => (
+                      <DropdownMenuItem key={x.id} id={x.id} textValue={x.name}>
+                        {x.name}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuSub>
+              ) : null}
+              {inbox.addable.length > 0 ? (
+                <DropdownMenuSub>
+                  <DropdownMenuItem id="add-tag" data-action="add-tag" isDisabled={inbox.busy}>
+                    {t('inbox.addTag', 'Add chat tag')}
+                  </DropdownMenuItem>
+                  <DropdownMenuContent
+                    aria-label={t('inbox.addTag.menu', 'Chat tags')}
+                    onAction={(key) => inbox.addTag(String(key))}
+                  >
+                    {inbox.addable.map((tag) => (
+                      <DropdownMenuItem key={tag.id} id={tag.id} textValue={tag.label}>
+                        {tag.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenuSub>
+              ) : null}
+              {inbox.canPin || assignable.teams.length > 0 || inbox.addable.length > 0 ? (
+                <DropdownMenuSeparator />
+              ) : null}
               {canBook ? (
                 <DropdownMenuItem id="link-lead" data-action="link-lead">
                   {thread.inquiry_id
@@ -641,6 +732,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        <ChatNotice inbox={inbox} />
         {canBook ? null : (
           <p id={hintId} className="text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
             {detached
@@ -658,7 +750,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
         </div>
       ) : null}
 
-      <WindowLine open={windowOpen} expiresAt={thread.window_expires_at} />
+      <WindowLine open={windowOpen} />
       <SendsFromLine locationId={thread.location_id} channel={thread.channel} />
       <p data-announce role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         <span key={announced.n}>{announced.text}</span>
@@ -700,39 +792,45 @@ export function Thread({ id, name, members, membersAvailable, me, onBack }: Thre
           void sendText();
         }}
       >
-        <Textarea
-          aria-label={t('inbox.composer', 'Message')}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          disabled={!canSend}
-          aria-describedby={windowOpen || detached ? undefined : reasonId}
-          rows={2}
-          className="min-h-16"
-        />
+        {/* the message box on top and its tools under it, in one frame (M15-IX-7) */}
+        <div className="flex flex-col rounded-[var(--radius-panel)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)]">
+          <Textarea
+            ref={composerBox}
+            aria-label={t('inbox.composer', 'Message')}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={!canSend}
+            aria-describedby={windowOpen || detached ? undefined : reasonId}
+            rows={2}
+            className="min-h-16 resize-none rounded-b-none border-0 shadow-none"
+          />
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--color-line)] px-2 py-1.5">
+            <ComposerTools
+              canType={canSend}
+              templateFirst={!windowOpen}
+              templateDisabled={detached}
+              onTemplate={() => setTemplates({ reason: null })}
+              onEmojiOpen={emoji.remember}
+              onEmoji={emoji.insert}
+              onEmojiDone={emoji.refocus}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant={windowOpen ? 'default' : 'outline'}
+              className="ms-auto"
+              isDisabled={!canSend || sending || text.trim() === ''}
+            >
+              <Icon icon={Send} name="Send" className="size-4 rtl:-scale-x-100" />
+              {t('inbox.send', 'Send')}
+            </Button>
+          </div>
+        </div>
         {windowOpen || detached ? null : (
           <p id={reasonId} className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
             {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
           </p>
         )}
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            // with the window closed a template is the only way to write: it is the main button then
-            variant={windowOpen ? 'outline' : 'default'}
-            data-action="send-template"
-            isDisabled={detached}
-            onPress={() => setTemplates({ reason: null })}
-          >
-            {t('inbox.sendTemplate', 'Send a template')}
-          </Button>
-          <Button
-            type="submit"
-            variant={windowOpen ? 'default' : 'outline'}
-            isDisabled={!canSend || sending || text.trim() === ''}
-          >
-            <Icon icon={Send} name="Send" className="size-4 rtl:-scale-x-100" />
-            {t('inbox.send', 'Send')}
-          </Button>
-        </div>
       </form>
 
       {templates ? (

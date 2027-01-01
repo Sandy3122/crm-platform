@@ -16,6 +16,7 @@ import {
   registerContactKinds,
 } from '../modules/contact/index.ts';
 import {
+  autoAssignAlert,
   chatClickIdPurgeAlert,
   ensureChatClickIdPurge,
   registerConversationKinds,
@@ -282,6 +283,9 @@ export function composeWorkerRuntime(d: WorkerDeps): Runtime {
     clickIdAlert: chatClickIdPurgeAlert(rootLogger, new MetricsRegistry()),
     // M15-S111: incoming WhatsApp photos, voice notes and files are saved through the one files helper
     media: { files: filesFromConfig(config), download: createMediaDownloader() },
+    // M15-IX: the automatic sharing of new chats asks the one permission point who may see a Location
+    permissions: buildPermissionCatalogue(),
+    autoAssignAlert: autoAssignAlert(rootLogger, new MetricsRegistry()),
   });
   // M12-21: a message sent before its sender was erased and handled afterwards is blanked, never processed
   // without the key: one that may be from before an erasure waits (M12-02f)
