@@ -35,6 +35,8 @@ const NO_KEY = new Set([
   '/v1/memberships/invites',
   '/v1/search',
   '/v1/search/held',
+  // M15-IX-5: the inbox search, a read that only uses POST so the words travel in the body
+  '/v1/conversations/search',
   // a try reads and writes nothing (M16-08e): like a search it takes no key, so a 429 is simply asked again
   '/v1/workflows/{id}/try',
 ]);
