@@ -2,13 +2,25 @@
 // Resolved, each with its count (GET /v1/conversations/counts, the caller's own Locations only; a count at the cap reads
 // "999+"), then the business's chat tags as a filter. A folder is a link-like button list (aria-current marks the open
 // one), not tabs: the tabs inside the list pane still narrow the folder. On a phone the column is a row of chips.
+// M15-IX-6: the business's teams as a filter too, and the saved views (the person's own and the shared ones) below them.
 
 import type { LucideIcon } from 'lucide-react';
-import { AtSign, CircleCheck, Inbox, MessageCircle, Pin, Tag, UserRound, UserRoundX } from 'lucide-react';
+import {
+  AtSign,
+  CircleCheck,
+  Inbox,
+  MessageCircle,
+  Pin,
+  Tag,
+  UserRound,
+  UserRoundX,
+  UsersRound,
+} from 'lucide-react';
 import { Icon } from '@/components/ui/icon';
 import { cn } from '@/lib/utils';
 import { num, t } from '@/records/t';
-import { type Counts, FOLDERS, type Folder, useChatTags, useCounts } from './inbox-data';
+import { type Counts, FOLDERS, type Folder, useChatTags, useCounts, useTeams } from './inbox-data';
+import { type InboxFilters, InboxViews } from './views';
 
 const FOLDER_WORDS: Record<Folder, () => string> = {
   all: () => t('inbox.folder.all', 'All chats'),
@@ -42,19 +54,23 @@ const ITEM =
 const CURRENT = 'bg-[var(--color-canvas)] font-medium';
 
 export function FolderColumn({
-  folder,
-  tagId,
-  onFolder,
-  onTag,
+  current,
+  me,
+  onChange,
 }: {
-  folder: Folder;
-  tagId: string | null;
-  onFolder: (next: Folder) => void;
-  onTag: (next: string | null) => void;
+  current: InboxFilters;
+  me: string | null;
+  onChange: (next: InboxFilters) => void;
 }) {
   const counts = useCounts();
   const tags = useChatTags();
+  const teams = useTeams();
   const live = (tags.data ?? []).filter((tag) => !tag.retired);
+  const { folder, tagId, teamId } = current;
+  const plain = !tagId && !teamId;
+  // a folder, a tag and a team are one choice each: picking one clears the other two (the list pane's tab stays)
+  const pick = (next: Partial<Pick<InboxFilters, 'folder' | 'tagId' | 'teamId'>>) =>
+    onChange({ filter: current.filter, folder: 'all', tagId: null, teamId: null, ...next });
   return (
     <nav
       aria-label={t('inbox.folders', 'Folders')}
@@ -69,12 +85,9 @@ export function FolderColumn({
               <button
                 type="button"
                 data-folder={f}
-                aria-current={folder === f && !tagId ? 'true' : undefined}
-                onClick={() => {
-                  onTag(null);
-                  onFolder(f);
-                }}
-                className={cn(ITEM, folder === f && !tagId && CURRENT)}
+                aria-current={folder === f && plain ? 'true' : undefined}
+                onClick={() => pick({ folder: f })}
+                className={cn(ITEM, folder === f && plain && CURRENT)}
               >
                 <Icon icon={icon} name={iconName} className="size-4 shrink-0 text-[var(--color-muted)]" />
                 <span className="min-w-0 flex-1 truncate">{FOLDER_WORDS[f]()}</span>
@@ -88,32 +101,65 @@ export function FolderColumn({
           );
         })}
       </ul>
-      {live.length > 0 ? (
-        <div className="flex gap-1 md:mt-3 md:flex-col">
-          <p className="hidden px-2.5 text-[length:var(--text-xs)] font-medium uppercase tracking-wide text-[color:var(--color-muted)] md:block">
-            {t('inbox.folder.tags', 'Tags')}
-          </p>
-          <ul className="flex gap-1 md:flex-col">
-            {live.map((tag) => (
-              <li key={tag.id} className="shrink-0">
-                <button
-                  type="button"
-                  data-tag-filter={tag.id}
-                  aria-current={tagId === tag.id ? 'true' : undefined}
-                  onClick={() => {
-                    onFolder('all');
-                    onTag(tagId === tag.id ? null : tag.id);
-                  }}
-                  className={cn(ITEM, tagId === tag.id && CURRENT)}
-                >
-                  <Icon icon={Tag} name="Tag" className="size-4 shrink-0 text-[var(--color-muted)]" />
-                  <span className="min-w-0 flex-1 truncate">{tag.label}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <Group
+        title={t('inbox.folder.teams', 'Teams')}
+        items={(teams.data ?? []).map((team) => ({ id: team.id, label: team.name }))}
+        icon={[UsersRound, 'UsersRound']}
+        attr="data-team-filter"
+        chosen={teamId}
+        onPick={(id) => pick({ teamId: teamId === id ? null : id })}
+      />
+      <Group
+        title={t('inbox.folder.tags', 'Tags')}
+        items={live.map((tag) => ({ id: tag.id, label: tag.label }))}
+        icon={[Tag, 'Tag']}
+        attr="data-tag-filter"
+        chosen={tagId}
+        onPick={(id) => pick({ tagId: tagId === id ? null : id })}
+      />
+      <InboxViews current={current} me={me} onApply={onChange} />
     </nav>
+  );
+}
+
+/** A titled list of filters (the teams, the chat tags): pressing the chosen one again takes it off. */
+function Group({
+  title,
+  items,
+  icon,
+  attr,
+  chosen,
+  onPick,
+}: {
+  title: string;
+  items: { id: string; label: string }[];
+  icon: [LucideIcon, string];
+  attr: 'data-team-filter' | 'data-tag-filter';
+  chosen: string | null;
+  onPick: (id: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="flex gap-1 md:mt-3 md:flex-col">
+      <p className="hidden px-2.5 text-[length:var(--text-xs)] font-medium uppercase tracking-wide text-[color:var(--color-muted)] md:block">
+        {title}
+      </p>
+      <ul className="flex gap-1 md:flex-col">
+        {items.map((item) => (
+          <li key={item.id} className="shrink-0">
+            <button
+              type="button"
+              {...{ [attr]: item.id }}
+              aria-current={chosen === item.id ? 'true' : undefined}
+              onClick={() => onPick(item.id)}
+              className={cn(ITEM, chosen === item.id && CURRENT)}
+            >
+              <Icon icon={icon[0]} name={icon[1]} className="size-4 shrink-0 text-[var(--color-muted)]" />
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
