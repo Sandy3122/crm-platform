@@ -538,7 +538,9 @@ export function planAutoReply(ctx: AutoReplyContext): AutoReplyPlan {
   if (last === undefined || last.from !== 'customer') return no('no_inbound', false, 'none');
   if (ctx.windowExpiresAt === null || ctx.now.getTime() >= ctx.windowExpiresAt.getTime())
     return no('outside_window', true, 'none');
-  if (ctx.contactPoint !== 'resolved') return no('contact_point_not_resolved', true, 'standard');
+  // PADR-110 point 9: a shared or unresolved number gets nothing from the assistant, not even the holding reply (it could reach
+  // the wrong person); the chat goes to staff
+  if (ctx.contactPoint !== 'resolved') return no('contact_point_not_resolved', true, 'none');
   if (detectUrgent(last.text, ctx.urgentWords)) return no('urgent', true, 'emergency');
   if (detectPersonRequest(last.text, ctx.personWords)) return no('asked_for_person', true, 'standard');
   // a loop is not fed: no holding reply either
