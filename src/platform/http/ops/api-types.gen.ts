@@ -766,6 +766,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/settings/media-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set how long a media link lives and how many fetches it answers (live, no restart)
+         * @description M15-IX group B (PADR-111 point 3). The one-time link the messaging provider fetches a staff photo or file through. Owner only, with a reason; both values are written together and the next link minted uses them.
+         */
+        put: operations["opsSetMediaLinks"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/settings/unite-hosts/{environment}": {
         parameters: {
             query?: never;
@@ -2219,10 +2239,26 @@ export interface components {
             signupDailyLimit: components["schemas"]["SignupLimit"];
             keys: components["schemas"]["PlatformKeyState"][];
             secretStore: boolean;
+            mediaLinks?: components["schemas"]["MediaLinks"];
             uniteHosts: {
                 sandbox: components["schemas"]["UniteHost"];
                 production: components["schemas"]["UniteHost"];
             };
+        };
+        /** @description The media link settings in force (no console value = the defaults) and when an owner last changed them. */
+        MediaLinks: {
+            minutes: number;
+            fetches: number;
+            defaultMinutes: number;
+            defaultFetches: number;
+            /** Format: date-time */
+            changedAt: string | null;
+        };
+        MediaLinksChange: {
+            minutes: number;
+            fetches: number;
+            reason: string;
+            ticket?: string;
         };
         /** @description The Unite API host in force (console, then server setting, then built in) and the values under it. */
         UniteHost: {
@@ -4096,6 +4132,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignupLimit"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetMediaLinks: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaLinksChange"];
+            };
+        };
+        responses: {
+            /** @description The values in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaLinks"];
                 };
             };
             401: components["responses"]["Problem"];

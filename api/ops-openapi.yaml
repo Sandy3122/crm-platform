@@ -1263,6 +1263,34 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/settings/media-links:
+    put:
+      operationId: opsSetMediaLinks
+      tags: [Platform settings]
+      summary: Set how long a media link lives and how many fetches it answers (live, no restart)
+      description: >
+        M15-IX group B (PADR-111 point 3). The one-time link the messaging provider fetches a staff photo or file through.
+        Owner only, with a reason; both values are written together and the next link minted uses them.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MediaLinksChange' }
+      responses:
+        '200':
+          description: The values in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MediaLinks' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /platform/settings/unite-hosts/{environment}:
     put:
       operationId: opsSetUniteHost
@@ -3511,6 +3539,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/PlatformKeyState' }
         secretStore: { type: boolean }
+        mediaLinks: { $ref: '#/components/schemas/MediaLinks' }
         uniteHosts:
           type: object
           required: [sandbox, production]
@@ -3518,6 +3547,26 @@ components:
           properties:
             sandbox: { $ref: '#/components/schemas/UniteHost' }
             production: { $ref: '#/components/schemas/UniteHost' }
+    MediaLinks:
+      type: object
+      description: The media link settings in force (no console value = the defaults) and when an owner last changed them.
+      required: [minutes, fetches, defaultMinutes, defaultFetches, changedAt]
+      additionalProperties: false
+      properties:
+        minutes: { type: integer }
+        fetches: { type: integer }
+        defaultMinutes: { type: integer }
+        defaultFetches: { type: integer }
+        changedAt: { type: [string, 'null'], format: date-time }
+    MediaLinksChange:
+      type: object
+      required: [minutes, fetches, reason]
+      additionalProperties: false
+      properties:
+        minutes: { type: integer, minimum: 5, maximum: 1440 }
+        fetches: { type: integer, minimum: 1, maximum: 100 }
+        reason: { type: string }
+        ticket: { type: string }
     UniteHost:
       type: object
       description: The Unite API host in force (console, then server setting, then built in) and the values under it.
