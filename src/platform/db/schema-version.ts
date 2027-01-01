@@ -135,7 +135,10 @@
 // M15-IX group B: latest moves to 115, min stays 108. Notes and their mentions, quick replies, staff uploads and the media links
 // are read and written only after notesReady (schema 115); below it the new routes answer 503 schema_out_of_range, the Mentions
 // folder finds nothing, and a reply with a file is refused.
-export const SUPPORTED_SCHEMA = { min: 108, latest: 115 } as const;
+// M15-IX group C: latest moves to 116, min stays 108. The AI keys, the model per job, the business's AI settings, the AI log and
+// the "Sent by AI" marker are read and written only after aiReady (schema 116); below it the AI routes answer 503
+// schema_out_of_range and no auto-reply is queued.
+export const SUPPORTED_SCHEMA = { min: 108, latest: 116 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;

@@ -3001,6 +3001,11 @@ export interface MessageStubTable {
   media_bytes: ColumnType<number | null, number | null | undefined, number | null>;
   /** the files helper's key (ids only), never the provider's link */
   media_key: ColumnType<string | null, string | null | undefined, string | null>;
+  /**
+   * M15-IX group C (schema 116, PADR-110 point 8): the "Sent by AI" marker of an outbound message the assistant sent; set once
+   * on insert (no UPDATE grant); read and written only after aiReady
+   */
+  sent_by_ai: ColumnType<boolean, boolean | undefined, never>;
 }
 
 export type MessageContentKind =
@@ -3091,6 +3096,90 @@ export interface DealProductTable {
   /** M9-11: raised by one on every change (If-Match) */
   version: Generated<number>;
   updated_at: Generated<Date>;
+}
+
+// M15-IX group C (schema 116, PADR-110): the schema "ai". Keys live in the secret store only (the reference here); the log holds
+// ids, codes, counts and times, never a prompt or an answer.
+export type AiProviderCode = 'anthropic' | 'openai' | 'gemini' | 'openrouter';
+export type AiJobCode = 'summary' | 'reply_draft' | 'assist' | 'auto_reply';
+
+export interface AiProviderKeyTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  provider: ColumnType<AiProviderCode, AiProviderCode, never>;
+  /** the secret store's reference (never the key); kept when the key is replaced (the store rotates the value) */
+  secret_ref: ColumnType<string, string, never>;
+  key_last4: string;
+  disclosure_accepted_by: string;
+  disclosure_accepted_at: Timestamp;
+  status: 'ok' | 'invalid' | 'unchecked';
+  check_code: string | null;
+  checked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: ColumnType<Date, Date | string, never>;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+export interface AiJobConfigTable {
+  tenant_id: TenantId;
+  job: ColumnType<AiJobCode, AiJobCode, never>;
+  provider: AiProviderCode;
+  model: string;
+  enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  model_listed: boolean | null;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+export interface AiSettingsTable {
+  tenant_id: TenantId;
+  ai_enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  disclosure: ColumnType<boolean, boolean | undefined, boolean>;
+  disclosure_text: string | null;
+  auto_reply_enabled: ColumnType<boolean, boolean | undefined, boolean>;
+  auto_reply_when: ColumnType<
+    'unassigned' | 'always',
+    'unassigned' | 'always' | undefined,
+    'unassigned' | 'always'
+  >;
+  hours_mode: ColumnType<
+    'always' | 'within' | 'outside',
+    'always' | 'within' | 'outside' | undefined,
+    'always' | 'within' | 'outside'
+  >;
+  hours_start: ColumnType<number, number | undefined, number>;
+  hours_end: ColumnType<number, number | undefined, number>;
+  hours_days: ColumnType<number[], number[] | undefined, number[]>;
+  reply_cap_per_hour: ColumnType<number, number | undefined, number>;
+  reply_cap_per_day: ColumnType<number, number | undefined, number>;
+  reply_max_length: ColumnType<number, number | undefined, number>;
+  instructions: ColumnType<string, string | undefined, string>;
+  knowledge: ColumnType<string, string | undefined, string>;
+  link_hosts: ColumnType<string[], string[] | undefined, string[]>;
+  allowed_emails: ColumnType<string[], string[] | undefined, string[]>;
+  urgent_words: ColumnType<string[], string[] | undefined, string[]>;
+  urgent_include_defaults: ColumnType<boolean, boolean | undefined, boolean>;
+  handoff_words: ColumnType<string[], string[] | undefined, string[]>;
+  handoff_include_defaults: ColumnType<boolean, boolean | undefined, boolean>;
+  forbidden_words: ColumnType<string[], string[] | undefined, string[]>;
+  version: ColumnType<number, number | undefined, number>;
+  changed_at: Timestamp;
+  changed_by: string;
+}
+
+export interface AiReplyLogTable {
+  tenant_id: TenantId;
+  id: ColumnType<string, string | undefined, never>;
+  conversation_id: ColumnType<string | null, string | null | undefined, never>;
+  requested_by: ColumnType<string | null, string | null | undefined, never>;
+  job: ColumnType<AiJobCode, AiJobCode, never>;
+  provider: ColumnType<AiProviderCode | null, AiProviderCode | null | undefined, never>;
+  model: ColumnType<string | null, string | null | undefined, never>;
+  outcome: ColumnType<string, string, never>;
+  tokens_in: ColumnType<number, number | undefined, never>;
+  tokens_out: ColumnType<number, number | undefined, never>;
+  duration_ms: ColumnType<number, number | undefined, never>;
+  at: ColumnType<Date, Date | string, never>;
 }
 
 export interface DB {
@@ -3210,6 +3299,10 @@ export interface DB {
   'conversation.note_mention': NoteMentionTable;
   'conversation.quick_reply': QuickReplyTable;
   'conversation.attachment': AttachmentTable;
+  'ai.provider_key': AiProviderKeyTable;
+  'ai.job_config': AiJobConfigTable;
+  'ai.settings': AiSettingsTable;
+  'ai.reply_log': AiReplyLogTable;
   'deal.deal': DealTable;
   'deal.deal_party': DealPartyTable;
   'deal.subject_link': DealSubjectLinkTable;
