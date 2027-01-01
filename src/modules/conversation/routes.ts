@@ -146,7 +146,7 @@ export function bodiesVisibleTo(grants: Grants, locationId: string): boolean {
 async function textReach(p: PipelineContext, grants: Grants): Promise<'all' | string[]> {
   if (await previewOn(p.tx)) return 'all';
   const ids = new Set<string>();
-  for (const perm of BODY_PERMISSIONS) {
+  for (const perm of MESSAGE_BODY_PERMISSIONS) {
     const r = grants.locations(perm);
     if (r === 'all') return 'all';
     if (r !== 'none') for (const id of r.locationIds) ids.add(id);
