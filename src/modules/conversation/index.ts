@@ -11,6 +11,7 @@ export {
   hoursAllow,
   withinHours,
 } from './ai-auto-reply.ts';
+export { AI_LOG_PURGE_KIND, aiLogPurgeKind, ensureAiLogPurge } from './ai-log-purge.ts';
 // M15-IX: the automatic sharing of new chats (the worker passes the real alert)
 export { ATTACHMENT_EXPIRE_KIND, attachmentExpireKind, startsAsType } from './attachments.ts';
 export { AUTO_ASSIGN_KIND, autoAssignAlert, autoAssignConversation } from './auto-assign.ts';

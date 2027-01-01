@@ -33,6 +33,7 @@ import {
   type WorkRegistry,
 } from '../../platform/work/index.ts';
 import { aiAutoReplyKind } from './ai-auto-reply.ts';
+import { aiLogPurgeKind } from './ai-log-purge.ts';
 import { attachmentExpireKind } from './attachments.ts';
 import { type AutoAssignAlert, autoAssignKind } from './auto-assign.ts';
 import { mediaDeleteKind, mediaFetchKind } from './media.ts';
@@ -275,6 +276,8 @@ export function registerConversationKinds(
       alert: deps.autoAssignAlert,
     }),
   );
+  // M15-IX group C: the AI log's 13 months (the worker arms it)
+  registry.register(aiLogPurgeKind({ clock: deps.clock, registry: () => registry }));
   registry.register(
     aiAutoReplyKind({
       clock: deps.clock,
