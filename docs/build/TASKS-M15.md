@@ -1776,3 +1776,15 @@ in `api/oasdiff-ignore.txt`; `db:commit` of 000115 then 000116.
 - The hand-off marks the chat only through the AI log (the stop rule); no "flagged for staff" flag or in-app notice yet.
 - The per-minute AI limits count per process, not across processes (a shared counter is a scale feature).
 - `ai.usage.view` and a usage screen; a native speaker checks the Arabic word lists.
+
+## M15-IX group C: the AI screens (staff web and operator console)
+
+Status: built on branch `m15-ix-c-web` (from `m15-ix-b-web`, with `origin/m15-delete` @ 179a6889 and `m15-ix-c` @ 1695f84b merged in); not pushed, not merged; `ui-reviewer` not run yet.
+
+- Settings > AI assistant (`/settings/ai/assistant`, `ai.assistant.manage`, one lazy page inside `settings/small-pages.ts`): the business's master switch; a card per provider (allowed or switched off by the platform; a password field, a tick box that must be ticked, Save; the field is emptied when Save is pressed and the key is never in state afterwards; only the last 4 characters and the check show; Remove key through the confirm dialog); a provider, model (from `GET /v1/ai/keys/{provider}/models`) and switch per job, with the answer's warnings; the automatic reply with every field of `GET /v1/ai/settings` in plain words. A warning never blocks a save.
+- Inbox: an AI menu under the message box (Try AI reply; rewrite, make shorter, make friendlier, translate). The text goes into the box to change, an Undo line gives the typed text back, nothing is sent. Summarise in the thread header shows the summary in a panel that can be closed. Words for 503 ("not available yet"), a missing key or switch ("an admin can set this up in Settings > AI assistant") and every gateway code. A message with `sent_by_ai` carries "Sent by AI".
+- Operator console: Platform > Settings > AI providers: the platform switch and one switch per provider, a reason required and a ticket optional.
+- The client adds no Idempotency-Key to the three AI actions and to `PUT /v1/ai/keys/{provider}` (the idempotency store must not keep a fingerprint of a key); the key delete sends its own.
+- Bundle: all JavaScript 769.6 kB with the new screens, 757.9 kB after nine more small settings pages joined `small-pages.ts` (limit 760, unchanged). The price: the first of those pages opened downloads the whole group (about 49 kB gzip instead of 14 kB).
+- Tests: `ai-words.test.ts` (refusal words), a client test that a key carries no Idempotency-Key, `tests/inbox-ai.spec.ts` (3 browser specs, written, not run: milestone close). The nav test now reads permission keys with two dots.
+- Not done: screenshots (light, dark, right-to-left) and the browser run; `ui-reviewer`.
