@@ -256,7 +256,7 @@
   "schemas": [
     "b11718263f373b12 ActivityByOriginReport",
     "59caff54aefa5409 ActivityByOriginRow",
-    "373fbbfcbd26b868 AgentAvailability",
+    "94f0a4a50f36af67 AgentAvailability",
     "7b97ac061b777eba AgentAvailabilityList",
     "d7c11771170b67ef AgentAvailabilitySet",
     "bf6cf8104f4db76c AttributionReport",
@@ -500,6 +500,7 @@
     "14d29fc01b7c1f71",
     "16b58832d400a47c",
     "23d36ee0ef7e986b",
+    "25680b00cf232e19",
     "2c36e0af9cdf8b66",
     "2ec31cddab8a5770",
     "31c2ca2f555ea49b",
