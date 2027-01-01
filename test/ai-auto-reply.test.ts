@@ -11,9 +11,11 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createInboundIdentity } from '../src/app/inbound-identity.ts';
 import { createSendDeps } from '../src/app/send-ports.ts';
+import { addContactPoint, createContact } from '../src/modules/contact/index.ts';
 import {
   AI_AUTO_REPLY_KIND,
   aiAutoReplyKind,
+  aiReplyOrderingKey,
   type ConversationCtx,
   recordMessageStub,
 } from '../src/modules/conversation/index.ts';
@@ -40,8 +42,9 @@ import { aiDisclosurePrefix, aiHoldingReplyText } from '../src/platform/locale/i
 import { createLogger, MetricsRegistry } from '../src/platform/log/index.ts';
 import { createSimulatedChannel, type SimulatedChannel } from '../src/platform/messaging/index.ts';
 import { createSendPath, sendKind } from '../src/platform/messaging/send.ts';
+import { placeHold } from '../src/platform/retention/index.ts';
 import { InMemorySecretStore } from '../src/platform/secrets/index.ts';
-import { WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
+import { enqueue, WorkerPool, WorkRegistry } from '../src/platform/work/index.ts';
 import { createTestDb, makeTenant, type TestDb } from './support/db.ts';
 import { testKeys } from './support/identity.ts';
 import { recordLog } from './support/telemetry-capture.ts';
@@ -501,6 +504,109 @@ describe('the hand-off', () => {
       `${PREFIX}${ANSWER}`,
       `${PREFIX}${HOLDING}`,
     ]);
+  });
+});
+
+describe('the audit fixes (M15-IX group C review)', () => {
+  it('a retention hold on the customer: nothing goes to the vendor and nothing is sent', async () => {
+    const W = await world('Auto hold');
+    const from = nextDigits();
+    const chat = await customer(W, from, 'Synthetic question Duku held');
+    const contactId = (
+      await q<{ contact_id: string }>('select contact_id from conversation.conversation where id = $1', [
+        chat,
+      ])
+    )[0]?.contact_id as string;
+    await t.db.withTenant(W.tenantId, (tx) =>
+      placeHold(
+        { tx, clock, actor: { actorType: 'system', actorId: null, correlationId: uuidv7() } },
+        { entityType: 'contact', recordId: contactId, reason: 'dispute', reviewOn: '2027-12-31' },
+      ),
+    );
+    const before = asked.length;
+    await run();
+    expect(await outcomes(chat)).toEqual(['skip_held']);
+    expect(asked.length).toBe(before);
+    expect(await aiMessages(chat)).toEqual([]);
+    expect(sentTo(W, from)).toEqual([]);
+  });
+
+  it('the business limit per minute and the day cap hand the chat to staff before any model call', async () => {
+    const W = await world('Auto limit');
+    switches.setAutoReplyPerMinute(1);
+    try {
+      const f1 = nextDigits();
+      const f2 = nextDigits();
+      const c1 = await customer(W, f1, 'Synthetic question Keppel one');
+      const c2 = await customer(W, f2, 'Synthetic question Keppel two');
+      const before = asked.length;
+      await run(); // both items in the same minute, one after the other
+      expect(asked.length).toBe(before + 1);
+      expect(await outcomes(c1)).toEqual(['sent']);
+      expect(await outcomes(c2)).toEqual(['handoff_business_rate']);
+      expect(await aiMessages(c2)).toEqual([{ body: `${PREFIX}${HOLDING}`, sent_by_ai: true }]);
+    } finally {
+      switches.setAutoReplyPerMinute(30);
+    }
+    await setAi(W, { replyCapPerDay: 1 });
+    const f3 = nextDigits();
+    const c3 = await customer(W, f3, 'Synthetic question Keppel three');
+    await run();
+    const before = asked.length;
+    await customer(W, f3, 'Synthetic question Keppel four');
+    await run();
+    expect(await outcomes(c3)).toEqual(['sent', 'handoff_day_cap']);
+    expect(asked.length).toBe(before);
+  });
+
+  it('a number two customers share gets no reply and no holding reply', async () => {
+    const W = await world('Auto shared');
+    const digits = nextDigits();
+    await t.db.withTenant(W.tenantId, async (tx) => {
+      const c = {
+        tx,
+        clock,
+        registry,
+        actor: { actorType: 'system' as const, actorId: null, correlationId: uuidv7() },
+        origin: 'user' as const,
+      };
+      for (const name of ['Shared Number One', 'Shared Number Two']) {
+        const k = await createContact(c, { name, locationId: W.loc1 });
+        await addContactPoint(c, k.id, { kind: 'phone', value: `+${digits}` });
+      }
+    });
+    const chat = await customer(W, digits, 'Synthetic question Rukam shared');
+    const before = asked.length;
+    await run();
+    expect(await outcomes(chat)).toEqual(['handoff_contact_point_not_resolved']);
+    expect(asked.length).toBe(before);
+    expect(await aiMessages(chat)).toEqual([]);
+    expect(sentTo(W, digits)).toEqual([]);
+  });
+
+  it("an item naming another business's chat ends dead, with no vendor call and nothing written", async () => {
+    const fromB = nextDigits();
+    const bChat = await customer(B, fromB, 'Synthetic question Kundong of B');
+    await run();
+    const before = asked.length;
+    const itemId = await t.db.withTenant(A.tenantId, (tx) =>
+      enqueue(tx, registry, clock, {
+        kind: AI_AUTO_REPLY_KIND,
+        correlationId: uuidv7(),
+        refType: 'conversation',
+        refId: bChat,
+        orderingKey: aiReplyOrderingKey(bChat),
+      }),
+    );
+    await run();
+    const [item] = await q<{ state: string; last_error_code: string }>(
+      'select state, last_error_code from platform.work_item where id = $1',
+      [itemId],
+    );
+    expect(item).toEqual({ state: 'dead', last_error_code: 'conversation_missing' });
+    expect(asked.length).toBe(before);
+    expect(await outcomes(bChat)).toEqual([]);
+    expect(await aiMessages(bChat)).toEqual([]);
   });
 });
 
