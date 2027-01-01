@@ -13,10 +13,10 @@ const unit = (value: number, of: 'hour' | 'minute'): string =>
 
 /**
  * The chip's text: whole hours while an hour or more is left ("22h"), whole minutes under an hour ("45m"), "<1m" in the
- * last minute (never "0m" while time remains), and "Closed" once the window has closed. `minutesLeft` may be fractional.
+ * last minute (never "0m" while time remains), and "Window closed" once the window has closed (the words of the list's badge). `minutesLeft` may be fractional.
  */
 export function windowChipText(open: boolean, minutesLeft: number): string {
-  if (!open) return t('inbox.window.chip.closed', 'Closed');
+  if (!open) return t('inbox.window.chip.closed', 'Window closed');
   if (minutesLeft < 1) return t('inbox.window.chip.lt1', '<{time}', { time: unit(1, 'minute') });
   if (minutesLeft < 60) return unit(Math.floor(minutesLeft), 'minute');
   return unit(Math.floor(minutesLeft / 60), 'hour');
