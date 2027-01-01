@@ -4,10 +4,13 @@
 // answers 503 schema_out_of_range.
 //
 //  * Notes: reading needs what reading the chat needs (`conversations.view` in its Location, holds as for the thread); writing
-//    needs what replying needs (`conversations.manage` there) and a staff member (the author is a Membership). The note's text
-//    goes to a staff member only: a service client (an API integration) and an operator's hand-off session (`principal.view`)
-//    get the note without `body` (as message text). A read that shows texts writes one audit row `conversation.notes_read`
-//    (the chat's id and a count). Writes answer ids only, so the idempotency store never holds a note's text.
+//    needs what replying needs (`conversations.manage` there), a staff member (the author is a Membership) and the right to
+//    read the texts. A note's text follows the message-body rule: it goes only to a staff member (not a service client, not an
+//    operator's hand-off session, `principal.view`) who passes `bodiesVisibleTo` at the chat's Location (`health_data.view` or
+//    `clinical_record.view`); anyone else gets the note without `body`. A person named on a note must pass the same check
+//    (and, on a held Contact's chat, hold `retention_hold.view`). A read that shows texts writes one audit row
+//    `conversation.notes_read` (the chat's id and a count). Writes answer ids only, so the idempotency store never holds a
+//    note's text.
 //  * Mentions: `POST /v1/conversations/{id}/mentions/read` marks the caller's unread mentions on the chat read (a person's own).
 //  * Quick replies: listing needs `conversations.view` somewhere (or `inbox.manage`); a person sees the business-wide ones and
 //    those of the Locations where they see chats, the inbox manager sees every one. Managing needs `inbox.manage`.
@@ -24,6 +27,7 @@ import type { Files } from '../../platform/files/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import { isUuid } from '../../platform/ids.ts';
+import type { Grants } from '../../platform/policy/index.ts';
 import { storeAttachment, UPLOAD_MAX_BYTES, uploadType } from './attachments.ts';
 import type { AssigneeCheck, ConversationCtx, ConversationRecord } from './commands.ts';
 import {
@@ -57,12 +61,22 @@ export interface NotesRouteHelpers {
   visible: (p: PipelineContext, req: FastifyRequest, id: string) => Promise<ConversationRecord>;
   manageable: (p: PipelineContext, req: FastifyRequest, id: string) => Promise<ConversationRecord>;
   locationsOf: (p: PipelineContext) => Promise<'all' | string[]>;
-  mayViewIn: (tx: PipelineContext['tx']) => AssigneeCheck;
+  /** who may be named on a note of this chat: sees it, its bodies and, when held, held records (routes.ts) */
+  noteReadersOf: (tx: PipelineContext['tx'], rec: ConversationRecord) => AssigneeCheck;
+  /** the one check for message bodies (routes.ts); a note's text follows it */
+  bodiesVisibleTo: (grants: Grants, locationId: string) => boolean;
   /** the one files helper; absent, the upload answers 503 */
   files?: Files | undefined;
 }
 
 const iso = (d: Date) => d.toISOString();
+
+/**
+ * Whether a note's text is shown to this caller: a staff member's own session (not a service client, not an operator's
+ * hand-off session) that may read the chat's message bodies (`bodiesVisible`, from the one body check).
+ */
+export const noteTextShown = (principal: PipelineContext['principal'], bodiesVisible: boolean): boolean =>
+  principal.kind === 'membership' && principal.view === undefined && bodiesVisible;
 
 const noteSchema = {
   type: 'object',
@@ -152,9 +166,16 @@ export function registerNotesRoutes(app: FastifyInstance, pipeline: Pipeline, h:
     if (p.principal.kind !== 'membership') throw new ProblemError('forbidden');
     return p.principal.id;
   };
-  /** the note texts go to a staff member only, never to a service client or an operator's hand-off session */
-  const textAllowed = (p: PipelineContext) =>
-    p.principal.kind === 'membership' && p.principal.view === undefined;
+  /**
+   * The note texts of this chat go to a staff member only (never a service client or an operator's hand-off session) who may
+   * read its message bodies at the chat's Location.
+   */
+  const textAllowed = async (p: PipelineContext, rec: ConversationRecord) =>
+    noteTextShown(p.principal, h.bodiesVisibleTo(await p.access.grants(), rec.locationId));
+  /** writing a note needs reading one: 403 otherwise */
+  const requireText = async (p: PipelineContext, rec: ConversationRecord) => {
+    if (!(await textAllowed(p, rec))) throw new ProblemError('forbidden');
+  };
 
   // ---- notes ----------------------------------------------------------------------------------------------------------------
 
@@ -190,7 +211,7 @@ export function registerNotesRoutes(app: FastifyInstance, pipeline: Pipeline, h:
         const after = req.query.cursor === undefined ? undefined : decodeCursor(req.query.cursor);
         const rows = await listNotes(p.tx, rec.id, { limit: limit + 1, ...(after ? { after } : {}) });
         const page = rows.slice(0, limit);
-        const withBody = textAllowed(p);
+        const withBody = await textAllowed(p, rec);
         // a read that shows note texts is audited once: the chat and how many, never the text
         if (withBody && page.length > 0)
           await audit(p.tx, {
@@ -233,13 +254,14 @@ export function registerNotesRoutes(app: FastifyInstance, pipeline: Pipeline, h:
         await pipeline.runWrite(req, async (p) => {
           const rec = await h.manageable(p, req, req.params.id);
           const me = person(p);
+          await requireText(p, rec);
           await requireNotes(p.tx);
           const id = await createNote(
             ctxOf(req, p),
             rec.id,
             me,
             { body: req.body.body, mentionIds: req.body.mention_ids },
-            h.mayViewIn(p.tx),
+            h.noteReadersOf(p.tx, rec),
           );
           return { status: 201, body: { id } };
         }),
@@ -266,6 +288,7 @@ export function registerNotesRoutes(app: FastifyInstance, pipeline: Pipeline, h:
         await pipeline.runWrite(req, async (p) => {
           const rec = await h.manageable(p, req, req.params.id);
           const me = person(p);
+          await requireText(p, rec);
           await requireNotes(p.tx);
           await editNote(ctxOf(req, p), rec.id, req.params.note_id, me, { body: req.body.body });
           return { status: 200, body: { id: req.params.note_id } };
