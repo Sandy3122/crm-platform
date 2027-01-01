@@ -5517,5 +5517,7 @@
   "settings.roles.area.reporting": "497",
   "settings.roles.area.workflows": "498",
   "settings.team.cancelInvite.named": "499",
-  "settings.team.inviteWaiting": "49a"
+  "settings.team.inviteWaiting": "49a",
+  "inbox.sendsFrom.choose": "49b",
+  "inbox.sendsFrom.none": "49c"
 }
