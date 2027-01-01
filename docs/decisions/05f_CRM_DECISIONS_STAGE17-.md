@@ -5245,3 +5245,108 @@ later. A short undo window or bin, only if businesses ask. Deleting several item
 Build for launch: points 1 to 14 for the whole scope. Design the seam now: the batched move work kind; `deleted` entries for kinds not
 yet in the feed. Not needed until measured: the batched move itself (trigger: the first move over the cap); an undo window or bin
 (trigger: businesses ask).
+
+## 58. PADR-108 — Teams and automatic sharing of chats: a chat goes to a team, a person or both; new chats can be shared in turns per Location (NEW; M15-IX group A)
+
+Status: **NEW, ACCEPTED by the owner on 2027-01-01** (multiple choice: "Accept all four (Recommended)", for the inbox decisions
+PADR-108 to PADR-111, after the owner's request of the same day: "We should be able to assign the chats to the sales people").
+On the owner-decision list (`docs/status/STAGE17.md`, item 167). Built on branch `m15-ix-assign` (M15-IX group A, IX-1 and IX-2;
+schema 114, the migration in `migrations/current.sql`, committed only by the owner's `db:commit` after `migration-reviewer`).
+
+### Exact text that changes
+- No accepted PADR text changes. The M4-08 shared inbox API (`docs/build/TASKS-M4.md`, M4-08) assigned a chat to one person only;
+  from this record a chat may also carry a team (`conversation.assignee_team_id`). Unassign clears both.
+
+### Decision
+1. **Teams are a reusable platform capability.** Two tenant tables in the `conversation` schema: `conversation.team` (a name,
+   unique per business ignoring case) and `conversation.team_member` (a team and a Membership). Both have forced row-level security
+   with the standard policy, `tenant_id` first in every key and composite foreign keys `(tenant_id, id)`, so a team can never hold
+   another business's Membership. Creating, renaming and deleting teams and changing their members needs `inbox.manage` for the
+   whole business (the Tenant admin role gets it; a business admin can give it to another role).
+2. **A chat can be assigned to a team, to a person, or to both.** Assigning needs `conversations.manage` at the chat's Location,
+   asked of the one permission point. The person must be able to see the chat's Location (`conversations.view` there). With a team
+   and a person together, the person must be a member of that team. A team alone: the chat waits in the team's queue with no
+   person. Another business's team or Membership answers 404, like an unknown one. Assignments and unassignments are audited with
+   ids only.
+3. **Automatic sharing is off by default and set per Location.** One rule per Location: `off`, or `round_robin`, optionally only
+   among one team's members. The business switches it in Settings > Inbox > Inbox setup (`inbox.manage`).
+4. **Who may take a turn:** an active staff Membership in good standing (never an operator), with `conversations.view` at the
+   chat's Location, marked available (the availability switch; no row means available), and, with a team rule, a member of that
+   team. A person changes their own availability; the inbox manager may change anyone's.
+5. **Whose turn it is:** round robin among the people who may take a turn. The one who has waited longest since their last
+   automatic chat goes first; a person never picked goes before anyone; ties go to fewer turns, then to the lower id. The turns are
+   read from the audit rows of this action (`conversation.auto_assigned`, ids only). One pick at a time per Location (an advisory
+   lock); the chat is locked and read again under it, so two work items never take the same chat or the same turn.
+6. **It never overrides a manual assignment.** The work item reads the chat when it runs: a chat that already has a person is left
+   alone, and a rule switched off meanwhile shares nothing.
+7. **Nobody eligible: the chat stays unassigned** (it shows in the Unassigned folder) and the metric
+   `conversation_auto_assign_no_assignee_total` counts it, with no personal data in its labels.
+8. **When a Membership ends, that person's open chats go back to the team queue**: the team stays and the person is cleared; a
+   chat with no team becomes Unassigned. It is a business action (audited, ids only) and emits no message to the customer.
+9. **The work kind `conversation.auto_assign`**: pool b, ordering key = the conversation (also its dedupe key), queued in the same
+   transaction that records a NEW chat's first inbound message, ids only in the item, completion fenced by the attempt (the
+   assignment and the completion are one transaction, so a worker that lost its claim rolls its assignment back), held during
+   maintenance and suspension. Its full declaration (priority, expiry, retry, lease, timeout, dead-letter owner) is in
+   `src/modules/conversation/auto-assign.ts`, as PADR-005/049 require.
+
+### Five layers
+Core platform capability: the work kind, the fenced completion, the one permission point and the audit. Reusable platform
+capability: teams and team members, assignment to a team or a person, the round-robin pick and the availability switch, for every
+business and every channel. Tenant configuration: the teams, their members, the rule per Location, availability. Domain logic: the
+eligibility rules (Location visibility, team membership, active Membership). Vertical module: none.
+
+### Problem/Context
+The owner compared the inbox with Gallabox's and asked for chats to be given to salespeople and to teams, and for new chats to be
+shared automatically. The M4 inbox assigned a chat to one person by hand only. A business with several Locations and a sales team
+needs a queue per team and an even share of new chats, without anyone seeing a chat of a Location they may not see.
+
+### Alternatives
+1. Keep assignment to a person only (M4-08). Strongest case: nothing new to build or secure. Rejected: the owner asked for teams and
+   automatic sharing.
+2. Teams as a role or a Location group in Identity & Access. Strongest case: one place for "who belongs where". Rejected: a team is
+   an inbox queue, not a right; mixing it with roles would let a team change what someone may see.
+3. Share by the fewest open chats (load-based). Strongest case: fairer when chats differ in length. Not chosen for launch: it needs
+   a live count per person and a definition of "open" per business; kept as a later rule mode.
+4. One rule for the whole business. Strongest case: simpler screen. Rejected: Locations have different staff; a per-Location rule
+   keeps every pick inside the people who may see that Location.
+5. Chosen: points 1 to 9.
+
+### Reason
+Round robin from the audit of earlier turns is simple, needs no new counter table, and is checked against the same permission
+point as every read, so automatic sharing can never widen who sees a chat.
+
+### Trade-offs
+Round robin ignores how busy a person is. The turn order depends on the audit rows of earlier turns: if they are purged, the order
+restarts (harmless). A person who forgets to mark themselves unavailable still gets chats.
+
+### Risks
+- A chat shared to someone who may not see its Location: prevented by asking the permission point at the time of the pick, not when
+  the rule was saved.
+- Two work items racing for one chat or one turn: the advisory lock per Location and the re-read under the chat's lock.
+- Chats left with a person who has left: point 8. Until point 8 is built, such chats count as Unassigned in the folders (the
+  Unassigned folder already includes chats whose Membership is no longer active).
+- A team rule where no member may see the Location: nobody eligible, the chat stays unassigned and the metric shows it.
+
+### Operational Impact
+One migration (schema 114; the owner commits it). The metric `conversation_auto_assign_no_assignee_total` is watched per
+deployment; a steady rise means a business's rule has nobody available. No new alert page.
+
+### Security/Scalability Impact
+Every team, member, rule and pick is read and written inside the tenant transaction under row-level security; composite keys stop
+cross-business references; the tenant comes from the session or the work item, never from the request body. One pick per Location
+at a time is enough at launch sizes; the lock is per Location, so Locations do not wait for each other.
+
+### Future Migration Path
+A load-based rule mode; working hours per person instead of a manual switch; skills-based routing (by tag or language); sharing of
+reopened chats, not only new ones. Each is a new rule mode behind the same work kind.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-005/049 (work kinds), PADR-007 and PADR-040 (one permission point), PADR-003/019/020 (isolation).
+- Build: `docs/build/TASKS-M4.md` (M4-08, M4-09), `docs/build/TASKS-M15.md` (M15-IX group A, IX-1 and IX-2).
+- Code: `src/modules/conversation/auto-assign.ts`, `auto-assign-queue.ts`, `inbox.ts`, `inbox-routes.ts`, `permissions.ts`;
+  `migrations/current.sql` (schema 114).
+- Market reference, not a rule: the owner's Gallabox inbox screenshot of 2027-01-01.
+
+### Classification
+Build for launch: points 1 to 9 (points 1 to 7 and 9 built on `m15-ix-assign`; point 8 is still to build). Design the seam now:
+the rule mode field for later modes. Not needed until measured: load-based or skills-based sharing (trigger: businesses ask).
