@@ -127,7 +127,9 @@
 // reads them.
 // M15-S111: latest moves to 111, min stays 108. The message kind, file name and saved media of a WhatsApp message and the Meta ad
 // names of a lead are written and read only after the schema 111 gates (mediaReady, adNamesReady); on 110 nothing names them.
-export const SUPPORTED_SCHEMA = { min: 108, latest: 111 } as const;
+// M15-TPL-E: latest moves to 113, min stays 108. 000112 loosened the template category guard but did not raise the version;
+// 000113 only raises it. Nothing in the build is gated on 112 or 113.
+export const SUPPORTED_SCHEMA = { min: 108, latest: 113 } as const;
 
 export function schemaInRange(version: number | null): boolean {
   return version !== null && version >= SUPPORTED_SCHEMA.min;
