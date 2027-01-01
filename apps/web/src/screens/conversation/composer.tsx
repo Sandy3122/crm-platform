@@ -25,7 +25,7 @@ import { NAME_ONLY, Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { t } from '@/records/t';
 import { type AiResult, assist, draftReply } from './ai-actions';
-import { AiMenu, AiNote, ASSIST_MAX } from './ai-tools';
+import { AiLine, AiMenu, ASSIST_MAX, aiRefusedWords, useAiRefused } from './ai-tools';
 import { ComposerTools, useCaretInsert } from './composer-tools';
 import { type Suggestion, SuggestList } from './note-parts';
 import { type Attachment, addNote, notReady, uploadAttachment, useQuickReplies } from './notes-data';
@@ -91,6 +91,9 @@ export function Composer(p: ComposerProps) {
   // AI help (group C): one action at a time; `aiBefore` is what was typed before AI text took the box (kept for Undo, in memory only)
   const [aiBusy, setAiBusy] = useState(false);
   const [aiBefore, setAiBefore] = useState<string | null>(null);
+  // an answer that came while the box was being changed is kept apart, never put over what was typed
+  const [aiSuggestion, setAiSuggestion] = useState<string | null>(null);
+  const [aiRefused, markAiRefused] = useAiRefused();
   const chat = useRef(id);
   chat.current = id;
   const box = useRef<HTMLTextAreaElement>(null);
@@ -100,6 +103,8 @@ export function Composer(p: ComposerProps) {
   const text = note ? noteText : replyText;
   const setText = note ? setNoteText : setReplyText;
   const insert = useCaretInsert(box, text, setText);
+  const latestReply = useRef(replyText);
+  latestReply.current = replyText;
 
   // --- what the list under the box shows --------------------------------------------------------------------------------
   const mention = note ? mentionTrigger(noteText, caret) : null;
@@ -248,7 +253,15 @@ export function Composer(p: ComposerProps) {
     setAiBusy(false);
     if (chat.current !== asked) return;
     if (!r.ok) {
-      onNotice(r.words);
+      // a missing key, switch or model is said once, calmly, and the AI controls go quiet; anything else is a notice as before
+      if (r.why === 'other') onNotice(r.words);
+      else markAiRefused(r.why);
+      return;
+    }
+    if (latestReply.current !== before) {
+      // the person kept typing while the AI worked: offer the text, do not overwrite theirs
+      setAiSuggestion(r.text);
+      onAnnounce(t('ai.announce.suggestion', 'AI suggestion is ready. Choose Insert to use it.'));
       return;
     }
     setAiBefore(before);
@@ -272,6 +285,13 @@ export function Composer(p: ComposerProps) {
       return;
     }
     void runAi(() => assist(id, kind, typed, language));
+  };
+  const insertSuggestion = () => {
+    if (aiSuggestion === null) return;
+    setAiBefore(replyText);
+    setReplyText(aiSuggestion);
+    setAiSuggestion(null);
+    box.current?.focus();
   };
   const undoAi = () => {
     if (aiBefore === null) return;
@@ -323,6 +343,7 @@ export function Composer(p: ComposerProps) {
         setFile(null);
         setReplyText('');
         setAiBefore(null);
+        setAiSuggestion(null);
         uploaded.current = null;
       }
     } catch (error) {
@@ -339,6 +360,7 @@ export function Composer(p: ComposerProps) {
     if (await p.send({ text: body })) {
       setReplyText('');
       setAiBefore(null);
+      setAiSuggestion(null);
     }
   };
 
@@ -369,6 +391,7 @@ export function Composer(p: ComposerProps) {
           setMode(next);
           setQuickOpen(false);
           setAiBefore(null);
+          setAiSuggestion(null);
           // the chosen box takes the focus, so typing goes on at once
           queueMicrotask(() => box.current?.focus());
         }}
@@ -520,6 +543,16 @@ export function Composer(p: ComposerProps) {
             }}
           />
         )}
+        {note ? null : (
+          <AiLine
+            hint={aiRefused !== null ? aiRefusedWords(aiRefused) : null}
+            suggestion={aiSuggestion !== null}
+            canUndo={aiBefore !== null}
+            onInsert={insertSuggestion}
+            onDismiss={() => setAiSuggestion(null)}
+            onUndo={undoAi}
+          />
+        )}
         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--color-line)] px-2 py-1.5">
           <ComposerTools
             canType={note ? !notesOff : canSend}
@@ -532,7 +565,7 @@ export function Composer(p: ComposerProps) {
             note={note}
             extra={
               <AiMenu
-                disabled={!canSend || file !== null}
+                disabled={!canSend || file !== null || aiRefused !== null}
                 busy={aiBusy}
                 hasText={replyText.trim() !== ''}
                 onDraft={aiDraft}
@@ -564,7 +597,6 @@ export function Composer(p: ComposerProps) {
           </Button>
         </div>
       </div>
-      {!note && aiBefore !== null ? <AiNote onUndo={undoAi} /> : null}
       {note || windowOpen || detached ? null : (
         <p className="flex flex-wrap items-center gap-x-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
           <span id={p.reasonId}>

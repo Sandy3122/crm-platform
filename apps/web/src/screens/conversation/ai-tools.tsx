@@ -3,6 +3,7 @@
 // text. It goes into the message box for the person to read and change, or into the panel: nothing is sent to the customer, nothing is
 // stored, and the words asked or answered live in React state of the screen (never a query key, an address, a title, storage or a log).
 import { i18n } from '@lingui/core';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Sparkles, X } from 'lucide-react';
 import { type Ref, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -16,7 +17,8 @@ import {
 import { Icon } from '@/components/ui/icon';
 import { Spinner } from '@/components/ui/spinner';
 import { t } from '@/records/t';
-import { type AssistKind, summarise } from './ai-actions';
+import { AI_REFUSED, type AiWhy, type AssistKind, summarise } from './ai-actions';
+import { aiNotYetWords } from './ai-words';
 import { languageName } from './words';
 
 /** The languages the app speaks: the ones "Translate" offers. */
@@ -99,15 +101,77 @@ export function AiMenu({
   );
 }
 
-/** The line under the box while text written by AI is in it: read it, change it, or go back to what was typed. */
-export function AiNote({ onUndo }: { onUndo: () => void }) {
+/** Whether this business's AI has refused for lack of setup in this session ("setup", or "notyet"), and the way to say so. Lives in the query cache, so it goes with logout and a tenant switch. */
+export function useAiRefused() {
+  const queryClient = useQueryClient();
+  const q = useQuery<AiWhy | false>({
+    queryKey: AI_REFUSED,
+    queryFn: () => false,
+    initialData: false,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  return [
+    q.data === 'setup' || q.data === 'notyet' ? q.data : null,
+    (why: AiWhy) => {
+      if (why !== 'other') queryClient.setQueryData(AI_REFUSED, why);
+    },
+  ] as const;
+}
+
+/** The calm one-line hint while the AI is not set up (or not available yet): no red banner, the controls are quietly off. */
+export const aiRefusedWords = (why: 'setup' | 'notyet'): string =>
+  why === 'notyet'
+    ? aiNotYetWords()
+    : t('ai.unset', 'AI help is not set up yet. An admin can set it up in Settings > AI assistant.');
+
+/**
+ * The line inside the message frame about AI text: the calm hint when AI is not set up, a suggestion that arrived while the box was
+ * being edited (it never overwrites what was typed), or the note under text the AI wrote (read it, change it, or undo).
+ */
+export function AiLine({
+  hint,
+  suggestion,
+  canUndo,
+  onInsert,
+  onDismiss,
+  onUndo,
+}: {
+  hint: string | null;
+  suggestion: boolean;
+  canUndo: boolean;
+  onInsert: () => void;
+  onDismiss: () => void;
+  onUndo: () => void;
+}) {
+  if (hint === null && !suggestion && !canUndo) return null;
   return (
-    <p className="flex flex-wrap items-center gap-x-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
-      <span>{t('ai.note', 'AI wrote this. Read it and change it before you send.')}</span>
-      <Button variant="link" size="sm" className="h-auto px-0" data-action="ai-undo" onPress={onUndo}>
-        {t('ai.undo', 'Undo')}
-      </Button>
-    </p>
+    <div
+      data-part="ai-line"
+      className="flex flex-wrap items-center gap-x-2 border-t border-[var(--color-line)] px-3 py-1.5 text-[length:var(--text-sm)] text-[color:var(--color-muted)]"
+    >
+      {hint !== null ? (
+        <p role="status">{hint}</p>
+      ) : suggestion ? (
+        <>
+          <span role="status">{t('ai.suggestion', 'AI suggestion ready.')}</span>
+          <Button variant="link" size="sm" className="h-auto px-0" data-action="ai-insert" onPress={onInsert}>
+            {t('ai.insert', 'Insert')}
+          </Button>
+          <Button variant="link" size="sm" className="h-auto px-0" onPress={onDismiss}>
+            {t('ai.dismiss', 'Dismiss')}
+          </Button>
+        </>
+      ) : (
+        <>
+          <span>{t('ai.note', 'AI wrote this. Read it and change it before you send.')}</span>
+          <Button variant="link" size="sm" className="h-auto px-0" data-action="ai-undo" onPress={onUndo}>
+            {t('ai.undoText', 'Undo AI text')}
+          </Button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -115,10 +179,11 @@ type Summary =
   | { kind: 'idle' }
   | { kind: 'loading' }
   | { kind: 'done'; text: string }
-  | { kind: 'error'; words: string };
+  | { kind: 'error'; words: string; why: AiWhy };
 
 /** The summary of one chat. It goes when the chat changes or the person dismisses it; the text is never kept anywhere else. */
 export function useSummary(id: string) {
+  const [, markRefused] = useAiRefused();
   const [state, setState] = useState<Summary>({ kind: 'idle' });
   const current = useRef(id);
   current.current = id;
@@ -130,7 +195,8 @@ export function useSummary(id: string) {
     setState({ kind: 'loading' });
     const r = await summarise(asked, i18n.locale || 'en');
     if (current.current !== asked) return;
-    setState(r.ok ? { kind: 'done', text: r.text } : { kind: 'error', words: r.words });
+    if (!r.ok) markRefused(r.why);
+    setState(r.ok ? { kind: 'done', text: r.text } : { kind: 'error', words: r.words, why: r.why });
   };
   return { state, ask, dismiss: () => setState({ kind: 'idle' }) };
 }
@@ -138,10 +204,12 @@ export function useSummary(id: string) {
 /** The button of the thread header. */
 export function SummariseButton({
   loading,
+  disabled = false,
   onPress,
   buttonRef,
 }: {
   loading: boolean;
+  disabled?: boolean;
   onPress: () => void;
   buttonRef?: Ref<HTMLButtonElement>;
 }) {
@@ -152,6 +220,7 @@ export function SummariseButton({
       variant="outline"
       data-action="ai-summary"
       isPending={loading}
+      isDisabled={disabled}
       onPress={onPress}
     >
       {loading ? (
@@ -164,36 +233,35 @@ export function SummariseButton({
   );
 }
 
-/** The panel under the header: loading, the summary, or the refusal in words. Dismissible; focus goes to it when it arrives. */
+/** The panel under the header: loading, the summary, or the refusal in words. Dismissible. It does not take the focus when it arrives (the page is being read): it is announced instead. */
 export function SummaryPanel({
   state,
   onDismiss,
   onAgain,
+  onAnnounce,
 }: {
   state: Summary;
   onDismiss: () => void;
   onAgain: () => void;
+  onAnnounce: (words: string) => void;
 }) {
-  const box = useRef<HTMLDivElement>(null);
-  const arrived = state.kind === 'done' || state.kind === 'error';
+  const kind = state.kind;
   useEffect(() => {
-    if (arrived) box.current?.focus();
-  }, [arrived]);
+    if (kind === 'done') onAnnounce(t('ai.announce.summary', 'AI summary is ready.'));
+  }, [kind, onAnnounce]);
   if (state.kind === 'idle') return null;
   return (
     <section
-      ref={box}
-      tabIndex={-1}
       data-state="ai-summary"
       aria-label={t('ai.summary', 'AI summary')}
-      className="flex items-start gap-3 border-b border-[var(--color-line)] bg-[var(--color-canvas)] px-4 py-3 text-[length:var(--text-sm)] outline-none focus-visible:outline-2 focus-visible:outline-[color:var(--color-focus)]"
+      className="flex items-start gap-3 border-b border-[var(--color-line)] bg-[var(--color-canvas)] px-4 py-3 text-[length:var(--text-sm)]"
     >
       <Icon
         icon={Sparkles}
         name="Sparkles"
         className="mt-0.5 size-4 shrink-0 text-[color:var(--color-muted)]"
       />
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div className="flex max-h-[40dvh] min-w-0 flex-1 flex-col gap-2 overflow-y-auto">
         {state.kind === 'loading' ? (
           <p role="status" className="flex items-center gap-2 text-[color:var(--color-muted)]">
             <Spinner decorative size="sm" />
@@ -201,14 +269,22 @@ export function SummaryPanel({
           </p>
         ) : state.kind === 'error' ? (
           <>
-            <p role="alert" className="text-[color:var(--color-ink)]">
-              {state.words}
-            </p>
-            <div>
-              <Button size="sm" variant="outline" onPress={onAgain}>
-                {t('ai.again', 'Try again')}
-              </Button>
-            </div>
+            {state.why === 'other' ? (
+              <p role="alert" className="text-[color:var(--color-ink)]">
+                {state.words}
+              </p>
+            ) : (
+              <p role="status" className="text-[color:var(--color-muted)]">
+                {state.words}
+              </p>
+            )}
+            {state.why === 'other' ? (
+              <div>
+                <Button size="sm" variant="outline" onPress={onAgain}>
+                  {t('ai.again', 'Try again')}
+                </Button>
+              </div>
+            ) : null}
           </>
         ) : (
           <>
