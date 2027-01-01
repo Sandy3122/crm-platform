@@ -3536,9 +3536,10 @@ paths:
         nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (none yet),
         `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one
         chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's
-        preview (`last_message_preview`) unless the business switched it off; its text only for a caller who may read the
-        thread's message bodies. Below the database version of these features, `folder`, `team_id` and `tag_id` find
-        nothing.
+        preview (`last_message_preview`) unless the business switched it off; its text for every caller who sees the row
+        (owner, 2027-01-01), and a page that carries preview text is audited once (`conversation.previews_read`, the chats'
+        ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id`
+        find nothing.
       parameters:
         - name: limit
           in: query
@@ -4154,6 +4155,34 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /v1/conversations/{id}/assignable:
+    get:
+      operationId: listConversationAssignable
+      tags: [Conversations]
+      summary: Who this conversation can be given to
+      description: >
+        The people and teams the "Assign to…" and "Share with a team…" pickers offer for one thread. Needs what assigning
+        needs: `conversations.manage` in the thread's Location (403 without it), not `members.manage`; a thread the caller
+        cannot see (another business's, another Location's, a held one) answers 404. `people` are the active staff who may
+        see the thread's Location (`conversations.view` there), in id order, at most 500 checked; `display_name` is their
+        sign-in address, or null when none can be read. `teams` are the teams with at least one of those people (empty
+        while the database is older than the teams). Read-only, no-store; the names are never logged.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The people and teams.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationAssignable' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/Problem' }
   /v1/conversations/{id}/pin:
     put:
       operationId: pinConversation
@@ -18862,9 +18891,10 @@ components:
       required: [kind]
       additionalProperties: false
       description: >
-        The last message by arrival, in lists only; left out when the business switched the preview off, when the thread has
-        no message, and on an older database. `text` (its first 120 characters on one line) only for a text and only for a
-        caller who may read the thread's message bodies; a photo, voice note or file is its kind, never a file's name.
+        The last message by arrival, in lists only (the read of one thread has none); left out when the business switched the
+        preview off, when the thread has no message, and on an older database. `text` (its first 120 characters on one line)
+        only for a text, for every caller who sees the row; a photo, voice note or file is its kind, never a file's name. Read
+        live, never stored.
       properties:
         kind: { type: string, enum: [text, photo, voice, audio, video, file, sticker, location, contact, other] }
         text: { type: string, maxLength: 121 }
@@ -18923,6 +18953,29 @@ components:
         member_ids: { type: array, items: { type: string, format: uuid } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ConversationAssignable:
+      type: object
+      required: [people, teams]
+      additionalProperties: false
+      properties:
+        people:
+          type: array
+          items:
+            type: object
+            required: [id, display_name]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              display_name: { type: [string, 'null'] }
+        teams:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            additionalProperties: false
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string, maxLength: 60 }
     TeamList:
       type: object
       required: [data]

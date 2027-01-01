@@ -1585,7 +1585,7 @@ export interface paths {
         };
         /**
          * List conversations
-         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (none yet), `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's preview (`last_message_preview`) unless the business switched it off; its text only for a caller who may read the thread's message bodies. Below the database version of these features, `folder`, `team_id` and `tag_id` find nothing.
+         * @description Needs `conversations.view`; only threads in the caller's Locations whose Contact the caller may see (a held Contact's threads are left out without `retention_hold.view`), so a page can hold fewer than `limit` entries. Threads held for staff (nobody known yet) are visible in their Location. Filters are ids and codes only; a message body is never a filter. Shared inbox filters: `mine` (assigned to the caller), `unassigned` (nobody, or a Membership that is no longer active), `held` (held for staff) and `needs_reply` (open, and the last message by arrival is from the person or is a staff reply whose send failed or expired); `true` applies a filter, and filters combine with AND. The inbox folders (`folder`): `unassigned` (open, and nobody or a Membership that is no longer active has it), `mine` (open and the caller's), `mentions` (none yet), `pinned` (the caller's pins), `open` and `resolved`; `team_id` and `tag_id` give the chats of one team or with one chat tag. No totals here (the counts are `GET /v1/conversations/counts`). A row may carry the last message's preview (`last_message_preview`) unless the business switched it off; its text for every caller who sees the row (owner, 2027-01-01), and a page that carries preview text is audited once (`conversation.previews_read`, the chats' ids and a count, never the text). Below the database version of these features, `folder`, `team_id` and `tag_id` find nothing.
          */
         get: operations["listConversations"];
         put?: never;
@@ -1820,6 +1820,26 @@ export interface paths {
          * @description Needs `conversations.view`. Only the threads in the caller's Locations; a held Contact's threads count only for a caller holding `retention_hold.view` for the whole business. Each count stops at `cap` (999): a count equal to `cap` means that many or more. `mentions` is 0 until notes exist. 503 `schema_out_of_range` while the database is older than this build.
          */
         get: operations["getConversationCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/conversations/{id}/assignable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who this conversation can be given to
+         * @description The people and teams the "Assign to…" and "Share with a team…" pickers offer for one thread. Needs what assigning needs: `conversations.manage` in the thread's Location (403 without it), not `members.manage`; a thread the caller cannot see (another business's, another Location's, a held one) answers 404. `people` are the active staff who may see the thread's Location (`conversations.view` there), in id order, at most 500 checked; `display_name` is their sign-in address, or null when none can be read. `teams` are the teams with at least one of those people (empty while the database is older than the teams). Read-only, no-store; the names are never logged.
+         */
+        get: operations["listConversationAssignable"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10076,7 +10096,7 @@ export interface components {
             /** @description The click-to-WhatsApp ad's headline, on the read of one conversation only; omitted without `conversations.manage` in the thread's Location or when there is none. */
             referral_headline?: string;
         };
-        /** @description The last message by arrival, in lists only; left out when the business switched the preview off, when the thread has no message, and on an older database. `text` (its first 120 characters on one line) only for a text and only for a caller who may read the thread's message bodies; a photo, voice note or file is its kind, never a file's name. */
+        /** @description The last message by arrival, in lists only (the read of one thread has none); left out when the business switched the preview off, when the thread has no message, and on an older database. `text` (its first 120 characters on one line) only for a text, for every caller who sees the row; a photo, voice note or file is its kind, never a file's name. Read live, never stored. */
         ConversationLastMessagePreview: {
             /** @enum {string} */
             kind: "text" | "photo" | "voice" | "audio" | "video" | "file" | "sticker" | "location" | "contact" | "other";
@@ -10122,6 +10142,18 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        ConversationAssignable: {
+            people: {
+                /** Format: uuid */
+                id: string;
+                display_name: string | null;
+            }[];
+            teams: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
         };
         TeamList: {
             data: components["schemas"]["Team"][];
@@ -16847,6 +16879,33 @@ export interface operations {
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
+        };
+    };
+    listConversationAssignable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The people and teams. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationAssignable"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
         };
     };
     pinConversation: {
