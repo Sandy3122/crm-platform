@@ -56,7 +56,7 @@ const KIND_WORDS: Record<Preview['kind'], () => string> = {
   file: () => t('inbox.preview.file', 'File'),
   sticker: () => t('inbox.preview.sticker', 'Sticker'),
   location: () => t('inbox.preview.location', 'Location'),
-  contact: () => t('inbox.preview.contact', 'Contact card'),
+  contact: () => t('inbox.preview.contact', 'Shared phone book entry'),
   other: () => t('inbox.preview.other', 'Message'),
 };
 
