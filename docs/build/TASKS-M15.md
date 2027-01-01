@@ -1656,3 +1656,44 @@ only from `src/platform/ai/`. Until then `test/secrets-boundary.test.ts` keeps t
 - The per-business per-minute AI rate of point 10 (not built: needs a shared counter).
 - A native speaker checks the Arabic word lists and "مساعد آلي: ".
 - The owner's team checks Meta's own text on AI chatbots (PADR-110 Risks; unverified).
+
+## M15-IX group C: AI in the inbox (backend and API; PADR-110, PADR-054)
+
+Status: built on branch `m15-ix-c` (backend-builder, 2027-01-02), from `m15-ix-b`; not merged. One migration block in
+`migrations/current.sql` (`-- ==== M15-IX group C (schema 116) ====`), `SUPPORTED_SCHEMA` 108..116; every new route answers 503
+`schema_out_of_range` below 116 (`aiReady`). Not committed with `graphile-migrate commit` (the owner's step, after
+migration-reviewer; 000115 of group B goes first). No new Problem code. The staff screens are the frontend task.
+
+What was built:
+- Tables `ai.provider_key` (the secret store's reference, the last 4 characters, the check; never the key), `ai.job_config`,
+  `ai.settings` and `ai.reply_log` (ids, codes, counts and times only: never a prompt or an answer; select and insert only).
+  Standard RLS on each, composite foreign keys to the Membership and the chat, `conversation.message_stub.sent_by_ai`
+  ("Sent by AI", outbound only).
+- `dbAiConfigStore` (the gateway's per-business configuration, read in the business's own transaction; keys through
+  `revealAiKey`) and `createAiService` (one per process: the API and the worker), one `reply_log` row per gateway call.
+- Permission `ai.assistant.manage` (Tenant admin by the sync; Clinic admin by the fifth top-up wave). Staff routes, a staff
+  member's own session only: `GET/PUT /v1/ai/settings`, `PUT/DELETE /v1/ai/keys/{provider}` (checked once through the gateway;
+  a refused key is saved with the warning), `GET /v1/ai/keys/{provider}/models`, `PUT /v1/ai/jobs/{job}` (a model the
+  provider does not list is saved with `model_not_listed`). Ops console: `GET /platform/ai`,
+  `PUT /platform/ai/switches/{platform|anthropic|openai|gemini|openrouter}` (owner; applied at once in that process, the others
+  within the resolver's cache window).
+- Inbox actions `POST /v1/conversations/{id}/ai/summary | reply-draft | assist`: the chat and its bodies visible to the caller,
+  text back only, nothing sent or stored but the AI log row and an audit row with the job and a count; 20 per person and 60 per
+  business per minute (per process); a gateway refusal is 400 with `errors[{field:'ai', code}]`.
+- Work kind `conversation.ai_auto_reply` (pool e, P1, 15 minutes, held in maintenance and suspension, 3 tries, lease 180 s,
+  timeout 120 s, dead letters to platform operations), queued in the inbound message's transaction. Every rule before the
+  vendor and again before the send; the send through the one send path as a `reply`, marked "Sent by AI"; hand-off with the
+  holding or emergency reply once, then quiet until a person writes; a switch that is off sends nothing.
+- Offboarding removes every key from the secret store (outside step `ai_keys`); the new data is on the not-exported list.
+
+Tests: `test/ai-settings-api.test.ts`, `test/ai-inbox-actions.test.ts`, `test/ai-auto-reply.test.ts` (fake provider, never a
+live vendor); updated role-template, backfill, stage-06, secret census and proof A1 tests.
+
+Waits for the owner: the oasdiff line
+`GET /v1/conversations/{id}/messages added the optional property `data/items/sent_by_ai` to the response with the `200` status`
+in `api/oasdiff-ignore.txt`; `db:commit` of 000115 then 000116.
+
+### Follow-ups (not in this task)
+- The hand-off marks the chat only through the AI log (the stop rule); no "flagged for staff" flag or in-app notice yet.
+- The per-minute AI limits count per process, not across processes (a shared counter is a scale feature).
+- `ai.usage.view` and a usage screen; a native speaker checks the Arabic word lists.
