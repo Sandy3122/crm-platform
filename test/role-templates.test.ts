@@ -761,9 +761,9 @@ describe('top-ups in waves (M16-07 P0)', () => {
       INBOX_ONLY,
     );
     expect(TEMPLATE_TOP_UPS.find((u) => u.name === 'Clinic admin')?.waves.at(-1)).toEqual(INBOX);
-    expect(
-      TEMPLATE_TOP_UPS.filter((u) => u.permissions.includes('inbox.manage')).map((u) => u.name),
-    ).toEqual(INBOX_ONLY);
+    expect(TEMPLATE_TOP_UPS.filter((u) => u.permissions.includes('inbox.manage')).map((u) => u.name)).toEqual(
+      INBOX_ONLY,
+    );
     expect(TEMPLATE_TOP_UPS.find((u) => u.name === 'Marketing')?.waves[0]).toEqual(['tracking.manage']);
     // every addition is in its template, in exactly one wave, and the flat list is the waves in order
     for (const u of TEMPLATE_TOP_UPS) {

@@ -1,6 +1,6 @@
 // Proof A1, the tables M15-IX group A adds (the inbox's teams, pins, chat tags and automatic sharing): conversation.team,
 // conversation.team_member, conversation.conversation_pin, conversation.chat_tag, conversation.conversation_tag,
-// conversation.auto_assign_rule and conversation.agent_availability, and the new column conversation.conversation.assignee_team_id.
+// conversation.auto_assign_rule, conversation.agent_availability and conversation.auto_assign_turn, and the new column conversation.conversation.assignee_team_id.
 // Each: row level security forced with exactly the standard policy, a tenant id that defaults from the context and leads the
 // primary key; each tenant reads only its own rows (both hold rows, so nothing passes by seeing nothing); a write naming
 // another tenant is refused; a row of B cannot point at A's team, tag, chat or person (composite foreign keys), next to the same
@@ -19,6 +19,7 @@ const TABLES = [
   'conversation.conversation_tag',
   'conversation.auto_assign_rule',
   'conversation.agent_availability',
+  'conversation.auto_assign_turn',
 ] as const;
 const AT = new Date('2027-01-01T09:00:00Z');
 /** the tables the application role may not delete from, with a column it may update */
@@ -104,6 +105,10 @@ async function seed(tn: Tn): Promise<Seed> {
   await app(
     tn,
     sql`insert into conversation.agent_availability (membership_id, available, updated_at) values (${membership}, false, ${AT})`,
+  );
+  await app(
+    tn,
+    sql`insert into conversation.auto_assign_turn (location_id, membership_id, last_at) values (${location}, ${membership}, ${AT})`,
   );
   await app(
     tn,
@@ -237,6 +242,11 @@ describe('isolation between two businesses', () => {
       [
         'availability -> membership',
         sql`insert into conversation.agent_availability (membership_id, available, updated_at) values (${a.membership}, true, ${AT})`,
+        sql`select 1`,
+      ],
+      [
+        'turn -> membership',
+        sql`insert into conversation.auto_assign_turn (location_id, membership_id, last_at) values (${b.location}, ${a.membership}, ${AT})`,
         sql`select 1`,
       ],
       [
