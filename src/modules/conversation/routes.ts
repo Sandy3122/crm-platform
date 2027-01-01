@@ -29,6 +29,7 @@
 // the thread's connection, and resolving a hold by picking the Contact that uses the number (the API never lists
 // candidates). Every write answers ids only; no text or number in a URL, an error, a log or the idempotency store.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { AiService } from '../../platform/ai/index.ts';
 import { audit } from '../../platform/audit/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import type { TenantTx } from '../../platform/db/index.ts';
@@ -37,6 +38,7 @@ import type { EventBus } from '../../platform/events/index.ts';
 import { type Files, FilesError } from '../../platform/files/index.ts';
 import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { PROBLEM_CONTENT_TYPE, ProblemError, problemBody } from '../../platform/http/problems.ts';
+import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import { isUuid } from '../../platform/ids.ts';
 import {
   isWindowOpen,
@@ -62,6 +64,7 @@ import {
   listContactPoints,
 } from '../contact/index.ts';
 import { leadLabelsForViewer } from '../inquiry/index.ts';
+import { registerConversationAiRoutes } from './ai-routes.ts';
 import { type AttachmentRecord, takeAttachment } from './attachments.ts';
 import {
   type AssigneeCheck,
@@ -216,6 +219,8 @@ const messageSchema = {
     attachment_name: { type: ['string', 'null'] },
     media_status: { type: ['string', 'null'] },
     media_mime: { type: ['string', 'null'] },
+    // M15-IX group C: the assistant sent it (only ever true; left out otherwise)
+    sent_by_ai: { type: 'boolean' },
   },
 } as const;
 
@@ -414,6 +419,8 @@ const presentMessage = (m: MessageStubRecord, withBody: boolean, delivery: Deliv
         media_mime: m.mediaStatus === 'stored' ? m.mediaMime : null,
       }
     : {}),
+  // M15-IX group C (PADR-110 point 8): the "Sent by AI" marker for staff; only on a message the assistant sent
+  ...(m.sentByAi ? { sent_by_ai: true } : {}),
 });
 
 interface FirstTouchBody {
@@ -466,6 +473,10 @@ export interface ConversationRouteDeps {
    * the name the "Assign to…" picker shows. Absent, the picker's people carry `display_name: null`.
    */
   staffEmails?: (tenantId: string, membershipIds: readonly string[]) => Promise<Map<string, string | null>>;
+  /** M15-IX group C: the process's AI (the one gateway) for the inbox's AI actions; absent, they answer 503 */
+  ai?: AiService | undefined;
+  /** the API's rate limiter: the AI actions cost the business money at its vendor */
+  limiter?: RateLimiter | undefined;
 }
 
 /** Shown in the page (a photo, a voice note, a video); every other stored type is a download. */
@@ -1536,5 +1547,12 @@ export function registerConversationRoutes(
     noteReadersOf,
     bodiesVisibleTo,
     files: deps.files,
+  });
+  // M15-IX group C: a summary, a reply draft and an assist, through the one AI gateway (nothing sent, nothing stored)
+  registerConversationAiRoutes(app, pipeline, {
+    visible,
+    bodiesVisibleTo,
+    ai: deps.ai,
+    limiter: deps.limiter,
   });
 }
