@@ -72,6 +72,8 @@ export type {
   ConnectionFacts,
   InboundEvent,
   InboundVerdict,
+  MessageContent,
+  MessageContentKind,
   ParkedEvent,
   ParkReason,
   SilenceAction,
