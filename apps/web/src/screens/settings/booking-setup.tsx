@@ -253,6 +253,7 @@ function ServicesSection() {
         id: 'length',
         accessorFn: (s) => s.duration_minutes,
         header: t('settings.booking.col.length', 'Length'),
+        meta: { align: 'end' },
         cell: ({ row }) => <span className="tabular-nums">{minutes(row.original.duration_minutes)}</span>,
       },
       {
@@ -280,6 +281,7 @@ function ServicesSection() {
         id: 'capacity',
         accessorFn: (s) => s.group_capacity,
         header: t('settings.booking.col.capacity', 'Group size'),
+        meta: { align: 'end' },
         cell: ({ row }) => <span className="tabular-nums">{num(row.original.group_capacity)}</span>,
       },
       {

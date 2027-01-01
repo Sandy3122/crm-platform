@@ -8,7 +8,7 @@ import { t } from './t';
 
 /** The placeholders of schema 110, as the database writes them. Never shown as they are. */
 const PLACEHOLDERS: Record<string, () => string> = {
-  '(deleted stage)': () => t('delete.keptName.stage', 'A deleted stage'),
+  '(deleted stage)': () => t('delete.keptName.stage', 'a deleted stage'),
   '(deleted automation)': () => t('delete.keptName.automation', 'A deleted automation'),
 };
 
