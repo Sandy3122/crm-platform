@@ -5,7 +5,7 @@ What has changed for partners, newest first. A change of wording is not listed.
 ## 2027-01-02
 
 - New: `MessageStub` may carry `sent_by_ai` (true): the message was sent by the business's AI assistant by itself (an automatic reply or its holding reply). Left out for every other message.
-- New: AI help for staff in the inbox and the business's AI set-up (staff only; these routes are not for API clients, a service client gets 403). `POST /v1/conversations/{id}/ai/summary`, `POST /v1/conversations/{id}/ai/reply-draft` and `POST /v1/conversations/{id}/ai/assist` (the schemas `AiSummaryRequest`, `AiAssistRequest` and `AiAnswer`) return text to the staff member only; nothing is sent to the customer or stored. The set-up: `GET /v1/ai/settings` and `PUT /v1/ai/settings` (`AiSetup`, `AiSettings`, `AiSettingsChange`, `AiSettingsSaved`), `PUT /v1/ai/keys/{provider}` and `DELETE /v1/ai/keys/{provider}` (`AiKeyNew`, `AiKeySaved`, `AiKeyState`; a key is never returned, only its last 4 characters), `GET /v1/ai/keys/{provider}/models` (`AiModelList`) and `PUT /v1/ai/jobs/{job}` (`AiJobChange`, `AiJob`), under the new permission `ai.assistant.manage`.
+- New: AI help for staff in the inbox (a summary of a chat, a suggested reply, and rewriting, shortening or translating a staff member's own text) and the business's own AI set-up (a key per AI provider, the model of each job, and automatic replies), under the new permission `ai.assistant.manage`. Staff use them from the staff app; these routes are not for API clients (a service client gets 403). Nothing is sent to the customer by the staff actions, and a key is never returned.
 
 ## 2027-01-01
 
