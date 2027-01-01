@@ -15,8 +15,9 @@ import { FormSheet } from '@/records/form-sheet';
 import { lower, t } from '@/records/t';
 import { type Contact, useContactRecord } from './shared';
 
-const ContactForm = lazy(() => import('./form'));
-const EraseDialog = lazy(() => import('./erase'));
+// the forms share one chunk (overlays.ts) with Link company, loaded when the first is opened, never with the page
+const ContactForm = lazy(() => import('./overlays').then((m) => ({ default: m.ContactForm })));
+const EraseDialog = lazy(() => import('./overlays').then((m) => ({ default: m.EraseDialog })));
 
 /** "New contact": for the list header. After a save it opens the new record. */
 export function NewContactButton() {
