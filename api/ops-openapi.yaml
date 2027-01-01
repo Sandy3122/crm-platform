@@ -1263,6 +1263,34 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/settings/inbox-search:
+    put:
+      operationId: opsSetInboxSearch
+      tags: [Platform settings]
+      summary: Set the inbox search's message-text window and minimum length (live, no restart)
+      description: >
+        Owner only, with a reason. The inbox search reads message text of the last `windowDays` days (1 to 730) and needs at
+        least `minChars` characters (3 to 20); the next search uses the new values. Until an owner sets them: 180 days and 3.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboxSearchChange' }
+      responses:
+        '200':
+          description: The values in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboxSearchSettings' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /platform/settings/unite-hosts/{environment}:
     put:
       operationId: opsSetUniteHost
@@ -3493,6 +3521,25 @@ components:
         value: { type: integer, minimum: 0, maximum: 100000 }
         reason: { type: string }
         ticket: { type: string }
+    InboxSearchSettings:
+      type: object
+      required: [windowDays, minChars, defaultWindowDays, defaultMinChars, changedAt]
+      additionalProperties: false
+      properties:
+        windowDays: { type: integer }
+        minChars: { type: integer }
+        defaultWindowDays: { type: integer }
+        defaultMinChars: { type: integer }
+        changedAt: { type: [string, 'null'], format: date-time }
+    InboxSearchChange:
+      type: object
+      required: [windowDays, minChars, reason]
+      additionalProperties: false
+      properties:
+        windowDays: { type: integer, minimum: 1, maximum: 730 }
+        minChars: { type: integer, minimum: 3, maximum: 20 }
+        reason: { type: string }
+        ticket: { type: string }
     PlatformKeyState:
       type: object
       required: [name, set, changedAt, inDeployment]
@@ -3507,6 +3554,7 @@ components:
       required: [signupDailyLimit, keys, secretStore, uniteHosts]
       properties:
         signupDailyLimit: { $ref: '#/components/schemas/SignupLimit' }
+        inboxSearch: { $ref: '#/components/schemas/InboxSearchSettings' }
         keys:
           type: array
           items: { $ref: '#/components/schemas/PlatformKeyState' }
