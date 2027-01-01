@@ -952,7 +952,9 @@ type PlatformSettingName =
   | 'ai_provider_anthropic'
   | 'ai_provider_openai'
   | 'ai_provider_gemini'
-  | 'ai_provider_openrouter';
+  | 'ai_provider_openrouter'
+  // M15-IX group C (PADR-110 point 10): the automatic replies' vendor calls per business and minute
+  | 'ai_auto_reply_per_minute';
 
 /**
  * M17-20 (PADR-102): a platform-wide setting an owner sets in the operator console (no row = the deployment setting): a number,

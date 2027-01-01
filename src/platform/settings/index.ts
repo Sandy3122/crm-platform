@@ -17,6 +17,8 @@ export const PLATFORM_SETTINGS = {
   // M15-IX group B (PADR-111 point 3): how long a media link lives, and how many fetches it allows (no row = the defaults below)
   media_link_minutes: { min: 5, max: 1_440 },
   media_link_fetches: { min: 1, max: 100 },
+  // M15-IX group C (PADR-110 point 10): the automatic replies' vendor calls one business may make in a minute (no row = 30)
+  ai_auto_reply_per_minute: { min: 1, max: 10_000 },
 } as const;
 
 /** PADR-111 point 3: a media link lives 60 minutes and answers 5 fetches until an owner changes them (operator console, live). */
