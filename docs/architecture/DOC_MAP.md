@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (497 KB, 4894 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (532 KB, 5248 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1618,6 +1618,48 @@
     - 4877: Future Migration Path
     - 4884: Sources (read 2026-12-30)
     - 4890: Classification
+  - 4895: 55. PADR-105 — WhatsApp tracking for websites: the script finds WhatsApp links by itself, or reads the visitor id the website already has; a
+    - 4899: Exact text that changes
+    - 4904: Decision
+    - 4918: Five layers
+    - 4925: Problem/Context
+    - 4928: Alternatives
+    - 4937: Reason
+    - 4940: Trade-offs
+    - 4946: Risks
+    - 4952: Operational Impact
+    - 4957: Security/Scalability Impact
+    - 4962: Future Migration Path
+    - 4967: Sources (read 2026-12-30)
+    - 4972: Classification
+    - 4977: Amendments (2026-12-31)
+  - 5006: 56. PADR-106 — The lead log: every attempt to bring in a lead, and what it made, in one list (NEW; M15-L1 to L4)
+    - 5011: Decision
+    - 5030: Five layers
+    - 5035: Problem/Context
+    - 5039: Alternatives
+    - 5044: Reason
+    - 5047: Trade-offs
+    - 5051: Risks
+    - 5054: Operational Impact
+    - 5060: Security/Scalability Impact
+    - 5064: Future Migration Path
+    - 5067: Sources (read 2026-12-31)
+    - 5071: Classification
+  - 5074: 57. PADR-107 — Delete for settings: an item nothing uses is erased; an item in use is erased after its records move to another one of the sa
+    - 5081: Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+    - 5095: Decision
+    - 5160: Five layers
+    - 5167: Problem/Context
+    - 5173: Alternatives
+    - 5186: Reason
+    - 5190: Trade-offs
+    - 5196: Risks
+    - 5211: Operational Impact
+    - 5219: Security/Scalability Impact
+    - 5226: Future Migration Path
+    - 5231: Sources (read 2026-12-31)
+    - 5244: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
