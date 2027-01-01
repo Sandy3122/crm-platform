@@ -3,7 +3,7 @@
 // instructions, a built-in word list switched off...) is shown after a save and never blocks it: the business goes on (owner, 2026-12-23).
 // Hours are in the time zone of the Location the chat belongs to. The texts typed here are the business's own settings, not customer data.
 import { i18n } from '@lingui/core';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
@@ -12,11 +12,21 @@ import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
+import { useLeaveGuard } from '@/lib/use-leave-guard';
 import { t } from '@/records/t';
 import { HEADING, PANEL, QUIET } from '../ads/parts';
-import { type AiSettings, type AiSettingsChange, saveSettings } from './ai-data';
+import {
+  type AiSettings,
+  type AiSettingsChange,
+  type AiSetup,
+  type Provider,
+  saveJob,
+  saveSettings,
+} from './ai-data';
+import { ProviderModel } from './ai-jobs';
+import { AiQuestion } from './ai-question';
 import { useAiRun } from './ai-run';
-import { warningWords } from './ai-words';
+import { Warnings } from './ai-warnings';
 
 const ERROR = 'text-[length:var(--text-sm)] text-[color:var(--color-danger)]';
 const lines = (a: readonly string[]): string => a.join('\n');
@@ -45,6 +55,8 @@ const dayName = (d: number): string =>
 
 interface Draft {
   autoOn: boolean;
+  provider: Provider | null;
+  model: string;
   when: AiSettings['auto_reply_when'];
   mode: AiSettings['hours_mode'];
   start: string;
@@ -66,8 +78,10 @@ interface Draft {
   disclosureText: string;
 }
 
-const toDraft = (s: AiSettings): Draft => ({
+const toDraft = (s: AiSettings, job: AiSetup['jobs'][number] | undefined): Draft => ({
   autoOn: s.auto_reply_enabled,
+  provider: job?.provider ?? null,
+  model: job?.model ?? '',
   when: s.auto_reply_when,
   mode: s.hours_mode,
   start: clock(s.hours_start),
@@ -118,6 +132,9 @@ function toChange(d: Draft): AiSettingsChange | null {
     disclosure_text: d.disclosureText.trim() === '' ? null : d.disclosureText.trim(),
   };
 }
+
+/** What "changed" is measured by: the draft with its days in order. */
+const fingerprint = (d: Draft): string => JSON.stringify({ ...d, days: [...d.days].sort() });
 
 function Area({
   label,
@@ -187,7 +204,7 @@ export function BusinessSwitch({ settings }: { settings: AiSettings }) {
       <p id="ai-business-help" className={`${QUIET} ps-11`}>
         {t(
           'ai.business.help',
-          'The master switch. Off stops every AI job at once, including automatic replies. Each job also needs its own switch below.',
+          'The master switch. Saves at once. Off stops every AI job at once, including automatic replies. Each job also needs its own switch below.',
         )}
       </p>
       {message ? (
@@ -199,34 +216,79 @@ export function BusinessSwitch({ settings }: { settings: AiSettings }) {
   );
 }
 
-export function AutoReplyPanel({ settings }: { settings: AiSettings }) {
-  const [d, setD] = useState<Draft>(() => toDraft(settings));
+export function AutoReplyPanel({ setup }: { setup: AiSetup }) {
+  const settings = setup.settings;
+  const job = setup.jobs.find((j) => j.job === 'auto_reply');
+  const [d, setD] = useState<Draft>(() => toDraft(settings, job));
+  // what the server holds as far as this page knows: the page's own saves move it, so "not saved" follows what was saved here
+  const base = useRef<Draft>(d);
+  const jobBase = useRef({
+    provider: job?.provider ?? null,
+    model: job?.model ?? '',
+    enabled: job?.enabled ?? false,
+  });
+  const extra = useRef<string[]>([]);
   const [fresh, setFresh] = useState<string[] | null>(null);
   const [local, setLocal] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const { busy, message, run } = useAiRun();
+  const dirty = fingerprint(d) !== fingerprint(base.current);
+  const guard = useLeaveGuard(dirty);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
     setFresh(null);
     setLocal(null);
     setD((x) => ({ ...x, [k]: v }));
   };
-  const submit = async (e: FormEvent) => {
+  /** Off to on: the AI will answer customers by itself, so the page asks first (and says what happens). */
+  const turningOn = d.autoOn && !(base.current.autoOn && jobBase.current.enabled);
+  const save = async () => {
+    const body = toChange(d);
+    if (!body || busy) return;
+    const sent = d;
+    const jobBody =
+      sent.provider !== null && sent.model !== ''
+        ? { provider: sent.provider, model: sent.model, enabled: sent.autoOn }
+        : null;
+    const changedJob =
+      jobBody !== null &&
+      (jobBody.provider !== jobBase.current.provider ||
+        jobBody.model !== jobBase.current.model ||
+        jobBody.enabled !== jobBase.current.enabled);
+    const done = await run(async () => {
+      const r = await saveSettings(body);
+      extra.current = [];
+      if (!r.response.ok || !jobBody || !changedJob) return r;
+      const j = await saveJob('auto_reply', jobBody);
+      if (!j.response.ok) return j as unknown as typeof r;
+      extra.current = j.data?.warnings ?? [];
+      return r;
+    });
+    if (!done) return;
+    base.current = sent;
+    if (jobBody) jobBase.current = jobBody;
+    setFresh([...new Set([...(done.data?.warnings ?? []), ...extra.current])]);
+    toast(t('ai.auto.saved', 'Saved.'));
+  };
+  const submit = (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    const body = toChange(d);
-    if (!body) {
+    if (!toChange(d)) {
       setLocal(t('ai.auto.numbers', 'The limits need whole numbers and the hours need a time like 09:00.'));
       return;
     }
-    const done = await run(() => saveSettings(body));
-    if (!done) return;
-    setFresh(done.data?.warnings ?? []);
-    toast(t('ai.auto.saved', 'Saved.'));
+    if (d.mode !== 'always' && d.days.length === 0) {
+      setLocal(t('ai.auto.noDays', 'Choose at least one day'));
+      return;
+    }
+    if (turningOn) setAsking(true);
+    else void save();
   };
   const shown = fresh ?? [];
   const timed = d.mode !== 'always';
+  const noModel = d.autoOn && (d.provider === null || d.model === '');
   return (
     <form
-      onSubmit={(e) => void submit(e)}
+      onSubmit={submit}
       aria-labelledby="ai-auto-h"
       className={`${PANEL} flex flex-col gap-4`}
       data-part="auto-reply"
@@ -255,10 +317,27 @@ export function AutoReplyPanel({ settings }: { settings: AiSettings }) {
         <p id="ai-auto-on-help" className={`${QUIET} ps-11`}>
           {t(
             'ai.auto.switch.help',
-            'Off by default. It also needs the AI switched on for the business, a provider, a model and a key for the automatic reply job.',
+            'Off by default. It needs the AI switched on for the business, and a provider, a model and a key below. Applies when you press Save.',
           )}
         </p>
       </div>
+      <ProviderModel
+        setup={setup}
+        provider={d.provider}
+        model={d.model}
+        busy={busy}
+        onProvider={(next) => {
+          setFresh(null);
+          setLocal(null);
+          setD((x) => ({ ...x, provider: next, model: next === x.provider ? x.model : '' }));
+        }}
+        onModel={(m) => set('model', m)}
+      />
+      {noModel ? (
+        <p className={QUIET} data-part="auto-no-model">
+          {t('ai.auto.noModel', 'Choose a provider and a model, or nothing is answered.')}
+        </p>
+      ) : null}
       <Select
         label={t('ai.auto.when', 'Which chats')}
         description={t(
@@ -474,15 +553,7 @@ export function AutoReplyPanel({ settings }: { settings: AiSettings }) {
         </Field>
       </Group>
 
-      {shown.length > 0 ? (
-        <ul className="flex flex-col gap-1" aria-label={t('ai.auto.warnings', 'Things to check')}>
-          {shown.map((w) => (
-            <li key={w} className="text-[length:var(--text-sm)] text-[color:var(--color-warning)]">
-              {warningWords(w)}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <Warnings codes={shown} />
       {local || message ? (
         <p role="alert" className={ERROR}>
           {local ?? message}
@@ -493,6 +564,30 @@ export function AutoReplyPanel({ settings }: { settings: AiSettings }) {
           {t('ai.auto.save', 'Save automatic reply')}
         </Button>
       </div>
+      <AiQuestion
+        open={asking}
+        onClose={() => setAsking(false)}
+        title={t('ai.auto.confirm.title', 'Turn on automatic replies?')}
+        description={t(
+          'ai.auto.confirm.text',
+          'The AI will answer customers by itself from now on, under these rules.',
+        )}
+        confirmLabel={t('ai.auto.confirm.yes', 'Turn on')}
+        cancelLabel={t('ai.auto.confirm.no', 'Not yet')}
+        onConfirm={() => {
+          setAsking(false);
+          void save();
+        }}
+      />
+      <AiQuestion
+        open={guard.blocked}
+        onClose={guard.stay}
+        title={t('ai.leave.title', 'Leave without saving?')}
+        description={t('ai.leave.text', 'Your changes are not saved.')}
+        confirmLabel={t('ai.leave.yes', 'Leave')}
+        cancelLabel={t('ai.leave.stay', 'Stay')}
+        onConfirm={guard.leave}
+      />
     </form>
   );
 }

@@ -11,7 +11,7 @@ import { AutoReplyPanel, BusinessSwitch } from './ai-auto-reply';
 import { useAiSetup } from './ai-data';
 import { JobsPanel } from './ai-jobs';
 import { ProvidersPanel } from './ai-keys';
-import { warningWords } from './ai-words';
+import { Warnings } from './ai-warnings';
 import { SettingsPage } from './frame';
 
 export function Component() {
@@ -41,24 +41,14 @@ export function Component() {
       ) : (
         <div className="flex flex-col gap-4">
           {setup.data.warnings.length > 0 ? (
-            <section
-              aria-label={t('ai.warnings', 'Things to check')}
-              className={`${PANEL} flex flex-col gap-1`}
-              data-part="warnings"
-            >
-              <ul className="flex flex-col gap-1">
-                {setup.data.warnings.map((w) => (
-                  <li key={w} className="text-[length:var(--text-sm)] text-[color:var(--color-warning)]">
-                    {warningWords(w)}
-                  </li>
-                ))}
-              </ul>
+            <section className={PANEL}>
+              <Warnings codes={setup.data.warnings} />
             </section>
           ) : null}
           <BusinessSwitch settings={setup.data.settings} />
           <ProvidersPanel setup={setup.data} />
           <JobsPanel setup={setup.data} />
-          <AutoReplyPanel settings={setup.data.settings} />
+          <AutoReplyPanel setup={setup.data} />
         </div>
       )}
     </SettingsPage>
