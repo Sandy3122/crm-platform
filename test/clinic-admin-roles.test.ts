@@ -32,6 +32,8 @@ declare global {
 const catalogue = buildPermissionCatalogue();
 /** M16-12b: the third wave of Clinic admin's and Marketing's top-ups */
 const AD = ['ad_results.view', 'ad_results.manage'];
+/** M15-IX (PADR-108) and M15-IX group C (PADR-110): the fourth and fifth waves of Clinic admin (no other template holds them) */
+const LATER = ['inbox.manage', 'ai.assistant.manage'];
 const clock = new TestClock('2026-12-21T08:00:00Z');
 let t: TestDb;
 let api: ApiHarness;
@@ -290,12 +292,14 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
       tx.db
         .deleteFrom('iam.role_permission')
         .where('role_id', '=', clinicAdmin)
-        // the two M10-20 additions, the M16-07 one, the M16-12b two, plus a field-visibility tier the clinic itself switched off (M10-07 route)
+        // the two M10-20 additions, the M16-07 one, the M16-12b two, the M15-IX ones, plus a field-visibility tier the clinic itself
+        // switched off (M10-07 route)
         .where('permission', 'in', [
           'roles.assign',
           'forms.submit',
           'tracking.manage',
           ...AD,
+          ...LATER,
           'sensitive_data.view',
         ])
         .execute(),
@@ -335,7 +339,7 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(dry[0]?.toppedUp).toEqual([
       {
         name: 'Clinic admin',
-        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD],
+        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD, ...LATER],
         holders: 0,
         clients: 0,
       },
@@ -354,13 +358,15 @@ describe('existing tenants: the operator backfill tops up "Clinic admin" (M10-20
     expect(run[0]?.toppedUp).toEqual([
       {
         name: 'Clinic admin',
-        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD],
+        added: ['roles.assign', 'forms.submit', 'tracking.manage', ...AD, ...LATER],
         holders: 0,
         clients: 0,
       },
     ]);
     const after = await permissionsOf(A.tenantId, A.clinicAdmin);
-    expect(after).toEqual([...before, 'forms.submit', 'roles.assign', 'tracking.manage', ...AD].sort());
+    expect(after).toEqual(
+      [...before, 'forms.submit', 'roles.assign', 'tracking.manage', ...AD, ...LATER].sort(),
+    );
     expect(after).not.toContain('sensitive_data.view'); // what the clinic took away stays away
     expect(await others(A)).toEqual(othersBefore);
     expect(await permissionsOf(B.tenantId, B.clinicAdmin)).toEqual(bBefore);
@@ -517,7 +523,7 @@ describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M
       tx.db
         .deleteFrom('iam.role_permission')
         .where('role_id', 'in', [roles.get('Clinic admin') as string, roles.get('Marketing') as string])
-        .where('permission', 'in', ['tracking.manage', ...AD])
+        .where('permission', 'in', ['tracking.manage', ...AD, ...LATER])
         .execute(),
     );
     expect(await whoMayTrack(tenant.tenantId, roles)).toEqual(only([]));
@@ -528,7 +534,7 @@ describe('tracking.manage reaches Marketing and Clinic admin, and nobody else (M
       catalogue,
     });
     expect(run[0]?.toppedUp.map((u) => [u.name, u.added])).toEqual([
-      ['Clinic admin', ['tracking.manage', ...AD]],
+      ['Clinic admin', ['tracking.manage', ...AD, ...LATER]],
       ['Marketing', ['tracking.manage', ...AD]],
     ]);
     expect(await whoMayTrack(tenant.tenantId, roles)).toEqual(only(['Clinic admin', 'Marketing']));

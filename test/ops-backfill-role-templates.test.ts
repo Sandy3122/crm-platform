@@ -159,7 +159,8 @@ describe('tools/ops/backfill-role-templates.ts', () => {
           'in',
           tx.db.selectFrom('iam.role').select('id').where('name', 'in', ['Clinic admin', 'Marketing']),
         )
-        .where('permission', 'in', ['tracking.manage', ...AD])
+        // the M15-IX waves of Clinic admin (inbox.manage, then ai.assistant.manage) came later, so they are missing too
+        .where('permission', 'in', ['tracking.manage', ...AD, 'inbox.manage', 'ai.assistant.manage'])
         .execute(),
     );
     const holding = () =>
@@ -181,9 +182,13 @@ describe('tools/ops/backfill-role-templates.ts', () => {
 
     const dry = runTool(base);
     expect(dry.code, dry.out).toBe(0);
+    const gains: Record<string, string[]> = {
+      'Clinic admin': ['tracking.manage', ...AD, 'inbox.manage', 'ai.assistant.manage'],
+      Marketing: ['tracking.manage', ...AD],
+    };
     for (const name of ['Clinic admin', 'Marketing'])
       expect(dry.out).toContain(
-        `tenant ${tn.tenantId}: role "${name}": 0 people, 0 API keys would gain ${['tracking.manage', ...AD].join(', ')}`,
+        `tenant ${tn.tenantId}: role "${name}": 0 people, 0 API keys would gain ${(gains[name] as string[]).join(', ')}`,
       );
     expect(dry.out).not.toContain('second factor');
     expect(await holding()).toEqual([]);
@@ -191,7 +196,7 @@ describe('tools/ops/backfill-role-templates.ts', () => {
     const real = runTool([...base, '--yes']);
     expect(real.code, real.out).toBe(0);
     expect(real.out).toContain(
-      `tenant ${tn.tenantId}: role "Clinic admin": 0 people, 0 API keys gained tracking.manage, ${AD.join(', ')}`,
+      `tenant ${tn.tenantId}: role "Clinic admin": 0 people, 0 API keys gained tracking.manage, ${AD.join(', ')}, inbox.manage, ai.assistant.manage`,
     );
     expect(await holding()).toEqual(['Clinic admin', 'Marketing']);
   });
