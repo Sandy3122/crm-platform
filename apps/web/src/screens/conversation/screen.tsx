@@ -24,14 +24,7 @@ import { ListHeader } from '@/records/display';
 import { t } from '@/records/t';
 import { useMediaQuery } from '../calendar/clock';
 import { CustomerPanel, customerPanelTitle } from './customer-panel';
-import {
-  type Conversation,
-  type Filter,
-  isRefused,
-  useConversations,
-  useMembers,
-  useMyMembership,
-} from './data';
+import { type Conversation, type Filter, isRefused, useConversations, useMyMembership } from './data';
 import { FolderColumn } from './folders';
 import type { Folder } from './inbox-data';
 import { ConversationList } from './list';
@@ -97,7 +90,6 @@ function Inbox() {
     [queryClient],
   );
   const me = useMyMembership();
-  const { members, available } = useMembers();
   const online = useSyncExternalStore(subscribeOnline, isOnline, () => true);
   // the customer panel: a pane of its own on a wide screen (shown until the person hides it), a drawer on a narrower one
   const wide = useMediaQuery('(min-width: 88rem)');
@@ -188,8 +180,6 @@ function Inbox() {
               key={chosen.id}
               id={chosen.id}
               name={chosenName}
-              members={members}
-              membersAvailable={available}
               me={me.data ?? null}
               onBack={back}
               customer={customer}

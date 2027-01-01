@@ -1,7 +1,8 @@
 // The list pane of the inbox (M4-09): the five filter tabs, then one button per conversation. A row shows the initials, who,
 // when, the channel, the last message's preview, a pin and the badges. M15-IX (PADR-109, owner 2027-01-01) reverses the rule
 // that a row never shows message text: the preview comes with the list (the list still never reads messages), only when the
-// business left it on, and its text only for a person who may read the thread; a photo or a file says its kind.
+// business left it on, and its text for everyone who sees the chat in the list (owner, 2027-01-01); a photo or a file says
+// its kind. The text is drawn in the row only: never in a URL, a page title, a query key or browser storage.
 // States: loading (skeleton), empty (says what is empty for the tab), error (retry), not permitted (drawn by the screen).
 import { Inbox, MessageCircle, Pin } from 'lucide-react';
 import type { Key } from 'react-aria-components';

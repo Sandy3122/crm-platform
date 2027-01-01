@@ -1435,8 +1435,39 @@ Tests: `test/inbox-assign.test.ts` (9) and `test/proofs/a1-m15-inbox.test.ts` (1
 
 Not done (follow-ups):
 - The Mentions folder is always 0 until internal notes with @mentions exist (group B).
-- The Clinic admin role template does not get `inbox.manage`: adding it changes `test/role-templates.test.ts` (test-writer).
-- "Assign to…" still lists people from `GET /v1/members` (needs `members.manage`); a list of assignable people for inbox
-  users is a follow-up.
 - The inbox browser specs were not run (milestone close); new specs for the folder column and the Inbox setup page are for
   the test-writer.
+
+### Follow-ups after the owner accepted PADR-108 to 111 (2027-01-01)
+
+The owner's decisions: PADR-108 to 111 accepted, with one change: the message preview (and later the search in message text)
+is visible to everyone who can see the chat in the list. AI auto-reply may be switched on as soon as its safety tests pass
+(no two-week wait); nothing is built for it yet (group D).
+
+What changed:
+- Preview: its text goes to every caller who sees the row in a list (`conversations.view` in the chat's Location, holds as
+  for the row), no longer only to readers of message bodies. The business switch still turns it off. Lists only: the read
+  of one thread carries no preview; its full messages keep the body rule (`health_data.view` or `clinical_record.view`) and
+  their `conversation.messages_read` audit row. A list page that carries preview text writes ONE audit row
+  `conversation.previews_read` with the chats' ids and a count (never the text). Still read live, never stored, never in a
+  URL, a log or a page title.
+- `GET /v1/conversations/{id}/assignable` (schema `ConversationAssignable`): the people (id and `display_name`, today the
+  sign-in address, read after the transaction) who may see the chat's Location, and the teams with one of them. Needs
+  `conversations.manage` at that Location, like assigning; at most 500 people checked. The "Assign to…" and "Share with a
+  team…" pickers use it, so a salesperson with `conversations.manage` can assign without `members.manage`. No new Problem code.
+- The Clinic admin role template holds `inbox.manage` (and a new top-up wave for businesses made before).
+- PADR-108 point 8: when a Membership is removed (the member route and the cancelled invite), its OPEN chats go back to
+  their team's queue in the same transaction: the person is cleared, the team kept, nothing is shared again by itself.
+  Each chat gets a new version and an audit row `conversation.released_on_removal` (ids only). Below schema 114 nothing
+  happens. It rides the one "Membership removed" hook the composition root already sets for the automations notice.
+
+Tests the test-writer owes (these are red or missing until then):
+- `test/inbox-assign.test.ts` "the last message preview": a reader without the body permission now gets the text; add the
+  one `conversation.previews_read` row check.
+- `test/inbox-api.test.ts`: the "never message text" rule of the list no longer holds for the preview.
+- `test/role-templates.test.ts`: the Clinic admin matrix and its top-up waves now include `inbox.manage`.
+- New: `GET /v1/conversations/{id}/assignable` works for a `conversations.manage` holder without `members.manage`, lists only
+  people who may see the Location, and answers 404 for another business's chat and 403 without `conversations.manage`.
+- New: removing a Membership clears it from its open chats (team kept, closed chats untouched, no auto-assign item queued).
+- Browser: `apps/web/tests/inbox.spec.ts` and `apps/web/tests/support/inbox.ts` mock `GET /v1/members` for "Assign to…";
+  they need `GET /v1/conversations/{id}/assignable` instead.
