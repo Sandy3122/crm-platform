@@ -38,7 +38,7 @@
 //            right now", no_connection "WhatsApp is not connected". The API gives no template variables, so the picker
 //            sends body_values: {} (a contract gap, see the report).
 //  Assign    buttons "Assign to me" (an unassigned thread), "Unassign" (an assigned one), "Assign to…" (a menu of the
-//            members from GET /v1/members, items named by e-mail). If-Match is the thread's ETag. 412 and 428 say
+//            people from GET /v1/conversations/{id}/assignable, items named by their display_name: no members.manage needed). If-Match is the thread's ETag. 412 and 428 say
 //            "Someone else changed this conversation" and read the thread again.
 //  Status    buttons "Resolve" (an open thread) and "Reopen" (a closed one), If-Match, no body.
 //  Badges    "Opted out of marketing" in the thread when opted_out. Region "First contact" with the referral headline
@@ -56,7 +56,7 @@
 //  Hooks     data-action="send-template" (the "Send a template" button), data-action="pick-patient", data-action="book-visit";
 //            used by the right-to-left specs, which must not depend on English words.
 import type { Page } from '@playwright/test';
-import { expect, expectWrite, SESSION, test } from './fixtures';
+import { byMethod, expect, expectWrite, recordWrites, SESSION, test } from './fixtures';
 import { storageText } from './support/forms';
 import {
   badRequest,
@@ -70,9 +70,10 @@ import {
   openInbox,
   threadPane,
   type SceneOpts,
+  TAG_FOLLOW_UP,
 } from './support/inbox';
 import { scenarioWindowText } from './support/inbox-text';
-import { conversation, heldConversation, id, inboxId, INBOX_NOW, json, message, paged, refuse, slow, template } from './support/synthetic';
+import { conversation, heldConversation, id, inboxId, INBOX_NOW, json, message, mockApi, page1, paged, refuse, slow, template } from './support/synthetic';
 
 const C1 = inboxId('conversation', 1);
 const THREAD = `/v1/conversations/${C1}`;
@@ -447,11 +448,13 @@ test.describe('the thread: reading, the window, the composer', () => {
 });
 
 test.describe('assignment, resolve and reopen', () => {
-  test('Assign to… lists the members and assigns with If-Match and the exact body, then reads the thread again', async ({ browser }) => {
+  test('Assign to… lists the people of the thread\'s assignable read (GET /v1/members is refused for this caller) and assigns with If-Match and the exact body, then reads the thread again', async ({ browser }) => {
     const { page, s } = await load(browser);
     await openThread(page);
     const reads = s.detailReads.length;
     await threadPane(page).getByRole('button', { name: 'Assign to…' }).click();
+    // the menu came from the thread's own assignable route, for this thread, and the member list was never needed
+    await expect.poll(() => s.assignable.urls.map((u) => u.pathname)).toContain(`${THREAD}/assignable`);
     await page.getByRole('menuitem', { name: 'test.colleague@example.invalid' }).click();
     expect(s.assign.sent).toHaveLength(1);
     expectInboxWrite(s.assign.sent[0], { path: `${THREAD}/assign`, ifMatch: '"1"', body: { membership_id: COLLEAGUE } });
@@ -972,5 +975,54 @@ test.describe('review fixes: after an action focus stays and the change is annou
     await threadPane(page).getByRole('button', { name: 'Reopen' }).click();
     await expect(threadPane(page).getByRole('heading', { name: 'Test Contact One', level: 2 })).toBeFocused();
     await expect(announce(page)).toHaveText('Conversation reopened');
+  });
+});
+
+test.describe('the folder column and the inbox setup (M15-IX)', () => {
+  test('the folders show their counts from GET /v1/conversations/counts, and a folder asks the list for it', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    const folders = page.getByRole('navigation', { name: 'Folders' });
+    await expect(folders.getByRole('button', { name: /^Unassigned/ })).toContainText('197');
+    await expect(folders.getByRole('button', { name: /^Assigned to me/ })).toContainText('3');
+    await expect(folders.getByRole('button', { name: /^Resolved/ })).toContainText('12');
+    expect(s.counts.urls.length).toBeGreaterThan(0);
+    await folders.getByRole('button', { name: /^Unassigned/ }).click();
+    await expect(folders.getByRole('button', { name: /^Unassigned/ })).toHaveAttribute('aria-current', 'true');
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('folder')).toBe('unassigned');
+    // negative: the first read (All) sent no folder, and a count of 0 is still drawn (not hidden as "nothing")
+    expect(s.list.urls[0]?.searchParams.has('folder')).toBe(false);
+    await expect(folders.getByRole('button', { name: /^Mentions/ })).toContainText('0');
+  });
+
+  test('the chat tags are filters: a live tag asks the list for it, a retired tag is not offered', async ({ browser }) => {
+    const { page, s } = await load(browser);
+    const folders = page.getByRole('navigation', { name: 'Folders' });
+    await expect(folders.getByRole('button', { name: 'Old campaign' })).toHaveCount(0);
+    await folders.getByRole('button', { name: 'Follow up' }).click();
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.get('tag_id')).toBe(TAG_FOLLOW_UP);
+    // choosing it again clears the filter
+    await folders.getByRole('button', { name: 'Follow up' }).click();
+    await expect.poll(() => s.list.urls.at(-1)?.searchParams.has('tag_id')).toBe(false);
+  });
+
+  test('Settings > Inbox setup: the preview switch is on, and turning it off sends exactly one PUT with the flag', async ({ browser }) => {
+    const page = await openInbox(browser);
+    const put = recordWrites(json({ message_preview: false, auto_assign: [] }));
+    await mockApi(page, {
+      '/v1/inbox/settings': byMethod({ GET: json({ message_preview: true, auto_assign: [] }) }),
+      '/v1/inbox/settings/message-preview': put,
+      '/v1/inbox/availability': json({ data: [] }),
+      '/v1/teams': json({ data: [] }),
+      '/v1/conversation-tags': json({ data: [] }),
+      '/v1/members': page1([]),
+    });
+    await page.goto('/settings/inbox/setup');
+    await expect(page.getByRole('heading', { name: 'Inbox setup' }).first()).toBeVisible();
+    const preview = page.getByRole('switch', { name: 'Show the last message in the chat list' });
+    await expect(preview).toBeChecked();
+    expect(put.sent).toHaveLength(0); // nothing is written by opening the page
+    await preview.click();
+    await expect.poll(() => put.sent.length).toBe(1);
+    expectWrite(put.sent[0], { method: 'PUT', path: '/v1/inbox/settings/message-preview', body: { message_preview: false } });
   });
 });
