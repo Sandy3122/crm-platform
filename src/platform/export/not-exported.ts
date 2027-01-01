@@ -124,6 +124,7 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
       'conversation.conversation_tag',
       'conversation.auto_assign_rule',
       'conversation.agent_availability',
+      'conversation.auto_assign_turn',
     ],
     columns: ['conversation.conversation.assignee_team_id'],
   },
