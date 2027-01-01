@@ -803,6 +803,7 @@ describe('privacy: no label, name or code in a log line; ids only in the URL', (
       '/v1/contact-tags/{id}/usage',
       '/v1/contacts/{id}/tags',
       '/v1/contacts/{id}/tags/{tag_id}',
+      '/v1/conversations/{id}/tags/{tag_id}', // M15-IX: a chat tag on a chat, ids only
     ]);
     expect(paths.some((p) => /\{(code|label|name)\}/.test(p))).toBe(false);
   });
