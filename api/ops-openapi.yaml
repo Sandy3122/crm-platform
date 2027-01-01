@@ -1344,6 +1344,34 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /platform/ai/auto-reply-limit:
+    put:
+      operationId: opsSetAiAutoReplyLimit
+      tags: [Platform settings]
+      summary: The automatic replies' AI calls one business may make in a minute (live, no restart)
+      description: >
+        M15-IX group C (PADR-110 point 10). Owner only, with a reason. Over the limit, a customer's chat goes to staff with the
+        holding reply and no AI call. No console value: 30.
+      x-ops-action: settings.change
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiAutoReplyLimitChange' }
+      responses:
+        '200':
+          description: The switches and the limit in force.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiSwitches' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /platform/settings/unite-hosts/{environment}:
     put:
       operationId: opsSetUniteHost
@@ -3623,9 +3651,20 @@ components:
     AiSwitches:
       type: object
       description: The AI switches in force (no console value = off) and when an owner last changed each.
-      required: [platformEnabled, platformChangedAt, providers]
+      required: [autoReplyPerMinute, platformEnabled, platformChangedAt, providers]
       additionalProperties: false
       properties:
+        autoReplyPerMinute:
+          type: object
+          description: The automatic replies' AI calls one business may make in a minute (PADR-110 point 10).
+          required: [value, defaultValue, min, max, changedAt]
+          additionalProperties: false
+          properties:
+            value: { type: integer }
+            defaultValue: { type: integer }
+            min: { type: integer }
+            max: { type: integer }
+            changedAt: { type: [string, 'null'], format: date-time }
         platformEnabled: { type: boolean }
         platformChangedAt: { type: [string, 'null'], format: date-time }
         providers:
@@ -3638,6 +3677,14 @@ components:
               provider: { type: string, enum: [anthropic, openai, gemini, openrouter] }
               enabled: { type: boolean }
               changedAt: { type: [string, 'null'], format: date-time }
+    AiAutoReplyLimitChange:
+      type: object
+      required: [value, reason]
+      additionalProperties: false
+      properties:
+        value: { type: integer, minimum: 1, maximum: 10000 }
+        reason: { type: string }
+        ticket: { type: string }
     AiSwitchChange:
       type: object
       required: [on, reason]

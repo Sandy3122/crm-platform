@@ -11,10 +11,12 @@
 import type { FastifyRequest } from 'fastify';
 import { AD_RESULT_STOP_REASONS, type AdResultStopReason } from '../modules/adresult/index.ts';
 import {
+  AI_AUTO_REPLY_PER_MINUTE_SETTING,
   AI_PLATFORM_SETTING,
   AI_PROVIDERS,
   type AiPlatformSwitches,
   type AiPlatformSwitchName,
+  DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
   setAiPlatformSwitch,
 } from '../platform/ai/index.ts';
 import type { Config } from '../platform/config/index.ts';
@@ -315,11 +317,19 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
       const rows = await tx.db
         .selectFrom('platform.platform_setting')
         .select(['name', 'value_int', 'changed_at'])
-        .where('name', 'in', Object.values(AI_PLATFORM_SETTING))
+        .where('name', 'in', [...Object.values(AI_PLATFORM_SETTING), AI_AUTO_REPLY_PER_MINUTE_SETTING])
         .execute();
       const of = (n: AiPlatformSwitchName) => rows.find((r) => r.name === AI_PLATFORM_SETTING[n]);
       const at = (n: AiPlatformSwitchName) => of(n)?.changed_at?.toISOString() ?? null;
+      const perMinute = rows.find((r) => r.name === AI_AUTO_REPLY_PER_MINUTE_SETTING);
       return {
+        autoReplyPerMinute: {
+          value: perMinute?.value_int ?? DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
+          defaultValue: DEFAULT_AI_AUTO_REPLY_PER_MINUTE,
+          min: PLATFORM_SETTINGS.ai_auto_reply_per_minute.min,
+          max: PLATFORM_SETTINGS.ai_auto_reply_per_minute.max,
+          changedAt: perMinute?.changed_at?.toISOString() ?? null,
+        },
         platformEnabled: of('platform')?.value_int === 1,
         platformChangedAt: at('platform'),
         providers: AI_PROVIDERS.map((provider) => ({
@@ -366,6 +376,49 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
             setAiPlatformSwitch(tx, {
               name: name as AiPlatformSwitchName,
               on: req.body.on,
+              operatorId: ctx.actor.operatorId,
+              at,
+            }),
+        );
+        p.aiSwitches?.invalidate();
+        return reply.send(await db.withPlatform((tx) => aiView(tx)));
+      },
+    );
+
+    // PADR-110 point 10: the automatic replies' vendor calls one business may make in a minute. Over it, a chat is handed to
+    // staff with no model call. Applied live like the switches.
+    router.route<{ value: number; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/ai/auto-reply-limit',
+      'settings.change',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['value', 'reason'],
+            additionalProperties: false,
+            properties: {
+              value: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.ai_auto_reply_per_minute.min,
+                maximum: PLATFORM_SETTINGS.ai_auto_reply_per_minute.max,
+              },
+              ...reasonProps,
+            },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: 'settings.ai_auto_reply_limit', reasonCode: ctx.reason, ticket: ctx.ticket },
+          (tx) =>
+            setPlatformSetting(tx, {
+              name: 'ai_auto_reply_per_minute',
+              value: req.body.value,
               operatorId: ctx.actor.operatorId,
               at,
             }),

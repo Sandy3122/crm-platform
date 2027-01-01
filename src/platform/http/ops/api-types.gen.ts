@@ -826,6 +826,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/platform/ai/auto-reply-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * The automatic replies' AI calls one business may make in a minute (live, no restart)
+         * @description M15-IX group C (PADR-110 point 10). Owner only, with a reason. Over the limit, a customer's chat goes to staff with the holding reply and no AI call. No console value: 30.
+         */
+        put: operations["opsSetAiAutoReplyLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/platform/settings/unite-hosts/{environment}": {
         parameters: {
             query?: never;
@@ -2302,6 +2322,15 @@ export interface components {
         };
         /** @description The AI switches in force (no console value = off) and when an owner last changed each. */
         AiSwitches: {
+            /** @description The automatic replies' AI calls one business may make in a minute (PADR-110 point 10). */
+            autoReplyPerMinute: {
+                value: number;
+                defaultValue: number;
+                min: number;
+                max: number;
+                /** Format: date-time */
+                changedAt: string | null;
+            };
             platformEnabled: boolean;
             /** Format: date-time */
             platformChangedAt: string | null;
@@ -2312,6 +2341,11 @@ export interface components {
                 /** Format: date-time */
                 changedAt: string | null;
             }[];
+        };
+        AiAutoReplyLimitChange: {
+            value: number;
+            reason: string;
+            ticket?: string;
         };
         AiSwitchChange: {
             on: boolean;
@@ -4277,6 +4311,39 @@ export interface operations {
         };
         responses: {
             /** @description The switches in force. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSwitches"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    opsSetAiAutoReplyLimit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The csrfToken that belongs to this step (see the API description). */
+                "X-Ops-CSRF": components["parameters"]["Csrf"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiAutoReplyLimitChange"];
+            };
+        };
+        responses: {
+            /** @description The switches and the limit in force. */
             200: {
                 headers: {
                     [name: string]: unknown;
