@@ -266,6 +266,16 @@ function Messages({
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [lastLine]);
+  // and once when everything is there: notes often arrive before the messages, and then the newest line (a note) did not change
+  // when the messages came in, so the view would have stayed at the top
+  const ready = !messages.isPending && !notes.isPending;
+  const scrolledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || scrolledFor.current === id) return;
+    scrolledFor.current = id;
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [ready, id]);
   let body: React.ReactNode;
   if (messages.isPending) {
     body = (
@@ -299,11 +309,14 @@ function Messages({
           </Button>
         ) : null}
         {notes.isError && !notReady(notes.error) ? (
-          <p className="text-center text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
-            {t('inbox.notes.error', 'Notes could not be loaded.')}{' '}
-            <button type="button" className="underline" onClick={() => void notes.refetch()}>
+          <p
+            role="alert"
+            className="flex flex-wrap items-center justify-center gap-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]"
+          >
+            {t('inbox.notes.error', 'Notes could not be loaded.')}
+            <Button size="sm" variant="outline" onPress={() => void notes.refetch()}>
               {t('inbox.notes.retry', 'Try again')}
-            </button>
+            </Button>
           </p>
         ) : null}
         {lines.length === 0 ? (
@@ -430,9 +443,10 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   useEffect(() => {
     if (!unread || marked.current === id) return;
     marked.current = id;
-    void readMentions(id).then(() => {
-      void queryClient.invalidateQueries({ queryKey: ['conversations'] });
-    });
+    readMentions(id)
+      .then(() => queryClient.invalidateQueries({ queryKey: ['conversations'] }))
+      // not marked (a refusal or no network): the chat keeps its unread mark, and the next open tries again
+      .catch(() => {});
   }, [unread, id, queryClient]);
 
   /** Sends one reply (text or template). Resolves with null when it was accepted, else the refusal. */
@@ -846,6 +860,8 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
         canSend={canSend}
         detached={detached}
         people={members}
+        me={me}
+        peopleFailed={assignable.failed}
         notesOff={notesOff}
         sending={sending}
         send={sendBody}

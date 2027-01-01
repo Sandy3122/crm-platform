@@ -159,7 +159,7 @@ export function useAssignable(id: string) {
     m.display_name ? [{ id: m.id, name: m.display_name }] : [],
   );
   const teams: AssignableTeam[] = query.data?.teams ?? [];
-  return { members, teams, available: query.isSuccess && members.length > 0 };
+  return { members, teams, available: query.isSuccess && members.length > 0, failed: query.isError };
 }
 
 export interface Member {

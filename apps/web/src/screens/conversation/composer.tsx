@@ -21,6 +21,7 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl, SegmentedItem } from '@/components/ui/segmented-control';
 import { Textarea } from '@/components/ui/textarea';
+import { NAME_ONLY, Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { t } from '@/records/t';
 import { ComposerTools, useCaretInsert } from './composer-tools';
@@ -36,7 +37,9 @@ import {
   type Person,
   slashTrigger,
 } from './notes-rules';
-import { fileWords, notYetWords, refusalWords } from './words';
+import { detachedWords, fileWords, notYetWords, outsideWindowWord, refusalWords } from './words';
+
+const fileClosedWords = (detached: boolean): string => (detached ? detachedWords() : outsideWindowWord());
 
 type Mode = 'reply' | 'note';
 
@@ -47,8 +50,12 @@ export interface ComposerProps {
   /** the window is open and the chat has a person behind it */
   canSend: boolean;
   detached: boolean;
-  /** the people who can see this chat (the mention picker's list) */
+  /** the people who can see this chat (the mention picker's list, without the signed-in person) */
   people: Person[];
+  /** the signed-in person's own membership id: never offered in the list */
+  me: string | null;
+  /** the list of people could not be read (a refusal or a failure): said in words, not "nobody" */
+  peopleFailed: boolean;
   /** the notes routes answered "not available yet" (schema below 115) */
   notesOff: boolean;
   sending: boolean;
@@ -64,7 +71,8 @@ export interface ComposerProps {
 }
 
 export function Composer(p: ComposerProps) {
-  const { id, locationId, windowOpen, canSend, detached, people, notesOff, onNotice, onAnnounce } = p;
+  const { id, locationId, windowOpen, canSend, detached, notesOff, onNotice, onAnnounce } = p;
+  const people = p.people.filter((x) => x.id !== p.me);
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<Mode>('reply');
   const [replyText, setReplyText] = useState('');
@@ -108,14 +116,19 @@ export function Composer(p: ComposerProps) {
     ? {
         kind: 'button',
         label: t('inbox.quick.list', 'Quick replies'),
-        options: replies.map((r) => ({ id: r.id, label: `/${r.shortcut}`, hint: r.body.slice(0, 90) })),
+        options: replies.map((r) => ({ id: r.id, label: `/${r.shortcut}`, hint: r.body })),
         empty: quickOff
           ? notYetWords()
           : quick.isPending
             ? t('inbox.quick.loading', 'Loading quick replies…')
             : quick.isError
               ? t('inbox.quick.error', 'Quick replies could not be loaded.')
-              : t('inbox.quick.none', 'No quick reply matches. Add them in Settings > Inbox setup.'),
+              : (quick.data?.length ?? 0) === 0
+                ? t(
+                    'inbox.quick.empty',
+                    'There are no quick replies yet. An admin can add them in Settings > Inbox setup.',
+                  )
+                : t('inbox.quick.none', 'No quick reply matches.'),
       }
     : trigger && triggerKey !== dismissed
       ? trigger.kind === 'mention'
@@ -123,15 +136,16 @@ export function Composer(p: ComposerProps) {
             kind: 'mention',
             label: t('inbox.mention.list', 'People to mention'),
             options: matchPeople(people, trigger.query).map((x) => ({ id: x.id, label: x.name })),
-            empty:
-              people.length === 0
+            empty: p.peopleFailed
+              ? t('inbox.mention.failed', 'The list of people could not be loaded.')
+              : people.length === 0
                 ? t('inbox.mention.nobody', 'No one else can see this chat.')
                 : t('inbox.mention.none', 'No one matches.'),
           }
         : {
             kind: 'slash',
             label: t('inbox.quick.list', 'Quick replies'),
-            options: replies.map((r) => ({ id: r.id, label: `/${r.shortcut}`, hint: r.body.slice(0, 90) })),
+            options: replies.map((r) => ({ id: r.id, label: `/${r.shortcut}`, hint: r.body })),
             // a reply that merely starts with "/" stays quiet unless the list itself has something to say
             empty: quickOff ? notYetWords() : null,
           }
@@ -252,7 +266,8 @@ export function Composer(p: ComposerProps) {
         up = { file, id: (r.data as Attachment).id };
         uploaded.current = up;
       }
-      const caption = replyText.trim();
+      // an audio file has no caption (the server refuses one)
+      const caption = audio ? '' : replyText.trim();
       if (await p.send({ attachment_id: up.id, ...(caption ? { text: caption } : {}) })) {
         setFile(null);
         setReplyText('');
@@ -272,6 +287,7 @@ export function Composer(p: ComposerProps) {
     if (await p.send({ text: body })) setReplyText('');
   };
 
+  const audio = file?.type.startsWith('audio/') === true;
   const labelName = note
     ? t('inbox.note.box', 'Internal note')
     : file
@@ -289,7 +305,7 @@ export function Composer(p: ComposerProps) {
       }}
     >
       <SegmentedControl
-        aria-label={t('inbox.mode', 'Write a')}
+        aria-label={t('inbox.mode', 'Reply or internal note')}
         className="self-start"
         selectedKeys={[mode]}
         onSelectionChange={(keys) => {
@@ -311,19 +327,23 @@ export function Composer(p: ComposerProps) {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: dropping a file on the frame is a shortcut; the attach button is the keyboard way */}
       <div
         data-mode={mode}
+        // a file dropped anywhere on the frame never opens in the browser; when it cannot be taken, the notice says why
         onDragOver={(e) => {
-          if (!note && canSend && e.dataTransfer.types.includes('Files')) e.preventDefault();
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault();
         }}
         onDrop={(e) => {
           const dropped = e.dataTransfer.files[0];
-          if (note || !canSend || !dropped) return;
+          if (!dropped) return;
           e.preventDefault();
-          chooseFile(dropped);
+          if (note)
+            onNotice(t('inbox.note.noFiles', "Notes can't carry files. Switch to Reply to send one."));
+          else if (!canSend) onNotice(fileClosedWords(detached));
+          else chooseFile(dropped);
         }}
         className={cn(
           'flex flex-col rounded-[var(--radius-panel)] border bg-[var(--color-surface)]',
           note
-            ? 'border-dashed border-[var(--color-warning)] bg-[color-mix(in_srgb,var(--color-warning)_8%,var(--color-surface))]'
+            ? 'border-dashed border-[var(--color-note)] bg-[var(--color-note-surface)]'
             : 'border-[color:var(--color-control-border)]',
         )}
       >
@@ -334,6 +354,7 @@ export function Composer(p: ComposerProps) {
                 <Input
                   ref={quickSearch}
                   dir="auto"
+                  placeholder={t('inbox.quick.search', 'Search quick replies')}
                   aria-label={t('inbox.quick.search', 'Search quick replies')}
                   aria-controls={listId}
                   aria-activedescendant={count > 0 ? optionId(at) : undefined}
@@ -354,7 +375,12 @@ export function Composer(p: ComposerProps) {
             />
           </div>
         ) : null}
-        {file ? (
+        {file && note ? (
+          <p className="border-b border-[var(--color-line)] px-3 py-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+            {t('inbox.note.fileStays', "The file stays with your reply. Notes can't carry files.")}
+          </p>
+        ) : null}
+        {file && !note ? (
           <div className="flex items-center gap-2 border-b border-[var(--color-line)] px-3 py-2">
             <Icon
               icon={FileText}
@@ -370,19 +396,27 @@ export function Composer(p: ComposerProps) {
             <span className="shrink-0 text-[length:var(--text-xs)] text-[color:var(--color-muted)]">
               {formatBytes(file.size, i18n.locale || undefined)}
             </span>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="ms-auto size-7"
-              isDisabled={busy}
-              aria-label={t('inbox.attach.remove', 'Remove {name}', { name: file.name })}
-              onPress={removeFile}
-            >
-              <Icon icon={X} name="X" className="size-4" />
-            </Button>
+            <TooltipTrigger delay={300}>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="ms-auto size-7"
+                isDisabled={busy}
+                aria-label={t('inbox.attach.remove', 'Remove {name}', { name: file.name })}
+                {...NAME_ONLY}
+                onPress={removeFile}
+              >
+                <Icon icon={X} name="X" className="size-4" />
+              </Button>
+              <Tooltip>{t('inbox.attach.removeTip', 'Remove the file')}</Tooltip>
+            </TooltipTrigger>
           </div>
         ) : null}
-        {note && notesOff ? (
+        {!note && audio ? (
+          <p className="px-3 py-3 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+            {t('inbox.audio.noCaption', 'Audio is sent without a caption.')}
+          </p>
+        ) : note && notesOff ? (
           <p role="status" className="px-3 py-3 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
             {t(
               'inbox.note.notYet',
@@ -397,6 +431,16 @@ export function Composer(p: ComposerProps) {
             aria-controls={inList ? listId : undefined}
             aria-activedescendant={inList ? optionId(at) : undefined}
             aria-label={labelName}
+            placeholder={
+              note
+                ? t(
+                    'inbox.note.placeholder',
+                    'Internal note. Only your team sees this. Type @ to mention someone.',
+                  )
+                : file
+                  ? t('inbox.caption.placeholder', 'Add a caption (optional)')
+                  : t('inbox.composer.placeholder', 'Type / for quick replies')
+            }
             aria-describedby={note || windowOpen || detached ? undefined : p.reasonId}
             value={text}
             maxLength={note ? 4000 : file ? 1024 : undefined}
@@ -411,7 +455,9 @@ export function Composer(p: ComposerProps) {
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={onMenuKey}
             onPaste={(e) => {
-              const pasted = e.clipboardData.files[0];
+              // a paste that carries text is text (a copied table also carries a picture of it)
+              const pasted =
+                e.clipboardData.getData('text/plain') === '' ? e.clipboardData.files[0] : undefined;
               if (!pasted || note || !canSend) return;
               e.preventDefault();
               chooseFile(pasted);
