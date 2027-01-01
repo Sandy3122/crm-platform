@@ -4,7 +4,7 @@
 // Written with the task; run at the milestone close (AGENTS.md "Browser tests run only at a milestone close").
 import { expect, test } from './fixtures';
 import { storageText } from './support/forms';
-import { inboxScene, indexedDbText, listPane, openInbox, TAG_FOLLOW_UP } from './support/inbox';
+import { folderColumn, inboxScene, indexedDbText, listPane, openInbox, TAG_FOLLOW_UP } from './support/inbox';
 import { conversation, inboxId, json } from './support/synthetic';
 
 const WORDS = 'Quillfeather invoice';
@@ -77,13 +77,13 @@ test('a saved view keeps the filters applied now, and applying one narrows the l
     },
   });
   await page.goto('/inbox');
-  const folders = page.getByRole('navigation', { name: 'Folders' });
-  // a view made by a colleague is listed; it has no change menu for this person
-  const view = folders.getByRole('button', { name: 'Follow-ups' });
+  const folders = folderColumn(page);
+  // a view made by a colleague is listed in the folder list; this person has no change menu for it
+  const view = folders.getByRole('option', { name: 'Follow-ups' });
   await expect(view).toBeVisible();
-  await expect(folders.getByRole('button', { name: 'Change Follow-ups' })).toHaveCount(0);
+  await expect(listPane(page).getByRole('button', { name: 'Saved views' })).toHaveCount(0);
   await view.click();
-  await expect(view).toHaveAttribute('aria-current', 'true');
+  await expect(view).toHaveAttribute('aria-selected', 'true');
   await expect
     .poll(() => {
       const u = s.list.urls.at(-1);
@@ -92,7 +92,8 @@ test('a saved view keeps the filters applied now, and applying one narrows the l
     .toBe(`open ${TAG_FOLLOW_UP}`);
   // another folder: "Save view" names it
   await folders.locator('[data-folder="unassigned"]').click();
-  await folders.locator('[data-action="save-view"]').click();
+  await listPane(page).getByRole('button', { name: 'Saved views' }).click();
+  await page.getByRole('menuitem', { name: 'Save view' }).click();
   const sheet = page.getByRole('dialog', { name: 'Save this view' });
   await sheet.getByRole('textbox', { name: 'Name' }).fill('Unassigned');
   await sheet.getByRole('button', { name: 'Save view' }).click();
