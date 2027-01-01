@@ -396,11 +396,11 @@ try {
       console.log(`  new connection ${c.connectionId}, sends for ${c.locations} Location(s)`);
       if (!c.purposesRead)
         console.log(
-          '  WARNING: the export of the move gave no template purposes: the clinic must set each one.',
+          "  WARNING: the export of the move gave no template purposes: each template took WhatsApp's category.",
         );
       if (c.withoutPurpose.length > 0)
         console.log(
-          `  templates without a purpose, nothing goes out with them until the clinic sets it: ${c.withoutPurpose.join(', ')}`,
+          `  templates without a purpose, their category was taken from WhatsApp: ${c.withoutPurpose.join(', ')}`,
         );
     }
     for (const c of r.pages) {
