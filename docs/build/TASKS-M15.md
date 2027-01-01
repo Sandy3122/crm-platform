@@ -1018,9 +1018,72 @@ Built (`apps/web`):
 - Size budget raised to 760 kB gzip (owner, 2026-12-31): all JavaScript chunks now 748.55 kB.
 
 Open:
-- Cancel invite: `Member` has no "invite pending" flag, so the action is on every active person and a 404 says "no invite is
-  waiting". A boolean `invite_pending` on `Member` would let the screen show it only where it applies (backend, small).
-- A booked resource "is retired" (point 15), but the API has no retire switch for resources yet.
+- Cancel invite: closed in M15-DEL-F (`Member.invite_pending`; the button shows only where an invite waits).
+- A booked resource "is retired" (point 15), but the API has no retire switch for resources yet. Closed 2027-01-01, owner:
+  "No, keep the rename hint" (no retire switch, no schema 111 column). The dialog keeps suggesting a rename.
 
 Browser specs: none new. Screens touched whose specs run at the milestone close: `tests/settings.spec.ts`,
 `tests/invite.spec.ts`, the team and roles specs, `tests/ads-results.spec.ts`, the lead history spec.
+
+
+## M15-DEL-F: Delete follow-ups (PADR-107, owner 2027-01-01)
+Status: built on branch `m15-del-followups` (from `m15-delete` @ 6b0f4647), not pushed, waiting for the owner · Migration: no ·
+Changes `infra/`: no.
+
+What it does, in plain words: the People screen shows "Cancel invite" only for a person whose invite is still waiting; the
+review's small points of the delete work are fixed where no migration is needed, and the rest is written down below.
+
+Built:
+- `Member.invite_pending` (boolean, required, additive) on `GET /v1/members` (`src/platform/http/routes/members.ts`,
+  `api/openapi.yaml`): an invite of that Membership that is not used, not voided and not expired (`iam.membership_invite`),
+  the same test as `DELETE /v1/memberships/invites/{id}`. Always false on the caller's own row (that route answers 404 for
+  it). No migration. People (`apps/web/src/screens/settings/team.tsx`) shows the button only when it is true; a 404 in the
+  meantime is still said in words.
+- Booked resources: owner 2027-01-01 "No, keep the rename hint": no retire switch, no migration (see M15-DEL-UI3).
+- Review LOW points:
+  - a. `Deal.product_name` after a reopen. Cause: the kept name is written once (the schema 110 guard `history_ref_guard`,
+    move mode, refuses to change or empty it) and the history step keeps an existing one (`coalesce`). A won Deal whose
+    product was deleted, then reopened and given another product, kept the old name next to the new `product_id`. Fixed in
+    the read (`src/modules/deal/commands.ts`): the name is answered only while `product_id` is null. Left open (needs a
+    migration): if that Deal is won again and the new product is deleted too, it keeps the FIRST product's name; and a
+    reopened Deal whose product is cleared again shows the old name. The fix is a later migration that lets move mode empty
+    the kept name when the reference takes a new value, and `updateDeal` emptying `product_name` when the product changes.
+  - b. The database placeholders "(deleted stage)" and "(deleted automation)" go through i18n: `apps/web/src/records/kept-name.ts`
+    (`storedName`, `deletedName`; `deletedName` moved here from `delete-words.ts`, which re-exports it) maps them to
+    `delete.keptName.stage` / `delete.keptName.automation`; lead history, the ads results log and the automation report read
+    kept names through it (2 new message codes).
+  - c. A 23514 turned into `in_use` logs `deletion.refused_by_guard` with `error_code`, `ref_type` (the kind) and
+    `reason_code` (the constraint name, or the trigger function that raised it, as a code; never the message or a value):
+    `src/platform/deletion/index.ts` (`guardName`).
+  - d. The fallback trigger is `platform.history_label_fallback`, in committed schema 110 on three tables:
+    `inquiry.stage_change`, `inquiry.bulk_job` and `platform.workflow_run`. Narrowing it to `stage_change` means dropping
+    the other two triggers, which is a migration: written follow-up, not done. No application code depends on the two.
+  - e. `change_entry_origin_check` was added NOT VALID in schema 110 (it only widens the validated check it replaced).
+    Follow-up: a later migration runs `alter table platform.change_entry validate constraint change_entry_origin_check`
+    (a scan of the change feed under SHARE UPDATE EXCLUSIVE, no write lock). Not written here.
+- ui-reviewer on the phase 3 screens (Booking setup, custom Roles, People Cancel invite, Tags) and this People change, with
+  screenshots light, dark and right-to-left (local, git-ignored): SHIP AFTER FIXES, no blocker; axe WCAG 2.2 AA: no serious
+  or critical finding on 17 states; privacy, tokens, logical properties and i18n clean. Fixed:
+  - M1 a resource that was ever booked: the dialog said "cannot be deleted yet" and "after that, these move"; a permanent
+    blocker (`past_bookings`) now says "It cannot be deleted:" and hides the move list; the hint no longer says "yet"
+    (`records/delete-dialog.tsx`, `records/delete-words.ts`).
+  - M2 focus fell to the page after Cancel invite: `fallbackFocus` to "Invite someone" (`team.tsx`).
+  - M3 a person who never joined showed only "Active": an "Invite waiting" badge when `invite_pending` (`team.tsx`).
+  - M4 permission groups showed raw module keys ("Inquiries", "Platform"): `screens/settings/permission-words.ts` maps them
+    to the tenant's record words and translated area names, in the role editor and the roles table.
+  - L5 "1 people": an ICU plural (roles, field visibility); L6 "Started in A deleted stage": lower-case placeholder word;
+    L7 Length and Group size aligned to the end; L8 "Cancel invite for {who}" as the button's name.
+  Left as polish (not in this task): L9 the Booking tables scroll sideways at phone width; L10 Tags has no "un-retire"
+  (shared ChoiceList, older); L11 a resource at a Location the caller cannot see shows an empty cell; Deactivate has no
+  per-person name (older).
+
+Tests (written, not run: owner rule 2026-12-30): `test/deletion-roles.test.ts` +2 (invite_pending true only while an invite
+waits; 403 without `members.manage`, never listed across tenants).
+Static checks: lint (0 errors), typecheck (server and web), boundaries, check:repo OK; web build OK; size 748.65 kB of 760 kB
+(11 new message codes).
+
+For the owner:
+- oasdiff: `Member.invite_pending` is a new required property of a response (additive, not breaking); the `Deal.product_name`
+  description changed (no shape change).
+- The follow-ups a, d and e above need a migration slot (schema 111) and your `db:commit` when they are taken up.
+

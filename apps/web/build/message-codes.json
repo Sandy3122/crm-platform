@@ -5508,5 +5508,14 @@
   "settings.booking.after": "48y",
   "settings.booking.before": "48z",
   "delete.keptName.automation": "490",
-  "delete.keptName.stage": "491"
+  "delete.keptName.stage": "491",
+  "delete.blocked.permanent": "492",
+  "settings.roles.area.conversations": "493",
+  "settings.roles.area.integration": "494",
+  "settings.roles.area.messaging": "495",
+  "settings.roles.area.platform": "496",
+  "settings.roles.area.reporting": "497",
+  "settings.roles.area.workflows": "498",
+  "settings.team.cancelInvite.named": "499",
+  "settings.team.inviteWaiting": "49a"
 }
