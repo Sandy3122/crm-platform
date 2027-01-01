@@ -15,11 +15,12 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
+import { entityLabel } from '@/nav/labels';
 import { DeleteDialog } from '@/records/delete-dialog';
 import { EmptyPlace } from '@/records/display';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
 import { RecordList } from '@/records/record-states';
-import { num, t } from '@/records/t';
+import { lower, num, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { QUIET, SCHEDULING, type Service, useServices, wholeNumber } from './booking-data';
 import { ResourcesSection, ResourceTypesSection } from './booking-resources';
@@ -162,23 +163,28 @@ function ServiceForm({ row, onClose, onSaved }: { row?: Service; onClose: () => 
         t('settings.booking.service.before', 'Free minutes before'),
         t(
           'settings.booking.service.before.help',
-          'Kept free before each booking, for example to get a room ready.',
+          'Kept free before each {booking}, for example to get a room ready.',
+          { booking: lower(entityLabel('booking', 'one')) },
         ),
       )}
       {numberField('buffer_after_min', t('settings.booking.service.after', 'Free minutes after'))}
       {numberField(
         'group_capacity',
-        t('settings.booking.service.capacity', 'People per booking'),
+        t('settings.booking.service.capacity', 'People per {booking}', {
+          booking: lower(entityLabel('booking', 'one')),
+        }),
         t(
           'settings.booking.service.capacity.help',
-          '1 for a one-to-one booking; more for a group or a class.',
+          '1 for a one-to-one {booking}; more for a group or a class.',
+          { booking: lower(entityLabel('booking', 'one')) },
         ),
       )}
       {row ? (
         <p className={QUIET}>
           {t(
             'settings.booking.service.editNote',
-            'Bookings already made keep their times. The new length applies to new bookings.',
+            '{Bookings} already made keep their times. The new length applies to new {bookings}.',
+            { Bookings: entityLabel('booking', 'many'), bookings: lower(entityLabel('booking', 'many')) },
           )}
         </p>
       ) : null}
@@ -388,7 +394,7 @@ function ServicesSection() {
 export function Component() {
   return (
     <SettingsPage
-      title={t('settings.booking.title', 'Booking setup')}
+      title={t('settings.booking.title', '{booking} setup', { booking: entityLabel('booking', 'one') })}
       description={t(
         'settings.booking.description',
         'What customers can book, who or what they are booked with, and the kinds of resource you use.',
@@ -401,7 +407,8 @@ export function Component() {
         <p className={QUIET}>
           {t(
             'settings.booking.deleteHelp',
-            'Deleting something that past bookings use moves them to another one you pick. History keeps the old name.',
+            'Deleting something that past {bookings} use moves them to another one you pick. History keeps the old name.',
+            { bookings: lower(entityLabel('booking', 'many')) },
           )}
         </p>
       </div>

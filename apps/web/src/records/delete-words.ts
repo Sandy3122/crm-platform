@@ -127,14 +127,14 @@ export function blockerWords(u: UsageCount): string {
     case 'future_bookings':
       return t(
         'delete.block.futureBookings',
-        '{count, plural, one {# future booking} other {# future bookings}}. Rebook or cancel them first: only a booking change tells the customer.',
-        { count },
+        '{count, plural, one {# future {one}} other {# future {many}}}. Rebook or cancel them first: only a change to the {one} tells the customer.',
+        { count, one: lower(entityLabel('booking', 'one')), many: lower(entityLabel('booking', 'many')) },
       );
     case 'past_bookings':
       return t(
         'delete.block.pastBookings',
-        '{count, plural, one {# booking was} other {# bookings were}} made on it, past ones too. A resource that was ever booked cannot be deleted, so its bookings stay true. To stop using it, rename it, for example to “Not in use”.',
-        { count },
+        '{count, plural, one {# {one} was} other {# {many} were}} made on it, past ones too. A resource that was ever booked cannot be deleted, so its {many} stay true. To stop using it, rename it, for example to “Not in use”.',
+        { count, one: lower(entityLabel('booking', 'one')), many: lower(entityLabel('booking', 'many')) },
       );
     case 'slot_holds':
       return t(
@@ -151,7 +151,8 @@ export function blockerWords(u: UsageCount): string {
     case 'booking_system':
       return t(
         'delete.block.bookingSystem',
-        'It is linked to the booking system (Unite). Change or remove that link on the Unite page under Integrations first.',
+        'It is linked to the {booking} system (Unite). Change or remove that link on the Unite page under Integrations first.',
+        { booking: lower(entityLabel('booking', 'one')) },
       );
     case 'whatsapp_channel':
       return t(

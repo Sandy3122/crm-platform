@@ -13,13 +13,14 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
+import { entityLabel } from '@/nav/labels';
 import { DeleteDialog } from '@/records/delete-dialog';
 import { EmptyPlace } from '@/records/display';
 import { NONE, SelectField, type SelectOption } from '@/records/form-fields';
 import { FormSheet, SheetForm } from '@/records/form-sheet';
 import { useLocationsQuery } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
-import { t } from '@/records/t';
+import { lower, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import {
   QUIET,
@@ -306,7 +307,8 @@ export function ResourcesSection() {
       title={t('settings.booking.resources.title', 'Resources')}
       description={t(
         'settings.booking.resources.description',
-        'Who or what a booking is made with: a person, a room, a chair.',
+        'Who or what a {booking} is made with: a person, a room, a chair.',
+        { booking: lower(entityLabel('booking', 'one')) },
       )}
       action={
         query.status === 'error' ? undefined : (
@@ -328,7 +330,8 @@ export function ResourcesSection() {
             title={t('settings.booking.resources.empty.title', 'No resources yet')}
             description={t(
               'settings.booking.resources.empty.description',
-              'Add the people and rooms that bookings are made with.',
+              'Add the people and rooms that {bookings} are made with.',
+              { bookings: lower(entityLabel('booking', 'many')) },
             )}
           />
         }
