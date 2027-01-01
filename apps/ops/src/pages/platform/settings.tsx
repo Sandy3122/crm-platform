@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { AiProviders } from './ai';
 import {
   ActionButton,
   PlatformFrame,
@@ -90,6 +91,7 @@ function SettingsBody() {
         <>
           <SignupLimit data={state.data} onSaved={reload} />
           {state.data.inboxSearch ? <InboxSearch current={state.data.inboxSearch} onSaved={reload} /> : null}
+          <AiProviders />
           <UniteHosts data={state.data} onSaved={reload} />
           <Keys data={state.data} onSaved={reload} />
           <Switches />

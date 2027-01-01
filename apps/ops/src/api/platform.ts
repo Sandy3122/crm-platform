@@ -36,6 +36,15 @@ export interface InboxSearchSettings {
   changedAt: string | null;
 }
 
+export type AiSwitchName = 'platform' | 'anthropic' | 'openai' | 'gemini' | 'openrouter';
+
+/** The platform-wide AI switch and the switch of each AI provider (M15-IX group C, PADR-110): off until an owner turns them on. */
+export interface AiSwitches {
+  platformEnabled: boolean;
+  platformChangedAt: string | null;
+  providers: { provider: Exclude<AiSwitchName, 'platform'>; enabled: boolean; changedAt: string | null }[];
+}
+
 export interface PlatformSettings {
   signupDailyLimit: { value: number | null; deploymentValue: number; changedAt: string | null };
   /** absent from an API older than M15-IX-5 */
@@ -81,6 +90,10 @@ export const platform = {
       minChars,
       ...why,
     }),
+  aiSwitches: () => ops.get<AiSwitches>('/platform/ai'),
+  /** applied at once by the API and within 30 seconds by the workers, so queued automatic replies stop within the minute */
+  setAiSwitch: (name: AiSwitchName, on: boolean, why: Why) =>
+    ops.request<AiSwitches>('PUT', `/platform/ai/switches/${encodeURIComponent(name)}`, { on, ...why }),
   /** an empty value clears the console value (the server setting, then the built-in host, is used again) */
   setUniteHost: (environment: UniteEnvironment, value: string, why: Why) =>
     ops.request<UniteHost>('PUT', `/platform/settings/unite-hosts/${encodeURIComponent(environment)}`, {
