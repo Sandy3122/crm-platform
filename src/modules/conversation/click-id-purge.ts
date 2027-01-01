@@ -20,6 +20,7 @@ import type { MediaDownloader } from '../../platform/egress/index.ts';
 import type { Files } from '../../platform/files/index.ts';
 import { purgeReferralClickIds, referralClickIdsDue } from '../../platform/inbound/referral-purge.ts';
 import type { Logger, MetricsRegistry } from '../../platform/log/index.ts';
+import type { PermissionCatalogue } from '../../platform/policy/index.ts';
 import { lifecycleLock } from '../../platform/tenancy/lifecycle-lock.ts';
 import { clearingStandingIn } from '../../platform/tenancy/suspension.ts';
 import {
@@ -29,6 +30,7 @@ import {
   type WorkKind,
   type WorkRegistry,
 } from '../../platform/work/index.ts';
+import { type AutoAssignAlert, autoAssignKind } from './auto-assign.ts';
 import { mediaDeleteKind, mediaFetchKind } from './media.ts';
 
 export const CHAT_CLICK_ID_PURGE_KIND = 'conversation.purge_click_ids';
@@ -237,6 +239,12 @@ export function registerConversationKinds(
      * file deletion); the worker passes both. Absent there, a fetch marks the message failed and ends dead `files_unavailable`.
      */
     media?: { files: Files | undefined; download: MediaDownloader | undefined };
+    /**
+     * M15-IX: the automatic sharing of new chats asks the one permission point who may see a Location (the catalogue) and
+     * counts a chat nobody could take (the alert). The API registers the kind to queue it; the worker runs it.
+     */
+    permissions?: PermissionCatalogue;
+    autoAssignAlert?: AutoAssignAlert;
   },
 ): void {
   registry.register(
@@ -246,4 +254,12 @@ export function registerConversationKinds(
     mediaFetchKind({ clock: deps.clock, files: deps.media?.files, download: deps.media?.download }),
   );
   registry.register(mediaDeleteKind({ files: deps.media?.files }));
+  registry.register(
+    autoAssignKind({
+      clock: deps.clock,
+      registry: () => registry,
+      permissions: deps.permissions,
+      alert: deps.autoAssignAlert,
+    }),
+  );
 }
