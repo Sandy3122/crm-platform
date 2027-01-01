@@ -11,7 +11,7 @@
 import type { FastifyRequest } from 'fastify';
 import { AD_RESULT_STOP_REASONS, type AdResultStopReason } from '../modules/adresult/index.ts';
 import type { Config } from '../platform/config/index.ts';
-import type { Database } from '../platform/db/index.ts';
+import type { Database, PlatformTx } from '../platform/db/index.ts';
 import { OpsProblem, type OpsRoutes } from '../platform/http/ops/router.ts';
 import { ProblemError } from '../platform/http/problems.ts';
 import { isUuid, uuidv7 } from '../platform/ids.ts';
@@ -31,8 +31,11 @@ import { clearIpAllowlistAsOperator } from '../platform/security/index.ts';
 import { checkClientKey, InvalidJwkError } from '../platform/security/jwt.ts';
 import {
   checkPlatformKeyValue,
+  DEFAULT_MEDIA_LINK_FETCHES,
+  DEFAULT_MEDIA_LINK_MINUTES,
   DEFAULT_SIGNUP_DAILY_CAP,
   isPlatformKeyName,
+  PLATFORM_SETTINGS,
   type PlatformKeyName,
   platformKeyStates,
   readPlatformSetting,
@@ -191,6 +194,27 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
 
     const unite = p.uniteHosts ?? uniteHostResolver({ db, clock, server: p.uniteServer });
 
+    /** the media link settings in force (no row = PADR-111's defaults) and when an owner last changed them */
+    const mediaLinkView = async (tx: PlatformTx) => {
+      const rows = await tx.db
+        .selectFrom('platform.platform_setting')
+        .select(['name', 'value_int', 'changed_at'])
+        .where('name', 'in', ['media_link_minutes', 'media_link_fetches'])
+        .execute();
+      const of = (n: string) => rows.find((r) => r.name === n);
+      const minutes = of('media_link_minutes');
+      const fetches = of('media_link_fetches');
+      const changed = [minutes?.changed_at, fetches?.changed_at].filter((d): d is Date => d instanceof Date);
+      return {
+        minutes: minutes?.value_int ?? DEFAULT_MEDIA_LINK_MINUTES,
+        fetches: fetches?.value_int ?? DEFAULT_MEDIA_LINK_FETCHES,
+        defaultMinutes: DEFAULT_MEDIA_LINK_MINUTES,
+        defaultFetches: DEFAULT_MEDIA_LINK_FETCHES,
+        changedAt:
+          changed.length > 0 ? new Date(Math.max(...changed.map((d) => d.getTime()))).toISOString() : null,
+      };
+    };
+
     router.route('GET', '/platform/settings', 'settings.read', {}, async (_req, reply) => {
       // its own read (no nested transaction); a schema without the text column shows the server and built-in hosts
       const uniteHosts = await unite.view();
@@ -208,10 +232,66 @@ export function opsPlatformRoutes(p: OpsPlatformDeps): OpsRoutes {
           },
           keys: await platformKeyStates(tx, p.keyInDeployment),
           secretStore: p.secrets !== undefined,
+          mediaLinks: await mediaLinkView(tx),
         };
       });
       return reply.send({ ...out, uniteHosts });
     });
+
+    // M15-IX group B (PADR-111 point 3): how long the one-time link a provider fetches a staff photo or file through lives, and
+    // how many fetches it answers. Live: the next link minted uses it (no restart). Both values are written together.
+    router.route<{ minutes: number; fetches: number; reason: string; ticket?: string }>(
+      'PUT',
+      '/platform/settings/media-links',
+      'settings.change',
+      {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['minutes', 'fetches', 'reason'],
+            additionalProperties: false,
+            properties: {
+              minutes: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.media_link_minutes.min,
+                maximum: PLATFORM_SETTINGS.media_link_minutes.max,
+              },
+              fetches: {
+                type: 'integer',
+                minimum: PLATFORM_SETTINGS.media_link_fetches.min,
+                maximum: PLATFORM_SETTINGS.media_link_fetches.max,
+              },
+              ...reasonProps,
+            },
+          },
+        },
+      },
+      async (req, reply, ctx) => {
+        const at = clock.now();
+        await runPlatformAction(
+          db,
+          clock,
+          ctx.actor,
+          { action: 'settings.media_links', reasonCode: ctx.reason, ticket: ctx.ticket },
+          async (tx) => {
+            const operatorId = ctx.actor.operatorId;
+            await setPlatformSetting(tx, {
+              name: 'media_link_minutes',
+              value: req.body.minutes,
+              operatorId,
+              at,
+            });
+            await setPlatformSetting(tx, {
+              name: 'media_link_fetches',
+              value: req.body.fetches,
+              operatorId,
+              at,
+            });
+          },
+        );
+        return reply.send(await db.withPlatform((tx) => mediaLinkView(tx)));
+      },
+    );
 
     // M15-S2: the Unite API host of one environment, live. An empty value clears the console value (the server setting, then
     // the built-in host, is used again). Only a Unite host over https is taken: a business's Unite keys are sent to it.

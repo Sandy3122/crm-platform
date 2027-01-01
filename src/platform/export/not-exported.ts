@@ -128,6 +128,14 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     ],
     columns: ['conversation.conversation.assignee_team_id'],
   },
+  {
+    // M15-IX group B, for now, as group A: this build still runs on schema 108 and up, which has none of these tables. They join
+    // the export in the change that moves SUPPORTED_SCHEMA.min to 115. A staff photo or file is a message's media, with the
+    // received ones (`message_contents`).
+    code: 'inbox_notes_and_quick_replies',
+    what: "staff's internal notes on conversations and whom they mentioned, and the quick replies (canned texts) set up for the inbox",
+    tables: ['conversation.note', 'conversation.note_mention', 'conversation.quick_reply'],
+  },
 ];
 
 /** What the export carries today and did not carry before format `since`. */
@@ -527,6 +535,10 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'inbound.meta_page_request',
   // M12-04: the text of a message until it is sent; the thread holds the same text
   'inbound.message_outbox',
+  // M15-IX group B (PADR-111): a link a provider fetches a staff file through, living an hour; hashes, keys and counts only
+  'inbound.media_link',
+  // M15-IX group B: a staff photo or file uploaded and not sent yet, kept at most a day; once sent it is the message's media
+  'conversation.attachment',
   'platform.billing_notice',
   'platform.business_event',
   'platform.change_entry',
