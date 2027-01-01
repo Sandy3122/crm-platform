@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { toast } from '@/components/ui/toast';
+import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
 import { ConfirmDialog } from '@/records/confirm-dialog';
 import { FormSheet } from '@/records/form-sheet';
@@ -293,7 +294,7 @@ function SheetBody({ id, onClose }: { id: string; onClose: () => void }) {
       empty={null}
       loading="card"
       rows={4}
-      resource={t('leadLog.thisPage', 'the Lead log')}
+      resource={t('leadLog.thisPage', 'the {lead} log', { lead: entityLabel('inquiry', 'one') })}
     >
       {query.data ? <Body d={query.data} onClose={onClose} /> : null}
     </QueryBody>
@@ -305,7 +306,7 @@ export function LeadLogSheet({ id, onClose }: { id: string | null; onClose: () =
     <FormSheet
       open={id !== null}
       onClose={onClose}
-      title={t('leadLog.sheet.title', 'Lead log entry')}
+      title={t('leadLog.sheet.title', '{lead} log entry', { lead: entityLabel('inquiry', 'one') })}
       description={t(
         'leadLog.sheet.description',
         'What happened to this entry, what arrived and where it came from.',

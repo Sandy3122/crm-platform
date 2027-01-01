@@ -25,12 +25,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { entityLabel } from '@/nav/labels';
 import { recordPath } from '@/nav/paths';
 import { EmptyPlace } from '@/records/display';
 import { NONE, SelectField } from '@/records/form-fields';
 import { textLink } from '@/records/link-style';
 import { LoadMoreFooter } from '@/records/load-more-table';
-import { num, t } from '@/records/t';
+import { lower, num, t } from '@/records/t';
 import { QUIET, QueryBody, Region } from '../ads/parts';
 import { SettingsPage } from './frame';
 import { useLeadLog } from './lead-log-data';
@@ -122,16 +123,17 @@ export function Component() {
   const [seeing, setSeeing] = useState<string | null>(null);
   const list = useLeadLog(filter);
   const filtered = isFiltered(filter);
-  const label = t('leadLog.table', 'Lead log');
+  const label = t('leadLog.table', '{lead} log', { lead: entityLabel('inquiry', 'one') });
   const set = (change: Partial<LeadLogFilter>) => setFilter((f) => ({ ...f, ...change }));
 
   return (
     <SettingsPage
       wide
-      title={t('leadLog.title', 'Lead log')}
+      title={t('leadLog.title', '{lead} log', { lead: entityLabel('inquiry', 'one') })}
       description={t(
         'leadLog.description',
-        'Every way a lead tried to come in, and what became of it, newest first. It shows no names, phone numbers or e-mail addresses in the list.',
+        'Every way a {lead} tried to come in, and what became of it, newest first. It shows no names, phone numbers or e-mail addresses in the list.',
+        { lead: lower(entityLabel('inquiry', 'one')) },
       )}
     >
       <section aria-label={t('leadLog.filters', 'Filters')} className="flex flex-wrap items-end gap-4">
@@ -187,7 +189,7 @@ export function Component() {
         </div>
       </section>
       <QueryBody
-        resource={t('leadLog.thisPage', 'the Lead log')}
+        resource={t('leadLog.thisPage', 'the {lead} log', { lead: entityLabel('inquiry', 'one') })}
         query={list}
         isEmpty={list.rows.length === 0}
         loading="table"
@@ -209,7 +211,8 @@ export function Component() {
                   )
                 : t(
                     'leadLog.empty.description',
-                    'Entries appear here when a form, an incoming webhook, a Meta lead ad or a WhatsApp chat sends a lead. Try a longer period to look further back.',
+                    'Entries appear here when a form, an incoming webhook, a Meta ad form or a WhatsApp chat sends a {lead}. Try a longer period to look further back.',
+                    { lead: lower(entityLabel('inquiry', 'one')) },
                   )
             }
             action={
@@ -231,7 +234,7 @@ export function Component() {
                 <TableHead scope="col">{t('leadLog.col.source', 'Source')}</TableHead>
                 <TableHead scope="col">{t('leadLog.col.result', 'Result')}</TableHead>
                 <TableHead scope="col">{t('leadLog.col.customer', 'Customer')}</TableHead>
-                <TableHead scope="col">{t('leadLog.col.lead', 'Lead')}</TableHead>
+                <TableHead scope="col">{entityLabel('inquiry', 'one')}</TableHead>
                 <TableHead scope="col">
                   <span className="sr-only">{t('leadLog.col.actions', 'Actions')}</span>
                 </TableHead>
