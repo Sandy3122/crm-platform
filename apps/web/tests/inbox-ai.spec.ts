@@ -63,19 +63,19 @@ test('Settings > AI assistant: a key needs the tick, goes once without an Idempo
   );
   await mockApi(page, {
     '/v1/ai/settings': (route) => json(setup(saved))(route),
-    '/v1/ai/keys/:provider': put,
+    '/v1/ai/keys/openai': put,
   });
   await page.goto('/settings/ai/assistant');
   await expect(page.getByRole('heading', { name: 'AI assistant', level: 1 })).toBeVisible();
   const card = page.locator('[data-provider="openai"]');
   await expect(page.locator('[data-provider="gemini"]')).toContainText('Switched off on this platform');
-  await card.getByRole('button', { name: 'Add an OpenAI key' }).click();
+  await card.getByRole('button', { name: 'Add key for OpenAI' }).click();
   const field = card.getByLabel('Key', { exact: true });
   await expect(field).toHaveAttribute('type', 'password');
   await field.fill(KEY);
   const save = card.getByRole('button', { name: 'Save key' });
   await expect(save).toBeDisabled(); // the disclosure must be ticked first
-  await card.getByRole('checkbox').check();
+  await card.getByText('I understand that the chat texts').click(); // the label of the tick box
   await save.click();
   await expect(card.getByText('Key ending in')).toBeVisible();
   await expect(card.getByText('1234')).toBeVisible();
@@ -94,7 +94,7 @@ test('Settings > AI assistant: a key needs the tick, goes once without an Idempo
   await expect(page.getByRole('alertdialog')).toContainText('Remove the OpenAI key?');
 });
 
-test('the AI menu puts a suggested reply in the box without sending, Undo gives the typed text back, and a missing key says who can fix it', async ({ browser }) => {
+test('the AI menu puts a suggested reply in the box without sending, Undo gives the typed text back, and a missing key is said calmly and switches the AI controls off', async ({ browser }) => {
   const page = await openInbox(browser);
   const draft = recordWrites(json({ text: 'We open at nine. Can we help with anything else?', provider: 'openai', model: 'test-model' }));
   const assist = recordWrites(byMethod({ POST: json({ text: 'Hello! We open at nine.', provider: 'openai', model: 'test-model' }) }));
@@ -115,7 +115,7 @@ test('the AI menu puts a suggested reply in the box without sending, Undo gives 
   expect(s.reply.sent).toHaveLength(0); // nothing is sent by itself
   expectWrite(draft.sent[0], { method: 'POST', path: `/v1/conversations/${C1}/ai/reply-draft`, body: {} });
   expect(draft.sent[0]?.headers['idempotency-key']).toBeUndefined();
-  await thread.getByRole('button', { name: 'Undo' }).click();
+  await thread.getByRole('button', { name: 'Undo AI text' }).click();
   await expect(box).toHaveValue('hi, we open 9');
   // help with the typed text
   await thread.getByRole('button', { name: 'AI help' }).click();
@@ -126,7 +126,9 @@ test('the AI menu puts a suggested reply in the box without sending, Undo gives 
   unkeyed = true;
   await thread.getByRole('button', { name: 'AI help' }).click();
   await page.getByRole('menuitem', { name: 'Try AI reply' }).click();
-  await expect(page.getByText('Settings > AI assistant')).toBeVisible();
+  // said once in a calm line (not a red banner), and the AI controls are quietly off
+  await expect(thread.locator('[data-part="ai-line"]')).toContainText('Settings > AI assistant');
+  await expect(thread.getByRole('button', { name: 'AI help' })).toBeDisabled();
 });
 
 test('Summarise shows the summary in a panel that can be closed, a message sent by the AI is labelled, and a server that is not ready says so calmly', async ({ browser }) => {

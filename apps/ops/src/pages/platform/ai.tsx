@@ -119,7 +119,7 @@ function Rows({ data, onChanged }: { data: AiSwitches; onChanged: () => void }) 
               </span>
             </div>
             <Button
-              variant={r.enabled ? 'destructive' : 'outline'}
+              variant="outline"
               size="sm"
               aria-label={
                 r.enabled
@@ -266,12 +266,12 @@ function AutoReplyLimit({ data, onSaved }: { data: AiSwitches; onSaved: () => vo
   return (
     <form
       ref={invalid.ref}
-      aria-label={t('ops.platform.ai.limit.title', 'Automatic replies per minute')}
+      aria-label={t('ops.platform.ai.limit.heading', 'Automatic reply limit')}
       className="flex flex-col gap-4 border-t border-[var(--color-line)] pt-4"
       onSubmit={submit}
       noValidate
     >
-      <h3 className="font-medium">{t('ops.platform.ai.limit.title', 'Automatic replies per minute')}</h3>
+      <h3 className="font-medium">{t('ops.platform.ai.limit.heading', 'Automatic reply limit')}</h3>
       <p className="text-[length:var(--text-sm)] text-[var(--color-muted)]">
         {t(
           'ops.platform.ai.limit.help',
@@ -284,7 +284,7 @@ function AutoReplyLimit({ data, onSaved }: { data: AiSwitches; onSaved: () => vo
       </p>
       <FormField
         name="ai-auto-reply-limit"
-        label={t('ops.platform.ai.limit.label', 'AI calls per business per minute')}
+        label={t('ops.platform.ai.limit.field', 'Automatic reply limit (AI calls per business per minute)')}
         value={value}
         onChange={(v) => {
           setValue(v);

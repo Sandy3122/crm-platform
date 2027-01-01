@@ -119,6 +119,7 @@ motion. No entrance animations, parallax or decorative motion.
   - archive a custom field (it cannot be turned back on; the main button is the red one; it names the automations that use it);
   - delete an internal note in a chat (M15-IX group B; only its author; the red button; a deleted note does not come back);
   - remove an AI provider's key (M15-IX group C; the jobs that use that provider stop until a key is saved again; the red button);
+  - turn on the automatic reply in Settings > AI assistant (M15-IX group C, owner rule "warn, never block": the page asks once, off to on, and says that the AI will answer customers by itself from now on, under these rules; the plain button; switching off and every other change ask nothing), and leaving that page with changes that are not saved ("Your changes are not saved.", Leave or Stay; the same question as the automation builder);
   - delete a setting through the one Delete dialog (M15-DEL-UI, PADR-107): Locations, automations, stages, sources, lost reasons,
     Referrers, products, custom fields and their choices, tags, quick replies (M15-IX group B), and inbox teams (M15-IX; chats shared with the team leave it, a
     Location whose automatic sharing names the team blocks). Nothing uses it: a plain confirm that says it cannot be undone.
