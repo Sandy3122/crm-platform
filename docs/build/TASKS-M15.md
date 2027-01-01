@@ -1693,7 +1693,36 @@ Waits for the owner: the oasdiff line
 `GET /v1/conversations/{id}/messages added the optional property `data/items/sent_by_ai` to the response with the `200` status`
 in `api/oasdiff-ignore.txt`; `db:commit` of 000115 then 000116.
 
+### Review fixes (isolation audit of 1695f84b, 2027-01-02)
+- PADR-110 point 11 note (main session's decision, under the owner's "complete without approvals" goal, the safe side):
+  `ai.assistant.manage` alone no longer opens message text indirectly. Saving or replacing a key, turning on the automatic
+  reply and turning on any job also need the message bodies for the whole business (`health_data.view` or
+  `clinical_record.view` as a business-wide grant; one list, `MESSAGE_BODY_PERMISSIONS` in `src/platform/policy`, which the
+  chat's own `bodiesVisibleTo` reads too). Otherwise 403 `forbidden` with `errors[{field:'permission',
+  code:'message_bodies_required'}]` (no new Problem code). Reading the set-up and turning things off need only
+  `ai.assistant.manage`.
+- A retention hold on the customer stops the automatic reply before any vendor call (`skip_held`), and again before the send.
+- PADR-110 point 10: the automatic replies' vendor calls per business and minute, counted from the AI log (rows with a
+  provider), default 30, a live platform value (`PUT /platform/ai/auto-reply-limit`, owner, `ai_auto_reply_per_minute`, no
+  migration: the setting table takes any name of its pattern). Over it, and over the day's cap: the holding reply and the
+  hand-off, with no model call (`handoff_business_rate`, `handoff_day_cap`).
+- A shared or unresolved number gets no reply and no holding reply (PADR-110 point 9).
+- Before a send: the sender's lock first, then the chat's row (the order of an erasure and the inbound processor); the STOP and
+  the opt-out read again (`skip_opted_out`).
+- The business reads name the business (`platform.tenant` where `id` is the transaction's tenant).
+- A model id with `@` is logged and stored as `other`. A key shorter than 20 characters is refused (`AiKeyNew.key` minLength 20,
+  new in this branch, so no oasdiff line).
+- The AI log keeps 13 months: work kind `conversation.ai_log_purge` (pool b, daily, armed by the worker's hourly check) deletes
+  older rows. `ai.reply_log` now grants DELETE to `crm_app` (never UPDATE) in the group C block of `migrations/current.sql`.
+- Tests: the body rule, the short key and the ops limit (`test/ai-settings-api.test.ts`); the hold, the business limit, the day
+  cap, a shared number and an item naming another business's chat (dead `conversation_missing`, no vendor call)
+  (`test/ai-auto-reply.test.ts`); a founder look and a support session get none of the AI set-up or actions
+  (`test/proofs/m17-operator-view-read-only.test.ts`); `test/worker-hourly.test.ts` lists the new hourly check.
+
 ### Follow-ups (not in this task)
+- Owner (needs `tools/checks/`): add `ai.reply_log` to `NO_UPDATE` in `tools/checks/db-catalog.ts` (never rewritten, deleted by
+  its purge item), like `platform.mail_delivery`. Not `APPEND_ONLY`: the purge deletes.
 - The hand-off marks the chat only through the AI log (the stop rule); no "flagged for staff" flag or in-app notice yet.
-- The per-minute AI limits count per process, not across processes (a shared counter is a scale feature).
+- The staff actions' per-minute limits count per process, not across processes (a shared counter is a scale feature); the
+  automatic replies' limit counts in the database, so it holds across workers.
 - `ai.usage.view` and a usage screen; a native speaker checks the Arabic word lists.
