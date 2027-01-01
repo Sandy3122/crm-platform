@@ -42,15 +42,23 @@ import {
   missingValues,
   prefill,
 } from './template-fill';
-import { refusalWords, templateTitle } from './words';
+import { languageName, refusalWords, templateTitle } from './words';
 
 type Body = { template_name: string; language: string; body_values: Record<string, string> };
 type Contact = components['schemas']['Contact'];
 
 const keyOf = (r: Template) => `${r.name}\u0000${r.language}`;
 const muted = 'text-[length:var(--text-sm)] text-[color:var(--color-muted)]';
-const badgeOf = (r: Template) =>
-  `${r.meta_category ?? r.category.toUpperCase()} | ${r.language.toUpperCase()}`;
+/** "UTILITY" as "Utility", and the language by its name: "Utility · English". */
+const badgeOf = (r: Template) => {
+  const category = (r.meta_category ?? r.category).toLowerCase();
+  return `${category.charAt(0).toUpperCase()}${category.slice(1)} · ${languageName(r.language)}`;
+};
+/** A variable as a person reads it: "variable_1" is "Variable 1". The placeholder itself is the help text under the box. */
+const variableLabel = (v: string): string => {
+  const words = v.replace(/[_-]+/g, ' ').trim();
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+};
 
 /** Why a template cannot be picked here, in words; null when it can. */
 function blockedWords(r: Template, optedOut: boolean): string | null {
@@ -388,11 +396,14 @@ function SendStep({
               return (
                 <div key={v} className="flex flex-col gap-1">
                   <Field
-                    label={`{{${v}}}`}
+                    label={variableLabel(v)}
+                    description={t('inbox.template.placeholder', 'Fills {name} in the message.', {
+                      name: `{{${v}}}`,
+                    })}
                     isRequired
                     isInvalid={invalid}
                     errorMessage={t('inbox.template.required', 'Enter a value for {name}.', {
-                      name: `{{${v}}}`,
+                      name: variableLabel(v),
                     })}
                     value={values[v] ?? ''}
                     onChange={(value) => set(v, value)}
@@ -414,7 +425,7 @@ function SendStep({
                       </Button>
                       <DropdownMenuContent
                         aria-label={t('inbox.template.pickFor', 'Profile field for {name}', {
-                          name: `{{${v}}}`,
+                          name: variableLabel(v),
                         })}
                         onAction={(key) => {
                           const f = fields.find((x) => x.key === key);

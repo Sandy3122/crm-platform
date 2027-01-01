@@ -40,7 +40,7 @@ import { returningOf, WebsiteMatchLine } from '@/records/website-match';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
 import { nowMs } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
-import { SummariseButton, SummaryPanel, useSummary } from './ai-tools';
+import { SummariseButton, SummaryPanel, useAiRefused, useSummary } from './ai-tools';
 import { Composer } from './composer';
 import { customerPanelTitle } from './customer-panel';
 import {
@@ -189,7 +189,7 @@ function MessageItem({
             : t('inbox.message.fromPatient', 'From the {patient}', { patient: patientWord() })}
         </span>
         {message.sent_by_ai ? (
-          <Badge variant="secondary" data-part="sent-by-ai">
+          <Badge variant="outline" className="bg-[var(--color-surface)]" data-part="sent-by-ai">
             {t('ai.sentBy', 'Sent by AI')}
           </Badge>
         ) : null}
@@ -392,6 +392,7 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   // M15-IX group C: the AI summary of this chat (its text lives in this state only)
   const summary = useSummary(id);
+  const [aiRefused] = useAiRefused();
   const summariseButton = useRef<HTMLButtonElement>(null);
   const hintId = useId();
   // the chat's internal notes (M15-IX group B): in the thread by time; a 503 means "not available yet" (a calm state)
@@ -719,6 +720,7 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
           <SummariseButton
             buttonRef={summariseButton}
             loading={summary.state.kind === 'loading'}
+            disabled={aiRefused !== null}
             onPress={() => void summary.ask()}
           />
           <Button
@@ -827,6 +829,7 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
 
       <SummaryPanel
         state={summary.state}
+        onAnnounce={setAnnouncement}
         onAgain={() => void summary.ask()}
         onDismiss={() => {
           summary.dismiss();

@@ -388,15 +388,15 @@ test.describe('the thread: reading, the window, the composer', () => {
     const cards = dlg.getByRole('list', { name: 'Templates' }).getByRole('button');
     await expect(cards).toHaveCount(2);
     expect(s.templates.urls[0]?.pathname).toBe(`${THREAD}/templates`);
-    await expect(cards.filter({ hasText: 'Test visit reminder' })).toContainText('UTILITY | EN');
+    await expect(cards.filter({ hasText: 'Test visit reminder' })).toContainText('Utility · English');
     await expect(cards.filter({ hasText: 'Test visit reminder' })).toContainText('Your visit is at {{variable_1}}.');
     await cards.filter({ hasText: 'Test visit reminder' }).click();
     const form = dialog(page, 'Send template message');
     await form.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(form).toContainText('Enter a value for {{variable_1}}.');
+    await expect(form).toContainText('Enter a value for Variable 1.');
     expect(s.reply.sent).toHaveLength(0); // refused here, before any request
     const before = s.messages.urls.length;
-    await form.getByRole('textbox', { name: /variable_1/ }).fill('10:30');
+    await form.getByRole('textbox', { name: /Variable 1/ }).fill('10:30');
     await expect(form.getByRole('region', { name: 'Preview' })).toContainText('Your visit is at 10:30.');
     await form.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -975,14 +975,14 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await expect(item).toContainText('Try again or send a template.');
   });
 
-  test('templates are shown by a plain title, never the machine name, with CATEGORY | LANGUAGE as WhatsApp shows it', async ({ browser }) => {
+  test('templates are shown by a plain title, never the machine name, with the category and the language name (Utility · Arabic)', async ({ browser }) => {
     const { page } = await load(browser, { templates: [template('test_visit_reminder', { language: 'ar', meta_category: 'UTILITY' }), template('test_offer', { language: 'xx' })] });
     await openThread(page);
     await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
     const group = dialog(page, 'WhatsApp templates').getByRole('list', { name: 'Templates' });
     await expect(group).toContainText('Test visit reminder');
-    await expect(group).toContainText('UTILITY | AR');
-    await expect(group).toContainText('TRANSACTIONAL | XX'); // no WhatsApp category yet: ours
+    await expect(group).toContainText('Utility · Arabic');
+    await expect(group).toContainText('Transactional · xx'); // no WhatsApp category yet: ours
     await expect(group).not.toContainText('test_visit_reminder');
   });
 });
