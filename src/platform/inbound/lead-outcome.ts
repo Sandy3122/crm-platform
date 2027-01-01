@@ -147,3 +147,23 @@ export async function recordLeadOutcome(
     .where('id', '=', inboxId)
     .execute();
 }
+
+// ---- erasure (M15-L5a) ----------------------------------------------------------------------------------------------------
+
+/**
+ * An erased person's leads are no longer named by the log: the entries that made or joined one of them lose the lead and the
+ * "new customer" mark, in the erasure's transaction (the Inquiry module's erasure hook calls this). The outcome and the field NAMES
+ * stay (they say nothing about the person); the kept body was already deleted when the lead was made. Returns how many entries.
+ * Nothing on schema 108 (the columns do not exist there).
+ */
+export async function clearLeadLogLinks(tx: TenantTx, inquiryIds: readonly string[]): Promise<number> {
+  if (inquiryIds.length === 0 || !(await leadLogReady(tx))) return 0;
+  const r = await tx.db
+    .updateTable('inbound.inbox')
+    .set({ inquiry_id: null, contact_new: null })
+    .where('inquiry_id', 'in', [...inquiryIds])
+    // the log's partial index holds every row with a lead (a lead is noted only with an outcome)
+    .where('lead_outcome', 'is not', null)
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows ?? 0n);
+}

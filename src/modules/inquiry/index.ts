@@ -63,6 +63,7 @@ export {
   inquiryErasureHook,
   inquiryFieldValues,
   inquiryMergeMover,
+  leadOfMetaLead,
   leadRequestOf,
   linkAttendee,
   listInquiries,
