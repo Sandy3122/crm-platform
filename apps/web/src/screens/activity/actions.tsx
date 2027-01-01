@@ -22,8 +22,9 @@ import { lower, t } from '@/records/t';
 import { useWrite } from '@/records/write';
 import { type Activity, useActivityRecord } from './shared';
 
-const ActivityForm = lazy(() => import('./form'));
-const CompleteForm = lazy(() => import('./complete-form'));
+// the forms share one chunk (overlays.ts), loaded when the first is opened, never with the page
+const ActivityForm = lazy(() => import('./overlays').then((m) => ({ default: m.ActivityForm })));
+const CompleteForm = lazy(() => import('./overlays').then((m) => ({ default: m.CompleteForm })));
 
 export interface NewActivityProps {
   /** what it belongs to: a contact, a lead (which brings its contact), or nothing (it stands alone) */
