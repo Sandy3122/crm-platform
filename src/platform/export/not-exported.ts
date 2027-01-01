@@ -136,6 +136,18 @@ export const NOT_EXPORTED: readonly NotExportedCategory[] = [
     what: "staff's internal notes on conversations and whom they mentioned, and the quick replies (canned texts) set up for the inbox",
     tables: ['conversation.note', 'conversation.note_mention', 'conversation.quick_reply'],
   },
+  {
+    // M15-IX group C, for now, as groups A and B: this build still runs on schema 108 and up, which has none of these. They join
+    // the export in the change that moves SUPPORTED_SCHEMA.min to 116. The keys themselves are never exported: the rows hold a
+    // secret store reference and the last 4 characters, and the offboarding removes each secret (step `ai_keys`).
+    code: 'ai_assistant',
+    what:
+      "the AI assistant's set-up (which AI providers the business saved a key for, the last 4 characters of each key, the " +
+      'model and switch of each job, the automatic reply rules, the approved instructions and knowledge text) and which ' +
+      'messages the assistant sent',
+    tables: ['ai.provider_key', 'ai.job_config', 'ai.settings'],
+    columns: ['conversation.message_stub.sent_by_ai'],
+  },
 ];
 
 /** What the export carries today and did not carry before format `since`. */
@@ -539,6 +551,8 @@ export const NOT_CLINIC_RECORDS: readonly string[] = [
   'inbound.media_link',
   // M15-IX group B: a staff photo or file uploaded and not sent yet, kept at most a day; once sent it is the message's media
   'conversation.attachment',
+  // M15-IX group C: the AI log (ids, codes, token counts and times; never a text), the metering of the business's AI use
+  'ai.reply_log',
   'platform.billing_notice',
   'platform.business_event',
   'platform.change_entry',
