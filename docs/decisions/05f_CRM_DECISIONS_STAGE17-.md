@@ -5350,3 +5350,115 @@ reopened chats, not only new ones. Each is a new rule mode behind the same work 
 ### Classification
 Build for launch: points 1 to 9 (points 1 to 7 and 9 built on `m15-ix-assign`; point 8 is still to build). Design the seam now:
 the rule mode field for later modes. Not needed until measured: load-based or skills-based sharing (trigger: businesses ask).
+
+## 59. PADR-109 — Inbox previews, message-text search and folder counts: the list shows the last message, staff can search inside message text, folders show how many (AMENDMENT of PADR-053 and of the M4-08/M4-09 inbox design decisions)
+
+Status: **AMENDMENT, ACCEPTED by the owner on 2027-01-01** (multiple choice, each "Recommended": "Show preview, business can turn
+off"; search by "Name, phone and message text"; "Yes, show counts"; then "Accept all four (Recommended)" for PADR-108 to PADR-111).
+**Owner's change from the draft** (multiple choice, same day, "Who may see message previews and search inside message text?"):
+"Everyone who can see the chat", not only holders of the health-data permission. On the owner-decision list
+(`docs/status/STAGE17.md`, item 167).
+
+### Exact text that changes (in the claude.ai Project Knowledge; the `docs/knowledge/` snapshot is synced afterwards, never edited here)
+- `05d` PADR-053, Future Migration Path: "message-body search only with an engine and a legal check" becomes "message-text search
+  in the inbox by a bounded scan (`05f` §59); its next step is a PADR-080 token table; an engine only on the triggers above".
+- `05d` PADR-053, "result cap (50 per page, cursor paging, no totals)": unchanged for search results. Added: "Inbox folder counts,
+  capped at 999+, are not search totals (`05f` §59)."
+- `05d` PADR-053, measurement triggers, "large free-text corpora such as message bodies": stays an engine trigger; the first step
+  for message text is the trigger in point 7 below.
+- `docs/build/TASKS-M4.md`, M4-09 design decision 2: "the list never shows message text, only who, when, window state, opt-out and
+  held badges" becomes "the list shows a last-message preview unless the business turned it off (PADR-109), and who, when, window
+  state, opt-out and held badges".
+- M4-08 (the conversation list answer): "a row never carries message text" becomes "a row carries `last_message_preview` unless the
+  business turned it off (PADR-109)"; the API description "a message body is never a filter" becomes "message text is searched
+  only through the inbox search in the body of a POST (PADR-109)".
+- M4-08/M8 "no totals" for the inbox: the folder counts of point 8 are added.
+- Not changed: PADR-053's rules on search text (body only, never logged, no URLs, no query history, no result caching); opening a
+  chat's full messages (point 3).
+
+### Decision
+1. **The list shows a last-message preview.** About 80 characters of the newest message by arrival, or its kind when it is not
+   text: "Photo", "Voice note", "File" (and the other kinds the chat already shows), never a file's name. On by default; the
+   business turns it off with the tenant parameter `inbox.message_preview` (`inbox.manage`); off, no preview is sent at all.
+2. **Who sees previews and may search message text: everyone who can see the chat in the list** (owner's change from the draft):
+   `conversations.view` at the chat's Location, with the held-customer rule of the list (a held Contact's chats are left out without
+   `retention_hold.view`). The health-data permission is not needed for the preview or for search.
+3. **Opening a chat's full messages keeps its existing permission rule** (message bodies need `health_data.view` or
+   `clinical_record.view`, M4-08). So a person without it sees previews and search hits in the list but not the full thread.
+4. **The preview is read live and never stored.** It comes from the newest message row when the page is read (the index
+   `message_stub (tenant_id, conversation_id, created_at, id)`); nothing is copied into the conversation row, a cache, the change
+   feed or a webhook. A list page that carries previews writes **one audit row** with the ids on the page and a count, never text.
+5. **Search covers name, phone and message text.** The words go in the body of a POST, are never logged, never put in a URL, a page
+   title or browser storage, and never cached in the browser (no query key holds them; the inbox caches are cleared on lock,
+   switch and logout). Telemetry holds length, latency and a result-count range only, as PADR-053.
+6. **The first version of message-text search is a bounded scan**: the viewer's Location scope, messages of the last 180 days, at
+   least 3 characters, the search statement timeout, 50 results per page with a cursor. The 180 days and the 3 characters are
+   ops-console platform settings, applied live without a restart. A scan, because PADR-080 measured that GIN and trigram indexes
+   cannot be used by the application role under row-level security.
+7. **The next step is measured.** Trigger: message-text search p95 above 1,000 ms, or more than 1% of message-text searches timing
+   out for one business over a week. The step: a PADR-080 token table for message words (B-tree ranges, which work under
+   row-level security), written by the one search layer.
+8. **Folders show counts**, capped at 999+, for the chats the viewer may open (their `conversations.view` Locations, the held rule
+   of point 2). "Mentions" is 0 until internal notes with @mentions exist.
+
+### Five layers
+Core platform capability: the one search layer, the audit, the ops-console settings. Reusable platform capability: the preview,
+the message-text scan and the folder counts for every channel. Tenant configuration: the preview switch. Domain logic: which
+message kinds have a label, the held rule. Vertical module: none.
+
+### Problem/Context
+The M4 inbox and PADR-053 kept message text out of the list, search and totals, a privacy choice made when the first business was
+a clinic and messages were treated as health data. The owner compared the inbox with Gallabox's, which shows the last message
+("Image", "Welcome to ...") and counts per folder ("Unassigned 197"), and chose a preview, search inside message text and counts.
+This is one general CRM for every business (owner's rule of 2026-12-23): the business decides, with a switch.
+
+### Alternatives
+1. Keep the M4 rules (no text, no totals). Strongest case: the least data shown to the most people. Rejected by the owner.
+2. Preview and search only for holders of the health-data permission (the draft). Strongest case: a clinic's receptionist without
+   that permission never reads message text. Rejected by the owner ("Everyone who can see the chat"); a business that wants the
+   stricter rule turns the preview off.
+3. Store the preview on the conversation row. Strongest case: a cheaper list read. Rejected: a second copy of message text to keep
+   in step with edits, erasure and holds.
+4. A search engine for message text now. Rejected: PADR-053's triggers are not met; a second store of message text.
+5. Chosen: points 1 to 8.
+
+### Reason
+It gives staff what they need to work the inbox, keeps message text in one place (the message row), and leaves the business the
+switch. Search stays in PostgreSQL under row-level security, bounded so it cannot load the database.
+
+### Trade-offs
+More people read some message text (the preview and search hits) than before. Message-text search is a scan: slower than name
+search, limited to 180 days and 3 characters until the token table exists. Counts cost one query per folder per refresh.
+
+### Risks
+- **Health content in previews for people without the health-data permission**: by the owner's choice; the audit row per page
+  records who saw which chats; the business can turn the preview off. To raise with the first business at onboarding.
+- Search text leaking through logs or URLs: the rules of point 5, checked by the existing privacy scan (proof A11).
+- A slow scan on a big business: the statement timeout, the 180-day window, the minimum length, and the trigger of point 7.
+- Erased or held messages: the preview and search read live rows, so erased messages are gone and held Contacts follow the rule of
+  point 2.
+
+### Operational Impact
+Two ops-console settings (the window and the minimum length). Watch message-text search p95 and timeouts per business (no query
+text). No migration for the preview (built on the existing index); the counts and preview ship with schema 114 (PADR-108).
+
+### Security/Scalability Impact
+Every preview, count and search runs inside the tenant transaction under row-level security and the Location scope of the one
+permission point. No message text in logs, metrics, traces, URLs, the change feed, webhooks or audit rows. The scan is bounded per
+business; the token table is the measured next step.
+
+### Future Migration Path
+The PADR-080 token table for message words (point 7), then an engine only on PADR-053's triggers. A per-role preview rule, if
+businesses ask for it.
+
+### Sources (read 2027-01-01)
+- Decisions: PADR-053 (`05d`:274-317), PADR-080 (`05f` §14), PADR-042 (holds), PADR-007/040.
+- Build: `docs/build/TASKS-M4.md` M4-08 and M4-09 design decision 2; `docs/build/TASKS-M15.md` M15-IX group A (IX-3).
+- Code: `src/modules/conversation/inbox.ts`, `routes.ts`, `permissions.ts`; `src/platform/search/index.ts`;
+  `src/platform/settings/index.ts`.
+
+### Classification
+Build for launch: points 1 to 8. State on 2027-01-01: the preview (point 1) and the counts (point 8) are built on `m15-ix-assign`,
+but with the draft's rule (preview text only for a person who may read message bodies) and without the audit row; the owner's
+change (point 2), the audit row (point 4) and message-text search (points 5 to 7) are still to build. Design the seam now: the token
+table behind the search layer. Not needed until measured: the token table itself (point 7 trigger) and any engine.
