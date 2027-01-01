@@ -1,7 +1,8 @@
-// The row of tools under the message box (M15-IX-7): attach a file (not available yet: outbound photos and files come
-// later, so it is shown switched off with "Coming soon"), emoji, and "Send a template". The Send button stays at the end
-// of the same row (in thread.tsx). The emoji picker is a lazy chunk, loaded the first time the button is pressed.
-import { FileText, Paperclip, Smile } from 'lucide-react';
+// The row of tools under the message box (M15-IX-7): attach a photo or file (group B: a file picker; paste and drop are in
+// composer.tsx), quick replies, emoji, and "Send a template". In a note only the emoji stays (a note is not sent to the
+// customer). The Send button stays at the end of the same row (composer.tsx). The emoji picker is a lazy chunk, loaded the
+// first time the button is pressed.
+import { FileText, MessageSquareText, Paperclip, Smile } from 'lucide-react';
 import { lazy, type RefObject, Suspense, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog } from 'react-aria-components';
 import { Button } from '@/components/ui/button';
@@ -9,9 +10,9 @@ import { Icon } from '@/components/ui/icon';
 import { Popover, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
 import { NAME_ONLY, Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
-import { cn } from '@/lib/utils';
 import { t } from '@/records/t';
 import { insertAt } from './composer-text';
+import { UPLOAD_ACCEPT } from './notes-rules';
 
 const EmojiPicker = lazy(() => import('./emoji-picker'));
 
@@ -69,6 +70,9 @@ export function ComposerTools({
   onEmojiOpen,
   onEmoji,
   onEmojiDone,
+  note,
+  onFile,
+  quick,
 }: {
   /** false while the window is closed or the thread has no person: emoji is then off too */
   canType: boolean;
@@ -80,29 +84,72 @@ export function ComposerTools({
   onEmoji: (emoji: string) => void;
   /** after a pick, once the picker has closed: the focus goes back to the message box */
   onEmojiDone: () => void;
+  /** a note is being written: no file, no quick reply, no template */
+  note: boolean;
+  /** a file was chosen in the picker */
+  onFile: (file: File) => void;
+  /** the quick-reply list: whether it is open, its id and the press that opens or closes it */
+  quick: { open: boolean; controls: string; onToggle: () => void };
 }) {
+  const picker = useRef<HTMLInputElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   // set by a pick: when the closing picker gives the focus back to its button, the button passes it on to the message box
   const handBack = useRef(false);
   const emojiName = t('inbox.emoji.open', 'Add emoji');
   const attachName = t('inbox.attach', 'Attach a file');
+  const quickName = t('inbox.quick.open', 'Quick replies');
   return (
     <div className="flex items-center gap-1">
-      <TooltipTrigger delay={300}>
-        {/* not isDisabled: a switched-off button takes no hover or focus, so its tooltip could never be seen */}
-        <Button
-          variant="ghost"
-          size="icon"
-          data-action="attach"
-          aria-label={attachName}
-          aria-disabled="true"
-          className={cn(TOOL, 'cursor-not-allowed opacity-50 data-[hovered]:bg-transparent')}
-          onPress={() => {}}
-        >
-          <Icon icon={Paperclip} name="Paperclip" />
-        </Button>
-        <Tooltip>{t('inbox.attach.soon', 'Coming soon')}</Tooltip>
-      </TooltipTrigger>
+      {note ? null : (
+        <>
+          <input
+            ref={picker}
+            type="file"
+            accept={UPLOAD_ACCEPT}
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // the same file can be chosen again after it was removed
+              e.target.value = '';
+              if (file) onFile(file);
+            }}
+          />
+          <TooltipTrigger delay={300}>
+            <Button
+              variant="ghost"
+              size="icon"
+              data-action="attach"
+              aria-label={attachName}
+              {...NAME_ONLY}
+              isDisabled={!canType}
+              className={TOOL}
+              onPress={() => picker.current?.click()}
+            >
+              <Icon icon={Paperclip} name="Paperclip" />
+            </Button>
+            <Tooltip>{attachName}</Tooltip>
+          </TooltipTrigger>
+          <TooltipTrigger delay={300}>
+            <Button
+              variant="ghost"
+              size="icon"
+              data-action="quick-replies"
+              aria-label={quickName}
+              aria-expanded={quick.open}
+              aria-controls={quick.open ? quick.controls : undefined}
+              {...NAME_ONLY}
+              isDisabled={!canType}
+              className={TOOL}
+              onPress={quick.onToggle}
+            >
+              <Icon icon={MessageSquareText} name="MessageSquareText" />
+            </Button>
+            <Tooltip>{quickName}</Tooltip>
+          </TooltipTrigger>
+        </>
+      )}
       <PopoverTrigger
         isOpen={emojiOpen}
         onOpenChange={(next) => {
@@ -153,17 +200,19 @@ export function ComposerTools({
           </Dialog>
         </Popover>
       </PopoverTrigger>
-      <Button
-        size="sm"
-        // with the window closed a template is the only way to write: it is the main button then
-        variant={templateFirst ? 'default' : 'ghost'}
-        data-action="send-template"
-        isDisabled={templateDisabled}
-        onPress={onTemplate}
-      >
-        <Icon icon={FileText} name="FileText" className="size-4" />
-        {t('inbox.sendTemplate', 'Send a template')}
-      </Button>
+      {note ? null : (
+        <Button
+          size="sm"
+          // with the window closed a template is the only way to write: it is the main button then
+          variant={templateFirst ? 'default' : 'ghost'}
+          data-action="send-template"
+          isDisabled={templateDisabled}
+          onPress={onTemplate}
+        >
+          <Icon icon={FileText} name="FileText" className="size-4" />
+          {t('inbox.sendTemplate', 'Send a template')}
+        </Button>
+      )}
     </div>
   );
 }

@@ -13,7 +13,6 @@ import {
   Ellipsis,
   Lock,
   PanelRight,
-  Send,
   UserRoundSearch,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -32,7 +31,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/ui/icon';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Textarea } from '@/components/ui/textarea';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { entityLabel, msg } from '@/nav/labels';
@@ -42,7 +40,7 @@ import { returningOf, WebsiteMatchLine } from '@/records/website-match';
 import { createKeyKeeper, isUnknownOutcome } from '@/records/write-rules';
 import { nowMs } from '../calendar/clock';
 import { bookTitle } from '../lead/book-words';
-import { ComposerTools, useCaretInsert } from './composer-tools';
+import { Composer } from './composer';
 import { customerPanelTitle } from './customer-panel';
 import {
   isRefused,
@@ -56,6 +54,9 @@ import {
 import { unknownSender } from './list';
 import { MessageMedia } from './media';
 import { withoutSiteId } from './message-body';
+import { NoteItem } from './note-parts';
+import { notReady, readMentions, useNotes } from './notes-data';
+import { mergeTimeline } from './notes-rules';
 import { SendsFromLine } from './sending-number';
 import { ChatChips, ChatNotice, useChatInbox } from './thread-inbox';
 import { WindowChip } from './window-chip';
@@ -216,8 +217,17 @@ function Messages({
   first,
   onNew,
   siteId,
+  notes,
+  me,
+  people,
+  onNoteGone,
 }: {
   siteId?: string | null;
+  /** the chat's internal notes, shown in the thread by time (M15-IX group B) */
+  notes: ReturnType<typeof useNotes>;
+  me: string | null;
+  people: { id: string; name: string }[];
+  onNoteGone: () => void;
   /** told once with the number of messages from the person that arrived after the ones already shown */
   onNew: (count: number) => void;
   id: string;
@@ -228,6 +238,14 @@ function Messages({
   const messages = useMessages(id);
   const scroller = useRef<HTMLDivElement>(null);
   const newest = messages.rows.at(-1)?.id ?? null;
+  // messages and notes in one list by time; a note older than the messages shown waits for them (notes-rules.ts)
+  const lines = mergeTimeline(
+    messages.rows.map((m) => ({ at: m.sent_at, item: m })),
+    notes.rows.map((n) => ({ at: n.created_at, item: n })),
+    messages.hasNextPage,
+  );
+  const lastLine = lines.at(-1)?.item.id ?? null;
+  const nameOf = (membershipId: string) => people.find((x) => x.id === membershipId)?.name ?? null;
   // new messages are counted against the newest one already shown; the first read and paging back count nothing
   const shown = useRef<string | null>(null);
   const told = useRef(onNew);
@@ -247,7 +265,7 @@ function Messages({
   useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [newest]);
+  }, [lastLine]);
   let body: React.ReactNode;
   if (messages.isPending) {
     body = (
@@ -280,15 +298,36 @@ function Messages({
             {t('inbox.messages.earlier', 'Load earlier messages')}
           </Button>
         ) : null}
-        {messages.rows.length === 0 ? (
+        {notes.isError && !notReady(notes.error) ? (
+          <p className="text-center text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+            {t('inbox.notes.error', 'Notes could not be loaded.')}{' '}
+            <button type="button" className="underline" onClick={() => void notes.refetch()}>
+              {t('inbox.notes.retry', 'Try again')}
+            </button>
+          </p>
+        ) : null}
+        {lines.length === 0 ? (
           <p className="text-center text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
             {t('inbox.messages.none', 'No messages on this conversation yet.')}
           </p>
         ) : (
           <ul aria-label={t('inbox.messages', 'Messages')} className="flex flex-col gap-3">
-            {messages.rows.map((m) => (
-              <MessageItem key={m.id} message={m} place={place} siteId={siteId} />
-            ))}
+            {lines.map((line) =>
+              line.kind === 'message' ? (
+                <MessageItem key={line.item.id} message={line.item} place={place} siteId={siteId} />
+              ) : (
+                <NoteItem
+                  key={line.item.id}
+                  note={line.item}
+                  conversationId={id}
+                  place={place}
+                  author={nameOf(line.item.author_membership_id)}
+                  mine={me !== null && line.item.author_membership_id === me}
+                  mentioned={line.item.mention_ids.flatMap((m) => nameOf(m) ?? [])}
+                  onGone={onNoteGone}
+                />
+              ),
+            )}
           </ul>
         )}
       </div>
@@ -330,9 +369,10 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   const locations = useLocations();
   const heading = useRef<HTMLHeadingElement>(null);
   const hintId = useId();
-  const [text, setText] = useState('');
-  const composerBox = useRef<HTMLTextAreaElement>(null);
-  const emoji = useCaretInsert(composerBox, text, setText);
+  // the chat's internal notes (M15-IX group B): in the thread by time; a 503 means "not available yet" (a calm state)
+  const notes = useNotes(id);
+  const notesOff = notes.isError && notReady(notes.error);
+  const marked = useRef<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [acting, setActing] = useState(false);
@@ -385,9 +425,21 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
 
   const reread = () => queryClient.invalidateQueries({ queryKey: ['conversations'] });
 
+  // opening a chat that holds notes naming you marks them read (once per chat); the Mentions folder and its count follow
+  const unread = notes.rows.some((n) => n.mention_unread === true);
+  useEffect(() => {
+    if (!unread || marked.current === id) return;
+    marked.current = id;
+    void readMentions(id).then(() => {
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+    });
+  }, [unread, id, queryClient]);
+
   /** Sends one reply (text or template). Resolves with null when it was accepted, else the refusal. */
   const reply = async (
-    body: { text: string } | { template_name: string; language: string; body_values: Record<string, string> },
+    body:
+      | { text?: string; attachment_id?: string }
+      | { template_name: string; language: string; body_values: Record<string, string> },
   ) => {
     if (sendLock.current) return { error: null, skipped: true } as const;
     sendLock.current = true;
@@ -417,22 +469,20 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
 
   const detached = read.data?.record.identity_state === 'detached';
 
-  const sendText = async () => {
-    const trimmed = text.trim();
-    if (!trimmed || sendLock.current) return;
+  /** Sends a text or a photo or file (the composer clears itself on true); a refusal is worded here and the draft stays. */
+  const sendBody = async (body: { text?: string; attachment_id?: string }): Promise<boolean> => {
+    if (sendLock.current) return false;
     setNotice(null);
-    const out = await reply({ text: trimmed });
-    if (out.skipped) return;
-    if (!out.error) {
-      setText('');
-      return;
-    }
+    const out = await reply(body);
+    if (out.skipped) return false;
+    if (!out.error) return true;
     // the server says the window is closed (the clock here may differ): the way out is a template, and the text stays
     if (refusalCode(out.error) === 'outside_window') {
       setTemplates({ reason: refusalWords(out.error) });
-      return;
+      return false;
     }
     setNotice(refusalWords(out.error, { detached }));
+    return false;
   };
 
   const act = async (kind: Act, membershipId?: string, teamId?: string) => {
@@ -782,56 +832,29 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
         place={place}
         siteId={thread.website_match?.site_visitor_id}
         onNew={(count) => setAnnouncement(newMessagesWords(count))}
+        notes={notes}
+        me={me}
+        people={members}
+        onNoteGone={() => setFocusAfter((f) => ({ to: 'heading', n: (f?.n ?? 0) + 1 }))}
         first={thread.referral_headline ? <FirstContact headline={thread.referral_headline} /> : null}
       />
 
-      <form
-        className="flex flex-col gap-2 border-t border-[var(--color-line)] p-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void sendText();
-        }}
-      >
-        {/* the message box on top and its tools under it, in one frame (M15-IX-7) */}
-        <div className="flex flex-col rounded-[var(--radius-panel)] border border-[color:var(--color-control-border)] bg-[var(--color-surface)]">
-          <Textarea
-            ref={composerBox}
-            aria-label={t('inbox.composer', 'Message')}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            disabled={!canSend}
-            aria-describedby={windowOpen || detached ? undefined : reasonId}
-            rows={2}
-            className="min-h-16 resize-none rounded-b-none border-0 shadow-none"
-          />
-          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--color-line)] px-2 py-1.5">
-            <ComposerTools
-              canType={canSend}
-              templateFirst={!windowOpen}
-              templateDisabled={detached}
-              onTemplate={() => setTemplates({ reason: null })}
-              onEmojiOpen={emoji.remember}
-              onEmoji={emoji.insert}
-              onEmojiDone={emoji.refocus}
-            />
-            <Button
-              type="submit"
-              size="sm"
-              variant={windowOpen ? 'default' : 'outline'}
-              className="ms-auto"
-              isDisabled={!canSend || sending || text.trim() === ''}
-            >
-              <Icon icon={Send} name="Send" className="size-4 rtl:-scale-x-100" />
-              {t('inbox.send', 'Send')}
-            </Button>
-          </div>
-        </div>
-        {windowOpen || detached ? null : (
-          <p id={reasonId} className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
-            {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
-          </p>
-        )}
-      </form>
+      <Composer
+        id={id}
+        locationId={thread.location_id}
+        windowOpen={windowOpen}
+        canSend={canSend}
+        detached={detached}
+        people={members}
+        notesOff={notesOff}
+        sending={sending}
+        send={sendBody}
+        onTemplate={() => setTemplates({ reason: null })}
+        templateDisabled={detached}
+        onNotice={setNotice}
+        onAnnounce={setAnnouncement}
+        reasonId={reasonId}
+      />
 
       {templates ? (
         <Suspense fallback={null}>
