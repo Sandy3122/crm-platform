@@ -18,16 +18,18 @@ export const routes: Record<string, NonNullable<RouteObject['lazy']>> = {
   '/settings/customisation/tags': () => import('./small-pages').then((m) => ({ Component: m.Tags })),
   '/settings/account/profile': () => import('./small-pages').then((m) => ({ Component: m.Profile })),
   '/settings/account/second-factor': () => import('./second-factor.tsx'),
-  '/settings/account/sign-in-policy': () => import('./sign-in-policy.tsx'),
+  '/settings/account/sign-in-policy': () =>
+    import('./small-pages').then((m) => ({ Component: m.SignInPolicy })),
   '/settings/account/ip-restrictions': () => import('./ip-restrictions.tsx'),
   '/settings/data/saved-views': () => import('./small-pages').then((m) => ({ Component: m.SavedViews })),
-  '/settings/data/held-records': () => import('./held-records.tsx'),
+  '/settings/data/held-records': () => import('./small-pages').then((m) => ({ Component: m.HeldRecords })),
   '/settings/data/erasure-review': () =>
     import('./small-pages').then((m) => ({ Component: m.ErasureReview })),
   '/settings/data/lead-log': () => import('./lead-log.tsx'),
   '/settings/lead-settings/referrers': () =>
     import('./small-pages').then((m) => ({ Component: m.Referrers })),
-  '/settings/lead-settings/inactivity': () => import('./inactivity.tsx'),
+  '/settings/lead-settings/inactivity': () =>
+    import('./small-pages').then((m) => ({ Component: m.Inactivity })),
   '/settings/inbox/setup': () => import('./inbox.tsx'),
 };
 

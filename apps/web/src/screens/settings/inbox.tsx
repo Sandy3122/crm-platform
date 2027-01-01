@@ -25,6 +25,7 @@ import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
+import { NAME_ONLY, Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { DeleteDialog } from '@/records/delete-dialog';
 import { useLocations } from '@/records/lookups';
 import { t } from '@/records/t';
@@ -583,7 +584,7 @@ function QuickForm({
       <div className="flex flex-wrap items-end gap-2">
         <Select
           className="w-56"
-          label={t('settings.inbox.quick.place', 'For')}
+          label={t('settings.inbox.quick.place', 'Location')}
           selectedKey={place}
           isDisabled={busy}
           onSelectionChange={(key) => setPlace(String(key))}
@@ -661,25 +662,35 @@ function QuickRow({
               {reply.body}
             </p>
           </div>
-          <Button
-            ref={edit}
-            size="sm"
-            variant="outline"
-            isDisabled={busy}
-            aria-label={t('settings.inbox.quick.edit', 'Edit /{shortcut}', { shortcut: reply.shortcut })}
-            onPress={() => setEditing(true)}
-          >
-            <Icon icon={Pencil} name="Pencil" className="size-4" />
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            isDisabled={busy}
-            aria-label={t('settings.inbox.quick.delete', 'Delete /{shortcut}', { shortcut: reply.shortcut })}
-            onPress={() => setDeleting(true)}
-          >
-            <Icon icon={Trash2} name="Trash2" className="size-4" />
-          </Button>
+          <TooltipTrigger delay={300}>
+            <Button
+              ref={edit}
+              size="sm"
+              variant="outline"
+              isDisabled={busy}
+              aria-label={t('settings.inbox.quick.edit', 'Edit /{shortcut}', { shortcut: reply.shortcut })}
+              {...NAME_ONLY}
+              onPress={() => setEditing(true)}
+            >
+              <Icon icon={Pencil} name="Pencil" className="size-4" />
+            </Button>
+            <Tooltip>{t('settings.inbox.quick.editTip', 'Edit')}</Tooltip>
+          </TooltipTrigger>
+          <TooltipTrigger delay={300}>
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={busy}
+              aria-label={t('settings.inbox.quick.delete', 'Delete /{shortcut}', {
+                shortcut: reply.shortcut,
+              })}
+              {...NAME_ONLY}
+              onPress={() => setDeleting(true)}
+            >
+              <Icon icon={Trash2} name="Trash2" className="size-4" />
+            </Button>
+            <Tooltip>{t('settings.inbox.quick.deleteTip', 'Delete')}</Tooltip>
+          </TooltipTrigger>
         </div>
       )}
       <DeleteDialog
@@ -712,7 +723,7 @@ function QuickRepliesPanel() {
         <p className={QUIET}>
           {t(
             'settings.inbox.quick.help',
-            'Ready-made texts for the message box. In a chat, type / and the shortcut, or press the quick reply button. The text is put in the box to change before it is sent.',
+            'Type / and the shortcut in a chat, or press the quick replies button. The text goes into the message box so you can edit it before sending.',
           )}
         </p>
       </div>
@@ -722,6 +733,9 @@ function QuickRepliesPanel() {
         </p>
       ) : (
         <>
+          <h3 className="text-[length:var(--text-sm)] font-semibold text-[color:var(--color-ink)]">
+            {t('settings.inbox.quick.addTitle', 'Add a quick reply')}
+          </h3>
           <QuickForm
             busy={busy}
             onSave={(v) =>
