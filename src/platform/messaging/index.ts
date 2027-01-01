@@ -94,9 +94,11 @@ export {
   deleteMediaLinksOf,
   MEDIA_LINK_PATH,
   MEDIA_TOKEN_SHAPE,
+  mediaLinkKey,
   mediaLinkLimits,
   mediaTokenDigest,
   mintMediaLink,
+  newMediaToken,
   redeemMediaLink,
   tenantOfMediaToken,
 } from './media-link.ts';
