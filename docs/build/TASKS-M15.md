@@ -1217,3 +1217,63 @@ check in `test/tracking-intake.test.ts` (the intake's `already_here` carries the
 Owner: approve the additive oasdiff lines (`LeadLogDetail.attribution`: `campaign_id`, `ad_set_id`, `ad_id`); decide whether to
 keep Meta ad names (the schema change above). Reviewers due: `isolation-auditor` (erasure path, a route's answer).
 Browser specs: none new; the Lead log spec runs at the milestone close.
+
+## M15-S111: schema 111 (WhatsApp media shown in the chat, Meta ad names, two delete follow-ups)
+Status: built on branch `m15-schema111` (from `m15-delete` @ a0c4f0de), tests written, not run (owner rule: tests only when
+asked) · Migration: yes, `migrations/current.sql` (schema 111, expand only; owner's `npm run db:commit`) · Changes `infra/`: no
+(the web app's CSP in `apps/web/index.html` and `apps/web/public/_headers` adds `blob:` for images and media) · API: additive (one new route, four optional `MessageStub` fields; oasdiff approval by the owner).
+
+Owner decisions (2027-01-01): "Add it now, deploy once"; "If we have any images we should show"; "Yes, add ad names too";
+booked resources: "No, keep the rename hint" (no retire column).
+
+What it does, in plain words: a WhatsApp photo, voice note, video, sticker or file now shows in the chat. The CRM saves a copy
+when it arrives (in the business's own file store, at most 16 MB, only common photo, sound, video and office types), and staff
+who may read messages see it in the thread: the photo inline, a player for sound and video, a download link for a file. Until
+it is saved the bubble says "Photo", "Voice note" or "File: name"; if it could not be fetched it says so. The Lead log shows the
+Meta campaign, ad set and ad names of a lead ad's lead instead of the ids.
+
+1. **Kind and name on the message** (M15-WA-M). `conversation.message_stub` gets `content_kind`, `attachment_name` and the media
+   columns `media_status`, `media_mime`, `media_bytes`, `media_key`, with checks (a stored file always has key, type and size;
+   nothing else has them). The guard lets the app only clear a name, move a status from `pending` to a final one, and set key,
+   type and size once. Both written on save (`recordInboundMessage`, from schema 111 only). `MessageStub` gives `content_kind`
+   to every viewer; `attachment_name`, `media_status` and `media_mime` only with body visibility.
+2. **Save and show.** The inbound write enqueues `conversation.media_fetch` (ids only, pool d) in the same transaction. The work
+   reads the signed link from the raw inbox entry (never copied), downloads it through a new egress GET (`createMediaDownloader`:
+   the webhook guard, https only, public addresses, no redirects, 60 s), refuses over 16 MB (`too_big`) and types outside the
+   list (`failed`), stores it with the one files helper under `conversation-media/<message id>` and marks it `stored`, fenced.
+   `GET /v1/conversations/{id}/messages/{messageId}/media` streams it (`private, no-store`, `nosniff`, sandbox CSP; audit
+   `conversation.media_read`); another business, no body right or nothing stored answer 404. Erasure clears the columns in the
+   erasure transaction and enqueues `conversation.media_delete` for each stored file; a business's deletion removes its whole
+   file folder. Web: `apps/web/src/screens/conversation/media.tsx` in the thread: a photo loads when its bubble comes on screen,
+   sound and video after a click on Play, a file on Download (so a long thread does not pull every file, and the read audit
+   names only files a person opened); a blob address made from the API answer, revoked when the bubble goes; the service
+   worker never caches `/v1`.
+3. **Meta ad names** (M15-L5). `campaign_name`, `adset_name`, `ad_name` asked in the same Graph lead call, kept on
+   `inquiry.first_touch` (1 to 400 characters, once), returned by `leadAttributionOf`; the Lead log sheet already shows the name
+   where there is one, else the id. Both sides wait for schema 111.
+4. **Delete follow-ups.** (e) `change_entry_origin_check` is validated. (d) NOT done: `inquiry.bulk_job` and
+   `platform.workflow_run` are exported and restored, their kept names are not exported, and their checks need a name when the
+   reference is empty; without `history_label_fallback` a restore would fail. It stays until the export carries the names.
+5. **Export.** The new columns are in `NOT_EXPORTED` under `message_media` (file and names are the customer's content, like the
+   message bodies); the schema 110 export is unchanged.
+
+Not proven: Gallabox's inbound media shape (the link field `url` / `link` / `path` and `mime_type`) is not documented; if the
+link is a Meta link that needs a token the download answers 401 or 403 and the message is marked `failed` (the line still
+shows). Meta's ad name fields are from the UserLeadGenInfo reference, not tried on Graph v27.
+
+Tests (written, not run): `npx vitest run test/whatsapp-media.test.ts test/media-download.test.ts test/whatsapp-chat-lead.test.ts test/conversation.test.ts
+test/leadads-contract.test.ts test/lead-log-gaps.test.ts test/tracking-intake.test.ts test/lead-log-api.test.ts
+test/http-health.test.ts test/webhook-egress.test.ts test/outbound-boundary.test.ts`.
+
+Reviews (2027-01-01): `migration-reviewer` COMMIT AFTER FIXES, `isolation-auditor` MERGE AFTER FIXES, `ui-reviewer` SHIP AFTER
+FIXES; every medium fixed: the erasure queues a file delete for every message that had or was fetching a file (a file stored
+just before the erasure was left behind), a fetch that finds its message erased deletes the file; the feed VALIDATE runs first
+(it no longer holds the message table locked); a new check ties a stored key to its own message; the test rig sets NODE_ENV for
+the files folder; a lead with no ad names reads as before; downloader tests added; files load only when seen or asked for, a
+fixed-size placeholder, an error with Try again, a larger download target. Left as low: one scan per VALIDATE (small tables);
+the route reads the file inside its tenant transaction; during the rollout a schema 110 copy's erasure does not clear the new
+columns (clear afterwards: inbound messages with no provider id and a file name or status).
+
+Owner: `npm run db:commit` for schema 111; approve the additive oasdiff lines (new route `getConversationMessageMedia`,
+`MessageStub.content_kind`, `attachment_name`, `media_status`, `media_mime`). Browser specs: none new; the inbox spec runs at the
+milestone close.
