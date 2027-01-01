@@ -19,8 +19,9 @@ import { AdSharingSkeleton } from './ad-sharing-skeleton';
 import { ContactTimeSkeleton } from './contact-time-skeleton';
 import { type Contact, useContactRecord } from './shared';
 
-const ContactTime = lazy(() => import('./contact-time.tsx'));
-const AdSharing = lazy(() => import('./ad-sharing.tsx'));
+// both sections are drawn together, so they share one chunk (sections.ts) after the page's own
+const ContactTime = lazy(() => import('./sections').then((m) => ({ default: m.ContactTime })));
+const AdSharing = lazy(() => import('./sections').then((m) => ({ default: m.AdSharing })));
 
 /** "en" -> "English" in the active language; an unknown code is shown as it is. */
 function languageName(code: string): string {
