@@ -1024,3 +1024,85 @@ Open:
 
 Browser specs: none new. Screens touched whose specs run at the milestone close: `tests/settings.spec.ts`,
 `tests/invite.spec.ts`, the team and roles specs, `tests/ads-results.spec.ts`, the lead history spec.
+
+## M15-WA-M: WhatsApp media and other message types (owner, 2027-01-01)
+Status: parser and processing built 2027-01-01 (branch `m15-wa-media`, from `m15-delete` @ 6b0f4647) · No migration written · Contract unchanged ·
+the chat line ("Photo", "Voice note") WAITS for one migration (below)
+
+Why: on 2026-12-31 the live Gallabox connection (UAE) parked 2 incoming items as `unsupported_type` and 1 as `wrong_channel`.
+The owner does not remember what was sent. **Owner's decision (2027-01-01): build media support as a safe default.**
+
+### What the code did before this task (read 2027-01-01)
+- `parseGallaboxInbound` (`src/platform/messaging/gallabox-inbound.ts`) ALREADY accepted `text`, `image`, `video`, `document`, `audio`,
+  `sticker`, `location`, `contacts`, `interactive` and `button` since M4-05 (test `test/inbound-hardening.test.ts`). Such a message made
+  the thread, the Contact and the lead exactly as a text does (the lead rule in `process.ts` does not look at the type). Only its
+  body was dropped: the thread got a message with no body, and the staff screen drew an empty bubble ("From the customer" and a time).
+- So the 2 parked `unsupported_type` items were NOT photos, voice notes, videos, files, stickers, locations or contact cards. The parser
+  parks a `whatsapp.type` outside that list, or none: a reaction (`reaction`), an edited message or a poll (Meta sends these as
+  `unsupported`), an order, a system notice, or a body with no type. The parked row keeps only a reason and keyed hashes, so which one it
+  was cannot be read back. Those stay parked on purpose (they are not messages a person wrote).
+
+### Gallabox's payload shapes (read 2027-01-01, nothing called live)
+Sources: the Gallabox Postman collection (`https://api-docs.gallabox.com/`, collection 17087523/Tzz7QJTJ, `latest`), the help page
+`https://docs.gallabox.com/settings/webhooks`, and Meta's webhook references for each message type
+(`https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/<type>`).
+- **Verified (Gallabox):** `Message.Received` carries `id`, `accountId`, `channelId`, `channelType`, `whatsapp:{id, from, time, status, type,
+  context, <type object>}` and `contact:{id, name}`. Its ONLY documented example is an `interactive` flow reply (`nfm_reply`). The help page
+  says the event name comes in the `x-event-name` header, not in the body. Gallabox's SEND bodies use Meta's type names (`image`, `video`,
+  `document`, `audio`, `sticker`, `contacts`, `interactive`) with its own media fields (`caption`, `path`, `mimeType`).
+- **Verified (Meta; Gallabox's `whatsapp` object follows Meta's message object):** `image` / `video` `{caption?, mime_type, sha256, id, url}`;
+  `document` adds `filename`; `audio` `{mime_type, sha256, id, url, voice: true|false}` (a voice note has `voice: true`); `sticker`
+  `{..., animated}`; `location` `{latitude, longitude, name?, address?, url?}`; `contacts` `[ {name, phones, ...} ]`; `button`
+  `{text, payload}`; `interactive` `{button_reply|list_reply: {id, title}}`; a reaction is type `reaction`; an edit, a poll and other types
+  Meta cannot show are type `unsupported` with `unsupported.type`. The media `url` is a signed link that needs the access token.
+- **NOT verified:** Gallabox documents no inbound photo, voice note, video, file, sticker, location or contact card. Whether its inbound
+  media object uses Meta's names (`mime_type`, `filename`, `id`, `url`) or its own send names (`mimeType`, `path`, `fileName`), and whether it
+  passes `voice`, is unknown. The parser reads only `caption`, `filename` or `fileName`, and `voice`; a missing field just gives the plain kind
+  ("Audio" instead of "Voice note", "File" without a name). Confirm on the first real photo and voice note (question 17 in
+  `docs/status/GALLABOX-CONTRACT-FACTS.md`).
+
+### Built
+- [x] `parseGallaboxInbound` gives a received message a `content` (`MessageContent`, provider-neutral, in `src/platform/messaging/inbound.ts`):
+  the kind (`image`, `voice`, `audio`, `video`, `document`, `sticker`, `location`, `contacts`, `reply` for a button or list tap), the
+  caption of a photo, video or file, and a file's name (cleaned like a profile name, at most 255 characters). No media id, link, hash, size,
+  place or contact card is read. The list of accepted types is unchanged: anything else is still parked as `unsupported_type`.
+- [x] Processing (`src/platform/inbound/process.ts`): the caption of a photo, video or file is the message body on the thread (the customer's
+  own words: the same health-data visibility, audit and erasure as a text). A caption is never read as STOP or START and never as a website
+  tap code (those stay text-only). The thread, the Contact, the lead, the opt-out handling and the gates are exactly as for a text message.
+- [x] Tests (written, NOT run, owner's rule 2026-12-30): `test/gallabox-inbound-media.test.ts` (one per type family; no link or media id in
+  the event; reaction, `unsupported`, order, system, no type still parked); `test/whatsapp-chat-lead.test.ts` "a message that is not text"
+  (a photo as the first message makes the lead and its caption is the message; the signed link and media id are in no table but the raw
+  inbox entry; a voice note with no caption still makes the lead). Rig: `test/support/chat-join-rig.ts` takes `media`.
+  Run: `npx vitest run test/gallabox-inbound-media.test.ts test/inbound-hardening.test.ts test/gallabox-inbound-fields.test.ts test/whatsapp-chat-lead.test.ts`
+
+### `wrong_channel`, explained (no bug found)
+A `Message.Received` is parked as `wrong_channel` in two cases: (1) its `channelId` is not the channel id saved on this connection
+(`checkInbound` in `src/platform/messaging/inbound.ts`), or (2) another business on this platform holds the claim of that channel (M15-S5,
+`gallabox-webhook.ts` rule 7). A Gallabox webhook belongs to the whole Gallabox ACCOUNT, not to one number (facts file section 14), so a
+message to ANY other channel of the same account (a second WhatsApp number, a test or demo number) reaches our webhook and is parked as
+`wrong_channel`. For a business with one tenant here, case (1) is the likely one: the account has another channel and a message went to it.
+This is the safe behaviour (a message for a number we were not connected to is never put in this business's inbox), so nothing was changed.
+If the owner wants that second number in the CRM, it is connected as its own WhatsApp connection.
+
+### Waits for the owner: the chat line needs one migration (schema 111; NOT written, no `db:commit`)
+The kind is not stored anywhere today (`conversation.message_stub` has `body` only), so the screen cannot say "Photo" or "File: report.pdf" in
+the reader's language. What is needed, expand only:
+1. `conversation.message_stub.content_kind text null check (content_kind in ('image','voice','audio','video','document','sticker','location',
+   'contacts','reply'))`. Not personal data; written once on insert (crm_app already has INSERT; no UPDATE grant needed).
+2. `conversation.message_stub.attachment_name text null check (char_length(attachment_name) between 1 and 255)`: a file's name is the
+   customer's words, so it is health data like the body: the erasure hook clears it with the body, the guard trigger
+   `message_stub_guard` is extended so it can only be cleared, crm_app gets `UPDATE (attachment_name)`, the export and the "not exported" list
+   (`src/platform/export/not-exported.ts`) name it.
+3. Then: `recordInboundMessage` writes both (from `event.content`); `MessageStub` in `api/openapi.yaml` gets `content_kind` (optional enum)
+   and `attachment_name` (optional, the same visibility rule as `body`). Adding optional response properties is additive, but the owner approves
+   the oasdiff result as usual.
+4. Web (`apps/web/src/screens/conversation/thread.tsx`, `Message`): one i18n line per kind ("Photo", "Voice note", "Audio", "Video",
+   "File: {name}", "Sticker", "Location", "Contact card", "Reply"), then the caption. Message codes appended.
+Until then: a photo, video or file WITH a caption shows the caption; without one, the bubble is still empty (as before).
+
+### Follow-ups (not in this task)
+- Media download and storage (the bytes, through the one files helper), a thumbnail on the screen. The media link in the webhook is signed
+  and short-lived: it is never copied out of the raw inbox entry (which the 30-day clearing blanks, `raw-purge.ts`).
+- A reaction: Gallabox sends it as `Message.WA.Interaction.Received`, which we do not subscribe to; one arriving inside `Message.Received` is
+  parked.
+- Confirm the inbound media shape on the first real photo and voice note (see "NOT verified").
