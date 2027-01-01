@@ -89,6 +89,17 @@ export {
   webhookTokenMatches,
 } from './inbound.ts';
 export { parkedIdentifier, WEBHOOK_BODY_CAP_BYTES } from './limits.ts';
+// M15-IX group B (PADR-111): the short-lived link a provider fetches a staff file through
+export {
+  deleteMediaLinksOf,
+  MEDIA_LINK_PATH,
+  MEDIA_TOKEN_SHAPE,
+  mediaLinkLimits,
+  mediaTokenDigest,
+  mintMediaLink,
+  redeemMediaLink,
+  tenantOfMediaToken,
+} from './media-link.ts';
 export type {
   ChecklistEntry,
   ConnectionRequestDeps,
@@ -188,6 +199,7 @@ export type {
   MessageStatusRead,
   MessagingChannel,
   OutboundContent,
+  OutboundMediaKind,
   ProviderKind,
   ProviderTemplate,
   QualityRating,
@@ -206,5 +218,6 @@ export {
   isGallaboxRegion,
   MESSAGE_STATUSES,
   mergeStatus,
+  OUTBOUND_MEDIA_KINDS,
   WEBHOOK_EVENTS,
 } from './types.ts';

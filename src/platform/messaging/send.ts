@@ -94,6 +94,7 @@ import {
   type MessageStatus,
   type MessagingChannel,
   mergeStatus,
+  OUTBOUND_MEDIA_KINDS,
   type OutboundContent,
   type SendReceipt,
 } from './types.ts';
@@ -292,6 +293,12 @@ export interface SendDeps {
    * key for this process (development and tests only; `registerSendPath` refuses it in production).
    */
   recipientKey?: string;
+  /**
+   * M15-IX group B (PADR-111): makes the short-lived link a provider fetches a staff file through (media-link.ts), in the send
+   * item's first transaction, right before the attempt is marked pending, so the link exists when the call is made. Absent (no
+   * public address): a file send FAILS `media_link_unavailable` before the call.
+   */
+  mediaLinks?: { mint(tx: TenantTx, a: { fileKey: string; mime: string }): Promise<string> };
 }
 
 export interface SendPath {
@@ -487,7 +494,8 @@ async function check(
     templateMarketing = t.effectiveCategory === 'marketing';
   }
   const conversation = await getConversation(tx, a.connectionId, a.senderKey);
-  if (a.content.kind === 'text') {
+  // free text and a staff file (M15-IX group B, PADR-111 point 4) only inside the 24-hour window; outside it only a template
+  if (a.content.kind === 'text' || a.content.kind === 'media') {
     if (!conversation || !isWindowOpen(conversation.windowExpiresAt, deps.clock))
       return { ok: false, code: 'outside_window' };
   }
@@ -561,13 +569,29 @@ async function connectionUsable(
   return c.status;
 }
 
-const validContent = (c: OutboundContent): boolean =>
-  c.kind === 'text'
-    ? typeof c.body === 'string' && c.body.trim().length > 0
-    : typeof c.templateName === 'string' &&
-      c.templateName.length > 0 &&
-      typeof c.language === 'string' &&
-      c.language.length > 0;
+const MEDIA_FILE_KEY = /^conversation-media\/[0-9a-f-]{36}$/;
+const MEDIA_TYPE = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/;
+const validContent = (c: OutboundContent): boolean => {
+  if (c.kind === 'text') return typeof c.body === 'string' && c.body.trim().length > 0;
+  // M15-IX group B: a staff file, by the files helper's key; the link is made at run time, never stored (PADR-111)
+  if (c.kind === 'media')
+    return (
+      OUTBOUND_MEDIA_KINDS.includes(c.media) &&
+      typeof c.fileKey === 'string' &&
+      MEDIA_FILE_KEY.test(c.fileKey) &&
+      typeof c.mimeType === 'string' &&
+      MEDIA_TYPE.test(c.mimeType) &&
+      c.link === undefined &&
+      (c.caption === undefined || (typeof c.caption === 'string' && c.caption.length <= 1024)) &&
+      !(c.media === 'audio' && c.caption !== undefined)
+    );
+  return (
+    typeof c.templateName === 'string' &&
+    c.templateName.length > 0 &&
+    typeof c.language === 'string' &&
+    c.language.length > 0
+  );
+};
 
 const hasKind = (registry: WorkRegistry, name: string): boolean =>
   registry.all().some((k) => k.name === name);
@@ -1467,6 +1491,14 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
         }
       }
       const channel = await deps.channelFor(a.connection_id, tx);
+      // M15-IX group B (PADR-111): a staff file goes as a short-lived link of ours, made now (this transaction commits before the
+      // call). The link lives in memory for the one call only: never stored in the outbox, the attempt, a log or an error.
+      let content = payload.content;
+      if (content.kind === 'media') {
+        if (!deps.mediaLinks) return fail('media_link_unavailable');
+        const link = await deps.mediaLinks.mint(tx, { fileKey: content.fileKey, mime: content.mimeType });
+        content = { ...content, link };
+      }
       await tx.db
         .updateTable('inbound.message_attempt')
         .set({ status: 'pending', attempt_no: ctx.item.attempt, updated_at: deps.clock.now() })
@@ -1479,7 +1511,7 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
         category: a.category,
         channel,
         to: payload.to,
-        content: payload.content,
+        content,
       };
     });
   let prepared = await prepare(undefined);

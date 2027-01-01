@@ -39,7 +39,27 @@ export type OutboundContent =
        * the buttons still appear, and a tap on one then does nothing but land on the staff thread.
        */
       readonly buttonPayloads?: readonly string[];
+    }
+  | {
+      /**
+       * M15-IX group B (PADR-111): a photo, video, audio or file a staff member sends, inside the 24-hour window only (the send
+       * path's rule, as for text). `fileKey` is the one files helper's key of the stored file (ids only); the send path turns it
+       * into `link`, a short-lived link of ours (media-link.ts), right before the call, so the stored content never holds one.
+       * The adapter sends `link`, never the key. `caption`: the staff member's words under a photo, video or file (none for
+       * audio); never logged.
+       */
+      readonly kind: 'media';
+      readonly media: OutboundMediaKind;
+      readonly fileKey: string;
+      readonly mimeType: string;
+      readonly caption?: string;
+      /** set by the send path only, for the one call; absent in the stored content */
+      readonly link?: string;
     };
+
+/** What a staff file is sent as (Gallabox's and Meta's session-message types). */
+export type OutboundMediaKind = 'image' | 'video' | 'audio' | 'document';
+export const OUTBOUND_MEDIA_KINDS: readonly OutboundMediaKind[] = ['image', 'video', 'audio', 'document'];
 
 export interface SendRequest {
   /** Our own id for this attempt (a uuid), recorded as `pending` before the call. Never sent to the provider as a key. */
