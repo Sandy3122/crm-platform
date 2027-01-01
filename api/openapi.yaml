@@ -3944,6 +3944,12 @@ paths:
         transaction. A refusal of the send path is 400 `bad_request` with the refusal in `errors[].code`
         (`outside_window`, `consent_missing`, `opted_out`, `template_not_sendable`, `no_connection`,
         `recipient_mismatch`) and nothing is recorded or queued; `GET .../templates` lists what may be sent instead.
+        Once the template sync has read a template, `body_values` needs one non-empty value for each of its
+        `variables`, keyed by the variable's name: each missing one is an `errors[]` entry with the field
+        `body_values.<name>` and the code `required`, and only the template's own variables are sent. A template whose
+        `unsupported` is set is refused with `template_name`/`template_not_supported`. The thread then records the
+        template's text with the values filled in, and a thread that nobody and no team has is given to the staff
+        member who sent the template.
         A reply leaves only from the connection the person wrote to: when the thread's Location is served by another
         connection (a thread moved between Locations) it is `no_connection`.
         202: the recorded message's id only (no text, no number); accepted is not delivered.
@@ -19595,6 +19601,19 @@ components:
             took it), then the provider's `sent`, `delivered`, `read` (never moving backwards), or `failed` (refused,
             failed on delivery, or expired). Omitted for inbound messages, for a message with no send attempt, and
             while the outcome of a send is unknown (it may have reached the person: it is not shown as failed).
+        delivery_error:
+          type: string
+          maxLength: 64
+          description: >
+            Why a failed staff reply failed, as a code: `delivery_failed` (WhatsApp failed it after the provider took
+            it; see `delivery_failure_code`), `expired`, or the send path's refusal code. Given only with
+            `delivery_status` `failed`.
+        delivery_failure_code:
+          type: integer
+          description: >
+            WhatsApp's error code for a failed staff reply, when the provider sent one (for example 131047: more than
+            24 hours since the person's last message; 132000: the template's variables do not match). Codes only,
+            never the provider's text. Given only with `delivery_status` `failed`.
         content_kind:
           type: string
           enum: [image, voice, audio, video, document, sticker, location, contacts, reply]
@@ -19656,6 +19675,38 @@ components:
               name: { type: string }
               language: { type: string }
               category: { type: string, enum: [transactional, marketing] }
+              meta_category:
+                type: string
+                enum: [UTILITY, MARKETING, AUTHENTICATION]
+                description: WhatsApp's own category of the template.
+              body:
+                type: string
+                maxLength: 4096
+                description: >
+                  The template's body text, each variable written `{{name}}` as the provider names it (for example
+                  `{{variable_1}}`). The business's own text. Omitted until the template sync has read the template.
+              variables:
+                type: array
+                maxItems: 50
+                items: { type: string, maxLength: 64 }
+                description: >
+                  The body's variable names without braces, in order of first use. A reply sends one non-empty value
+                  for each in `body_values`, keyed by these names. Given with `body`.
+              header:
+                type: string
+                enum: [none, text, image, video, document, other]
+                description: The template's header. Given with `body`.
+              sample:
+                type: boolean
+                description: A sample template the provider made, not the business. Given with `body`.
+              unsupported:
+                type: string
+                enum: [media_header, header_variable, buttons, layout]
+                description: >
+                  What a reply cannot fill yet: a header file (`media_header`), a variable in the header
+                  (`header_variable`), a button that needs a value (`buttons`) or another layout such as a carousel
+                  (`layout`). A reply with such a template is refused with `template_not_supported`. Omitted when a
+                  reply can send it.
     Deal:
       type: object
       required: [id, inquiry_id, primary_contact_id, location_id, amount_minor, currency, outcome, closed_at, outcome_reason, lost_reason, assignee_membership_id, product_id, custom_fields, version, created_at, updated_at]

@@ -91,7 +91,14 @@ export class GallaboxFake {
     this.addTemplate('hello_world', 'en', 'UTILITY', 'approved'); // a real account always has one
   }
 
-  addTemplate(name: string, language: string, category: string, status: string): void {
+  /** `extra` overrides or adds fields of the template record (its `components`, `isSystemTemplate`...) */
+  addTemplate(
+    name: string,
+    language: string,
+    category: string,
+    status: string,
+    extra: Record<string, unknown> = {},
+  ): void {
     const i = this.#templates.length + 1;
     this.#templates.push({
       _id: `tpl-${i}`,
@@ -103,6 +110,7 @@ export class GallaboxFake {
       category,
       id: `tpl-${i}`,
       components: [{ type: 'BODY', text: 'Synthetic body' }],
+      ...extra,
     });
   }
   clearTemplates(): void {

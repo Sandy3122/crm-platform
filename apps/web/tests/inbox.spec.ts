@@ -31,14 +31,15 @@
 //  Window    [data-state="window-open"] "Reply window open, 5 h 20 min left" (hours and minutes from the platform clock),
 //            or [data-state="window-closed"] "Reply window closed. Only a template can be sent."
 //  Composer  textbox "Message" and button "Send" (disabled while empty and while a send runs; disabled with the window
-//            closed), button "Send a template" (always enabled) opening dialog "Send a template" with a radiogroup
-//            "Templates" (radio name = template name, language and the words "Transactional" | "Marketing"), a button
-//            "Send template" (disabled until one is chosen) and "Cancel". The templates are read when the dialog opens.
+//            closed), button "Send a template" (always enabled) opening dialog "WhatsApp templates" with a list
+//            "Templates" (one button per template: its name, "CATEGORY | LANGUAGE" and its body) and "Close"; picking one
+//            opens "Send template message" (a Preview region and one required input per named variable, "Send" and
+//            "Cancel"; M15-TPL-SEND). The templates are read when the dialog opens.
 //            outside_window on a text reply opens this dialog with "The 24-hour window has closed, so only a template can
 //            be sent." and keeps the typed text. Refusals stay in the dialog as an alert: consent_missing "has not agreed
 //            to marketing messages", opted_out "opted out of marketing messages", template_not_sendable "cannot be sent
-//            right now", no_connection "WhatsApp is not connected". The API gives no template variables, so the picker
-//            sends body_values: {} (a contract gap, see the report).
+//            right now", no_connection "WhatsApp is not connected". A template's named variables each need a value
+//            (M15-TPL-SEND); one the sync has not read yet is sent with body_values: {} as before.
 //  Assign    buttons "Assign to me" (an unassigned thread), "Unassign" (an assigned one), "Assign to…" (a menu of the
 //            people from GET /v1/conversations/{id}/assignable, items named by their display_name: no members.manage needed). If-Match is the thread's ETag. 412 and 428 say
 //            "Someone else changed this conversation" and read the thread again.
@@ -359,35 +360,51 @@ test.describe('the thread: reading, the window, the composer', () => {
     await openThread(page);
     await composer(page).fill('Test reply too late');
     await send(page).click();
-    const dlg = dialog(page, 'Send a template');
+    const dlg = dialog(page, 'WhatsApp templates');
     await expect(dlg).toContainText('The 24-hour window has closed, so only a template can be sent.');
-    await expect(dlg.getByRole('radiogroup', { name: 'Templates' }).getByRole('radio')).toHaveCount(2);
+    await expect(dlg.getByRole('list', { name: 'Templates' }).getByRole('button')).toHaveCount(2);
     expect(s.reply.sent).toHaveLength(1);
     await page.keyboard.press('Escape');
     await expect(composer(page)).toHaveValue('Test reply too late'); // not lost
   });
 
-  test('a template is read when the dialog opens, shows its category, and is sent as exactly {template_name, language, body_values}', async ({ browser }) => {
-    const { page, s } = await load(browser);
+  // M15-TPL-SEND: the template's variable is NAMED ({{variable_1}}) and must be filled before it is sent
+  test('a template is read when the dialog opens, shows its category and body, refuses an empty variable, and is sent as exactly {template_name, language, body_values} keyed by name', async ({ browser }) => {
+    const { page, s } = await load(browser, {
+      templates: [
+        template('test_visit_reminder', {
+          meta_category: 'UTILITY',
+          body: 'Your visit is at {{variable_1}}.',
+          variables: ['variable_1'],
+          header: 'none',
+        }),
+        template('test_offer', { category: 'marketing' }),
+      ],
+    });
     await openThread(page);
     expect(s.templates.urls, 'templates are read on demand').toHaveLength(0);
     await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
-    const dlg = dialog(page, 'Send a template');
-    const group = dlg.getByRole('radiogroup', { name: 'Templates' });
-    await expect(group.getByRole('radio')).toHaveCount(2);
+    const dlg = dialog(page, 'WhatsApp templates');
+    const cards = dlg.getByRole('list', { name: 'Templates' }).getByRole('button');
+    await expect(cards).toHaveCount(2);
     expect(s.templates.urls[0]?.pathname).toBe(`${THREAD}/templates`);
-    await expect(group.getByRole('radio', { name: /Test visit reminder.*English.*Transactional/ })).toBeVisible();
-    await expect(group.getByRole('radio', { name: /Test offer.*English.*Marketing/ })).toBeVisible();
-    await expect(dlg.getByRole('button', { name: 'Send template' })).toBeDisabled(); // none chosen yet
+    await expect(cards.filter({ hasText: 'Test visit reminder' })).toContainText('UTILITY | EN');
+    await expect(cards.filter({ hasText: 'Test visit reminder' })).toContainText('Your visit is at {{variable_1}}.');
+    await cards.filter({ hasText: 'Test visit reminder' }).click();
+    const form = dialog(page, 'Send template message');
+    await form.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(form).toContainText('Enter a value for {{variable_1}}.');
+    expect(s.reply.sent).toHaveLength(0); // refused here, before any request
     const before = s.messages.urls.length;
-    await group.locator('label').filter({ hasText: 'Test visit reminder' }).click();
-    await dlg.getByRole('button', { name: 'Send template' }).click();
+    await form.getByRole('textbox', { name: /variable_1/ }).fill('10:30');
+    await expect(form.getByRole('region', { name: 'Preview' })).toContainText('Your visit is at 10:30.');
+    await form.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(s.reply.sent).toHaveLength(1);
     expectInboxWrite(s.reply.sent[0], {
       path: `${THREAD}/reply`,
       ifMatch: null,
-      body: { template_name: 'test_visit_reminder', language: 'en', body_values: {} },
+      body: { template_name: 'test_visit_reminder', language: 'en', body_values: { variable_1: '10:30' } },
     });
     await expect.poll(() => s.messages.urls.length).toBeGreaterThan(before);
   });
@@ -398,7 +415,7 @@ test.describe('the thread: reading, the window, the composer', () => {
     const trigger = threadPane(page).getByRole('button', { name: 'Send a template' });
     await trigger.focus();
     await page.keyboard.press('Enter');
-    await expect(dialog(page, 'Send a template')).toBeVisible();
+    await expect(dialog(page, 'WhatsApp templates')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -409,10 +426,10 @@ test.describe('the thread: reading, the window, the composer', () => {
     const { page } = await load(browser, { templates: [] });
     await openThread(page);
     await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
-    const dlg = dialog(page, 'Send a template');
+    const dlg = dialog(page, 'WhatsApp templates');
     await expect(dlg).toContainText('No templates can be sent on this conversation.');
-    await expect(dlg.getByRole('radio')).toHaveCount(0);
-    await expect(dlg.getByRole('button', { name: 'Send template' })).toBeDisabled();
+    await expect(dlg.getByRole('list', { name: 'Templates' })).toHaveCount(0);
+    await expect(dlg.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
   });
 
   for (const [code, words] of [
@@ -425,9 +442,9 @@ test.describe('the thread: reading, the window, the composer', () => {
       const { page, s } = await load(browser, { reply: [badRequest(code, 'template_name')] });
       await openThread(page);
       await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
-      const dlg = dialog(page, 'Send a template');
-      await dlg.getByRole('radiogroup', { name: 'Templates' }).locator('label').filter({ hasText: 'Test offer' }).click();
-      await dlg.getByRole('button', { name: 'Send template' }).click();
+      await dialog(page, 'WhatsApp templates').getByRole('button', { name: /Test offer/ }).click();
+      const dlg = dialog(page, 'Send template message');
+      await dlg.getByRole('button', { name: 'Send', exact: true }).click();
       await expect(dlg.getByRole('alert')).toContainText(words);
       await expect(dlg.getByRole('alert')).not.toContainText(code);
       await expect(dlg).toBeVisible(); // stays open so another template can be picked
@@ -943,23 +960,29 @@ test.describe('review fixes: the name, the refresh, the window, detached threads
     await expect(composer(page)).toBeEnabled();
   });
 
-  test('a failed delivery says what to do next', async ({ browser }) => {
-    const out = { ...message(2, { direction: 'outbound' }), delivery_status: 'failed' };
+  test('a failed delivery says why (WhatsApp\'s code in words) and what to do next', async ({ browser }) => {
+    const out = {
+      ...message(2, { direction: 'outbound' }),
+      delivery_status: 'failed',
+      delivery_error: 'delivery_failed',
+      delivery_failure_code: 132000,
+    };
     const { page } = await load(browser, { messages: json({ data: [message(3), out, message(1)], next_cursor: null }) });
     await openThread(page);
     const item = threadPane(page).getByRole('list', { name: 'Messages' }).getByRole('listitem').nth(1);
     await expect(item).toContainText('Delivery: Failed');
+    await expect(item).toContainText('WhatsApp refused: the template variables do not match.');
     await expect(item).toContainText('Try again or send a template.');
   });
 
-  test('templates are shown by a plain title and the language by name, never the machine name', async ({ browser }) => {
-    const { page } = await load(browser, { templates: [template('test_visit_reminder', { language: 'ar' }), template('test_offer', { language: 'xx' })] });
+  test('templates are shown by a plain title, never the machine name, with CATEGORY | LANGUAGE as WhatsApp shows it', async ({ browser }) => {
+    const { page } = await load(browser, { templates: [template('test_visit_reminder', { language: 'ar', meta_category: 'UTILITY' }), template('test_offer', { language: 'xx' })] });
     await openThread(page);
     await threadPane(page).getByRole('button', { name: 'Send a template' }).click();
-    const group = dialog(page, 'Send a template').getByRole('radiogroup', { name: 'Templates' });
+    const group = dialog(page, 'WhatsApp templates').getByRole('list', { name: 'Templates' });
     await expect(group).toContainText('Test visit reminder');
-    await expect(group).toContainText('Arabic');
-    await expect(group).toContainText('xx'); // an unknown code falls back to the code
+    await expect(group).toContainText('UTILITY | AR');
+    await expect(group).toContainText('TRANSACTIONAL | XX'); // no WhatsApp category yet: ours
     await expect(group).not.toContainText('test_visit_reminder');
   });
 });

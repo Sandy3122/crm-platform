@@ -41,14 +41,16 @@ import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import { isUuid } from '../../platform/ids.ts';
 import {
   isWindowOpen,
+  sendableTemplateShape,
   sendableTemplates,
   type ThreadChannel,
   threadChannelsOf,
 } from '../../platform/inbound/index.ts';
 import { lockSender } from '../../platform/inbound/raw-messages.ts';
 import { normalizePhone } from '../../platform/locale/index.ts';
-import { type DeliveryStatus, deliveryStatusesOf } from '../../platform/messaging/delivery.ts';
+import { type Delivery, deliveryOf, deliveryStatusesOf } from '../../platform/messaging/delivery.ts';
 import type { SendPath } from '../../platform/messaging/send.ts';
+import { fillTemplate, missingVariables } from '../../platform/messaging/template-shape.ts';
 import type { OutboundContent } from '../../platform/messaging/types.ts';
 import { type Grants, loadGrants, type PermissionCatalogue } from '../../platform/policy/index.ts';
 import type { Reporting } from '../../platform/reporting/index.ts';
@@ -70,6 +72,7 @@ import { type AttachmentRecord, takeAttachment } from './attachments.ts';
 import {
   type AssigneeCheck,
   assignConversation,
+  BODY_MAX,
   CHANNELS,
   type ConversationCtx,
   type ConversationFirstTouch,
@@ -249,6 +252,9 @@ const messageSchema = {
     created_at: { type: 'string' },
     // M4-08 fix pass: a staff reply's delivery state (omitted for inbound messages and without a linked attempt)
     delivery_status: { type: 'string' },
+    // M15-TPL-SEND: why a staff send failed: our code and WhatsApp's error code (codes only, never the provider's text)
+    delivery_error: { type: 'string' },
+    delivery_failure_code: { type: 'integer' },
     // M15-S111 (schema 111): the kind of a message that is not text; its file's name and saved media with the body rule
     content_kind: { type: 'string' },
     attachment_name: { type: ['string', 'null'] },
@@ -434,7 +440,7 @@ const present = (r: ConversationRecord, f?: InboxFacts) => ({
  * gets the same treatment, not just `body`: a WhatsApp wamid is an identifier that can embed the recipient's number,
  * and erasure treats it as personal data (the hook nulls it), so it is never shown to a caller without that permission.
  */
-const presentMessage = (m: MessageStubRecord, withBody: boolean, delivery: DeliveryStatus | undefined) => ({
+const presentMessage = (m: MessageStubRecord, withBody: boolean, delivery: Delivery | undefined) => ({
   id: m.id,
   conversation_id: m.conversationId,
   direction: m.direction,
@@ -442,7 +448,13 @@ const presentMessage = (m: MessageStubRecord, withBody: boolean, delivery: Deliv
   ...(withBody ? { body: m.body, provider_message_id: m.providerMessageId } : {}),
   sent_at: iso(m.sentAt),
   created_at: iso(m.createdAt),
-  ...(m.direction === 'outbound' && delivery !== undefined ? { delivery_status: delivery } : {}),
+  ...(m.direction === 'outbound' && delivery !== undefined ? { delivery_status: delivery.status } : {}),
+  ...(m.direction === 'outbound' && delivery?.errorCode !== undefined
+    ? { delivery_error: delivery.errorCode }
+    : {}),
+  ...(m.direction === 'outbound' && delivery?.failureCode !== undefined
+    ? { delivery_failure_code: delivery.failureCode }
+    : {}),
   // M15-S111: the kind is not personal; a file's name is the customer's words and the media is their content (the body rule)
   ...(m.contentKind !== null ? { content_kind: m.contentKind } : {}),
   ...(m.contentKind !== null && withBody
@@ -1158,7 +1170,7 @@ export function registerConversationRoutes(
         const last = page.at(-1);
         const order = req.query.order ?? 'oldest';
         const withBody = bodiesVisibleTo(await p.access.grants(), rec.locationId);
-        const delivery = await deliveryStatusesOf(
+        const delivery = await deliveryOf(
           p.tx,
           page.flatMap((m) => (m.attemptId !== null ? [m.attemptId] : [])),
         );
@@ -1455,6 +1467,32 @@ export function registerConversationRoutes(
         const ch = (await threadChannelsOf(p.tx, [cur.id])).get(cur.id);
         if (!ch) bad(field, 'no_connection');
         const channel = ch as ThreadChannel;
+        // M15-TPL-SEND: a template the sync has read is checked before anything is queued. Every variable needs a value
+        // (one field error per missing one: WhatsApp would otherwise fail it after Gallabox accepted it, code 132000);
+        // a template our send cannot fill yet (a media header file, a button with a value) is refused with its own
+        // code. Only the template's own variables are sent, by NAME, and the thread records the filled text. A template
+        // the sync has not read yet goes as before.
+        let bodyValues: Record<string, string> = b.body_values ?? {};
+        let recorded: string | null = isText ? (b.text as string) : null;
+        if (isTemplate) {
+          const shape = await sendableTemplateShape(
+            p.tx,
+            channel.connectionId,
+            b.template_name as string,
+            b.language as string,
+          );
+          if (shape) {
+            if (shape.unsupported !== null) bad('template_name', 'template_not_supported');
+            const missing = missingVariables(shape, bodyValues);
+            if (missing.length > 0)
+              throw new ProblemError('bad_request', {
+                errors: missing.map((v) => ({ field: `body_values.${v}`, code: 'required' })),
+              });
+            const given = bodyValues;
+            bodyValues = Object.fromEntries(shape.variables.map((v) => [v, (given[v] as string).trim()]));
+            recorded = fillTemplate(shape.body, bodyValues).slice(0, BODY_MAX);
+          }
+        }
         // the sender before the Contact and the thread, in the order an erasure takes them (M12-21)
         await lockSender(p.tx, channel.contactWaId);
         // the upload after the sender lock, as an erasure deletes it (M15-IX group B)
@@ -1480,7 +1518,7 @@ export function registerConversationRoutes(
                 kind: 'template',
                 templateName: b.template_name as string,
                 language: b.language as string,
-                bodyValues: b.body_values ?? {},
+                bodyValues,
               };
         // the outbound message on the thread, recorded with its send attempt: the text a staff member wrote (a template
         // has no free text of ours); its provider id stays empty (the stored id can only ever be cleared, 000026).
@@ -1490,7 +1528,7 @@ export function registerConversationRoutes(
           ctxOf(req, p),
           cur.id,
           {
-            body: isText || (file && b.text !== undefined) ? (b.text as string) : null,
+            body: file ? (b.text !== undefined ? (b.text as string) : null) : recorded,
             sentAt: clock.now(),
             ...(file ? { file: { id: file.id, kind: file.kind, mime: file.mime, bytes: file.bytes } } : {}),
           },
@@ -1516,6 +1554,19 @@ export function registerConversationRoutes(
             return sent.attemptId;
           },
         );
+        // M15-TPL-SEND (owner, 2027-01-02, as Gallabox does): a template sent on a chat that nobody and no team has is
+        // given to the staff member who sent it, through the one assign command (its checks, version and log). Someone
+        // who cannot own chats (an operator's look) leaves it as it is: the send stands either way.
+        if (!isText && p.principal.kind === 'membership') {
+          const now = await getConversation(p.tx, cur.id);
+          if (now && now.assigneeMembershipId === null && now.assigneeTeamId === null) {
+            try {
+              await assignConversation(ctxOf(req, p), cur.id, p.principal.id, now.version, mayViewIn(p.tx));
+            } catch (e) {
+              if (!(e instanceof ProblemError)) throw e;
+            }
+          }
+        }
         return { status: 202, body: { id: m.id } };
       });
       return reply200(reply, r);
@@ -1523,7 +1574,9 @@ export function registerConversationRoutes(
   );
 
   // The templates a reply may use on this thread: the sendable ones of the thread's connection, with the effective
-  // category (so the screen can say which need marketing consent). Ids and codes only.
+  // category (so the screen can say which need marketing consent). M15-TPL-SEND: once the sync has read a template, its
+  // body (the business's own text), its variable names, its header kind, whether it is a provider's sample and what our
+  // send cannot fill yet, so staff fill each variable before it goes.
   app.get<{ Params: { id: string } }>(
     '/v1/conversations/:id/templates',
     {
@@ -1542,6 +1595,12 @@ export function registerConversationRoutes(
                     name: { type: 'string' },
                     language: { type: 'string' },
                     category: { type: 'string' },
+                    meta_category: { type: 'string' },
+                    body: { type: 'string' },
+                    variables: { type: 'array', items: { type: 'string' } },
+                    header: { type: 'string' },
+                    sample: { type: 'boolean' },
+                    unsupported: { type: 'string' },
                   },
                 },
               },
@@ -1554,7 +1613,24 @@ export function registerConversationRoutes(
       pipeline.run(req, async (p) => {
         const rec = await visible(p, req, req.params.id);
         const ch = (await threadChannelsOf(p.tx, [rec.id])).get(rec.id);
-        return { data: ch ? await sendableTemplates(p.tx, ch.connectionId) : [] };
+        const rows = ch ? await sendableTemplates(p.tx, ch.connectionId) : [];
+        return {
+          data: rows.map((r) => ({
+            name: r.name,
+            language: r.language,
+            category: r.category,
+            meta_category: r.metaCategory,
+            ...(r.shape
+              ? {
+                  body: r.shape.body,
+                  variables: [...r.shape.variables],
+                  header: r.shape.header,
+                  sample: r.shape.sample,
+                  ...(r.shape.unsupported !== null ? { unsupported: r.shape.unsupported } : {}),
+                }
+              : {}),
+          })),
+        };
       }),
   );
 

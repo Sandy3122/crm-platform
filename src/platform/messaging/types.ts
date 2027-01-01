@@ -12,6 +12,8 @@
 //   * Answers are whitelisted and small. No raw provider response, URL, token or error body is ever returned.
 //   * Statuses only move forward (`mergeStatus`); a duplicate or late event changes nothing.
 
+import type { TemplateShape } from './template-shape.ts';
+
 /** The providers the platform can have an adapter for. `meta_cloud` is the later second adapter (PADR-081 item 1). */
 export type ProviderKind = 'simulator' | 'gallabox' | 'meta_cloud';
 
@@ -116,6 +118,8 @@ export interface ProviderTemplate {
   readonly language: string;
   readonly category: TemplateCategory;
   readonly status: TemplateStatus;
+  /** M15-TPL-SEND: the body, its named variables and the header, when the provider lists them (kept in the registry) */
+  readonly shape?: TemplateShape;
 }
 
 /** Our consent record is the only source; the provider's flags are a mirror we write and never read (PADR-081 item 4). */

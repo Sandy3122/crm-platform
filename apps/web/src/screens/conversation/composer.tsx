@@ -500,8 +500,13 @@ export function Composer(p: ComposerProps) {
         </div>
       </div>
       {note || windowOpen || detached ? null : (
-        <p id={p.reasonId} className="text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
-          {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
+        <p className="flex flex-wrap items-center gap-x-2 text-[length:var(--text-sm)] text-[color:var(--color-muted)]">
+          <span id={p.reasonId}>
+            {t('inbox.composer.closedReason', 'Typing is off because the reply window has closed.')}
+          </span>
+          <Button variant="link" size="sm" className="h-auto px-0" onPress={p.onTemplate}>
+            {t('inbox.composer.chooseTemplate', 'Choose a template')}
+          </Button>
         </p>
       )}
     </form>

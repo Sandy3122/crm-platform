@@ -64,6 +64,7 @@ import {
   deliveryWords,
   detachedWords,
   failedNextWords,
+  failureWords,
   isStale,
   newMessagesWords,
   patientWord,
@@ -204,7 +205,9 @@ function MessageItem({
           )}
         >
           {delivery}
-          {message.delivery_status === 'failed' ? ` ${failedNextWords()}` : null}
+          {message.delivery_status === 'failed'
+            ? ` ${[failureWords(message.delivery_error, message.delivery_failure_code), failedNextWords()].filter(Boolean).join(' ')}`
+            : null}
         </p>
       ) : null}
     </li>
@@ -879,6 +882,8 @@ export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
             reason={templates.reason}
             optedOut={thread.opted_out === true}
             detached={detached}
+            contactId={thread.contact_id}
+            locationName={locations.nameOf(thread.location_id)}
             send={(body) => reply(body)}
             onClose={() => setTemplates(null)}
           />

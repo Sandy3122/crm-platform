@@ -139,3 +139,14 @@ Sources: the same collection (https://api-docs.gallabox.com/, version tag `lates
 3. **New: a signature.** The help page says that a webhook with a `Secret` gets the header `x-gallabox-signature`, the base64 HMAC-SHA256 of the payload. Section 5 says no signature is documented; the collection still shows none, and not
    whether `Create Webhook` accepts a secret. PADR-081 item 5 was decided without this. Not used today.
 4. **New: retries.** The same page says up to 5 attempts with increasing delays, and that events may be lost when the address stays away.
+
+## 15. Read again 2027-01-02 (M15-TPL-SEND: a template with a variable failed on the live system)
+
+Source: https://documenter.getpostman.com/view/17087523/Tzz7QJTJ (read through its JSON, version tag `latest`). Nothing was called live.
+1. **Template variables are named.** The `Message with Variables` example sends `whatsapp.template.bodyValues` keyed by the variable NAME (for example `CustomerName`, `InvoiceNumber`, or `name`, `order_id`), not by position. A template made in the
+   Gallabox app with `{{variable_1}}` needs `bodyValues: {"variable_1": "..."}`. An empty `bodyValues` is accepted by Gallabox and then failed by WhatsApp (most likely code 132000, "the number of parameters does not match").
+2. **The template list carries the shape.** Each item of `GET /devapi/accounts/{accountId}/whatsappTemplates` holds `components` (`BODY` with `text`, `HEADER` with `format` `TEXT`, `IMAGE`, `VIDEO` or `DOCUMENT`, `BUTTONS`, `FOOTER`,
+   `CAROUSEL`), a `variables` list and `isSystemTemplate` (a Gallabox sample). The sync now stores the body, the variable names, the header kind and the sample flag in the registry's `params` (no migration).
+3. **Header and button values.** `headerValues` is `{mediaUrl, mediaName}` for a file header. `buttonValues` is documented as an ARRAY of `{index, sub_type: 'quick_reply', parameters: {type: 'payload', payload}}`; our adapter sends an
+   object keyed `"1"`, `"2"` (used by workflow reply buttons). Not changed in this task; to confirm on the first live button send.
+4. **The failed-status webhook** (`Message.WA.Status.Failed`) carries `errors: [{code, title, message, error_data: {details}}]`. We keep only the integer codes (`message_attempt.failure_codes`); the title and message are not stored.

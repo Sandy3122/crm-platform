@@ -2,6 +2,12 @@
 
 What has changed for partners, newest first. A change of wording is not listed.
 
+## 2027-01-02
+
+- `ConversationTemplateList`: each template may carry `meta_category` (WhatsApp's own category), and once the template sync has read it, `body` (its text with each variable as `{{name}}`), `variables` (the variable names), `header` (`none`, `text`, `image`, `video`, `document` or `other`), `sample` (a provider's sample template) and `unsupported` (`media_header`, `header_variable`, `buttons` or `layout`: what a reply cannot fill yet).
+- `POST /v1/conversations/{id}/reply` with a template the sync has read: `body_values` needs one non-empty value for each of the template's `variables`, keyed by the variable's name. Each missing one is a 400 `bad_request` entry with the field `body_values.<name>` and the code `required`; a template with `unsupported` set is refused with `template_name`/`template_not_supported`. Only the template's own variables are sent. The thread records the template's text with the values filled in, and a thread that nobody and no team has is given to the staff member who sent it.
+- `MessageStub` may carry `delivery_error` (why a failed staff reply failed, as a code) and `delivery_failure_code` (WhatsApp's error code, for example 131047 or 132000), with `delivery_status` `failed` only.
+
 ## 2027-01-01
 
 - New: internal notes on a chat. `GET /v1/conversations/{id}/notes` (the schemas `ConversationNotePage` and `ConversationNote`) lists them, oldest first; a service client gets each note without its text (`body`). Staff add, change and delete their own notes and name colleagues in them from the staff app; these routes are not for API clients. Reading needs `conversations.view` in the chat's Location.
