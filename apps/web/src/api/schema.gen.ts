@@ -1808,6 +1808,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search the inbox by name, phone or message text
+         * @description The words travel in the JSON body only, never in the URL, and are never logged or stored. Read-only: no Idempotency-Key. Needs `conversations.view` (403 without it). Only the threads of the list: the caller's Locations, and a held Contact's threads only for a caller holding `retention_hold.view`. A thread matches by its Contact's name or phone (only where the caller holds `contacts.view`, for an active Contact), by its own WhatsApp number, or, for a staff member only, by the text of a message of the last days the platform allows (180 unless changed). A service client never matches message text and never gets a `snippet`. `text` needs at least the platform's minimum length (3 unless changed): a shorter one is 400 `bad_request` with `text`/`too_short`. LIKE wildcards are matched as written. Newest threads first, at most 50 per page, with an opaque cursor and no totals; a page can hold fewer results than the limit and still have a `next_cursor`. A hit is a list row (`conversation`, with its preview as in the list), what it matched (`matched_on`) and, for a staff member's message match, `snippet`: at most 80 characters of the newest matching message, built when the page is read. Searches spend from the per-user search rate (429 `rate_limited` with Retry-After).
+         */
+        post: operations["searchConversations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/counts": {
         parameters: {
             query?: never;
@@ -4508,7 +4528,7 @@ export interface paths {
         put?: never;
         /**
          * Save a filter as a named view
-         * @description Needs that entity type's own view permission (403 without it). Stores a name and a filter spec only; it is never materialized. Every key in `filters` besides `field_id`/`eq`/`gte`/`lte` must be one of that entity type's named built-in filters (an id or a fixed enum value; 400 otherwise, never free text). `field_id`, if given, must resolve to a real field of `entity_type` (400 otherwise) that the CALLER can read (403 `filter_not_permitted`, the same check a write or a sort gets, so an archived field fails closed too) and whose type is one the API allows as a list filter -- `choice`, `number`, `boolean`, `date` or `datetime`, never `text` (400 otherwise). The caller becomes the owner.
+         * @description Needs that entity type's own view permission (403 without it). Stores a name and a filter spec only; it is never materialized. Every key in `filters` besides `field_id`/`eq`/`gte`/`lte` must be one of that entity type's named built-in filters (an id or a fixed enum value; 400 otherwise, never free text). `field_id`, if given, must resolve to a real field of `entity_type` (400 otherwise) that the CALLER can read (403 `filter_not_permitted`, the same check a write or a sort gets, so an archived field fails closed too) and whose type is one the API allows as a list filter -- `choice`, `number`, `boolean`, `date` or `datetime`, never `text` (400 otherwise). The caller becomes the owner. An inbox view (`entity_type: conversation`) may name the list's own filters: `folder` (a folder of `GET /v1/conversations`), `team_id`, `tag_id`, `status` (`open` or `closed`) and `mine`, `unassigned`, `held`, `needs_reply` (`"true"` only); running it is calling `GET /v1/conversations` with them.
          */
         post: operations["createSavedView"];
         delete?: never;
@@ -10193,6 +10213,23 @@ export interface components {
         };
         AgentAvailabilitySet: {
             available: boolean;
+        };
+        ConversationSearchRequest: {
+            /** @description The words; at least the platform's minimum length (3 unless changed). */
+            text: string;
+            /** @default 50 */
+            limit: number;
+            cursor?: string;
+        };
+        ConversationSearchHit: {
+            conversation: components["schemas"]["Conversation"];
+            matched_on: ("name" | "phone" | "message")[];
+            /** @description A staff member's message match only. */
+            snippet?: string;
+        };
+        ConversationSearchPage: {
+            data: components["schemas"]["ConversationSearchHit"][];
+            next_cursor: string | null;
         };
         ConversationPage: {
             data: components["schemas"]["Conversation"][];
@@ -16856,6 +16893,39 @@ export interface operations {
             410: components["responses"]["Problem"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Problem"];
+        };
+    };
+    searchConversations: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description A page of matching threads. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationSearchPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
         };
     };
     getConversationCounts: {
