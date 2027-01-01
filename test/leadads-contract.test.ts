@@ -148,6 +148,26 @@ describe('Graph client rules', () => {
     );
   });
 
+  it('M15-S111: a single read asks for the campaign, ad set and ad names in the same call and keeps them trimmed; a name over 400 characters is left out', async () => {
+    const h = fake.harness(graph());
+    h.seedForm({ pageId: PAGE, formId: FORM });
+    h.seedLead({
+      ...lead('9990410', FORM, 5),
+      campaignName: '  Synthetic Spring Campaign ',
+      adsetName: 'Synthetic Ad Set',
+      adName: 'x'.repeat(401),
+    });
+    const got = await h.channel.readLead('9990410');
+    expect(fake.requests.length, 'one call, no extra read for the names').toBe(1);
+    const asked = new URL(fake.requests[0]?.url ?? '').searchParams.get('fields')?.split(',');
+    expect(asked).toEqual(expect.arrayContaining(['campaign_name', 'adset_name', 'ad_name']));
+    expect(got).toMatchObject({
+      campaignName: 'Synthetic Spring Campaign',
+      adsetName: 'Synthetic Ad Set',
+      adName: null,
+    });
+  });
+
   it('forms readable but leads refused (Leads Access Manager) is "no lead access"', async () => {
     const h = fake.harness(graph());
     h.seedForm({ pageId: PAGE, formId: FORM });

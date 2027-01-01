@@ -148,6 +148,10 @@ export class MetaGraphFake {
       ...(l.adId ? { ad_id: l.adId } : {}),
       ...(l.adsetId ? { adset_id: l.adsetId } : {}),
       ...(l.campaignId ? { campaign_id: l.campaignId } : {}),
+      // M15-S111: the names as Graph sends them (the client trims and checks them)
+      ...(l.campaignName ? { campaign_name: l.campaignName } : {}),
+      ...(l.adsetName ? { adset_name: l.adsetName } : {}),
+      ...(l.adName ? { ad_name: l.adName } : {}),
       ...(l.isOrganic === null ? {} : { is_organic: l.isOrganic }),
       field_data: l.answers.map((a) => ({ name: a.key, values: a.values })),
       custom_disclaimer_responses: l.consents.map((c) => ({

@@ -3,7 +3,8 @@
 //     in the erasure's transaction (the Inquiry module's erasure hook);
 //   * a Meta lead that was already here links that lead, like a made one, only for a viewer who may see the lead
 //     (`visibleInquiryIds`: its Location); a viewer without that Location sees the row with no `lead_id`;
-//   * the detail shows the ad campaign, ad set and ad ids a made lead keeps (no name is kept; nothing is asked of Meta).
+//   * the detail shows the ad campaign, ad set and ad ids a made lead keeps; M15-S111: from schema 111 also the campaign, ad
+//     set and ad names Meta returned with the lead (written once with the lead), only for a viewer who may see it.
 // Real PostgreSQL 18, synthetic data only. The Meta entry is planted as processing leaves it (the intake's `already_here` answer
 // with its lead is checked in test/tracking-intake.test.ts).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -42,8 +43,12 @@ const ctxOf = (tx: TenantTx) =>
     origin: 'user',
   }) as ContactCtx;
 
-/** a person with a lead at a Location, its first touch holding Meta ad ids */
-async function metaLead(s: Side, locationId: string) {
+/** a person with a lead at a Location, its first touch holding Meta ad ids (and, when given, the ad names) */
+async function metaLead(
+  s: Side,
+  locationId: string,
+  names?: { campaignName: string; adsetName: string; adName: string },
+) {
   return r.t.db.withTenant(s.tn.tenantId, async (tx) => {
     const c = await createContact(ctxOf(tx), { name: `Synthetic Log Gap ${uuidv7().slice(-6)}`, locationId });
     const i = await createInquiry(ctxOf(tx) as InquiryCtx, {
@@ -53,6 +58,7 @@ async function metaLead(s: Side, locationId: string) {
       campaignId: '120200000000000001',
       adsetId: '120200000000000002',
       adId: '120200000000000003',
+      ...(names ?? {}),
       identifiers: { metaLeadId: digits() },
     });
     return { contactId: c.id, inquiryId: i.id };
@@ -175,5 +181,45 @@ describe('campaign', () => {
       ad_set_name: null,
       ad_name: null,
     });
+  });
+});
+
+describe('M15-S111: Meta ad names', () => {
+  it('a Meta lead that came with its campaign, ad set and ad names keeps them on its first touch, and the detail shows them to a viewer who may see the lead, not to one elsewhere', async () => {
+    const l = await metaLead(A, A.w.locationId, {
+      campaignName: 'Synthetic Spring Campaign',
+      adsetName: 'Synthetic Ad Set',
+      adName: 'Synthetic Ad 1',
+    });
+    const kept = (
+      await r.root.query(
+        'select campaign_name, adset_name, ad_name from inquiry.first_touch where inquiry_id = $1',
+        [l.inquiryId],
+      )
+    ).rows[0];
+    expect(kept).toEqual({
+      campaign_name: 'Synthetic Spring Campaign',
+      adset_name: 'Synthetic Ad Set',
+      ad_name: 'Synthetic Ad 1',
+    });
+    const entry = await plantEntry(A, { outcome: 'created', inquiryId: l.inquiryId });
+    const allowed = (
+      await A.as(['integrations.view'], { at: { locationId: A.w.locationId, perms: ['inquiries.view'] } })
+    ).cookie;
+    const d = await r.call(allowed, 'GET', `${LOG}/${entry}`);
+    expect(d.status, d.text).toBe(200);
+    expect(d.json.attribution).toMatchObject({
+      campaign_name: 'Synthetic Spring Campaign',
+      ad_set_name: 'Synthetic Ad Set',
+      ad_name: 'Synthetic Ad 1',
+      campaign_id: '120200000000000001',
+    });
+    const elsewhere = (
+      await A.as(['integrations.view'], { at: { locationId: A.w.location2, perms: ['inquiries.view'] } })
+    ).cookie;
+    const hidden = await r.call(elsewhere, 'GET', `${LOG}/${entry}`);
+    expect(hidden.status, hidden.text).toBe(200);
+    expect(hidden.json.attribution.campaign_name).toBeNull();
+    expect(hidden.json.attribution.ad_name).toBeNull();
   });
 });
