@@ -284,6 +284,57 @@ function exchange(
 const asEgressError = (e: unknown, code: EgressCode): EgressError =>
   e instanceof EgressError ? e : new EgressError(code);
 
+/** One deadline for all of `work`; the caller's signal stops it early (`aborted`). */
+async function runWithDeadline<T>(
+  timeoutMs: number,
+  work: (signal: AbortSignal, endsAt: number) => Promise<T>,
+  callerSignal?: AbortSignal,
+): Promise<T> {
+  if (callerSignal?.aborted) throw new EgressError('aborted');
+  const stop = new AbortController();
+  const onCallerAbort = () => stop.abort(new EgressError('aborted'));
+  callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+  const endsAt = performance.now() + timeoutMs;
+  const timer = setTimeout(() => stop.abort(new EgressError('timeout')), timeoutMs);
+  try {
+    return await work(stop.signal, endsAt);
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+/** A connection to a checked public address of the target (or the local receiver on loopback). */
+async function connectTarget(
+  { hostname, port }: Target,
+  signal: AbortSignal,
+  endsAt: number,
+  newResolver: () => HostResolver,
+  testSeams: EgressTestSeams | undefined,
+): Promise<Socket> {
+  if (hostname === undefined)
+    return open(
+      { host: '127.0.0.1', port, servername: undefined, ca: undefined },
+      endsAt - performance.now(),
+      signal,
+    );
+  const addresses = (await resolvePublic(hostname, newResolver(), signal)).slice(0, MAX_ADDRESSES_TRIED);
+  let last = new EgressError('connect_failed');
+  for (const [i, address] of addresses.entries()) {
+    // a dead address may use only its share of the time that is left, so the next one still gets a turn
+    const share = (endsAt - performance.now()) / (addresses.length - i);
+    try {
+      signal.throwIfAborted();
+      const to = testSeams?.dial?.(address) ?? { host: address, port };
+      return await open({ ...to, servername: hostname, ca: testSeams?.ca }, share, signal);
+    } catch (e) {
+      last = asEgressError(e, 'connect_failed');
+      if (signal.aborted) break;
+    }
+  }
+  throw last;
+}
+
 export function createWebhookEgress(options: WebhookEgressOptions): WebhookEgress {
   const { clock, localReceivers = [], testSeams } = options;
   // asked of the process, not of the caller, and an allow-list: NODE_ENV unset or misspelt is refused too
@@ -294,51 +345,12 @@ export function createWebhookEgress(options: WebhookEgressOptions): WebhookEgres
   const newResolver = testSeams?.resolver ?? (() => new Resolver());
   const timeoutMs = testSeams?.timeoutMs ?? TIMEOUT_MS;
 
-  async function withDeadline<T>(
+  const withDeadline = <T>(
     work: (signal: AbortSignal, endsAt: number) => Promise<T>,
     callerSignal?: AbortSignal,
-  ): Promise<T> {
-    if (callerSignal?.aborted) throw new EgressError('aborted');
-    const stop = new AbortController();
-    const onCallerAbort = () => stop.abort(new EgressError('aborted'));
-    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
-    const endsAt = performance.now() + timeoutMs;
-    const timer = setTimeout(() => stop.abort(new EgressError('timeout')), timeoutMs);
-    try {
-      return await work(stop.signal, endsAt);
-    } finally {
-      clearTimeout(timer);
-      callerSignal?.removeEventListener('abort', onCallerAbort);
-    }
-  }
-
-  async function connectChecked(
-    { hostname, port }: Target,
-    signal: AbortSignal,
-    endsAt: number,
-  ): Promise<Socket> {
-    if (hostname === undefined)
-      return open(
-        { host: '127.0.0.1', port, servername: undefined, ca: undefined },
-        endsAt - performance.now(),
-        signal,
-      );
-    const addresses = (await resolvePublic(hostname, newResolver(), signal)).slice(0, MAX_ADDRESSES_TRIED);
-    let last = new EgressError('connect_failed');
-    for (const [i, address] of addresses.entries()) {
-      // a dead address may use only its share of the time that is left, so the next one still gets a turn
-      const share = (endsAt - performance.now()) / (addresses.length - i);
-      try {
-        signal.throwIfAborted();
-        const to = testSeams?.dial?.(address) ?? { host: address, port };
-        return await open({ ...to, servername: hostname, ca: testSeams?.ca }, share, signal);
-      } catch (e) {
-        last = asEgressError(e, 'connect_failed');
-        if (signal.aborted) break;
-      }
-    }
-    throw last;
-  }
+  ): Promise<T> => runWithDeadline(timeoutMs, work, callerSignal);
+  const connectChecked = (target: Target, signal: AbortSignal, endsAt: number): Promise<Socket> =>
+    connectTarget(target, signal, endsAt, newResolver, testSeams);
 
   return {
     async check(url) {
@@ -359,6 +371,115 @@ export function createWebhookEgress(options: WebhookEgressOptions): WebhookEgres
           socket.destroy();
         }
       }, callerSignal);
+    },
+  };
+}
+
+// ---- M15-S111: fetching one file from an address that came from outside (a WhatsApp media link) ------------------------------
+// The same guard as a webhook: https on 443 with a host name, every DNS answer public, the socket opened to a checked address,
+// no redirect followed, no proxy, one deadline. GET only, with no credentials of ours. The body is read up to `maxBytes`: a
+// bigger file is refused (`too_big`) as soon as its size is known, never held. Nothing is logged; errors are fixed codes.
+
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+
+export type DownloadResult =
+  | { kind: 'ok'; status: number; contentType: string | undefined; body: Buffer }
+  | { kind: 'too_big' }
+  /** any answer that is not 2xx (a redirect too): the body is dropped */
+  | { kind: 'status'; status: number };
+
+export interface MediaDownloader {
+  /** Throws an EgressError for an address or a connection that fails; an HTTP answer is a result. */
+  get(url: string, o: { maxBytes: number; signal?: AbortSignal }): Promise<DownloadResult>;
+}
+
+function fetchOnce(
+  socket: Socket,
+  target: Target,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<DownloadResult> {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const onAbort = () => settle(signal.reason);
+    const settle = (r: DownloadResult | EgressError) => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener('abort', onAbort);
+      if (r instanceof EgressError) reject(r);
+      else resolve(r);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    const req = request({
+      createConnection: () => socket,
+      method: 'GET',
+      path: target.path,
+      setHost: false,
+      headers: { host: target.hostHeader, accept: '*/*', 'user-agent': 'CRM-Media/1' },
+    });
+    req.on('error', () => settle(new EgressError('no_answer')));
+    req.on('close', () => settle(new EgressError('no_answer')));
+    req.on('response', (res) => {
+      const status = res.statusCode ?? 0;
+      if (status < 200 || status > 299) {
+        res.resume();
+        return settle({ kind: 'status', status });
+      }
+      const declared = Number(res.headers['content-length']);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        res.destroy();
+        return settle({ kind: 'too_big' });
+      }
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      res.on('data', (chunk: Buffer) => {
+        bytes += chunk.byteLength;
+        if (bytes > maxBytes) {
+          res.destroy();
+          return settle({ kind: 'too_big' });
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        const type = res.headers['content-type'];
+        settle({
+          kind: 'ok',
+          status,
+          contentType: typeof type === 'string' ? type : undefined,
+          body: Buffer.concat(chunks),
+        });
+      });
+      res.on('error', () => settle(new EgressError('no_answer')));
+    });
+    req.end();
+  });
+}
+
+export function createMediaDownloader(options: { testSeams?: EgressTestSeams } = {}): MediaDownloader {
+  const { testSeams } = options;
+  if (testSeams !== undefined && !isDevelopmentEnv())
+    throw new Error('media download: test settings are refused unless NODE_ENV is development or test');
+  const newResolver = testSeams?.resolver ?? (() => new Resolver());
+  const timeoutMs = testSeams?.timeoutMs ?? DOWNLOAD_TIMEOUT_MS;
+  return {
+    async get(url, o) {
+      // no local receivers: a media link is always a public https address
+      const target = readTarget(url, []);
+      return runWithDeadline(
+        timeoutMs,
+        async (signal, endsAt) => {
+          const socket = await connectTarget(target, signal, endsAt, newResolver, testSeams);
+          try {
+            signal.throwIfAborted();
+            return await fetchOnce(socket, target, o.maxBytes, signal);
+          } catch (e) {
+            throw asEgressError(e, 'request_invalid');
+          } finally {
+            socket.destroy();
+          }
+        },
+        o.signal,
+      );
     },
   };
 }
