@@ -40,10 +40,10 @@ import { ComposerTools, useCaretInsert } from './composer-tools';
 import { customerPanelTitle } from './customer-panel';
 import {
   isRefused,
-  type Member,
   type Message,
   type ThreadRead,
   threadKey,
+  useAssignable,
   useMessages,
   useThread,
 } from './data';
@@ -307,17 +307,18 @@ export interface ThreadProps {
   id: string;
   /** the name of the row that was chosen (the thread read does not carry it); null when the API sent none */
   name: string | null;
-  members: Member[];
-  membersAvailable: boolean;
   me: string | null;
   onBack: () => void;
   /** the customer panel beside the thread (screen.tsx): shown or not, and the press that shows or hides it */
   customer?: { open: boolean; controls: string | undefined; onToggle: () => void };
 }
 
-export function Thread({ id, name, members, membersAvailable, me, onBack, customer }: ThreadProps) {
+export function Thread({ id, name, me, onBack, customer }: ThreadProps) {
   const queryClient = useQueryClient();
   const read = useThread(id);
+  // who the thread can be given to: the people and teams who may see its Location (conversations.manage reads it)
+  const assignable = useAssignable(id);
+  const { members, available: membersAvailable } = assignable;
   const locations = useLocations();
   const heading = useRef<HTMLHeadingElement>(null);
   const hintId = useId();
@@ -466,7 +467,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack, custom
               ? t('inbox.announce.assignedMe', 'Conversation assigned to you')
               : t('inbox.announce.assigned', 'Conversation assigned to {who}', {
                   who:
-                    members.find((m) => m.id === membershipId)?.email ??
+                    members.find((m) => m.id === membershipId)?.name ??
                     t('inbox.assigned.colleague', 'a colleague'),
                 }),
           );
@@ -538,7 +539,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack, custom
     ? t('inbox.assigned.me', 'Assigned to you')
     : assignee
       ? t('inbox.assigned.other', 'Assigned to {who}', {
-          who: members.find((m) => m.id === assignee)?.email ?? t('inbox.assigned.colleague', 'a colleague'),
+          who: members.find((m) => m.id === assignee)?.name ?? t('inbox.assigned.colleague', 'a colleague'),
         })
       : thread.assignee_team_id
         ? t('inbox.assigned.team', 'Waiting in a team')
@@ -593,6 +594,7 @@ export function Thread({ id, name, members, membersAvailable, me, onBack, custom
         <ThreadInboxControls
           thread={thread}
           acting={acting}
+          teams={assignable.teams}
           onAssignTeam={(teamId) => void act('assign', undefined, teamId)}
         />
         <div className="flex flex-wrap items-center gap-2">
@@ -612,8 +614,8 @@ export function Thread({ id, name, members, membersAvailable, me, onBack, custom
                 onAction={(key) => void act('assign', String(key))}
               >
                 {members.map((m) => (
-                  <DropdownMenuItem key={m.id} id={m.id} textValue={m.email}>
-                    {m.email}
+                  <DropdownMenuItem key={m.id} id={m.id} textValue={m.name}>
+                    {m.name}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>

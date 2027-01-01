@@ -1,6 +1,7 @@
 // The inbox controls of one thread's header (M15-IX): pin it for yourself, share it with a team, and its chat tags (add from
 // the business's closed list, remove with the tag's own button). Each write re-reads the thread and the list's counts;
-// a refusal is said in words under the controls. The team menu is drawn only when the business has a team.
+// a refusal is said in words under the controls. The team menu lists the teams with a person who may see the chat's Location
+// (GET /v1/conversations/{id}/assignable) and is drawn only when there is one.
 import { useQueryClient } from '@tanstack/react-query';
 import { Pin, PinOff, Plus, Users, X } from 'lucide-react';
 import { useState } from 'react';
@@ -10,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/ui/icon';
 import { t } from '@/records/t';
-import { type Conversation, threadKey } from './data';
+import { type AssignableTeam, type Conversation, threadKey } from './data';
 import { pin, tagChat, useChatTags, useTeams } from './inbox-data';
 import { refusalWords } from './words';
 
@@ -19,11 +20,14 @@ type Result = { response: Response; error?: unknown };
 export function ThreadInboxControls({
   thread,
   acting,
+  teams: assignable,
   onAssignTeam,
 }: {
   thread: Conversation;
   /** an assign, resolve or other action of the header is running */
   acting: boolean;
+  /** the teams this chat can be shared with (the thread's assignable read) */
+  teams: AssignableTeam[];
   /** share the thread with a team: the header's own assign path (If-Match and the key keeper live there) */
   onAssignTeam: (teamId: string) => void;
 }) {
@@ -78,7 +82,7 @@ export function ThreadInboxControls({
             {pinned ? t('inbox.unpin', 'Unpin') : t('inbox.pin', 'Pin')}
           </Button>
         )}
-        {(teams.data?.length ?? 0) > 0 ? (
+        {assignable.length > 0 ? (
           <DropdownMenu>
             <Button size="sm" variant="outline" data-action="assign-team" isDisabled={acting || busy}>
               <Icon icon={Users} name="Users" className="size-4" />
@@ -89,7 +93,7 @@ export function ThreadInboxControls({
               placement="bottom start"
               onAction={(key) => onAssignTeam(String(key))}
             >
-              {(teams.data ?? []).map((x) => (
+              {assignable.map((x) => (
                 <DropdownMenuItem key={x.id} id={x.id} textValue={x.name}>
                   {x.name}
                 </DropdownMenuItem>

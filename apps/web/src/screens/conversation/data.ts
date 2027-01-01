@@ -107,14 +107,47 @@ export function useMyMembership() {
   });
 }
 
+/** A person the inbox's "Assign to…" offers: `name` is their sign-in address. */
+export interface AssignablePerson {
+  id: string;
+  name: string;
+}
+
+export interface AssignableTeam {
+  id: string;
+  name: string;
+}
+
+/**
+ * Who this thread can be given to: GET /v1/conversations/{id}/assignable (needs `conversations.manage` at its Location, the
+ * same right assigning needs, not `members.manage`). Only the people who may see the thread's Location, and the teams with one
+ * of them. `available` is false when the call is refused or fails, or nobody is there, and the "Assign to…" control is then
+ * not drawn at all (never a button that cannot work). The key holds the thread's id only.
+ */
+export function useAssignable(id: string) {
+  const query = useQuery({
+    queryKey: ['conversations', 'assignable', id],
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () =>
+      unwrap(await api().GET('/v1/conversations/{id}/assignable', { params: { path: { id } } })),
+  });
+  const members: AssignablePerson[] = (query.data?.people ?? []).flatMap((m) =>
+    m.display_name ? [{ id: m.id, name: m.display_name }] : [],
+  );
+  const teams: AssignableTeam[] = query.data?.teams ?? [];
+  return { members, teams, available: query.isSuccess && members.length > 0 };
+}
+
 export interface Member {
   id: string;
   email: string;
 }
 
 /**
- * The people a thread can be assigned to: GET /v1/members (needs `members.manage`). `available` is false when the call is
- * refused or fails, and the "Assign to…" control is then not drawn at all (never a button that cannot work).
+ * The business's active staff with their sign-in address: GET /v1/members (needs `members.manage`), for the admin screens
+ * (Settings > Inbox setup, notification types). The inbox's "Assign to…" uses useAssignable. `available` is false when the
+ * call is refused or fails.
  */
 export function useMembers() {
   const query = useQuery<Member[]>({
