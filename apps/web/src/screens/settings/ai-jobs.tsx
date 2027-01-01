@@ -22,26 +22,33 @@ import {
   useAiModels,
 } from './ai-data';
 import { useAiRun } from './ai-run';
-import { jobName, providerName, warningWords } from './ai-words';
+import { Warnings } from './ai-warnings';
+import { jobName, providerName } from './ai-words';
 
 const ERROR = 'text-[length:var(--text-sm)] text-[color:var(--color-danger)]';
 
-function JobCard({ job, setup }: { job: AiJob; setup: AiSetup }) {
-  const [provider, setProvider] = useState<Provider | null>(job.provider);
-  const [model, setModel] = useState(job.model ?? '');
-  const [enabled, setEnabled] = useState(job.enabled);
-  const [fresh, setFresh] = useState<string[] | null>(null);
-  const { busy, message, run } = useAiRun();
-  const headingId = useId();
-  const words = jobName(job.job);
+/** The provider and the model of one job (the model list is read from the provider with the saved key). Shared by the job cards and the automatic reply. */
+export function ProviderModel({
+  setup,
+  provider,
+  model,
+  busy,
+  onProvider,
+  onModel,
+}: {
+  setup: AiSetup;
+  provider: Provider | null;
+  model: string;
+  busy: boolean;
+  onProvider: (p: Provider) => void;
+  onModel: (m: string) => void;
+}) {
   const hasKey = provider !== null && setup.providers.some((p) => p.provider === provider && p.key !== null);
   const models = useAiModels(provider, hasKey);
   const listed = models.data ?? [];
   // the saved model is always offered, so a model the list does not name (or cannot be read) is not lost
   const options =
     model !== '' && !listed.some((m) => m.id === model) ? [{ id: model, name: null }, ...listed] : listed;
-  const dirty = provider !== job.provider || model !== (job.model ?? '') || enabled !== job.enabled;
-  const ready = provider !== null && model !== '';
   const why =
     provider === null
       ? t('ai.job.pickProvider', 'Choose a provider first.')
@@ -54,6 +61,49 @@ function JobCard({ job, setup }: { job: AiJob; setup: AiSetup }) {
               ? aiCodeWords(aiCode(models.error) as string)
               : t('ai.job.modelsError', 'The models could not be loaded. Try again in a moment.')
             : null;
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Select
+        label={t('ai.job.provider', 'Provider')}
+        selectedKey={provider}
+        isDisabled={busy}
+        placeholder={t('ai.job.choose', 'Choose')}
+        onSelectionChange={(key) => onProvider(String(key) as Provider)}
+      >
+        {PROVIDERS.map((p) => (
+          <SelectItem key={p} id={p} textValue={providerName(p)}>
+            {providerName(p)}
+          </SelectItem>
+        ))}
+      </Select>
+      <Select
+        label={t('ai.job.model', 'Model')}
+        selectedKey={model === '' ? null : model}
+        isDisabled={busy || provider === null || (options.length === 0 && model === '')}
+        placeholder={t('ai.job.choose', 'Choose')}
+        description={why ?? undefined}
+        onSelectionChange={(key) => onModel(String(key))}
+      >
+        {options.map((m) => (
+          <SelectItem key={m.id} id={m.id} textValue={m.name ?? m.id}>
+            <span dir="ltr">{m.name ?? m.id}</span>
+          </SelectItem>
+        ))}
+      </Select>
+    </div>
+  );
+}
+
+function JobCard({ job, setup }: { job: AiJob; setup: AiSetup }) {
+  const [provider, setProvider] = useState<Provider | null>(job.provider);
+  const [model, setModel] = useState(job.model ?? '');
+  const [enabled, setEnabled] = useState(job.enabled);
+  const [fresh, setFresh] = useState<string[] | null>(null);
+  const { busy, message, run } = useAiRun();
+  const headingId = useId();
+  const words = jobName(job.job);
+  const dirty = provider !== job.provider || model !== (job.model ?? '') || enabled !== job.enabled;
+  const ready = provider !== null && model !== '';
   const warnings = fresh ?? job.warnings;
   const save = async () => {
     if (!provider || model === '' || busy) return;
@@ -78,43 +128,21 @@ function JobCard({ job, setup }: { job: AiJob; setup: AiSetup }) {
         </Badge>
       </div>
       <p className={QUIET}>{words.help}</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Select
-          label={t('ai.job.provider', 'Provider')}
-          selectedKey={provider}
-          isDisabled={busy}
-          placeholder={t('ai.job.choose', 'Choose')}
-          onSelectionChange={(key) => {
-            touch();
-            const next = String(key) as Provider;
-            if (next !== provider) setModel('');
-            setProvider(next);
-          }}
-        >
-          {PROVIDERS.map((p) => (
-            <SelectItem key={p} id={p} textValue={providerName(p)}>
-              {providerName(p)}
-            </SelectItem>
-          ))}
-        </Select>
-        <Select
-          label={t('ai.job.model', 'Model')}
-          selectedKey={model === '' ? null : model}
-          isDisabled={busy || provider === null || (options.length === 0 && model === '')}
-          placeholder={t('ai.job.choose', 'Choose')}
-          description={why ?? undefined}
-          onSelectionChange={(key) => {
-            touch();
-            setModel(String(key));
-          }}
-        >
-          {options.map((m) => (
-            <SelectItem key={m.id} id={m.id} textValue={m.name ?? m.id}>
-              <span dir="ltr">{m.name ?? m.id}</span>
-            </SelectItem>
-          ))}
-        </Select>
-      </div>
+      <ProviderModel
+        setup={setup}
+        provider={provider}
+        model={model}
+        busy={busy}
+        onProvider={(next) => {
+          touch();
+          if (next !== provider) setModel('');
+          setProvider(next);
+        }}
+        onModel={(m) => {
+          touch();
+          setModel(m);
+        }}
+      />
       <Switch
         isSelected={enabled}
         isDisabled={busy}
@@ -125,15 +153,7 @@ function JobCard({ job, setup }: { job: AiJob; setup: AiSetup }) {
       >
         {t('ai.job.switch', 'Use this AI help')}
       </Switch>
-      {warnings.length > 0 ? (
-        <ul className="flex flex-col gap-1">
-          {warnings.map((w) => (
-            <li key={w} className="text-[length:var(--text-sm)] text-[color:var(--color-warning)]">
-              {warningWords(w)}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <Warnings codes={warnings} />
       {message ? (
         <p role="alert" className={ERROR}>
           {message}
@@ -154,7 +174,10 @@ function JobCard({ job, setup }: { job: AiJob; setup: AiSetup }) {
 }
 
 export function JobsPanel({ setup }: { setup: AiSetup }) {
-  const rows = JOBS.flatMap((j: JobName) => setup.jobs.find((x) => x.job === j) ?? []);
+  // the automatic reply has its own section (its provider and model sit with its rules): one place, one state
+  const rows = JOBS.filter((j) => j !== 'auto_reply').flatMap(
+    (j: JobName) => setup.jobs.find((x) => x.job === j) ?? [],
+  );
   return (
     <section aria-labelledby="ai-jobs-h" className={`${PANEL} flex flex-col gap-3`} data-part="jobs">
       <div>
@@ -164,7 +187,7 @@ export function JobsPanel({ setup }: { setup: AiSetup }) {
         <p className={QUIET}>
           {t(
             'ai.jobs.help',
-            'Choose a provider and a model for each job, then switch it on. Nothing is sent to a customer unless the automatic reply is on.',
+            'Choose a provider and a model for each job, then switch it on. The automatic reply has its own section below. Nothing is sent to a customer unless it is on.',
           )}
         </p>
       </div>

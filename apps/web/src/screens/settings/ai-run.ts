@@ -3,6 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { apiErrorFrom } from '@/api/errors';
+import { AI_REFUSED } from '../conversation/ai-actions';
 import { AI_ROOT } from './ai-data';
 import { saveRefusalWords } from './ai-words';
 
@@ -23,6 +24,8 @@ export function useAiRun() {
         setMessage(saveRefusalWords(await apiErrorFrom(r.response, r.error)));
         return null;
       }
+      // a save may be the setup that was missing: the inbox asks the AI again
+      void queryClient.invalidateQueries({ queryKey: AI_REFUSED });
       await queryClient.invalidateQueries({ queryKey: [AI_ROOT, 'setup'] });
       return { data: r.data };
     } catch (error) {
