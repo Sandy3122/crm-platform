@@ -921,3 +921,27 @@ console code (`apps/ops/build/check-web-bundle.ts`).
 - Bundle cost: about 4.9 kB gzip in its own shared chunk (`delete-dialog-*.js`), plus about 6.5 kB across the screens that use it.
 - Used in: `src/screens/settings/{choice-list,locations,products,referrers,custom-fields,tags}.tsx`,
   `src/screens/automations/detail.tsx`
+
+### Inbox conversation: window chip, customer panel, composer tools and emoji picker (M15-IX-7)
+- Source: project code on the existing primitives (React Aria base): `Badge`, `Button`, `Popover`, `Tooltip`, `Sheet`,
+  `Skeleton`, the `CommandInput`/`CommandEmpty` look of `Command`, and React Aria's own `ListBox` (grid layout), `ListBoxSection`
+  and `Dialog`. No new package, no 21st.dev component. Licence: project code (Apache-2.0 for react-aria-components, as above).
+  Dependencies added: none.
+- Files: `src/screens/conversation/window-chip.tsx` (the 24-hour window as a chip beside the name: "22h", "45m", "<1m",
+  "Closed"; a screen reader hears the whole sentence), `customer-panel.tsx` (the panel: the Contact's name, phones and e-mails,
+  Location, tags, leads and deals through the existing Contact routes and their cache keys; a list the caller may not read is
+  left out; "Open contact", "Link to a lead" and, with no Contact, "Link to a contact" through the existing dialogs),
+  `composer-tools.tsx` (attach, shown off with "Coming soon" until outbound files exist; emoji; "Send a template"; the caret
+  hook that inserts at the cursor), `emoji-picker.tsx` and `emoji-data.ts` (a lazy chunk: 167 common emoji up to Unicode 12 in
+  five groups, the system's own characters, a search box over English keywords), `composer-text.ts` (pure: the chip's text
+  and the insertion). Test: `composer-text.test.ts` (the chip's formatting and the insertion, nothing else).
+- Privacy: no image, font or other file is fetched for the emoji (no third-party request); the search text stays in component
+  state; the panel's keys hold ids only; nothing goes to an address, a title or storage.
+- Accessibility and direction: the emoji grid is one Tab stop with arrow keys in both directions (React Aria grid layout,
+  mirrored in right-to-left), Enter or a click inserts and puts the focus back in the message box at the caret, Escape closes
+  and returns to the button. Each emoji is named by the character itself, so a screen reader says its name in the person's
+  language. The attach button stays focusable (`aria-disabled`) so its tooltip can be reached. The panel is a labelled
+  `aside` on wide screens (88rem and up; the header button hides and shows it, `aria-expanded`) and a drawer from the
+  inline-end side below that. Logical properties and tokens only.
+- Bundle cost: the inbox chunk 9.56 to 12.9 kB gzip; the emoji picker its own chunk of 2.7 kB gzip, loaded on first open.
+- Used in: `src/screens/conversation/thread.tsx`, `src/screens/conversation/screen.tsx`
