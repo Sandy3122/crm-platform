@@ -5,29 +5,21 @@
 // because the client does not know the owner, and a refusal is said in words (same rule as the other Settings pages).
 import { Bookmark, Pencil, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { api } from '@/api/client';
 import { type ColumnDef, DataTable } from '@/components/patterns/data-table';
-import { FormField } from '@/components/patterns/form-pattern';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Icon } from '@/components/ui/icon';
-import { Input } from '@/components/ui/input';
-import { toast } from '@/components/ui/toast';
 import { entityLabel } from '@/nav/labels';
-import { ConfirmDialog } from '@/records/confirm-dialog';
 import { EmptyPlace } from '@/records/display';
 import { outcomeWord } from '@/records/filters';
-import { FormSheet, SheetForm } from '@/records/form-sheet';
+import { FormSheet } from '@/records/form-sheet';
 import { useStages } from '@/records/lookups';
 import { RecordList } from '@/records/record-states';
+import { DeleteViewDialog, EditViewForm } from '@/records/saved-view-forms';
 import { type SavedView, useSavedViews } from '@/records/saved-views';
 import { lower, t } from '@/records/t';
-import { useWrite } from '@/records/write';
-import { VIEW_NAME_MAX } from '../lead/save-view';
 import { sourceLabel } from '../lead/shared';
 import { fromView } from '../lead/views';
-import { etagOfVersion } from './choice-rules';
 import { SettingsPage } from './frame';
 
 /** "Won · Stage: Booked · Source: Website", or "No filters". Names come from the lookups, never from the view. */
@@ -48,114 +40,10 @@ export function describeFilters(
   return parts.length > 0 ? parts.join(' · ') : t('settings.views.filter.none', 'No filters');
 }
 
-function EditForm({ view, onClose }: { view: SavedView; onClose: () => void }) {
-  const [name, setName] = useState(view.name);
-  const [shared, setShared] = useState(view.shared);
-  const [nothing, setNothing] = useState(false);
-  const write = useWrite<{ name?: string; shared?: boolean }, SavedView>({
-    resource: 'saved-views',
-    recordId: view.id,
-    etag: etagOfVersion(view.version),
-    deferRefresh: true,
-    place: (field) => (field === 'name' ? 'name' : null),
-    send: (body, h) =>
-      api().PATCH('/v1/saved-views/{id}', {
-        params: {
-          path: { id: view.id },
-          header: { 'If-Match': h.ifMatch ?? '', 'Idempotency-Key': h.idempotencyKey },
-        },
-        body,
-      }),
-  });
-  const submit = async () => {
-    const trimmed = name.trim();
-    if (trimmed.length === 0 || trimmed.length > VIEW_NAME_MAX) {
-      write.errors.applyProblem(
-        {
-          errors: {
-            name: [
-              trimmed.length === 0
-                ? t('leads.views.name.required', 'Enter a name for this view.')
-                : t('leads.views.name.tooLong', 'Use {max} characters or fewer.', {
-                    max: String(VIEW_NAME_MAX),
-                  }),
-            ],
-          },
-        },
-        400,
-      );
-      return;
-    }
-    const body = {
-      ...(trimmed !== view.name ? { name: trimmed } : {}),
-      ...(shared !== view.shared ? { shared } : {}),
-    };
-    if (Object.keys(body).length === 0) {
-      setNothing(true);
-      return;
-    }
-    const done = await write.submit(body);
-    if (done) {
-      onClose();
-      toast(t('settings.views.saved', 'View updated'));
-    }
-  };
-  return (
-    <SheetForm
-      write={{
-        ...write,
-        message:
-          write.message ??
-          (nothing ? t('form.nothingChanged', 'Nothing has changed yet. Change a field first.') : null),
-      }}
-      submitLabel={t('form.save', 'Save changes')}
-      pendingLabel={t('form.saving', 'Saving…')}
-      onSubmit={() => void submit()}
-      onCancel={onClose}
-      onReload={() => void write.refresh().then(() => write.reload())}
-    >
-      <FormField
-        name="name"
-        label={t('leads.views.name', 'Name')}
-        value={name}
-        onChange={(v) => {
-          setName(v);
-          setNothing(false);
-        }}
-        autoFocus
-        isRequired
-        validationBehavior="aria"
-      >
-        <Input />
-      </FormField>
-      <Checkbox
-        isSelected={shared}
-        onChange={(v) => {
-          setShared(v);
-          setNothing(false);
-        }}
-      >
-        {t('settings.views.share', 'Share with everyone who can see {leads}', {
-          leads: lower(entityLabel('inquiry', 'many')),
-        })}
-      </Checkbox>
-    </SheetForm>
-  );
-}
-
 function RowActions({ view }: { view: SavedView }) {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const remove = useWrite<Record<string, never>, { id: string }>({
-    resource: 'saved-views',
-    recordId: view.id,
-    precondition: 'none',
-    place: () => null,
-    send: (_body, h) =>
-      api().DELETE('/v1/saved-views/{id}', {
-        params: { path: { id: view.id }, header: { 'Idempotency-Key': h.idempotencyKey } },
-      }),
-  });
+  const leads = lower(entityLabel('inquiry', 'many'));
   return (
     <div className="flex items-center justify-end gap-1">
       <Button
@@ -185,32 +73,21 @@ function RowActions({ view }: { view: SavedView }) {
           'Only the name and who can use it change. The filters stay as they are.',
         )}
       >
-        <EditForm view={view} onClose={() => setEditing(false)} />
+        <EditViewForm
+          view={view}
+          shareLabel={t('settings.views.share', 'Share with everyone who can see {leads}', { leads })}
+          onClose={() => setEditing(false)}
+        />
       </FormSheet>
-      <ConfirmDialog
+      <DeleteViewDialog
+        view={view}
         open={deleting}
-        onClose={() => {
-          remove.reset();
-          setDeleting(false);
-        }}
-        title={t('settings.views.delete.title', 'Delete "{name}"?', { name: view.name })}
+        onClose={() => setDeleting(false)}
         description={t(
           'settings.views.delete.description',
           'The view is removed for everyone it is shared with. The {leads} themselves are not changed.',
-          { leads: lower(entityLabel('inquiry', 'many')) },
+          { leads },
         )}
-        confirmLabel={t('settings.views.delete.confirm', 'Delete view')}
-        pendingLabel={t('settings.views.deleting', 'Deleting…')}
-        destructive
-        write={remove}
-        onConfirm={() =>
-          void remove.submit({}).then((done) => {
-            if (done) {
-              setDeleting(false);
-              toast(t('settings.views.deleted', 'View deleted'));
-            }
-          })
-        }
       />
     </div>
   );
