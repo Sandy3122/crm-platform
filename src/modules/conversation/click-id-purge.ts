@@ -14,12 +14,14 @@
 //  * Nothing is waited for: a row another transaction holds (a message being processed, an erasure, a merge) is skipped
 //    (`for update ... skip locked`), so this never waits in a circle and never holds up the receiving of messages.
 // Alerts, logs and the work item hold ids and counts only, never a click id.
+import type { AiService } from '../../platform/ai/index.ts';
 import type { Clock } from '../../platform/clock/index.ts';
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import type { MediaDownloader } from '../../platform/egress/index.ts';
 import type { Files } from '../../platform/files/index.ts';
 import { purgeReferralClickIds, referralClickIdsDue } from '../../platform/inbound/referral-purge.ts';
 import type { Logger, MetricsRegistry } from '../../platform/log/index.ts';
+import type { SendPath } from '../../platform/messaging/send.ts';
 import type { PermissionCatalogue } from '../../platform/policy/index.ts';
 import { lifecycleLock } from '../../platform/tenancy/lifecycle-lock.ts';
 import { clearingStandingIn } from '../../platform/tenancy/suspension.ts';
@@ -30,6 +32,7 @@ import {
   type WorkKind,
   type WorkRegistry,
 } from '../../platform/work/index.ts';
+import { aiAutoReplyKind } from './ai-auto-reply.ts';
 import { attachmentExpireKind } from './attachments.ts';
 import { type AutoAssignAlert, autoAssignKind } from './auto-assign.ts';
 import { mediaDeleteKind, mediaFetchKind } from './media.ts';
@@ -246,6 +249,13 @@ export function registerConversationKinds(
      */
     permissions?: PermissionCatalogue;
     autoAssignAlert?: AutoAssignAlert;
+    /**
+     * M15-IX group C: the AI's automatic reply runs with the process's AI (the one gateway) and the ONE send path. The API
+     * registers the kind to queue it, without them; the worker passes both.
+     */
+    ai?: () => AiService | undefined;
+    sendPath?: () => SendPath | undefined;
+    logger?: Logger;
   },
 ): void {
   registry.register(
@@ -263,6 +273,15 @@ export function registerConversationKinds(
       registry: () => registry,
       permissions: deps.permissions,
       alert: deps.autoAssignAlert,
+    }),
+  );
+  registry.register(
+    aiAutoReplyKind({
+      clock: deps.clock,
+      registry: () => registry,
+      ai: deps.ai ?? (() => undefined),
+      sendPath: deps.sendPath ?? (() => undefined),
+      logger: deps.logger,
     }),
   );
 }
