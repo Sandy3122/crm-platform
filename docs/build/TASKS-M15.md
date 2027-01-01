@@ -1511,7 +1511,7 @@ the A1 contract world seeds a note and a quick reply per business.
 
 Not done (follow-ups):
 - A notice to the person mentioned (needs an in-app notice system).
-- The staff app screens (notes panel, "@" picker, quick replies in Settings and "/" in the composer, the attach button).
+- The staff app screens: built on `m15-ix-b-web` (see "M15-IX group B: the staff screens" below).
 - (Resolved by the merge of `m15-delete`: the pin routes are on LEFT_OUT in `tools/api-docs/surface.ts`.)
 
 ## M15-IX-5 and IX-6: inbox search and saved views in the inbox (owner, 2027-01-01)
@@ -1567,3 +1567,23 @@ Not done:
 - Known red on the base branch (group A, not this change): `test/proofs/a1-m12-contract.test.ts` needs contract-world rows for
   `/v1/conversations/counts`, `/v1/conversation-tags`, `/v1/teams` and `/v1/inbox/availability`, and
   `test/proofs/m17-operator-view-read-only.test.ts` sees the list's `conversation.previews_read` audit as a write on read.
+
+## M15-IX group B: the staff screens (notes, quick replies, photos and files)
+
+Status: built on branch `m15-ix-b-web` (after merging `m15-delete`), not merged; `ui-reviewer` not run yet.
+
+- Notes: a Reply | Note toggle above the message box; notes sit in the thread by time as dashed, tinted "Internal note" bubbles;
+  edit and delete on your own notes only (delete asks inline); "@" in a note lists the people of `GET .../assignable`; opening a
+  chat with unread mentions calls `POST .../mentions/read` once and reads the lists again (the Mentions folder fills).
+- Quick replies: "/" at the start of a reply, or the new button in the tools row (a search box and the same list); picking puts
+  the text in the box. Settings > Inbox > Inbox setup has a Quick replies section (add, change, delete through the shared Delete
+  dialog, for every Location or one).
+- Photos and files: the attach button opens a picker (paste and drop also work), a chip shows name, size and remove, the box is
+  the caption; Send uploads (once, kept if the send is refused) and replies with `attachment_id`. Type, size and window refusals
+  are said in plain words. An outbound photo shows in the thread like an inbound one.
+- 503 below schema 115 is a calm "not available yet" in each place.
+- Bundle: all JavaScript 758.56 kB gzip (limit 760, unchanged); four small settings pages joined `small-pages.ts` to pay for it.
+- Tests: `notes-rules.test.ts` (logic), `tests/inbox-notes.spec.ts` (3 browser specs, written, not run); the inbox scene
+  (`tests/support/inbox.ts`) answers the new routes with empty defaults.
+- Not done: screenshots (light, dark, right-to-left) and the browser run (milestone close); no notice to a mentioned person
+  (backend follow-up).

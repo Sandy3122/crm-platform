@@ -945,3 +945,28 @@ console code (`apps/ops/build/check-web-bundle.ts`).
   inline-end side below that. Logical properties and tokens only.
 - Bundle cost: the inbox chunk 9.56 to 12.9 kB gzip; the emoji picker its own chunk of 2.7 kB gzip, loaded on first open.
 - Used in: `src/screens/conversation/thread.tsx`, `src/screens/conversation/screen.tsx`
+
+### Inbox notes, quick replies and photos or files (M15-IX group B)
+
+- Built on what is there: React Aria Components (`ToggleButtonGroup` through `SegmentedControl`, `Button`, `Input`, `TextArea`),
+  the shared Delete dialog, `Badge`, `Icon`, the emoji caret hook. No new package, no 21st.dev component. Licence: project code
+  (Apache-2.0 for react-aria-components, as above). Dependencies added: none.
+- Files: `src/screens/conversation/composer.tsx` (the message box: Reply | Note, the drafts, "@" and "/" lists, the file chip,
+  paste and drop, the upload and send), `note-parts.tsx` (a note in the thread: a dashed, tinted bubble with the words
+  "Internal note" and a note icon, edit and delete for the author only; the `SuggestList` listbox), `notes-data.ts` (the reads and
+  writes: notes, mention mark, quick replies, upload), `notes-rules.ts` (pure: the "@" and "/" triggers, mentions still in the
+  text, notes and messages in one time order, quick-reply filter, the quick file check), `composer-tools.tsx` (attach and quick
+  reply buttons now work), `settings/inbox.tsx` (the Quick replies section of Inbox setup). Test: `notes-rules.test.ts` (the
+  logic only); browser specs `tests/inbox-notes.spec.ts` (3, written, run at the milestone close).
+- Privacy: note text, shortcuts and file names are React state and the screen; query keys hold ids only (`conversations`,
+  `notes`, the chat's id); nothing goes to an address, a title or browser storage. The file's bytes go to the same-origin API
+  only (no file name is sent), and no object address is made for the preview.
+- Accessibility and direction: the message box stays a text box; while "@" or "/" is open it names its list with `aria-controls`
+  and `aria-activedescendant` (arrow keys, Enter or Tab to pick, Escape to close). A note is marked by words and an icon, not
+  colour alone. Reply | Note is a radio-like toggle group (arrow keys). Every text has `dir="auto"`; logical properties and tokens
+  only.
+- Calm "not available yet" state: each route answers 503 below schema 115; notes, quick replies and uploads then say so in
+  plain words, never as an error.
+- Bundle cost: all JavaScript 756.51 to 758.56 kB gzip (limit 760). The new code cost 6.5 kB; it is paid back by taking four
+  small settings pages (stages, referrers, saved views, erasure review) into the one `small-pages.ts` chunk (-4.5 kB).
+- Used in: `src/screens/conversation/thread.tsx`, `src/screens/settings/inbox.tsx`
