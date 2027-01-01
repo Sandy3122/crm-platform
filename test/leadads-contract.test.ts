@@ -164,8 +164,48 @@ describe('Graph client rules', () => {
     expect(got).toMatchObject({
       campaignName: 'Synthetic Spring Campaign',
       adsetName: 'Synthetic Ad Set',
-      adName: null,
     });
+    expect(got).not.toHaveProperty('adName');
+  });
+
+  it.each([
+    ['a permission error (#200)', 'permission_missing'],
+    ['an unknown field (#100)', 'invalid_request'],
+  ] as const)(
+    'M15-S111: a read refused for the ad names with %s is asked once more without them; the lead comes in with its ids only',
+    async (_what, code) => {
+      const refused: string[] = [];
+      const h = fake.harness(graph({ onAdNamesRefused: (c) => refused.push(c) }));
+      h.seedForm({ pageId: PAGE, formId: FORM });
+      h.seedLead({
+        ...lead('9990420', FORM, 5),
+        adId: '1200000000000001',
+        campaignId: '1200000000000003',
+        campaignName: 'Synthetic Refused Campaign',
+      });
+      fake.refuseAdNames = code;
+      const got = await h.channel.readLead('9990420');
+      expect(fake.requests.length, 'the first read and one more').toBe(2);
+      const second = new URL(fake.requests[1]?.url ?? '').searchParams.get('fields')?.split(',') ?? [];
+      expect(second).not.toEqual(expect.arrayContaining(['campaign_name']));
+      expect(second).toEqual(expect.arrayContaining(['ad_id', 'campaign_id', 'field_data']));
+      expect(got).toMatchObject({
+        leadId: '9990420',
+        adId: '1200000000000001',
+        campaignId: '1200000000000003',
+      });
+      expect(got).not.toHaveProperty('campaignName');
+      expect(refused, 'the code only, once').toEqual([code]);
+    },
+  );
+
+  it('M15-S111: a lead read refused without the names too is refused, after one more call only', async () => {
+    const h = fake.harness(graph());
+    h.seedForm({ pageId: PAGE, formId: FORM });
+    h.seedLead(lead('9990430', FORM, 5));
+    fake.failAll('permission_missing');
+    await expect(h.channel.readLead('9990430')).rejects.toMatchObject({ code: 'permission_missing' });
+    expect(fake.requests.length).toBe(2);
   });
 
   it('forms readable but leads refused (Leads Access Manager) is "no lead access"', async () => {
