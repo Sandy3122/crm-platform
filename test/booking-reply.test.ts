@@ -606,7 +606,7 @@ describe('M6-13 the payload goes out with the template: a code of ours per butto
     await expect(publish(w, params)).rejects.toMatchObject({ code: 'bad_request' });
   });
 
-  it('the Gallabox adapter puts each payload on the template by 1-based button position; none when none are given; refuses an empty or over-long one', async () => {
+  it('the Gallabox adapter sends buttonValues as Gallabox publishes them (a list of {index, sub_type, parameters}, 0-based), with a link button text and a header file; none when none are given; refuses an empty or over-long payload', async () => {
     const fake = new GallaboxFake();
     await fake.start();
     try {
@@ -633,6 +633,22 @@ describe('M6-13 the payload goes out with the template: a code of ours per butto
       const change = changePayload(uuidv7(), 3);
       await ch.send({ attemptId: uuidv7(), to, content: content([confirm, change]) });
       await ch.send({ attemptId: uuidv7(), to, content: content() });
+      // a link button and a header file (Gallabox's "Button Message with Url" and "Image Message"): text only, by position
+      await ch.send({
+        attemptId: uuidv7(),
+        to,
+        content: {
+          ...content([confirm]),
+          urlButtonValues: [{ index: 2, text: 'order-1234' }],
+          header: {
+            media: 'image',
+            fileKey: 'conversation-media/x',
+            mimeType: 'image/png',
+            name: 'image.png',
+            link: 'https://crm.example.invalid/v1/media-links/token',
+          },
+        },
+      });
       const posts = fake.requests.filter((r) => r.method === 'POST' && r.url === '/devapi/messages/whatsapp');
       const tpl = (i: number) => {
         const post = posts[i] as { body: unknown };
@@ -641,9 +657,24 @@ describe('M6-13 the payload goes out with the template: a code of ours per butto
       expect(tpl(0)).toEqual({
         templateName: 'visit_reminder',
         bodyValues: { Name: 'Synthetic' },
-        buttonValues: { '1': confirm, '2': change },
+        buttonValues: [
+          { index: 0, sub_type: 'quick_reply', parameters: { type: 'payload', payload: confirm } },
+          { index: 1, sub_type: 'quick_reply', parameters: { type: 'payload', payload: change } },
+        ],
       });
       expect(tpl(1)).toEqual({ templateName: 'visit_reminder', bodyValues: { Name: 'Synthetic' } }); // an ordinary reminder is untouched
+      expect(tpl(2)).toEqual({
+        templateName: 'visit_reminder',
+        headerValues: {
+          mediaUrl: 'https://crm.example.invalid/v1/media-links/token',
+          mediaName: 'image.png',
+        },
+        bodyValues: { Name: 'Synthetic' },
+        buttonValues: [
+          { index: 0, sub_type: 'quick_reply', parameters: { type: 'payload', payload: confirm } },
+          { index: 2, sub_type: 'url', parameters: { type: 'text', text: 'order-1234' } },
+        ],
+      });
       for (const bad of ['', 'x'.repeat(129)])
         await expect(
           ch.send({ attemptId: uuidv7(), to, content: content([bad, change]) }),
@@ -652,7 +683,7 @@ describe('M6-13 the payload goes out with the template: a code of ours per butto
         });
       expect(
         fake.requests.filter((r) => r.method === 'POST' && r.url === '/devapi/messages/whatsapp'),
-      ).toHaveLength(2);
+      ).toHaveLength(3);
     } finally {
       await fake.stop();
     }

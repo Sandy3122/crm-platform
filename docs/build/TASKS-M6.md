@@ -719,6 +719,8 @@ Reviewers: isolation-auditor.
   "button values"). The adapter sends `template.buttonValues` keyed by the button's 1-based position, marked in the
   code as an assumption to confirm on the first real call, and sends it ONLY for a step that asked for the buttons,
   so no ordinary reminder can be refused by a wrong guess.
+  **Corrected 2027-01-02:** Gallabox's published collection shows `buttonValues` as a list of
+  `{ index (0-based), sub_type, parameters }`, and the adapter now sends that shape (see M15, "Template dialog").
 - **Open, needs a migration slot:** the notification types of M6-12 cannot switch the buttons on per type yet (that
   is a column on `platform.notification_type`). Until then confirm-by-reply is used by a tenant workflow or a
   starter draft that sets `reply_buttons: yes`.

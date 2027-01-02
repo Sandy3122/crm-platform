@@ -24,6 +24,7 @@ import {
   type TemplateHeader,
   type TemplateShape,
   type TemplateUnsupported,
+  type TemplateUrlButton,
   variablesIn,
 } from './template-shape.ts';
 import type {
@@ -55,6 +56,7 @@ const MAX_TEXT = 4096; // WhatsApp's own limit for a text message body
 const MAX_CAPTION = 1024; // WhatsApp's own limit for a media caption
 /** WhatsApp's own limit for a quick-reply button payload. */
 const BUTTON_PAYLOAD_MAX = 128;
+const URL_SUFFIX_MAX = 512; // the text that replaces {{1}} in a link button (WhatsApp's whole link stops at 2000)
 
 export interface GallaboxCredentials {
   readonly apiKey: string;
@@ -110,15 +112,18 @@ const PLAIN_BUTTONS: ReadonlySet<string> = new Set(['QUICK_REPLY', 'PHONE_NUMBER
 /**
  * M15-TPL-SEND: a listed template's body, variables and header, from its `components` (Gallabox's template record,
  * Postman collection "List WhatsApp Templates", read 2027-01-02). The variables are read from the body text itself, the
- * names Gallabox keys `bodyValues` by (its `variables` field lists the same names). A template whose send would need
- * more than body values (a media header file, a header variable, a button with a value, a carousel) is marked so staff
- * are told before WhatsApp refuses it. Undefined when the record carries no body.
+ * names Gallabox keys `bodyValues` by (its `variables` field lists the same names). An image, video or document header is
+ * filled with a file at send time (`headerValues`); a link button that ends in a variable is filled with a text
+ * (`buttonValues`, sub_type `url`); both are in the shape. A template whose send would need more than that (a header
+ * variable, another kind of header, a button with another kind of value, a carousel) is marked so staff are told before
+ * WhatsApp refuses it. Undefined when the record carries no body.
  */
 function shapeOf(raw: Obj): TemplateShape | undefined {
   if (!Array.isArray(raw.components)) return undefined;
   let body: string | undefined;
   let header: TemplateHeader = 'none';
   let unsupported: TemplateUnsupported | null = null;
+  const urlButtons: TemplateUrlButton[] = [];
   const mark = (why: TemplateUnsupported) => {
     unsupported ??= why;
   };
@@ -128,18 +133,21 @@ function shapeOf(raw: Obj): TemplateShape | undefined {
     if (type === 'BODY') body = typeof c.text === 'string' ? c.text : body;
     else if (type === 'HEADER') {
       header = HEADER_FORMAT.get((str(c.format) ?? 'TEXT').toUpperCase()) ?? 'other';
-      if (header !== 'text') mark('media_header');
-      else if (typeof c.text === 'string' && variablesIn(c.text).length > 0) mark('header_variable');
+      if (header === 'other') mark('layout');
+      else if (header === 'text' && typeof c.text === 'string' && variablesIn(c.text).length > 0)
+        mark('header_variable');
     } else if (type === 'BUTTONS') {
       const buttons = Array.isArray(c.buttons) ? c.buttons : [];
-      for (const b of buttons) {
+      buttons.forEach((b, index) => {
         const kind = isObj(b) ? (str(b.type) ?? '').toUpperCase() : '';
         const url = isObj(b) && typeof b.url === 'string' ? b.url : '';
-        if (!PLAIN_BUTTONS.has(kind) || variablesIn(url).length > 0) mark('buttons');
-      }
+        const variables = variablesIn(url).length;
+        if (!PLAIN_BUTTONS.has(kind) || variables > 1) mark('buttons');
+        else if (variables === 1) urlButtons.push({ index, url });
+      });
     } else if (type !== 'FOOTER') mark('layout');
   }
-  return makeShape({ body, header, sample: raw.isSystemTemplate === true, unsupported });
+  return makeShape({ body, header, sample: raw.isSystemTemplate === true, unsupported, urlButtons });
 }
 
 const TEMPLATE_STATUS: ReadonlyMap<string, TemplateStatus> = new Map([
@@ -517,15 +525,41 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         const buttons = t.buttonPayloads ?? [];
         if (buttons.some((b) => b.length === 0 || b.length > BUTTON_PAYLOAD_MAX))
           throw new MessagingError('invalid_request');
+        const urls = t.urlButtonValues ?? [];
+        if (
+          urls.some(
+            (u) => u.text.length === 0 || u.text.length > URL_SUFFIX_MAX || !Number.isInteger(u.index),
+          )
+        )
+          throw new MessagingError('invalid_request');
+        // A header file: the same short-lived link and rules as a session media message (`path` above is `mediaUrl` here)
+        const h = t.header;
+        if (h !== undefined && (h.link === undefined || !/^https:\/\//.test(h.link) || h.link.length > 2048))
+          throw new MessagingError('invalid_request');
+        // Gallabox's published shape (Postman collection 17087523/Tzz7QJTJ, "Send WhatsApp Template", read 2027-01-02):
+        // `buttonValues` is a LIST, one entry per button that carries a value: `{ index, sub_type, parameters }`, `index`
+        // the button's 0-based position among all the template's buttons; a quick reply sends
+        // `{ type: 'payload', payload }`, a link button `{ type: 'text', text: <what replaces {{1}}> }`. A header file is
+        // `headerValues: { mediaUrl, mediaName }`.
+        const buttonValues = [
+          ...buttons.map((payload, index) => ({
+            index,
+            sub_type: 'quick_reply',
+            parameters: { type: 'payload', payload },
+          })),
+          ...urls.map((u) => ({
+            index: u.index,
+            sub_type: 'url',
+            parameters: { type: 'text', text: u.text },
+          })),
+        ].sort((a, b) => a.index - b.index);
         whatsapp = {
           type: 'template',
           template: {
             templateName: t.templateName,
+            ...(h !== undefined ? { headerValues: { mediaUrl: h.link, mediaName: h.name } } : {}),
             bodyValues: { ...t.bodyValues },
-            // one entry per quick-reply button, keyed by its 1-based position in the template
-            ...(buttons.length > 0
-              ? { buttonValues: Object.fromEntries(buttons.map((b, i) => [String(i + 1), b])) }
-              : {}),
+            ...(buttonValues.length > 0 ? { buttonValues } : {}),
           },
         };
       }
