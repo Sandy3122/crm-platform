@@ -1855,3 +1855,82 @@ Open follow-ups:
 - The template dialog: the shape of `buttonValues` is not confirmed; the Media and Advanced tabs are not built.
 - UI review points L4 and L9 are not done.
 - Scratch databases `crm_rvc_*` and `crm_test_template_m15cfix` can be dropped.
+
+## M15-L6: Lead log like an API log, with the UTM values shown (owner, 2027-01-02)
+
+Status: built on branch `m15-leadlog-v2` (from `main` @ `1268800c`), not pushed, not in `main`, not deployed · Migration: no ·
+Changes `infra/`: no · API: additive (one new route `POST /v1/lead-log/search`, new optional fields, two new enum values; the
+oasdiff lines wait for the owner, see below).
+
+The owner's words: "Lead logs means it should clearly like this what we are getting and everything. we are tracking the UTM
+params right those should also show properly." Then: show it like the Ledsak "Api Logs" screen, and make it responsive.
+
+What it does, in plain words: the Lead log now lists everything that came in (WhatsApp messages and delivery notices, website
+forms, website tracking visits, server forms, incoming webhooks and Meta leads), newest first, as "All logs (N)". Each row shows
+the type, the date and time ("10 minutes ago"), a status pill with the HTTP code we answered, a one-line response message and a
+View button. Where a UTM source or campaign is known, the row shows it. View opens "Log details": the status pill, a Timestamp card,
+the Message as it arrived (pretty JSON that scrolls inside its own box), Where it came from (all five UTM values, the ad ids and
+names, landing page and referrer, which click ids came), Where each field went, and the Updates timeline ("Step 1 of 3", each
+with its job id and tries). On a phone the rows become cards, the filters fold behind a Filters button, and the details fill the
+screen; from a tablet up the details are a 44rem side sheet.
+
+The gap, measured first:
+1. The list never showed UTM values.
+2. **The real UTM cause:** the detail of an incoming-webhook entry that did not make a lead never read its attribution, so "What
+   arrived" showed `utm_source` but "Where it came from" said none. Fix: `webhookTracking` in `src/platform/inbound/lead-log.ts`
+   reads the kept body (`readLeadSourceBody`, the form map, `splitDelivery(...).visit`) and builds the attribution for the list and
+   the detail.
+3. `attributionOfVisit` let the latest touch override the first, unlike the lead's own first touch. Now the first touch wins.
+4. A made lead's attribution shows only to a viewer who may see the lead (unchanged, by design, PADR-106).
+5. Wording: a tracking visit showed as "Placed" and `no_mapping` fell to the general text. Fixed.
+
+Choices made (the owner could not be reached; each is the safe default):
+- Every incoming item is shown by default. The Result filter narrows it (new result `no_lead`: "Received, no lead needed", for a
+  WhatsApp message or notice that was processed and a tracking visit). No "show all" switch.
+- Website tracking = the site visits (`inbound.whatsapp_site_visit`, kept 7 days). The WhatsApp taps are left out: they have no id
+  column and their hash must never go into an address.
+- The HTTP code is the fixed answer of each door (website form, webhook and server form 202; Meta and WhatsApp 200; a tracking
+  visit 204; refusals 400, 401, 403, 413, 429), not a stored value.
+- The list row's preview shows field NAMES, ids and the landing page only, never a value (the PADR-106 list promise). Values are in
+  the detail, field by field, with a restricted field, a click id, a visitor id, a secret or a link shown as `[hidden]`.
+- A WhatsApp message's text shows only to a viewer who may read message bodies at every Location (`messageBodiesEverywhere`,
+  the one list `MESSAGE_BODY_PERMISSIONS`); others see "hidden". An erased message says so. Secret-named keys and URLs are hidden.
+- Search: the text goes in the body of `POST /v1/lead-log/search` (2 to 100 characters), never in the address, the query key or
+  the log; non-personal filters stay in the address. A phone number or a name is found through the one search layer
+  (`findCandidates`, `inquirySearchEntity`) and then only the leads the viewer may see; campaign and source text through
+  `leadIdsByTracking`. The answer is `no-store`.
+- Pages: 25 rows a page over the cursor, "Showing 1 to 25 of N", Previous / Page n / Next. The total is on the first page.
+- `SheetContent` and `FormSheet` take an optional `wide` (full width on a phone, `min(44rem, 100%)` from `md` up). A wide
+  `FormSheet` has a close button (X) at the top end, as the owner asked ("There should be a cancel button at the top right
+  corner"); focus goes back to the View button. Close at the bottom and Escape still work.
+
+Files: `src/platform/inbound/lead-log.ts`, `src/modules/inquiry/lead-log-read.ts`, `src/modules/inquiry/index.ts`,
+`src/modules/integration/lead-log-routes.ts`, `api/openapi.yaml`, the two generated type files,
+`apps/web/src/screens/settings/lead-log*.ts(x)`, `apps/web/src/components/ui/sheet.tsx`, `apps/web/src/records/form-sheet.tsx`,
+`apps/web/src/api/client.ts`, `apps/web/build/message-codes.json`.
+
+Tests (synthetic data, real PostgreSQL 18), in `test/lead-log-api.test.ts`: the search keeps another business's entries out and
+answers 403 without `integrations.view`; the search text is never in the log and the list reads no search text from its address;
+a WhatsApp message's text shows only with a body permission and a token in it never shows. `test/stage-06-contract.test.ts`: the
+search route is a read without an idempotency key, like `/v1/conversations/search`. Command:
+`npx vitest run test/lead-log-api.test.ts test/lead-log-gaps.test.ts test/stage-06-contract.test.ts` (run: 3 files passed), and
+the web `npx vitest run src/screens/settings src/records/words.test.ts` (248 passed).
+Checks: biome, typecheck, boundaries, `check:repo`, gitleaks on the changed files: green. Web build: all chunks 756.95 of 760 kB
+(not raised), first load 93.8 of 170 kB.
+Screenshots (local, git-ignored): `apps/web/screenshots/leadlog-v2/after-*.png` at 375, 768 and 1440 px and one right-to-left.
+
+Owner:
+- Approve the oasdiff lines. The check finds 4 errors, all `response-property-enum-value-added` (`no_lead` and
+  `website_tracking` on the list and the detail). Adding ignore lines for them was refused by the agent's safety check, and the
+  10 added optional-property lines in `api/oasdiff-ignore.txt` are left uncommitted in the worktree for the owner.
+- `npm run api:changelog` after the approval.
+
+Follow-ups:
+- Search does not read the kept webhook bodies (a word that only came in a webhook's body is not found).
+- WhatsApp taps are not in the log (no id column).
+- An index on all inbox rows `(tenant_id, received_at desc, id desc)`: the partial `inbox_lead_log` index no longer covers the
+  WhatsApp rows. A migration, only if measured.
+- The total counts attempts, not the refused count rows.
+- A history per try is not kept: the timeline shows the work items and their last try only.
+- Reviewers due: `isolation-auditor` (the search route and the union with site visits), `ui-reviewer` (with the screenshots).
+

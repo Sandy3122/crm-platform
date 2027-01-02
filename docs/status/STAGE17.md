@@ -891,6 +891,12 @@ Reviews: isolation audits and UI reviews of both groups done and fixed on the br
 Next: merge into `m15-delete`, the GitHub run on PR #368, deploy with the migrate task.
 Open: the owner adds `ai.reply_log` to `NO_UPDATE` in `tools/checks/db-catalog.ts`; the export does not carry the AI set-up or the "Sent by AI" marks yet (a restore loses them); the template dialog's `buttonValues` shape is unconfirmed and its Media and Advanced tabs are not built; UI review points L4 and L9; scratch databases `crm_rvc_*` and `crm_test_template_m15cfix` can be dropped. Details: `docs/build/TASKS-M15.md`, the M15-IX sections.
 
+**2027-01-02, M15-L6 Lead log like an API log, on branch `m15-leadlog-v2` (from `main` @ `1268800c`; not pushed, not deployed, no migration):**
+every incoming item is listed ("All logs (N)"): WhatsApp messages and notices, website forms, tracking visits, server forms, webhooks and Meta leads, with the HTTP code we answered, a one-line preview of field names and ids, and the UTM source and campaign.
+"Log details" shows the timestamp, the message as it arrived (values field by field, secrets, click ids and links hidden; WhatsApp text only with a body permission), where it came from (all five UTM values, ad ids and names, landing page, referrer), where each field went, and the updates timeline with job ids.
+The real UTM cause: an incoming webhook that made no lead never read its attribution (fixed; the first touch now wins). Search by phone, name, campaign or id goes in a POST body (`/v1/lead-log/search`), never the address. Responsive: cards on a phone, a 44rem sheet wider up.
+Tests: `test/lead-log-api.test.ts` (search isolation and 403, search text not logged, WhatsApp body hidden), `test/stage-06-contract.test.ts`; bundle 756.95 of 760 kB. Owner: the 4 oasdiff enum lines (`no_lead`, `website_tracking`) and the uncommitted `api/oasdiff-ignore.txt`. Details: `docs/build/TASKS-M15.md`, M15-L6.
+
 ## Environment notes
 
 - The Stage 17 workspace could not reach Docker Hub, Quay, Maven Central or nodejs.org; it ran PostgreSQL 18.4 from
