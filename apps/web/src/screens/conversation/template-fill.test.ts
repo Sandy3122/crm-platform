@@ -3,8 +3,8 @@ import {
   fillBody,
   fillLink,
   headerFileProblem,
+  headerFileWarns,
   headerKindOf,
-  missingLinks,
   missingValues,
   prefill,
 } from './template-fill';
@@ -46,14 +46,18 @@ describe('the header file and the link buttons of a template', () => {
     expect(headerFileProblem('image', { type: 'application/pdf', size: mb })).toBe('wrong_type');
     expect(headerFileProblem('image', { type: 'image/png', size: 6 * mb })).toBe('too_big');
     expect(headerFileProblem('video', { type: 'video/mp4', size: 15 * mb })).toBeNull();
-    expect(headerFileProblem('document', { type: 'text/plain', size: mb })).toBe('wrong_type');
+    expect(headerFileProblem('document', { type: 'image/png', size: mb })).toBe('wrong_type');
+    expect(headerFileProblem('document', { type: 'application/msword', size: mb })).toBeNull();
+    expect(headerFileWarns('document', { type: 'application/msword' })).toBe(true); // allowed, but warned about
+    expect(headerFileWarns('document', { type: 'application/pdf' })).toBe(false);
     expect(headerFileProblem('document', { type: 'application/pdf', size: 0 })).toBe('empty');
   });
 
   it('shows the link as it will be, and names the buttons still without text', () => {
     const url = 'https://example.invalid/visit/{{1}}';
     expect(fillLink(url, ' abc ')).toBe('https://example.invalid/visit/abc');
+    // special characters are percent-encoded, as Meta asks for a link button's value
+    expect(fillLink(url, 'a b/c?d#e')).toBe('https://example.invalid/visit/a%20b%2Fc%3Fd%23e');
     expect(fillLink(url, '  ')).toBe(url);
-    expect(missingLinks([{ index: 1 }, { index: 3 }], { 1: 'x', 3: ' ' })).toEqual([3]);
   });
 });

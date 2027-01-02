@@ -84,14 +84,23 @@ export const headerKindOf = (template: { header?: string; unsupported?: string }
     ? template.header
     : null;
 
-/**
- * What WhatsApp takes in each kind of header (the API answers `header_type` for anything else): a photo as JPEG or PNG, a video
- * as MP4 or 3GPP, a document as PDF only.
- */
+/** The document types the inbox's upload takes (the server decides). A PDF is the safe choice for a template header. */
+const DOCUMENT_TYPES = [
+  'application/pdf',
+  'text/plain',
+  'application/msword',
+  'application/vnd.ms-excel',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+];
+
+/** What the file picker and the quick check take in each kind of header: the kinds the inbox's own upload takes. */
 export const HEADER_TYPES: Readonly<Record<HeaderKind, readonly string[]>> = {
   image: ['image/jpeg', 'image/png'],
   video: ['video/mp4', 'video/3gpp'],
-  document: ['application/pdf'],
+  document: DOCUMENT_TYPES,
 };
 
 /** Why a file cannot be the header file, as a code, or null when it may be tried (the type is checked again by the server). */
@@ -105,14 +114,15 @@ export function headerFileProblem(
   return file.size > (kind === 'image' ? 5 : 16) * 1024 * 1024 ? 'too_big' : null;
 }
 
+/** A document that is not a PDF is allowed but warned about: whether Meta accepts another type there is not confirmed (PADR-112). */
+export const headerFileWarns = (kind: HeaderKind, file: { type: string }): boolean =>
+  kind === 'document' && file.type !== 'application/pdf';
+
+/** The typed text as it goes in the address: special characters percent-encoded, as Meta asks for a link button's value. */
+export const linkEnding = (text: string): string => encodeURIComponent(text.trim());
+/** The longest ending the API takes (after encoding). */
+export const LINK_ENDING_MAX = 512;
+
 /** A link button's address with its variable replaced by the typed text; it stays `{{1}}` while nothing is typed. */
 export const fillLink = (url: string, text: string): string =>
-  text.trim() === '' ? url : url.replace(VARIABLE, () => text.trim());
-
-/** The link buttons (by index) that still have no text. */
-export function missingLinks(
-  buttons: readonly { index: number }[],
-  values: Readonly<Record<number, string>>,
-): number[] {
-  return buttons.filter((b) => (values[b.index] ?? '').trim() === '').map((b) => b.index);
-}
+  text.trim() === '' ? url : url.replace(VARIABLE, () => linkEnding(text));

@@ -129,13 +129,8 @@ export function refusalWords(error: unknown, opts: { detached?: boolean } = {}):
       );
     case 'template_not_supported':
       return t(
-        'inbox.refusal.template_not_supported',
+        'inbox.refusal.templateNotSupported',
         'This template needs values this screen cannot fill yet. Pick another.',
-      );
-    case 'header_type':
-      return t(
-        'inbox.refusal.header_type',
-        "This file does not fit the template's header. Choose a photo, a video or a PDF, as the template asks.",
       );
     case 'template_not_sendable':
       return t(
