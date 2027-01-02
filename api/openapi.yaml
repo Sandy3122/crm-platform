@@ -3955,9 +3955,12 @@ paths:
         `unsupported` is set is refused with `template_name`/`template_not_supported`. A template with an image, video
         or document `header` needs `attachment_id` (the header file: 400 `attachment_id`/`required` without it,
         `not_needed` for a template with no such header, `template_not_read` for a template the sync has not read,
-        `header_type` for a file of another kind, or a document that is not a PDF); a template with a link button that
-        ends in a variable (`url_buttons`) needs `button_values` with a non-empty text for each of them (one `errors[]`
-        entry `button_values.<index>`/`required` per missing one). The thread then records the
+        `header_type` for a file of another kind than the header names; a document that is not a PDF is not refused);
+        a template with a link button that ends in a variable (`url_buttons`) needs `button_values` with a non-empty
+        text for each of them (one `errors[]` entry `button_values.<index>`/`required` per missing one). The text may
+        not hold a space, a control character or a backslash, and the button's whole address must keep the template's
+        own origin, or the entry is `button_values.<index>`/`invalid` (the text is never repeated); a text with special
+        characters is percent-encoded by the caller, as Meta asks. The thread then records the
         template's text with the values filled in, and a thread that nobody and no team has is given to the staff
         member who sent the template.
         A reply leaves only from the connection the person wrote to: when the thread's Location is served by another
@@ -20247,6 +20250,7 @@ components:
                   properties:
                     index: { type: integer, minimum: 0, maximum: 9, description: The button's 0-based position among all the template's buttons. }
                     url: { type: string, maxLength: 2000, description: The button's address as the template holds it. }
+                    text: { type: string, maxLength: 100, description: The button's own label, the business's own text. Omitted when the template's record has none. }
               sample:
                 type: boolean
                 description: A sample template the provider made, not the business. Given with `body`.

@@ -52,7 +52,7 @@ import { normalizePhone } from '../../platform/locale/index.ts';
 import { type Delivery, deliveryOf, deliveryStatusesOf } from '../../platform/messaging/delivery.ts';
 import type { SendPath } from '../../platform/messaging/send.ts';
 import { fillTemplate, missingVariables } from '../../platform/messaging/template-shape.ts';
-import type { OutboundContent, OutboundMediaKind } from '../../platform/messaging/types.ts';
+import type { OutboundContent } from '../../platform/messaging/types.ts';
 import {
   type Grants,
   loadGrants,
@@ -309,6 +309,24 @@ const emptyBody = (body: unknown): null => {
 const REPLY_TEXT_MAX = 4096;
 /** WhatsApp's limit for the words under a photo, video or file */
 const CAPTION_MAX = 1024;
+const LINK_VARIABLE = /\{\{\s*[^{}]+?\s*\}\}/;
+
+/**
+ * Whether a link button's ending is safe: no whitespace, control character or backslash, and the whole address (the template's
+ * own address with `{{1}}` replaced) has the same origin as the address with a plain letter there, so an ending can never turn
+ * the link to another site (`@host`, `.other.example`, `//host`).
+ */
+export function linkEndingOk(address: string, text: string): boolean {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
+  if (/[\s\u0000-\u001f\u007f\\]/.test(text)) return false;
+  try {
+    const known = new URL(address.replace(LINK_VARIABLE, 'x')).origin;
+    return known !== 'null' && new URL(address.replace(LINK_VARIABLE, () => text)).origin === known;
+  } catch {
+    return false;
+  }
+}
+
 /** The name a template's header file goes by (the staff member's own file name is never read by the API) */
 const HEADER_FILE_NAME: Readonly<Record<string, string>> = {
   'image/jpeg': 'image.jpg',
@@ -1554,6 +1572,13 @@ export function registerConversationRoutes(
               throw new ProblemError('bad_request', {
                 errors: lacking.map((u) => ({ field: `button_values.${u.index}`, code: 'required' })),
               });
+            // a link in the business's name must not point somewhere else: the text may not carry a space, a control character
+            // or a backslash, and the full address keeps the template's own origin. The text is never named in the refusal.
+            const wrong = shape.urlButtons.filter((u) => !linkEndingOk(u.url, given2.get(u.index) as string));
+            if (wrong.length > 0)
+              throw new ProblemError('bad_request', {
+                errors: wrong.map((u) => ({ field: `button_values.${u.index}`, code: 'invalid' })),
+              });
             urlButtonValues = shape.urlButtons.map((u) => ({
               index: u.index,
               text: given2.get(u.index) as string,
@@ -1571,14 +1596,9 @@ export function registerConversationRoutes(
             })
           : undefined;
         if (file?.kind === 'audio' && b.text !== undefined) bad('text', 'caption_not_allowed');
-        // WhatsApp takes a photo (JPEG or PNG), a video (MP4 or 3GPP) or a PDF as a template's header, of the kind the
-        // template names; the upload route already holds the first two lists, so only the PDF rule is added here
-        if (
-          file !== undefined &&
-          isTemplate &&
-          (file.kind !== headerKind || (file.kind === 'document' && file.mime !== 'application/pdf'))
-        )
-          bad('attachment_id', 'header_type');
+        // the file must be of the kind the template's header names (the upload route holds the type lists); a document
+        // that is not a PDF is only warned about by the screen, not refused (PADR-112 point 5)
+        if (file !== undefined && isTemplate && file.kind !== headerKind) bad('attachment_id', 'header_type');
         const content: OutboundContent =
           plainFile && file
             ? {
@@ -1692,7 +1712,11 @@ export function registerConversationRoutes(
                       type: 'array',
                       items: {
                         type: 'object',
-                        properties: { index: { type: 'integer' }, url: { type: 'string' } },
+                        properties: {
+                          index: { type: 'integer' },
+                          url: { type: 'string' },
+                          text: { type: 'string' },
+                        },
                       },
                     },
                   },
@@ -1722,7 +1746,13 @@ export function registerConversationRoutes(
                   sample: r.shape.sample,
                   ...(r.shape.unsupported !== null ? { unsupported: r.shape.unsupported } : {}),
                   ...(r.shape.urlButtons.length > 0
-                    ? { url_buttons: r.shape.urlButtons.map((u) => ({ index: u.index, url: u.url })) }
+                    ? {
+                        url_buttons: r.shape.urlButtons.map((u) => ({
+                          index: u.index,
+                          url: u.url,
+                          ...(u.text !== undefined ? { text: u.text } : {}),
+                        })),
+                      }
                     : {}),
                 }
               : {}),
