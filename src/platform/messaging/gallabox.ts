@@ -124,6 +124,7 @@ function shapeOf(raw: Obj): TemplateShape | undefined {
   let header: TemplateHeader = 'none';
   let unsupported: TemplateUnsupported | null = null;
   const urlButtons: TemplateUrlButton[] = [];
+  const quickReplies: number[] = [];
   const mark = (why: TemplateUnsupported) => {
     unsupported ??= why;
   };
@@ -143,11 +144,21 @@ function shapeOf(raw: Obj): TemplateShape | undefined {
         const url = isObj(b) && typeof b.url === 'string' ? b.url : '';
         const variables = variablesIn(url).length;
         if (!PLAIN_BUTTONS.has(kind) || variables > 1) mark('buttons');
-        else if (variables === 1) urlButtons.push({ index, url });
+        else if (variables === 1) {
+          const label = isObj(b) ? str(b.text) : undefined;
+          urlButtons.push({ index, url, ...(label !== undefined ? { text: label.slice(0, 100) } : {}) });
+        } else if (kind === 'QUICK_REPLY') quickReplies.push(index);
       });
     } else if (type !== 'FOOTER') mark('layout');
   }
-  return makeShape({ body, header, sample: raw.isSystemTemplate === true, unsupported, urlButtons });
+  return makeShape({
+    body,
+    header,
+    sample: raw.isSystemTemplate === true,
+    unsupported,
+    urlButtons,
+    quickReplies,
+  });
 }
 
 const TEMPLATE_STATUS: ReadonlyMap<string, TemplateStatus> = new Map([
@@ -541,9 +552,19 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
         // the button's 0-based position among all the template's buttons; a quick reply sends
         // `{ type: 'payload', payload }`, a link button `{ type: 'text', text: <what replaces {{1}}> }`. A header file is
         // `headerValues: { mediaUrl, mediaName }`.
+        // The n-th code goes on the template's n-th quick-reply button, at the position the template's own record gave (a link
+        // button may come first). Without those positions, or with fewer than codes, NO code is sent: a code is never put on
+        // a button by guess, and the buttons still work as the template made them.
+        const where = t.quickReplyIndexes;
+        const placed =
+          where !== undefined &&
+          where.length >= buttons.length &&
+          where.every((i) => Number.isInteger(i) && i >= 0)
+            ? buttons
+            : [];
         const buttonValues = [
-          ...buttons.map((payload, index) => ({
-            index,
+          ...placed.map((payload, n) => ({
+            index: (where as readonly number[])[n] as number,
             sub_type: 'quick_reply',
             parameters: { type: 'payload', payload },
           })),
@@ -553,6 +574,9 @@ export function createGallaboxChannel(opts: GallaboxOptions): MessagingChannel {
             parameters: { type: 'text', text: u.text },
           })),
         ].sort((a, b) => a.index - b.index);
+        // one value per button: two entries for the same position would be an ambiguous send
+        if (new Set(buttonValues.map((b) => b.index)).size !== buttonValues.length)
+          throw new MessagingError('invalid_request');
         whatsapp = {
           type: 'template',
           template: {

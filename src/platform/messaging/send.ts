@@ -69,6 +69,7 @@ import {
   canSendTemplate,
   getConversation,
   getTemplate,
+  sendableTemplateShape,
   isWindowOpen,
   saidStop,
   saidStopAnywhere,
@@ -624,7 +625,8 @@ const validContent = (c: OutboundContent): boolean => {
     typeof c.language === 'string' &&
     c.language.length > 0 &&
     headerOk &&
-    urlsOk
+    urlsOk &&
+    c.quickReplyIndexes === undefined // set at delivery only, from the template's own record
   );
 };
 
@@ -1538,14 +1540,26 @@ async function runSend(deps: SendDeps, counter: Counter, ctx: WorkContext): Prom
         if (!deps.mediaLinks) return fail('media_link_unavailable');
         const link = await deps.mediaLinks.mint(tx, { fileKey: content.fileKey, mime: content.mimeType });
         content = { ...content, link };
-      } else if (content.kind === 'template' && content.header) {
+      } else if (content.kind === 'template') {
         // the same for a template's header file: the link exists for the one call only
-        if (!deps.mediaLinks) return fail('media_link_unavailable');
-        const link = await deps.mediaLinks.mint(tx, {
-          fileKey: content.header.fileKey,
-          mime: content.header.mimeType,
-        });
-        content = { ...content, header: { ...content.header, link } };
+        if (content.header) {
+          if (!deps.mediaLinks) return fail('media_link_unavailable');
+          const link = await deps.mediaLinks.mint(tx, {
+            fileKey: content.header.fileKey,
+            mime: content.header.mimeType,
+          });
+          content = { ...content, header: { ...content.header, link } };
+        }
+        // the codes of a booking reply go on the template's real quick-reply positions (its own record, read now), or nowhere
+        if (content.buttonPayloads !== undefined) {
+          const at = (
+            await sendableTemplateShape(tx, a.connection_id, content.templateName, content.language)
+          )?.quickReplies;
+          content =
+            at !== undefined && at.length >= content.buttonPayloads.length
+              ? { ...content, quickReplyIndexes: at.slice(0, content.buttonPayloads.length) }
+              : { ...content, quickReplyIndexes: undefined };
+        }
       }
       await tx.db
         .updateTable('inbound.message_attempt')
