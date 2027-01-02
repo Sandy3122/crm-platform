@@ -37,6 +37,7 @@ import {
 } from '../modules/inquiry/index.ts';
 import { integrationExportSources, integrationRestoreSinks } from '../modules/integration/index.ts';
 import { taskExportSources, taskRestoreSinks } from '../modules/task/index.ts';
+import { aiExportSources, aiRestoreSinks } from '../platform/ai/export-sources.ts';
 import {
   automationExportSources,
   automationRestoreSinksWith,
@@ -115,6 +116,8 @@ export const EXPORT_SOURCES: readonly ExportSource[] = [
   ...moneyExportSources,
   // M16-11b (format 14)
   ...adResultExportSources,
+  // M15-IX group C (format 19): the AI set-up, never a key
+  ...aiExportSources,
 ];
 
 /**
@@ -137,6 +140,7 @@ export const RESTORE_SINKS: readonly RestoreSink[] = [
   ...integrationRestoreSinks,
   ...moneyRestoreSinks,
   ...adResultRestoreSinks,
+  ...aiRestoreSinks,
 ];
 
 /**

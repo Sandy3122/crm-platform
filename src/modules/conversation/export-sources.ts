@@ -1,10 +1,14 @@
 // The Conversation module's entity types in the tenant export (M11-11, M12-04; PADR-030): threads, the messages on them,
 // the advert each one came from and the website visit joined to it (M16-06). The provider's message ids do not go out. Pictures and voice notes were never downloaded,
 // so there is no file to export: their message goes out without a text.
+// M15-IX group B (format 19): staff's internal notes, whom they mentioned, and the quick replies; group C: the "Sent by AI" mark
+// of a message. A staff upload not sent yet and the links a provider fetches files through stay out (NOT_CLINIC_RECORDS).
 import { sql } from '../../platform/db/index.ts';
 import { type ExportSource, tableSource } from '../../platform/export/index.ts';
 import { threadOwners } from '../../platform/messaging/export-threads.ts';
 import {
+  changedSince,
+  keepingOut,
   type LoadCtx,
   type OwnersOf,
   type RestoreSink,
@@ -60,12 +64,55 @@ export const conversationExportSources: readonly ExportSource[] = [
   tableSource({
     entity: 'messages',
     table: 'conversation.message_stub',
-    columns: ['id', 'conversation_id', 'direction', 'body', 'sent_at', 'created_at', 'attempt_id'],
+    // M15-IX group C (format 19): `sent_by_ai`; an older export loads its messages unmarked
+    columns: [
+      'id',
+      'conversation_id',
+      'direction',
+      'body',
+      'sent_at',
+      'created_at',
+      'attempt_id',
+      'sent_by_ai',
+    ],
+  }),
+  // M15-IX group B (format 19): a note's text is staff's words about a customer, like a message body: in the export, never in a
+  // log, the feed or the audit. A deleted note goes out as it is in the table (no text, marked deleted)
+  tableSource({
+    entity: 'conversation_notes',
+    table: 'conversation.note',
+    columns: [
+      'id',
+      'conversation_id',
+      'author_membership_id',
+      'body',
+      'created_at',
+      'edited_at',
+      'deleted_at',
+    ],
+  }),
+  tableSource({
+    entity: 'conversation_note_mentions',
+    table: 'conversation.note_mention',
+    columns: ['note_id', 'membership_id', 'conversation_id', 'created_at', 'read_at'],
+    key: [
+      { column: 'note_id', type: 'uuid' },
+      { column: 'membership_id', type: 'uuid' },
+    ],
+  }),
+  tableSource({
+    entity: 'quick_replies',
+    table: 'conversation.quick_reply',
+    columns: ['id', 'location_id', 'shortcut', 'body', 'created_by', 'version', 'created_at', 'updated_at'],
   }),
 ];
 
 const src = (entity: string) => sourceOf(conversationExportSources, entity);
 const THREAD = 'conversation.conversation';
+const MEMBERSHIP = 'iam.membership';
+/** never onto a thread an erasure emptied (its notes lost their text and their mentions with the person) */
+const threadNotEmptied = sql<boolean>`exists (select 1 from conversation.conversation p
+  where p.id = r.conversation_id and p.identity_state <> 'detached')`;
 
 /** The earlier of two exported times: a message written before an erasure and stored after it is an old one. */
 const earlier = (a: unknown, b: unknown): unknown =>
@@ -105,7 +152,83 @@ const messages = tableSink(src('messages'), {
   requires: [{ column: 'conversation_id', table: THREAD }],
 });
 
+/** Whose a note or a mention is: its thread's, at the time it was written (a note written after an erasure is a new one). */
+const ownersByOwnTime = (exportRows: LoadCtx['exportRows']): OwnersOf => {
+  const ownersOf = threadOwners(exportRows);
+  return (row) => {
+    const { createdAt, ...o } = ownersOf(row.conversation_id);
+    return { ...o, at: row.created_at ?? createdAt };
+  };
+};
+
+/**
+ * M15-IX group B: staff's notes. They name their author (never empty), so they load in an in-place restore only: on a move the
+ * people are invited again and the old clinic's notes stay behind, as saved views do. A note that is live wins (its edit or its
+ * deletion since the export stays), and never onto a thread an erasure emptied.
+ */
+const notes = tableSink(src('conversation_notes'), {
+  stage: 6,
+  inPlaceOnly: true,
+  requires: [
+    { column: 'conversation_id', table: THREAD },
+    { column: 'author_membership_id', table: MEMBERSHIP },
+  ],
+  where: threadNotEmptied,
+});
+
+/**
+ * Who a note named. Only onto a note that is live now (deleting a note takes its mentions away) and for a person whose
+ * Membership is active (a Membership that ends keeps no mentions, PADR-039). In place only, as the notes.
+ */
+const mentions = tableSink(src('conversation_note_mentions'), {
+  stage: 7,
+  inPlaceOnly: true,
+  requires: [
+    { column: 'note_id', table: 'conversation.note' },
+    { column: 'membership_id', table: MEMBERSHIP },
+    { column: 'conversation_id', table: THREAD },
+  ],
+  where: sql<boolean>`${threadNotEmptied}
+    and exists (select 1 from conversation.note n where n.id = r.note_id and n.deleted_at is null)
+    and exists (select 1 from iam.membership m where m.id = r.membership_id and m.status = 'active')`,
+});
+
+/**
+ * M15-IX group B: the quick replies, set-up with a natural key (a shortcut per Location): one the business has under the same
+ * shortcut now wins. A reply deleted since the export stays deleted. On a move the maker is not carried.
+ */
+function quickReplySink(): RestoreSink {
+  const source = src('quick_replies');
+  return keepingOut(
+    tableSink(source, {
+      stage: 1,
+      skipAnyConflict: true,
+      requires: [
+        { column: 'location_id', table: 'platform.location' },
+        { column: 'created_by', table: MEMBERSHIP },
+      ],
+      clearOnMove: ['created_by'],
+    }),
+    source,
+    {
+      async keepOut(tx, rows, ctx) {
+        const deleted = await changedSince(
+          tx,
+          ctx,
+          'quick_reply',
+          rows.map((r) => String(r.id)),
+          'inbox.quick_reply_deleted',
+        );
+        return (r) => deleted.has(String(r.id));
+      },
+    },
+  );
+}
+
 export const conversationRestoreSinks: readonly RestoreSink[] = [
+  { ...notes, owners: ownersByOwnTime },
+  { ...mentions, owners: ownersByOwnTime },
+  quickReplySink(),
   {
     ...threads,
     owners: ownersByThread('id'),
@@ -155,6 +278,8 @@ export const conversationRestoreSinks: readonly RestoreSink[] = [
           ...r,
           body: emptied.has(String(r.conversation_id)) ? null : r.body,
           attempt_id: attempts.has(String(r.attempt_id)) ? r.attempt_id : null,
+          // an export before format 19 does not hold the mark
+          sent_by_ai: r.sent_by_ai ?? false,
         })),
         ctx,
       );
