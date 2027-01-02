@@ -29,6 +29,7 @@ import type { Pipeline, PipelineContext } from '../../platform/http/auth.ts';
 import { ProblemError } from '../../platform/http/problems.ts';
 import type { RateLimiter } from '../../platform/http/rate-limit.ts';
 import {
+  checkLeadLogQuery,
   dismissLeadLogEntry,
   LEAD_LOG_DAYS,
   type LeadLogActor,
@@ -338,6 +339,14 @@ export function registerLeadLogRoutes(
       const t = text.trim();
       if (t.length < 2 || t.length > 100)
         throw new ProblemError('bad_request', { errors: [{ field: 'q', code: 'invalid' }] });
+      // every filter is checked before any person is looked for (a bad filter spends no person search)
+      checkLeadLogQuery({
+        sourceKind: q.source_kind,
+        sourceId: q.source_id,
+        result: q.result,
+        cursor: q.cursor,
+        limit,
+      });
       const since = searchSince(q, now);
       search = { text: t, leadIds: await leadsFound(p, grants, t, since) };
     }
@@ -414,7 +423,8 @@ export function registerLeadLogRoutes(
         const d =
           (await readLeadLogEntry(p.tx, req.params.id.toLowerCase(), clock.now(), {
             messageBodies: messageBodiesEverywhere(grants),
-            contacts: grants.hasAny('contacts.view'),
+            // a WhatsApp message has no Location: its people only for a business-wide contacts.view (like messageBodiesEverywhere)
+            contacts: grants.has('contacts.view'),
           })) ?? notFound();
         const visible = await visibleLeads(p, grants, [d.entry]);
         const manage = await p.access.can(MANAGE);

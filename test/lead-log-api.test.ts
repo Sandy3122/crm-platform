@@ -332,6 +332,27 @@ describe('a WhatsApp message (M15-L6)', () => {
     const withContacts = (await A.as(['integrations.view', 'health_data.view', 'contacts.view'])).cookie;
     expect((await r.call(withContacts, 'GET', `${LOG}/${id}`)).text).toContain('971500009876');
   });
+
+  it('contacts.view at one Location does not show the people of a message, which has no Location', async () => {
+    const id = await whatsappEntry(A, {
+      whatsapp: {
+        type: 'text',
+        text: { body: 'Synthetic hello' },
+        from: '971500004321',
+        wa_id: '971500004321',
+      },
+    });
+    const oneLocation = (
+      await A.as(['integrations.view', 'health_data.view'], {
+        at: { locationId: A.w.locationId, perms: ['contacts.view'] },
+      })
+    ).cookie;
+    const seen = await r.call(oneLocation, 'GET', `${LOG}/${id}`);
+    expect(seen.status, seen.text).toBe(200);
+    expect(seen.json.payload.state).toBe('shown');
+    expect(seen.text).toContain('Synthetic hello');
+    expect(seen.text).not.toContain('971500004321');
+  });
 });
 
 describe('another business, every type (M15-L6)', () => {
