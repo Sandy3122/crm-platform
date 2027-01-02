@@ -90,13 +90,15 @@ export function FormSheet({
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      isDismissable={false}
+      // a form never closes by a click outside it (typed work would be lost); a wide reading sheet does
+      isDismissable={wide && !escapeDisabled}
       isKeyboardDismissDisabled={escapeDisabled}
       wide={wide}
-      className="w-full"
+      // wide: the header stays at the top and only the body scrolls, so the last section and its buttons are always reachable
+      className={wide ? 'w-full overflow-hidden' : 'w-full'}
     >
       {wide ? (
-        <SheetHeader className="flex-row items-start justify-between gap-3">
+        <SheetHeader className="shrink-0 flex-row items-start justify-between gap-3 border-b border-[var(--color-line)] pb-4">
           <div className="flex min-w-0 flex-col gap-1.5">
             <SheetTitle>{title}</SheetTitle>
             {description ? <SheetDescription>{description}</SheetDescription> : null}
@@ -114,7 +116,13 @@ export function FormSheet({
           {description ? <SheetDescription>{description}</SheetDescription> : null}
         </SheetHeader>
       )}
-      <Suspense fallback={<FormSkeleton fields={fields} />}>{open ? children : null}</Suspense>
+      {wide ? (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-sheet-body>
+          <Suspense fallback={<FormSkeleton fields={fields} />}>{open ? children : null}</Suspense>
+        </div>
+      ) : (
+        <Suspense fallback={<FormSkeleton fields={fields} />}>{open ? children : null}</Suspense>
+      )}
     </SheetContent>
   );
 }
