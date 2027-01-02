@@ -1,5 +1,5 @@
 // The schema gate of the inbox's assignment features (M15-IX group A, schema 114): teams, the team of a chat, pins, chat tags
-// and automatic sharing. A rolling deploy runs this build on an older schema too (SUPPORTED_SCHEMA.min 108), so nothing reads
+// and automatic sharing. SUPPORTED_SCHEMA.min is 116 now (M15-FU-EXPORT); the gate stays from when it was 108, so nothing reads
 // or writes those tables or the column before this answers yes; the new routes answer 503 schema_out_of_range below it.
 import { sql, type TenantTx } from '../../platform/db/index.ts';
 import { ProblemError } from '../../platform/http/problems.ts';

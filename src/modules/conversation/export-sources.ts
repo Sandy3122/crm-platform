@@ -12,6 +12,7 @@ import {
   type LoadCtx,
   type OwnersOf,
   type RestoreSink,
+  ROLE_RESTORED_ACTION,
   sourceOf,
   tableSink,
 } from '../../platform/restore/index.ts';
@@ -178,9 +179,10 @@ const notes = tableSink(src('conversation_notes'), {
 
 /**
  * Who a note named. Only onto a note that is live now (deleting a note takes its mentions away) and for a person whose
- * Membership is active (a Membership that ends keeps no mentions, PADR-039). In place only, as the notes.
+ * Membership is active (a Membership that ends keeps no mentions, PADR-039). In place only, as the notes. `mentionSink` also
+ * keeps out the mentions of a person whose Membership changed after the export (see there).
  */
-const mentions = tableSink(src('conversation_note_mentions'), {
+const mentionWriter = tableSink(src('conversation_note_mentions'), {
   stage: 7,
   inPlaceOnly: true,
   requires: [
@@ -192,6 +194,29 @@ const mentions = tableSink(src('conversation_note_mentions'), {
     and exists (select 1 from conversation.note n where n.id = r.note_id and n.deleted_at is null)
     and exists (select 1 from iam.membership m where m.id = r.membership_id and m.status = 'active')`,
 });
+
+/**
+ * Isolation review L2, L3: an active Membership now can still have been removed and reactivated after the export (the removal
+ * dropped its mentions), or had its access narrowed. An audit row about the Membership that the export does not hold says
+ * something changed since, so its mentions stay out, the way role assignments do (time-free: by audit id, no clock compared).
+ */
+function mentionSink(): RestoreSink {
+  const source = src('conversation_note_mentions');
+  return keepingOut({ ...mentionWriter, owners: ownersByOwnTime }, source, {
+    async keepOut(tx, rows, ctx) {
+      // the role given back earlier in this same run (stage 1) is the restore's own row, not a change of the business
+      const changed = await changedSince(
+        tx,
+        ctx,
+        'membership',
+        rows.map((r) => String(r.membership_id)),
+        undefined,
+        [ROLE_RESTORED_ACTION],
+      );
+      return (r) => changed.has(String(r.membership_id));
+    },
+  });
+}
 
 /**
  * M15-IX group B: the quick replies, set-up with a natural key (a shortcut per Location): one the business has under the same
@@ -227,7 +252,7 @@ function quickReplySink(): RestoreSink {
 
 export const conversationRestoreSinks: readonly RestoreSink[] = [
   { ...notes, owners: ownersByOwnTime },
-  { ...mentions, owners: ownersByOwnTime },
+  mentionSink(),
   quickReplySink(),
   {
     ...threads,
