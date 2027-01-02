@@ -3,13 +3,16 @@
 // WhatsApp category and language, and its full body. Step 2, "Send template message": a preview of the body with the
 // values filled in as they are typed, and one required input per variable, labelled with the variable's own name
 // ({{variable_1}}), each with "Pick from contact". Send refuses an empty variable here, before any request; the server
-// refuses it too (one field error per variable). A template our send cannot fill yet (a header file, a button with a
-// value) is shown as not supported instead of failing at WhatsApp. A refusal stays in the dialog as words.
+// refuses it too (one field error per variable). A template with a photo, video or document header gets a Media tab (the
+// file) and one with a link button that ends in a variable gets an Advanced tab (the text); a template our send cannot fill
+// (a header variable, another kind of button value, a carousel) is shown as not supported instead of failing at WhatsApp.
+// A refusal stays in the dialog as words.
+import { i18n } from '@lingui/core';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, UserRound } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { ArrowLeft, CircleAlert, UserRound } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/api/client';
-import { ApiError, problemMessage } from '@/api/errors';
+import { ApiError, apiErrorFrom, problemMessage } from '@/api/errors';
 import type { components } from '@/api/schema.gen';
 import { FormErrorSummary } from '@/components/patterns/form-pattern';
 import { ErrorState } from '@/components/patterns/states';
@@ -29,22 +32,38 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
+import { Tab, TabList, TabPanel, Tabs } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import { type RecordRead, readRecord } from '@/records/read';
 import { t } from '@/records/t';
 import { type Template, useTemplates } from './data';
+import { uploadAttachment } from './notes-data';
+import AdvancedTab from './template-advanced-tab';
 import {
   type ContactField,
   fillBody,
   firstNameOf,
+  type HeaderKind,
+  headerFileProblem,
+  headerKindOf,
   matchesSearch,
+  missingLinks,
   missingValues,
   prefill,
 } from './template-fill';
-import { languageName, refusalWords, templateTitle } from './words';
+import MediaTab, { HeaderPreview } from './template-media-tab';
+import { fileWords, languageName, refusalWords, templateTitle } from './words';
 
-type Body = { template_name: string; language: string; body_values: Record<string, string> };
+type Body = {
+  template_name: string;
+  language: string;
+  body_values: Record<string, string>;
+  /** the header file, uploaded first (an image, video or document header) */
+  attachment_id?: string;
+  /** what ends each link button's address, by the button's position */
+  button_values?: { index: number; text: string }[];
+};
 type Contact = components['schemas']['Contact'];
 
 const keyOf = (r: Template) => `${r.name}\u0000${r.language}`;
@@ -65,7 +84,7 @@ function blockedWords(r: Template, optedOut: boolean): string | null {
   if (r.category === 'marketing' && optedOut)
     return t('inbox.template.blocked', 'Not available: opted out of marketing');
   if (r.unsupported === 'media_header')
-    return t('inbox.template.needsFile', 'Needs a header file: not supported here yet');
+    return t('inbox.template.needsFile', 'Needs a header file: available after the next template sync');
   if (r.unsupported) return t('inbox.template.unsupported', 'Needs values this screen cannot fill yet');
   return null;
 }
@@ -139,6 +158,7 @@ export default function TemplateDialog({
       {picked ? (
         <SendStep
           template={picked}
+          conversationId={id}
           contact={contact.data?.record}
           locationName={locationName}
           detached={detached}
@@ -263,8 +283,11 @@ function ListStep({
   );
 }
 
+type TabKey = 'body' | 'media' | 'advanced';
+
 function SendStep({
   template,
+  conversationId,
   contact,
   locationName,
   detached,
@@ -275,6 +298,7 @@ function SendStep({
   onClose,
 }: {
   template: Template;
+  conversationId: string;
   contact: Contact | undefined;
   locationName: string | undefined;
   detached: boolean;
@@ -286,38 +310,131 @@ function SendStep({
 }) {
   const variables = template.variables ?? [];
   const body = template.body ?? '';
+  const headerKind: HeaderKind | null = headerKindOf(template);
+  const linkButtons = template.url_buttons ?? [];
   const [values, setValues] = useState<Record<string, string>>(() =>
     prefill(variables, body, { name: contact?.name }),
   );
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   const [tried, setTried] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabKey>('body');
+  const [file, setFile] = useState<File | null>(null);
+  const [fileProblem, setFileProblem] = useState<string | null>(null);
+  const [links, setLinks] = useState<Record<number, string>>({});
+  const [linksTouched, setLinksTouched] = useState<ReadonlySet<number>>(new Set());
   const inputs = useRef(new Map<string, HTMLInputElement>());
+  const linkInputs = useRef(new Map<number, HTMLInputElement>());
+  const chooseRef = useRef<HTMLButtonElement>(null);
+  // the upload is kept for the file it was made for, so a refused send that is sent again uploads nothing twice
+  const uploaded = useRef<{ file: File; id: string } | null>(null);
+  // set when Send moves to another tab: the first thing to fix takes the focus once that tab has drawn
+  const focusAfter = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const go = focusAfter.current;
+    focusAfter.current = null;
+    go?.();
+  });
   const fields = contactFields(contact, locationName);
   const missing = missingValues(variables, values);
+  const missingLink = missingLinks(linkButtons, links);
   const set = (v: string, value: string) => setValues((cur) => ({ ...cur, [v]: value }));
+  const tabs: TabKey[] = [
+    'body',
+    ...(headerKind ? (['media'] as const) : []),
+    ...(linkButtons.length > 0 ? (['advanced'] as const) : []),
+  ];
+  const needsAttention: Record<TabKey, boolean> = {
+    body: tried && missing.length > 0,
+    media: headerKind !== null && (fileProblem !== null || (tried && file === null)),
+    advanced: tried && missingLink.length > 0,
+  };
+  const locale = i18n.locale || undefined;
+
+  const chooseFile = (chosen: File | null) => {
+    setMessage(null);
+    uploaded.current = null;
+    if (chosen === null || headerKind === null) {
+      setFile(null);
+      setFileProblem(null);
+      return;
+    }
+    const problem = headerFileProblem(headerKind, chosen);
+    if (problem) {
+      setFileProblem(
+        problem === 'wrong_type'
+          ? t(
+              'inbox.template.media.wrongType',
+              'This file does not fit the header. Choose a photo (JPEG, PNG), a video (MP4, 3GPP) or a PDF, as the template asks.',
+            )
+          : fileWords(problem),
+      );
+      return;
+    }
+    setFile(chosen);
+    setFileProblem(null);
+  };
 
   const submit = async () => {
     if (pending) return;
     setMessage(null);
-    if (missing.length > 0) {
-      // refused here, before any request: each empty variable shows its error and the first one takes the focus
+    // refused here, before any request: the first thing still to fix takes the focus, on its own tab
+    const problem: { tab: TabKey; focus: () => void } | null =
+      missing.length > 0
+        ? { tab: 'body', focus: () => inputs.current.get(missing[0] as string)?.focus() }
+        : headerKind !== null && file === null
+          ? { tab: 'media', focus: () => chooseRef.current?.focus() }
+          : missingLink.length > 0
+            ? { tab: 'advanced', focus: () => linkInputs.current.get(missingLink[0] as number)?.focus() }
+            : null;
+    if (problem) {
       setTried(true);
-      inputs.current.get(missing[0] as string)?.focus();
+      if (headerKind !== null && file === null && fileProblem === null)
+        setFileProblem(t('inbox.template.media.required', 'Choose the file for the header.'));
+      setTab(problem.tab);
+      focusAfter.current = problem.focus;
       return;
     }
     setPending(true);
     try {
+      let attachmentId: string | undefined;
+      if (headerKind !== null && file !== null) {
+        let up = uploaded.current;
+        if (!up || up.file !== file) {
+          const r = await uploadAttachment(conversationId, file);
+          if (!r.response.ok) {
+            setTab('media');
+            setFileProblem(refusalWords(await apiErrorFrom(r.response, r.error), { detached }));
+            return;
+          }
+          up = { file, id: (r.data as { id: string }).id };
+          uploaded.current = up;
+        }
+        attachmentId = up.id;
+      }
       const out = await send({
         template_name: template.name,
         language: template.language,
         body_values: Object.fromEntries(variables.map((v) => [v, (values[v] ?? '').trim()])),
+        ...(attachmentId ? { attachment_id: attachmentId } : {}),
+        ...(linkButtons.length > 0
+          ? {
+              button_values: linkButtons.map((b) => ({
+                index: b.index,
+                text: (links[b.index] ?? '').trim(),
+              })),
+            }
+          : {}),
       });
       if (out.skipped) return;
       if (out.error) {
         const serverMissing =
           out.error instanceof ApiError &&
-          out.error.fieldErrors.some((f) => f.field.startsWith('body_values.') && f.code === 'required');
+          out.error.fieldErrors.some(
+            (f) =>
+              (f.field.startsWith('body_values.') || f.field.startsWith('button_values.')) &&
+              f.code === 'required',
+          );
         // the server knows variables this screen did not (the template changed since the list was read)
         setMessage(
           serverMissing
@@ -334,6 +451,117 @@ function SendStep({
     } finally {
       setPending(false);
     }
+  };
+
+  const bodyPanel = (
+    <div className="flex flex-col gap-4">
+      <h3 className="text-[length:var(--text-sm)] font-semibold">
+        {t('inbox.template.variables', 'Variables')}
+      </h3>
+      {variables.length === 0 ? (
+        <p className={muted}>
+          {template.body !== undefined
+            ? t('inbox.template.noVariables', 'This template has no variables. It is sent as it is.')
+            : t(
+                'inbox.template.notReadHow',
+                'It is sent without values. If it has variables, WhatsApp refuses it: send it after the next template sync.',
+              )}
+        </p>
+      ) : (
+        variables.map((v) => {
+          const invalid = missing.includes(v) && (tried || touched.has(v));
+          return (
+            <div key={v} className="flex flex-col gap-1">
+              <Field
+                label={variableLabel(v)}
+                description={t('inbox.template.placeholder', 'Fills {name} in the message.', {
+                  name: `{{${v}}}`,
+                })}
+                isRequired
+                isInvalid={invalid}
+                errorMessage={t('inbox.template.required', 'Enter a value for {name}.', {
+                  name: variableLabel(v),
+                })}
+                value={values[v] ?? ''}
+                onChange={(value) => set(v, value)}
+                onBlur={() => setTouched((cur) => new Set(cur).add(v))}
+                isDisabled={pending}
+              >
+                <Input
+                  ref={(el) => {
+                    if (el) inputs.current.set(v, el);
+                    else inputs.current.delete(v);
+                  }}
+                />
+              </Field>
+              {fields.length > 0 ? (
+                <DropdownMenu>
+                  <Button variant="ghost" size="sm" className="self-start" isDisabled={pending}>
+                    <Icon icon={UserRound} name="UserRound" className="size-4" />
+                    {t('inbox.template.pick', 'Fill from profile')}
+                  </Button>
+                  <DropdownMenuContent
+                    aria-label={t('inbox.template.pickFor', 'Profile field for {name}', {
+                      name: variableLabel(v),
+                    })}
+                    onAction={(key) => {
+                      const f = fields.find((x) => x.key === key);
+                      if (f) set(v, f.value);
+                    }}
+                  >
+                    {fields.map((f) => (
+                      <DropdownMenuItem key={f.key} id={f.key} textValue={f.label}>
+                        <span className="flex min-w-0 flex-col">
+                          <span>{f.label}</span>
+                          <span className="truncate text-[length:var(--text-xs)] opacity-80">{f.value}</span>
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+  const mediaPanel =
+    headerKind !== null ? (
+      <MediaTab
+        kind={headerKind}
+        file={file}
+        problem={fileProblem}
+        disabled={pending}
+        locale={locale}
+        onFile={chooseFile}
+        chooseRef={chooseRef}
+      />
+    ) : null;
+  const advancedPanel =
+    linkButtons.length > 0 ? (
+      <AdvancedTab
+        buttons={linkButtons}
+        values={links}
+        invalid={new Set(missingLink.filter((i) => tried || linksTouched.has(i)))}
+        disabled={pending}
+        onChange={(index, text) => setLinks((cur) => ({ ...cur, [index]: text }))}
+        onBlur={(index) => setLinksTouched((cur) => new Set(cur).add(index))}
+        inputRef={(index) => (el) => {
+          if (el) linkInputs.current.set(index, el);
+          else linkInputs.current.delete(index);
+        }}
+      />
+    ) : null;
+  const tabName: Record<TabKey, string> = {
+    body: t('inbox.template.tab.body', 'Body'),
+    media: t('inbox.template.tab.media', 'Media'),
+    advanced: t('inbox.template.tab.advanced', 'Advanced'),
+  };
+  const panels: Record<TabKey, React.ReactNode> = {
+    body: bodyPanel,
+    media: mediaPanel,
+    advanced: advancedPanel,
   };
 
   return (
@@ -359,7 +587,8 @@ function SendStep({
             <Badge variant="success">{t('inbox.template.active', 'Active')}</Badge>
             <span className={muted}>{badgeOf(template)}</span>
           </p>
-          <div className="rounded-[var(--radius-panel)] bg-[var(--color-canvas)] p-4">
+          <div className="flex flex-col gap-2 rounded-[var(--radius-panel)] bg-[var(--color-canvas)] p-4">
+            {headerKind !== null ? <HeaderPreview kind={headerKind} file={file} /> : null}
             <p
               dir="auto"
               className="max-w-[90%] whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-[color-mix(in_srgb,var(--color-success)_30%,var(--color-line))] bg-[color-mix(in_srgb,var(--color-success)_10%,var(--color-surface))] px-3 py-2 text-[length:var(--text-base)] text-[color:var(--color-ink)]"
@@ -374,80 +603,39 @@ function SendStep({
           </div>
         </section>
         <section
-          aria-label={t('inbox.template.variables', 'Variables')}
+          aria-label={t('inbox.template.details', 'Template details')}
           className="flex min-w-0 flex-col gap-4"
         >
           <FormErrorSummary message={message} />
-          <h3 className="text-[length:var(--text-sm)] font-semibold">
-            {t('inbox.template.variables', 'Variables')}
-          </h3>
-          {variables.length === 0 ? (
-            <p className={muted}>
-              {template.body !== undefined
-                ? t('inbox.template.noVariables', 'This template has no variables. It is sent as it is.')
-                : t(
-                    'inbox.template.notReadHow',
-                    'It is sent without values. If it has variables, WhatsApp refuses it: send it after the next template sync.',
-                  )}
-            </p>
+          {tabs.length === 1 ? (
+            bodyPanel
           ) : (
-            variables.map((v) => {
-              const invalid = missing.includes(v) && (tried || touched.has(v));
-              return (
-                <div key={v} className="flex flex-col gap-1">
-                  <Field
-                    label={variableLabel(v)}
-                    description={t('inbox.template.placeholder', 'Fills {name} in the message.', {
-                      name: `{{${v}}}`,
-                    })}
-                    isRequired
-                    isInvalid={invalid}
-                    errorMessage={t('inbox.template.required', 'Enter a value for {name}.', {
-                      name: variableLabel(v),
-                    })}
-                    value={values[v] ?? ''}
-                    onChange={(value) => set(v, value)}
-                    onBlur={() => setTouched((cur) => new Set(cur).add(v))}
-                    isDisabled={pending}
-                  >
-                    <Input
-                      ref={(el) => {
-                        if (el) inputs.current.set(v, el);
-                        else inputs.current.delete(v);
-                      }}
-                    />
-                  </Field>
-                  {fields.length > 0 ? (
-                    <DropdownMenu>
-                      <Button variant="ghost" size="sm" className="self-start" isDisabled={pending}>
-                        <Icon icon={UserRound} name="UserRound" className="size-4" />
-                        {t('inbox.template.pick', 'Fill from profile')}
-                      </Button>
-                      <DropdownMenuContent
-                        aria-label={t('inbox.template.pickFor', 'Profile field for {name}', {
-                          name: variableLabel(v),
-                        })}
-                        onAction={(key) => {
-                          const f = fields.find((x) => x.key === key);
-                          if (f) set(v, f.value);
-                        }}
-                      >
-                        {fields.map((f) => (
-                          <DropdownMenuItem key={f.key} id={f.key} textValue={f.label}>
-                            <span className="flex min-w-0 flex-col">
-                              <span>{f.label}</span>
-                              <span className="truncate text-[length:var(--text-xs)] opacity-80">
-                                {f.value}
-                              </span>
-                            </span>
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : null}
-                </div>
-              );
-            })
+            <Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as TabKey)} isDisabled={pending}>
+              <TabList aria-label={t('inbox.template.details', 'Template details')}>
+                {tabs.map((k) => (
+                  <Tab key={k} id={k} className="flex items-center gap-1.5">
+                    {tabName[k]}
+                    {needsAttention[k] ? (
+                      <>
+                        <Icon
+                          icon={CircleAlert}
+                          name="CircleAlert"
+                          className="size-3.5 text-[color:var(--color-danger)]"
+                        />
+                        <span className="sr-only">
+                          {t('inbox.template.tab.attention', 'needs attention')}
+                        </span>
+                      </>
+                    ) : null}
+                  </Tab>
+                ))}
+              </TabList>
+              {tabs.map((k) => (
+                <TabPanel key={k} id={k}>
+                  {panels[k]}
+                </TabPanel>
+              ))}
+            </Tabs>
           )}
         </section>
       </div>
