@@ -489,6 +489,27 @@ describe('templates with named variables (M15-TPL-SEND, live failure of 2027-01-
         { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Track', url: 'https://example.invalid/{{1}}' }] },
       ],
     });
+    fake.addTemplate('two_variable_link', 'en', 'UTILITY', 'approved', {
+      components: [
+        { type: 'BODY', text: 'Your order' },
+        {
+          type: 'BUTTONS',
+          buttons: [{ type: 'URL', text: 'Track', url: 'https://example.invalid/{{1}}/{{2}}' }],
+        },
+      ],
+    });
+    fake.addTemplate('location_header', 'en', 'UTILITY', 'approved', {
+      components: [
+        { type: 'HEADER', format: 'LOCATION' },
+        { type: 'BODY', text: 'Come and see us' },
+      ],
+    });
+    fake.addTemplate('copy_code', 'en', 'UTILITY', 'approved', {
+      components: [
+        { type: 'BODY', text: 'Your code' },
+        { type: 'BUTTONS', buttons: [{ type: 'COPY_CODE', text: 'Copy' }] },
+      ],
+    });
     const list = await client().listTemplates();
     const byName = new Map(list.map((x) => [x.name, x]));
     expect(byName.get('routine_recall_for_check_up')?.shape).toEqual({
@@ -497,14 +518,29 @@ describe('templates with named variables (M15-TPL-SEND, live failure of 2027-01-
       header: 'none',
       sample: false,
       unsupported: null,
+      urlButtons: [],
+      quickReplies: [],
     });
+    // a photo header is filled with a file at send time, so it no longer makes the template unsupported; the quick reply's
+    // position (0) is kept for the booking reply codes
     expect(byName.get('promo_with_photo')?.shape).toMatchObject({
       variables: ['CustomerName', 'InvoiceNumber'],
       header: 'image',
       sample: true,
-      unsupported: 'media_header',
+      unsupported: null,
+      urlButtons: [],
+      quickReplies: [0],
     });
-    expect(byName.get('tracked_link')?.shape?.unsupported).toBe('buttons');
+    // a link button that ends in one variable is filled with a text at send time: kept with its position and its label
+    expect(byName.get('tracked_link')?.shape).toMatchObject({
+      unsupported: null,
+      urlButtons: [{ index: 0, url: 'https://example.invalid/{{1}}', text: 'Track' }],
+      quickReplies: [],
+    });
+    // still not supported: two variables in one link, another kind of header, a button with another kind of value
+    expect(byName.get('two_variable_link')?.shape?.unsupported).toBe('buttons');
+    expect(byName.get('location_header')?.shape?.unsupported).toBe('layout');
+    expect(byName.get('copy_code')?.shape?.unsupported).toBe('buttons');
   });
 
   it('sends bodyValues keyed by the variable NAME, and refuses an empty value before any call', async () => {
