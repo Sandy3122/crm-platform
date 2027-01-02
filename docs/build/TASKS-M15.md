@@ -2011,7 +2011,24 @@ Red until the test-writer updates their fixed lists (they pin the old export, as
   `ai_settings`, `ai_job_configs`, `ai_provider_keys` (`reconnect`); the in-place list gets `ai_provider_keys: 'reconnect'`.
 - A new test file for the round trip, the isolation check and "no key material" (the verification test above is the draft).
 
+Isolation review lows, fixed:
+- L2 and L3: a mention came back to a person who was removed and then reactivated after the export (the removal had dropped
+  their mentions), or whose access was narrowed since. The mentions of a Membership with an audit row the export does not hold
+  now stay out (`changedSince(..., 'membership', ...)`, as role assignments do). The restore's own `access.role_restored` row of
+  the same run is passed over (`ROLE_RESTORED_ACTION`), or every mention of a member whose role was given back would be lost.
+- L4: the reason for the left-out key columns `status`, `check_code`, `checked_at` now says they are shown again after the key is
+  entered. They are codes, not secrets; the `ai.key_saved` / `ai.key_replaced` audit rows hold them and are exported.
+- L5: a restore that leaves an AI job switched on (the automatic reply too) while its provider has no key names it for a person to
+  check: attention code `ai_key_missing` (job codes only). Nothing is sent then (no_key).
+- L6: the "SUPPORTED_SCHEMA.min 108" comments of `src/platform/ai/ready.ts` and `src/modules/conversation/ready.ts` updated.
+- Tests still to write (test-writer): L2, a member with an audit row after the export (removed and reactivated) gets no mention
+  back in an in-place restore, while a member whose role the same restore gave back keeps theirs; L5, an in-place restore with an
+  enabled `auto_reply` job and no `ai.provider_key` reports `attention.ai_key_missing` = `{ count: 1, ids: ['auto_reply'] }`,
+  and none when the key is there or the job is off.
+
 Follow-ups:
+- `EXPORT_PERMISSIONS` lacks `retention_hold.view` (isolation review). Not changed here: it changes who may export, so it needs
+  its own decision.
 - `inbox_setup` (group A: teams, pins, chat tags, automatic sharing) is still not exported. Nothing blocks it now (min is 116).
 - `whatsapp_tracking`, `deleted_setting_names` and `message_media` are still on the not-exported list although the minimum
   they waited for (108, 110, 111) is reached.

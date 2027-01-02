@@ -526,12 +526,13 @@ export const NOT_CLINIC_COLUMNS: Readonly<Record<string, string>> = {
   'inbound.lead_source.last_received_at': 'delivery health',
   'inbound.lead_source.last_refused_at': 'delivery health',
   'inbound.lead_source.last_refused_code': 'delivery health',
-  // M15-IX group C: an AI key never leaves; the business enters it again after a restore or a move
+  // M15-IX group C: an AI key never leaves; the business enters it again after a restore or a move. The check's result and code
+  // are codes, not secrets: the audit rows ai.key_saved and ai.key_replaced hold them and are exported (isolation review L4)
   'ai.provider_key.secret_ref': 'a reference to a secret',
   'ai.provider_key.key_last4': 'part of the key',
-  'ai.provider_key.status': "the vendor's answer about the key",
-  'ai.provider_key.check_code': "the vendor's answer about the key",
-  'ai.provider_key.checked_at': "the vendor's answer about the key",
+  'ai.provider_key.status': "the vendor's check of the key, shown again after the key is entered",
+  'ai.provider_key.check_code': "the vendor's check of the key, shown again after the key is entered",
+  'ai.provider_key.checked_at': "the vendor's check of the key, shown again after the key is entered",
 };
 
 /**
