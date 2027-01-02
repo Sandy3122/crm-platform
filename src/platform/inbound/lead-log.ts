@@ -17,13 +17,21 @@ import { ProblemError } from '../http/problems.ts';
 import { isUuid } from '../ids.ts';
 import { dropWaiting, type WorkRegistry } from '../work/index.ts';
 import { CLICK_ID_NAMES } from './click-ids.ts';
+import { DELIVERY_NOTICE } from './event-types.ts';
 import { HOSTED_FORM_ID, loadFormMap, writableInquiryFieldKeys } from './form-map-store.ts';
+import type { FormMap } from './form-mapping.ts';
 import { readHostedPayload, SERVER_FORM_EVENT_TYPE } from './hosted-processing.ts';
 import { HOSTED_ANSWERS_TTL_DAYS } from './hosted-purge.ts';
 import { leadLogReady, type PlacedField, placedAsOf, placementOf, readPlacement } from './lead-outcome.ts';
+import { readLeadSourceBody } from './lead-source-body.ts';
+import { looksPersonal } from './lead-source-names.ts';
+import { keepableUnmapped, splitDelivery } from './lead-source-processing.ts';
 import { readStuckLeadFields } from './lead-sources.ts';
 import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from './process.ts';
+import { isErasedPayload } from './raw-messages.ts';
+import { RAW_MESSAGE_TTL_DAYS } from './raw-purge.ts';
 import { readVisitEnvelope } from './visit-envelope.ts';
+import { WHATSAPP_TAP_TTL_MS } from './whatsapp-taps.ts';
 
 const DAY_MS = 86_400_000;
 /** History is kept and shown for this long (owner, 2026-12-31); the counts are purged after it. */
@@ -41,13 +49,15 @@ export type LeadLogSourceKind =
   | 'server_form'
   | 'incoming_webhook'
   | 'meta_lead_ad'
-  | 'whatsapp';
+  | 'whatsapp'
+  | 'website_tracking';
 export const LEAD_LOG_SOURCE_KINDS: readonly LeadLogSourceKind[] = [
   'website_form',
   'server_form',
   'incoming_webhook',
   'meta_lead_ad',
   'whatsapp',
+  'website_tracking',
 ];
 export type LeadLogResult =
   | 'lead_made'
@@ -58,8 +68,10 @@ export type LeadLogResult =
   | 'refused'
   | 'spam'
   | 'erased'
-  | 'dismissed';
+  | 'dismissed'
+  | 'no_lead';
 export const LEAD_LOG_RESULTS: readonly LeadLogResult[] = [
+  'no_lead',
   'lead_made',
   'lead_linked',
   'processing',
@@ -71,6 +83,7 @@ export const LEAD_LOG_RESULTS: readonly LeadLogResult[] = [
   'dismissed',
 ];
 const ATTEMPT_RESULTS = new Set<LeadLogResult>([
+  'no_lead',
   'lead_made',
   'lead_linked',
   'processing',
@@ -124,9 +137,63 @@ export interface LeadLogEntry {
   /** before the viewer's rights: whether the entry could be sent again or dismissed */
   readonly sendable: boolean;
   readonly dismissable: boolean;
+  /** M15-L6: the one-line summary, ids and names of the business's own things only (never a value of what arrived) */
+  readonly brief: LeadLogBrief;
+  /** M15-L6: where it came from, read from a body still kept (a lead not made yet); a made lead's comes from the lead (the module) */
+  readonly tracking: LeadLogAttribution | null;
+  /** M15-L6: the processing item (its id is the "job id" staff can quote) */
+  readonly workId: string | null;
 }
 
+export interface LeadLogBrief {
+  /** a website form's landing page, from its kept visit (cleaned when stored: no query, no personal path part) */
+  readonly landingPage: string | null;
+  /** a Meta lead's Page (the name the business connected), form id and lead id */
+  readonly metaPage: string | null;
+  readonly metaFormId: string | null;
+  readonly externalRef: string | null;
+  /** a WhatsApp entry's kind (`message`, `status`, `other`) and a delivery notice's status word */
+  readonly event: 'message' | 'status' | 'other' | null;
+  readonly noticeStatus: string | null;
+  /** the names of the fields that arrived, never a value; a name that looks like a phone number or an e-mail is left out */
+  readonly fieldNames: readonly string[] | null;
+  /** the HTTP status we answered the sender with (fixed per door: what the route answers an entry it kept or a refusal) */
+  readonly httpStatus: number | null;
+}
+
+/** What each door answers an entry it keeps (the public routes: forms and webhooks 202, Meta and WhatsApp 200, a visit 204). */
+const STORED_STATUS: Record<AttemptRow['system'], number> = {
+  hosted_form: 202,
+  lead_webhook: 202,
+  meta_leadgen: 200,
+  whatsapp: 200,
+  gallabox: 200,
+  site_visit: 204,
+};
+/** What the door answered a refusal it counted (the spam drops are answered as if kept, so a bot learns nothing). */
+const REFUSAL_STATUS: Record<string, number> = {
+  honeypot: 202,
+  too_fast: 202,
+  not_identified: 400,
+  wrong_secret: 401,
+  paused: 403,
+  too_large: 413,
+  rate_limited: 429,
+};
+
+const fieldNamesOf = (names: readonly (string | null)[] | null): string[] | null => {
+  if (!names) return null;
+  const out = names.filter((n): n is string => typeof n === 'string' && n !== '' && !looksPersonal(n));
+  return out.length > 0 ? out : null;
+};
+
 export interface LeadLogQuery {
+  /**
+   * M15-L6: a search. `text` matches what is not personal (a source or Page name, a Meta lead, form or ad id, the URL values and
+   * landing page of a kept visit); `leadIds` are the leads the caller already found for this viewer (a phone, a name, a campaign
+   * of a made lead: the route finds them through the one search layer and the lead's own visibility). Never logged.
+   */
+  search?: { text: string; leadIds: readonly string[] } | undefined;
   sourceKind?: string | undefined;
   sourceId?: string | undefined;
   result?: string | undefined;
@@ -189,8 +256,9 @@ export const isCountId = (id: string): boolean => id.startsWith('c.');
 
 type AttemptRow = {
   id: string;
-  system: 'hosted_form' | 'lead_webhook' | 'meta_leadgen' | 'whatsapp' | 'gallabox';
-  event_type: string;
+  /** `site_visit`: a website's tracking visit waiting for its WhatsApp chat (inbound.whatsapp_site_visit, M15-L6) */
+  system: 'hosted_form' | 'lead_webhook' | 'meta_leadgen' | 'whatsapp' | 'gallabox' | 'site_visit';
+  event_type: string | null;
   received_at: Date;
   hosted_form_id: string | null;
   lead_source_id: string | null;
@@ -208,6 +276,17 @@ type AttemptRow = {
   body_stored_at: Date | null;
   body_kept: boolean;
   result: LeadLogResult;
+  /** M15-L6: what the list says of it without a personal value */
+  vendor_event_id: string | null;
+  meta_form_id: string | null;
+  /** a WhatsApp delivery notice's status word (sent, delivered, read, failed) */
+  notice_status: string | null;
+  /** the names of the fields that arrived (never a value) */
+  field_names: string[] | null;
+  page_name: string | null;
+  /** the visit kept beside a website form's answers (already cleaned when it was stored) */
+  visit: unknown;
+  work_id: string | null;
 };
 
 const RESULT_SQL = sql`case
@@ -215,6 +294,7 @@ const RESULT_SQL = sql`case
     when i.lead_outcome in ('already_here', 'linked') then 'lead_linked'
     when i.lead_outcome = 'erased' then 'erased'
     when i.lead_outcome = 'dismissed' then 'dismissed'
+    when i.processed and i.system in ('whatsapp', 'gallabox') then 'no_lead'
     when i.processed then 'lead_linked'
     when w.state in ('dead', 'outcome_unknown') then 'failed'
     when w.state = 'claimed' then 'processing'
@@ -237,30 +317,69 @@ function sourceFilter(kind: LeadLogSourceKind | undefined) {
       return sql`and i.system = 'meta_leadgen'`;
     case 'whatsapp':
       return sql`and i.system in ('whatsapp', 'gallabox')`;
+    case 'website_tracking':
+      return sql`and false`;
   }
 }
 
-async function readAttempts(
-  tx: TenantTx,
-  f: {
-    from: Date;
-    to: Date;
-    kind?: LeadLogSourceKind;
-    sourceId?: string;
-    result?: LeadLogResult;
-    before?: AttemptPos | null;
-    id?: string;
-  },
-  limit: number,
-): Promise<AttemptRow[]> {
+/** `%`, `_` and `\\` typed by a person match themselves. */
+const likeOf = (text: string): string => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+type AttemptFilter = {
+  from: Date;
+  to: Date;
+  kind?: LeadLogSourceKind;
+  sourceId?: string;
+  result?: LeadLogResult;
+  before?: AttemptPos | null;
+  id?: string;
+  search?: { text: string; leadIds: readonly string[] };
+};
+
+/** What a search matches of an attempt (M15-L6): never a value of what arrived, only ids, names of sources and kept URL values. */
+function searchFilter(search: AttemptFilter['search'], full: boolean) {
+  if (search === undefined) return sql``;
+  const pat = likeOf(search.text);
+  const exact = search.text.toLowerCase();
+  const leads = search.leadIds.filter(isUuid);
+  return sql`and (
+        ${full && leads.length > 0 ? sql`i.inquiry_id = any(${leads}::uuid[]) or` : sql``}
+        ls.name ilike ${pat}
+        or mp.page_name ilike ${pat}
+        or coalesce(i.hosted_form_id, i.lead_source_id, i.route_id)::text = ${exact}
+        or (i.system = 'meta_leadgen' and (i.vendor_event_id ilike ${pat} or i.payload ->> 'form_id' ilike ${pat}
+            or i.payload ->> 'ad_id' ilike ${pat} or i.payload ->> 'adgroup_id' ilike ${pat}))
+        or (hs.answers #> '{visit,first,values}')::text ilike ${pat}
+        or (hs.answers #> '{visit,latest,values}')::text ilike ${pat}
+        or hs.answers #>> '{visit,first,page}' ilike ${pat}
+        or hs.answers #>> '{visit,latest,page}' ilike ${pat})`;
+}
+
+async function attemptsInner(tx: TenantTx, f: AttemptFilter) {
   const full = await leadLogReady(tx);
   const newColumns = full
     ? sql`i.inquiry_id, i.contact_new, i.placement`
     : sql`null::uuid as inquiry_id, null::boolean as contact_new, null::jsonb as placement`;
-  const r = await sql<AttemptRow>`
-    select * from (
+  return sql`
       select i.id, i.system, i.event_type, i.received_at, i.hosted_form_id, i.lead_source_id, i.route_id, i.processed,
              i.processed_at, i.lead_outcome, ${newColumns}, ls.name as source_name, w.state, w.last_error_code, w.not_before,
+             w.id as work_id, i.vendor_event_id,
+             case when i.system = 'meta_leadgen' then i.payload ->> 'form_id' end as meta_form_id,
+             case when i.event_type = ${DELIVERY_NOTICE} then left(i.payload #>> '{delivery_notice,status}', 40) end
+               as notice_status,
+             case when i.system = 'hosted_form' and jsonb_typeof(hs.answers -> 'fields') = 'object'
+                  then (select array_agg(left(k.key, 80)) from (select key from jsonb_object_keys(hs.answers -> 'fields') key
+                        limit 20) k)
+                  ${
+                    full
+                      ? sql`when jsonb_typeof(i.placement) = 'array'
+                  then (select array_agg(left(a.e ->> 'n', 80) order by a.n) from jsonb_array_elements(i.placement)
+                        with ordinality a(e, n) where a.n <= 20 and a.e ? 'n')`
+                      : sql``
+                  }
+             end as field_names,
+             mp.page_name,
+             case when i.system = 'hosted_form' then hs.answers -> 'visit' end as visit,
              hs.created_at as body_stored_at,
              (hs.inbox_id is not null and (hs.answers is not null or hs.raw_body is not null)) as body_kept,
              ${RESULT_SQL} as result
@@ -268,7 +387,14 @@ async function readAttempts(
         left join inbound.lead_source ls on ls.tenant_id = i.tenant_id and ls.id = i.lead_source_id
         left join inbound.hosted_submission hs on hs.inbox_id = i.id
         left join lateral (
-          select wi.state, wi.last_error_code, wi.not_before
+          select c.page_name
+            from inbound.meta_page_connection c
+           where i.system = 'meta_leadgen' and c.tenant_id = i.tenant_id and c.route_id = i.route_id
+           order by c.connected_at desc
+           limit 1
+        ) mp on true
+        left join lateral (
+          select wi.id, wi.state, wi.last_error_code, wi.not_before
             from platform.work_item wi
            where wi.tenant_id = i.tenant_id
              and wi.kind = ${INBOUND_PROCESS_KIND}
@@ -277,16 +403,59 @@ async function readAttempts(
            order by wi.created_at desc
            limit 1
         ) w on true
-       where (i.system in ('hosted_form', 'lead_webhook', 'meta_leadgen') or i.lead_outcome is not null)
+       where true
          ${f.id !== undefined ? sql`and i.id = ${f.id}` : sql`and i.received_at >= ${f.from} and i.received_at < ${f.to}`}
          ${sourceFilter(f.kind)}
          ${f.sourceId !== undefined ? sql`and coalesce(i.hosted_form_id, i.lead_source_id, i.route_id) = ${f.sourceId}` : sql``}
+         ${searchFilter(f.search, full)}
          ${f.before ? sql`and (i.received_at, i.id) < (${new Date(f.before[0])}, ${f.before[1]}::uuid)` : sql``}
-    ) x
+      ${siteVisits(f)}`;
+}
+
+/**
+ * M15-L6: a website's tracking visits still waiting for their WhatsApp chat (kept at most 7 days; a chat that carries the id
+ * takes its visit and the row goes). Only the website's name and the cleaned visit: never the visitor id (only its keyed
+ * fingerprint is kept, and it is not read here).
+ */
+function siteVisits(f: AttemptFilter) {
+  if (f.kind !== undefined && f.kind !== 'website_tracking') return sql``;
+  const pat = f.search ? likeOf(f.search.text) : null;
+  return sql`
+    union all
+      select v.id, 'site_visit'::text, null::text, v.created_at, null::uuid, null::uuid, v.website_id, false,
+             null::timestamptz, null::text, null::uuid, null::boolean, null::jsonb, ws.name, null::text, null::text,
+             null::timestamptz, null::uuid, null::text, null::text, null::text, null::text[], null::text,
+             v.visit, v.created_at, true, 'no_lead'::text
+        from inbound.whatsapp_site_visit v
+        left join inbound.website ws on ws.tenant_id = v.tenant_id and ws.id = v.website_id
+       where true
+         ${f.id !== undefined ? sql`and v.id = ${f.id}` : sql`and v.created_at >= ${f.from} and v.created_at < ${f.to}`}
+         ${f.sourceId !== undefined ? sql`and v.website_id = ${f.sourceId}` : sql``}
+         ${
+           pat !== null
+             ? sql`and (ws.name ilike ${pat} or v.website_id::text = ${f.search?.text.toLowerCase() ?? ''}
+                   or (v.visit #> '{first,values}')::text ilike ${pat} or (v.visit #> '{latest,values}')::text ilike ${pat}
+                   or v.visit #>> '{first,page}' ilike ${pat} or v.visit #>> '{latest,page}' ilike ${pat})`
+             : sql``
+         }
+         ${f.before ? sql`and (v.created_at, v.id) < (${new Date(f.before[0])}, ${f.before[1]}::uuid)` : sql``}`;
+}
+
+async function readAttempts(tx: TenantTx, f: AttemptFilter, limit: number): Promise<AttemptRow[]> {
+  const r = await sql<AttemptRow>`
+    select * from (${await attemptsInner(tx, f)}) x
      where true ${f.result !== undefined ? sql`and x.result = ${f.result}` : sql``}
      order by x.received_at desc, x.id desc
      limit ${limit}`.execute(tx.db);
   return r.rows;
+}
+
+/** How many attempts the filter holds (M15-L6, the first page only): one count over the same read. */
+async function countAttempts(tx: TenantTx, f: AttemptFilter): Promise<number> {
+  const r = await sql<{ n: string }>`
+    select count(*)::text as n from (${await attemptsInner(tx, f)}) x
+     where true ${f.result !== undefined ? sql`and x.result = ${f.result}` : sql``}`.execute(tx.db);
+  return Number(r.rows[0]?.n ?? 0);
 }
 
 type CountRow = {
@@ -298,20 +467,22 @@ type CountRow = {
   source_name: string | null;
 };
 
-async function readCounts(
-  tx: TenantTx,
-  f: {
-    from: Date;
-    to: Date;
-    kind?: LeadLogSourceKind;
-    sourceId?: string;
-    result?: LeadLogResult;
-    before?: CountPos | null;
-  },
-  limit: number,
-): Promise<CountRow[]> {
-  if (!(await leadLogReady(tx))) return [];
-  if (f.result !== undefined && ATTEMPT_RESULTS.has(f.result)) return [];
+type CountFilter = {
+  from: Date;
+  to: Date;
+  kind?: LeadLogSourceKind;
+  sourceId?: string;
+  result?: LeadLogResult;
+  before?: CountPos | null;
+  /** M15-L6: a search reads attempts only (a count row holds nothing a search could match) */
+  searching?: boolean;
+};
+
+/** The conditions of the count rows, or undefined when the filter can hold none. */
+async function countsWhere(tx: TenantTx, f: CountFilter) {
+  if (f.searching) return undefined;
+  if (!(await leadLogReady(tx))) return undefined;
+  if (f.result !== undefined && ATTEMPT_RESULTS.has(f.result)) return undefined;
   const owner =
     f.kind === undefined
       ? sql``
@@ -320,18 +491,24 @@ async function readCounts(
         : f.kind === 'incoming_webhook'
           ? sql`and c.owner_kind = 'lead_source'`
           : undefined;
-  if (owner === undefined) return [];
+  if (owner === undefined) return undefined;
   const spam = [...SPAM_REASONS];
+  return sql`c.hour >= ${new Date(Math.floor(f.from.getTime() / 3_600_000) * 3_600_000)} and c.hour < ${f.to}
+       ${owner}
+       ${f.sourceId !== undefined ? sql`and c.owner_id = ${f.sourceId}` : sql``}
+       ${f.result === 'spam' ? sql`and c.reason in (${sql.join(spam)})` : sql``}
+       ${f.result === 'refused' ? sql`and c.reason not in (${sql.join(spam)})` : sql``}`;
+}
+
+async function readCounts(tx: TenantTx, f: CountFilter, limit: number): Promise<CountRow[]> {
+  const where = await countsWhere(tx, f);
+  if (where === undefined) return [];
   const r = await sql<CountRow>`
     select c.owner_kind, c.owner_id, c.reason, c.hour, c.count, ls.name as source_name
       from inbound.intake_count c
       left join inbound.lead_source ls
         on c.owner_kind = 'lead_source' and ls.tenant_id = c.tenant_id and ls.id = c.owner_id
-     where c.hour >= ${new Date(Math.floor(f.from.getTime() / 3_600_000) * 3_600_000)} and c.hour < ${f.to}
-       ${owner}
-       ${f.sourceId !== undefined ? sql`and c.owner_id = ${f.sourceId}` : sql``}
-       ${f.result === 'spam' ? sql`and c.reason in (${sql.join(spam)})` : sql``}
-       ${f.result === 'refused' ? sql`and c.reason not in (${sql.join(spam)})` : sql``}
+     where ${where}
        ${
          f.before
            ? sql`and (c.hour, c.owner_kind, c.owner_id, c.reason) < (${new Date(f.before[0])}, ${f.before[1]}, ${f.before[2]}::uuid, ${f.before[3]})`
@@ -340,6 +517,15 @@ async function readCounts(
      order by c.hour desc, c.owner_kind desc, c.owner_id desc, c.reason desc
      limit ${limit}`.execute(tx.db);
   return r.rows;
+}
+
+/** The refused and dropped attempts the count rows of the filter add up to (M15-L6). */
+async function sumCounts(tx: TenantTx, f: CountFilter): Promise<number> {
+  const where = await countsWhere(tx, f);
+  if (where === undefined) return 0;
+  const r = await sql<{ n: string }>`
+    select coalesce(sum(c.count), 0)::text as n from inbound.intake_count c where ${where}`.execute(tx.db);
+  return Number(r.rows[0]?.n ?? 0);
 }
 
 function sourceOfAttempt(r: AttemptRow): LeadLogEntry['source'] {
@@ -354,6 +540,8 @@ function sourceOfAttempt(r: AttemptRow): LeadLogEntry['source'] {
       return { kind: 'incoming_webhook', id: r.lead_source_id, name: r.source_name };
     case 'meta_leadgen':
       return { kind: 'meta_lead_ad', id: r.route_id, name: null };
+    case 'site_visit':
+      return { kind: 'website_tracking', id: r.route_id, name: r.source_name };
     default:
       return { kind: 'whatsapp', id: r.route_id, name: null };
   }
@@ -378,7 +566,41 @@ function attemptEntry(r: AttemptRow): LeadLogEntry {
     customerNew: r.contact_new,
     sendable: open && !live && (r.system === 'meta_leadgen' || r.body_kept),
     dismissable: open,
+    brief: {
+      landingPage: r.system === 'hosted_form' || r.system === 'site_visit' ? pageOfVisit(r.visit) : null,
+      metaPage: r.system === 'meta_leadgen' ? r.page_name : null,
+      metaFormId: r.system === 'meta_leadgen' ? textOrNull(r.meta_form_id) : null,
+      externalRef: r.system === 'meta_leadgen' ? textOrNull(r.vendor_event_id) : null,
+      event:
+        r.system === 'whatsapp' || r.system === 'gallabox'
+          ? r.event_type === DELIVERY_NOTICE || /status/i.test(r.event_type ?? '')
+            ? 'status'
+            : r.event_type === 'message' || /message/i.test(r.event_type ?? '')
+              ? 'message'
+              : 'other'
+          : null,
+      noticeStatus: r.notice_status && /^[a-z_]{1,40}$/.test(r.notice_status) ? r.notice_status : null,
+      fieldNames: fieldNamesOf(r.field_names),
+      httpStatus: STORED_STATUS[r.system] ?? null,
+    },
+    // a body is kept only until the lead is made (then the lead holds it); a website form's visit is read here, a webhook's later
+    tracking:
+      (r.system === 'hosted_form' && !r.processed) || r.system === 'site_visit'
+        ? r.visit
+          ? attributionOfVisit(r.visit)
+          : null
+        : null,
+    workId: r.work_id,
   };
+}
+
+const textOrNull = (v: unknown): string | null =>
+  typeof v === 'string' && v !== '' ? v.slice(0, 200) : null;
+
+/** The landing page of a kept visit: the first touch's, else the latest's. */
+function pageOfVisit(raw: unknown): string | null {
+  const v = readVisitEnvelope(raw).visit;
+  return v?.first?.page ?? v?.latest?.page ?? null;
 }
 
 function countEntry(r: CountRow): LeadLogEntry {
@@ -400,7 +622,71 @@ function countEntry(r: CountRow): LeadLogEntry {
     customerNew: null,
     sendable: false,
     dismissable: false,
+    brief: {
+      landingPage: null,
+      metaPage: null,
+      metaFormId: null,
+      externalRef: null,
+      event: null,
+      noticeStatus: null,
+      fieldNames: null,
+      httpStatus: REFUSAL_STATUS[r.reason] ?? null,
+    },
+    tracking: null,
+    workId: null,
   };
+}
+
+/**
+ * Where a kept incoming-webhook delivery came from (M15-L6): the body read again with the source's map as it is now, the visit
+ * taken out exactly as processing takes it (splitDelivery). Undefined when nothing is kept or it cannot be read.
+ */
+async function webhookTracking(
+  tx: TenantTx,
+  rows: readonly { id: string; lead_source_id: string | null }[],
+): Promise<Map<string, { tracking: LeadLogAttribution | null; names: string[] | null }>> {
+  const out = new Map<string, { tracking: LeadLogAttribution | null; names: string[] | null }>();
+  const wanted = rows.filter((r) => r.lead_source_id !== null);
+  if (wanted.length === 0) return out;
+  const bodies = await tx.db
+    .selectFrom('inbound.hosted_submission')
+    .select(['inbox_id', 'raw_body', 'content_type'])
+    .where(
+      'inbox_id',
+      'in',
+      wanted.map((r) => r.id),
+    )
+    .execute();
+  const maps = new Map<string, FormMap>();
+  for (const b of bodies) {
+    if (!b.raw_body) continue;
+    const sourceId = wanted.find((r) => r.id === b.inbox_id)?.lead_source_id;
+    if (!sourceId) continue;
+    const read = await readLeadSourceBody(Buffer.from(b.raw_body), b.content_type);
+    if (read.kind !== 'read') continue;
+    let map = maps.get(sourceId);
+    if (!map) {
+      map = await loadFormMap(tx, { leadSourceId: sourceId }, sourceId, null);
+      maps.set(sourceId, map);
+    }
+    const visit = splitDelivery(read.fields, map).visit;
+    out.set(b.inbox_id, {
+      tracking: visit ? attributionOfVisit(visit) : null,
+      names: fieldNamesOf(read.fields.slice(0, 20).map((f) => f.path)),
+    });
+  }
+  return out;
+}
+
+/** The entries of a page with the webhook bodies' tracking and field names filled in. */
+async function withWebhookTracking(tx: TenantTx, rows: readonly AttemptRow[]): Promise<LeadLogEntry[]> {
+  const kept = rows.filter((r) => r.system === 'lead_webhook' && !r.processed && r.body_kept);
+  const read = await webhookTracking(tx, kept);
+  return rows.map((r) => {
+    const e = attemptEntry(r);
+    const t = read.get(r.id);
+    return t ? { ...e, tracking: t.tracking ?? e.tracking, brief: { ...e.brief, fieldNames: t.names } } : e;
+  });
 }
 
 /** One page of the log, newest first: the attempts and the counts merged by time. `now` is the platform clock's. */
@@ -408,7 +694,7 @@ export async function readLeadLog(
   tx: TenantTx,
   q: LeadLogQuery,
   now: Date,
-): Promise<{ entries: LeadLogEntry[]; nextCursor: string | null }> {
+): Promise<{ entries: LeadLogEntry[]; nextCursor: string | null; total: number | null }> {
   const kind = q.sourceKind as LeadLogSourceKind | undefined;
   if (kind !== undefined && !LEAD_LOG_SOURCE_KINDS.includes(kind)) bad('source_kind');
   const result = q.result as LeadLogResult | undefined;
@@ -438,11 +724,23 @@ export async function readLeadLog(
     ...(sourceId !== undefined ? { sourceId } : {}),
     ...(result !== undefined ? { result } : {}),
   };
+  const search = q.search ? { text: q.search.text.trim(), leadIds: q.search.leadIds } : undefined;
+  if (search !== undefined && (search.text.length < 2 || search.text.length > 100)) bad('q');
+  const af = search !== undefined ? { ...f, search } : f;
+  const cf = search !== undefined ? { ...f, searching: true } : f;
   const skipAttempts = (cursor?.ad ?? false) || (result !== undefined && !ATTEMPT_RESULTS.has(result));
-  const attempts = skipAttempts ? [] : await readAttempts(tx, { ...f, before: cursor?.a ?? null }, limit + 1);
-  const counts = cursor?.cd ? [] : await readCounts(tx, { ...f, before: cursor?.c ?? null }, limit + 1);
+  const attempts = skipAttempts
+    ? []
+    : await readAttempts(tx, { ...af, before: cursor?.a ?? null }, limit + 1);
+  const counts = cursor?.cd ? [] : await readCounts(tx, { ...cf, before: cursor?.c ?? null }, limit + 1);
+  // the first page says how many the filter holds (an attempt is one, a count row its count); later pages do not count again
+  const total =
+    cursor !== undefined
+      ? null
+      : (skipAttempts ? 0 : await countAttempts(tx, af)) + (await sumCounts(tx, cf));
   // merged newest first; on the same time an attempt comes before a count
   const page: LeadLogEntry[] = [];
+  const taken: AttemptRow[] = [];
   let ai = 0;
   let ci = 0;
   while (page.length < limit && (ai < attempts.length || ci < counts.length)) {
@@ -450,6 +748,7 @@ export async function readLeadLog(
     const c = counts[ci];
     if (a && (!c || new Date(a.received_at).getTime() >= new Date(c.hour).getTime())) {
       page.push(attemptEntry(a));
+      taken.push(a);
       ai += 1;
     } else if (c) {
       page.push(countEntry(c));
@@ -458,7 +757,10 @@ export async function readLeadLog(
   }
   const moreA = ai < attempts.length;
   const moreC = ci < counts.length;
-  if (!moreA && !moreC) return { entries: page, nextCursor: null };
+  // the webhook bodies still kept are read once for the page (their visit), in page order
+  const filled = new Map((await withWebhookTracking(tx, taken)).map((e) => [e.id, e]));
+  const entries = page.map((e) => (e.kind === 'attempt' ? (filled.get(e.id) ?? e) : e));
+  if (!moreA && !moreC) return { entries, nextCursor: null, total };
   const lastA = ai > 0 ? attempts[ai - 1] : undefined;
   const lastC = ci > 0 ? counts[ci - 1] : undefined;
   const next: Cursor = {
@@ -471,7 +773,7 @@ export async function readLeadLog(
     f: from.toISOString(),
     t: to.toISOString(),
   };
-  return { entries: page, nextCursor: encodeCursor(next) };
+  return { entries, nextCursor: encodeCursor(next), total };
 }
 
 // ---- the detail (L3) ------------------------------------------------------------------------------------------------------
@@ -497,6 +799,9 @@ export interface LeadLogAttribution {
   campaign_id: string | null;
   ad_set_id: string | null;
   ad_id: string | null;
+  /** M15-L6: the page the visit landed on and the site it came from (kept without query or personal path parts) */
+  landing_page: string | null;
+  referrer: string | null;
 }
 
 export const NO_ATTRIBUTION: LeadLogAttribution = {
@@ -512,11 +817,39 @@ export const NO_ATTRIBUTION: LeadLogAttribution = {
   campaign_id: null,
   ad_set_id: null,
   ad_id: null,
+  landing_page: null,
+  referrer: null,
 };
+
+export interface LeadLogStepRow {
+  at: Date;
+  step: string;
+  code: string | null;
+  /** M15-L6: the processing item ("job") a step belongs to, and how many tries it had by then */
+  jobId?: string | null;
+  tries?: number | null;
+}
+
+/** M15-L6: what arrived, as far as it is still kept, for the "What arrived" view. */
+export interface LeadLogPayload {
+  /**
+   * `shown`: `data` holds it, value by value under the log's rules; `hidden`: kept, but this viewer may not see it (a WhatsApp
+   * message needs the message-body permission); `gone`: no longer kept (moved onto the lead when it was made, or deleted at day
+   * 30); `erased`: removed because the person was erased (or, for a WhatsApp message, its 30 days passed); `none`: nothing is kept
+   * for this kind of entry.
+   */
+  readonly state: 'shown' | 'hidden' | 'gone' | 'erased' | 'none';
+  readonly data: unknown;
+  /** how many values `data` shows as HIDDEN_VALUE, and how many names were left out (they look like a phone or an e-mail) */
+  readonly masked: number;
+}
+
+/** The text a value that is not shown has in `data`; the screen says what it means. */
+export const HIDDEN_VALUE = '[hidden]';
 
 export interface LeadLogDetail {
   readonly entry: LeadLogEntry;
-  readonly timeline: { at: Date; step: string; code: string | null }[];
+  readonly timeline: LeadLogStepRow[];
   readonly nextTryAt: Date | null;
   readonly bodyKeptUntil: Date | null;
   readonly fields: LeadLogField[];
@@ -524,6 +857,7 @@ export interface LeadLogDetail {
   readonly valuesShown: boolean;
   /** from the kept body (a lead not made yet); a made lead's comes from the lead itself (the module) */
   readonly attribution: LeadLogAttribution;
+  readonly payload: LeadLogPayload;
 }
 
 const fieldOfPlaced = (p: PlacedField): LeadLogField =>
@@ -531,9 +865,13 @@ const fieldOfPlaced = (p: PlacedField): LeadLogField =>
     ? { name: p.name, placedAs: null, reason: p.placedAs.slice('not_placed:'.length), value: null }
     : { name: p.name, placedAs: p.placedAs, reason: null, value: null };
 
-/** A value is never shown for a restricted (health or sensitive) Inquiry field, nor for a name that may hold a click id. */
+/**
+ * A value is never shown for a restricted (health or sensitive) Inquiry field, nor for a name that may hold a click id, nor (M15-L6)
+ * for a key that names a secret. A value that itself carries a click id (an address with `gclid=`) is hidden by `shownValue`.
+ */
 const restricted = (placedAs: string | null, name: string, writable: ReadonlySet<string>): boolean =>
   CLICK_ID_NAMES.has(name.toLowerCase()) ||
+  SECRET_NAME.test(name) ||
   (placedAs !== null &&
     placedAs.startsWith('inquiry_field:') &&
     !writable.has(placedAs.slice('inquiry_field:'.length)));
@@ -541,10 +879,13 @@ const restricted = (placedAs: string | null, name: string, writable: ReadonlySet
 function attributionOfVisit(raw: unknown): LeadLogAttribution {
   const v = readVisitEnvelope(raw).visit;
   if (!v) return NO_ATTRIBUTION;
-  const values = { ...(v.first?.values ?? {}), ...(v.latest?.values ?? {}) };
+  // the first touch names the campaign that brought the person (as the lead keeps it, leadAttributionOf); the latest fills a gap
+  const values = { ...(v.latest?.values ?? {}), ...(v.first?.values ?? {}) };
   const pick = (k: string) => (typeof values[k] === 'string' ? values[k] : null);
   return {
     ...NO_ATTRIBUTION,
+    landing_page: v.first?.page ?? v.latest?.page ?? null,
+    referrer: v.first?.referrer ?? v.latest?.referrer ?? null,
     utm_source: pick('utm_source'),
     utm_medium: pick('utm_medium'),
     utm_campaign: pick('utm_campaign'),
@@ -554,11 +895,93 @@ function attributionOfVisit(raw: unknown): LeadLogAttribution {
   };
 }
 
+/** A key that names a secret: its value is never shown (a tool may send its own token with a lead). */
+const SECRET_NAME =
+  /secret|token|signature|passw|authori[sz]ation|api[-_]?key|access[-_]?key|private[-_]?key|hmac|cookie|session|(^|[._[])sig($|[._\]])/i;
+/** the values of a value list joined, or null when any of them may carry a click id */
+const shownValue = (values: readonly string[]): string | null =>
+  values.every(keepableUnmapped) ? values.join(', ') : null;
+
+const PAYLOAD_DEPTH = 8;
+const PAYLOAD_ITEMS = 50;
+const PAYLOAD_TEXT = 2_000;
+
+/**
+ * A WhatsApp message as it came (only for a viewer who may read message bodies): a key that names a secret and every address
+ * (a signed media link) are hidden, long text and lists are cut.
+ */
+function sanitizedMessage(v: unknown, depth: number, m: { masked: number }): unknown {
+  if (depth > PAYLOAD_DEPTH) return HIDDEN_VALUE;
+  if (typeof v === 'string') {
+    if (/^https?:\/\//i.test(v.trim())) {
+      m.masked += 1;
+      return HIDDEN_VALUE;
+    }
+    return v.length > PAYLOAD_TEXT ? `${v.slice(0, PAYLOAD_TEXT)}…` : v;
+  }
+  if (Array.isArray(v)) return v.slice(0, PAYLOAD_ITEMS).map((x) => sanitizedMessage(x, depth + 1, m));
+  if (v !== null && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v).slice(0, PAYLOAD_ITEMS)) {
+      if (SECRET_NAME.test(k)) {
+        m.masked += 1;
+        out[k] = HIDDEN_VALUE;
+      } else out[k] = sanitizedMessage(x, depth + 1, m);
+    }
+    return out;
+  }
+  return v;
+}
+
+/** A Meta lead's notice holds ids only (the answers are read from Meta): its plain ids and times, nothing else. */
+function metaNotice(v: unknown): Record<string, unknown> | undefined {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v))
+    if (
+      /^[a-z_]{1,40}$/.test(k) &&
+      (typeof x === 'number' || (typeof x === 'string' && /^[0-9]{1,40}$/.test(x)))
+    )
+      out[k] = x;
+  return out;
+}
+
+/** A value list as it shows in `data`: one value alone, several as a list. */
+const shown = (values: readonly string[]): unknown => (values.length === 1 ? values[0] : [...values]);
+
+/** The visit kept beside a form, with its ids and click ids hidden. */
+function shownVisit(raw: unknown, m: { masked: number }): unknown {
+  const v = readVisitEnvelope(raw).visit;
+  if (!v) return undefined;
+  const hide = (x: unknown) => {
+    if (x === undefined) return undefined;
+    m.masked += 1;
+    return HIDDEN_VALUE;
+  };
+  return {
+    ...(v.visitor_id ? { visitor_id: hide(v.visitor_id) } : {}),
+    ...(v.site_visitor_id ? { site_visitor_id: hide(v.site_visitor_id) } : {}),
+    ...(v.whatsapp_ref ? { whatsapp_ref: v.whatsapp_ref } : {}),
+    ...(v.first ? { first: v.first } : {}),
+    ...(v.latest ? { latest: v.latest } : {}),
+    ...(v.click_ids
+      ? { click_ids: Object.fromEntries(Object.keys(v.click_ids).map((k) => [k, hide(k)])) }
+      : {}),
+    ...(v.clicked_at ? { clicked_at: v.clicked_at } : {}),
+  };
+}
+
+export interface LeadLogEntryOptions {
+  /** the viewer may read message bodies at every Location (MESSAGE_BODY_PERMISSIONS): only then a WhatsApp message shows */
+  readonly messageBodies: boolean;
+}
+
 /** One attempt with what happened and what arrived. Undefined for a count row, an unknown id or another tenant's (RLS). */
 export async function readLeadLogEntry(
   tx: TenantTx,
   id: string,
   now: Date,
+  opts: LeadLogEntryOptions = { messageBodies: false },
 ): Promise<LeadLogDetail | undefined> {
   if (!isUuid(id)) return undefined;
   const far = new Date(now.getTime() + DAY_MS);
@@ -567,26 +990,51 @@ export async function readLeadLogEntry(
   const entry = attemptEntry(row);
   const items = await tx.db
     .selectFrom('platform.work_item')
-    .select(['state', 'last_error_code', 'created_at', 'finished_at', 'not_before'])
+    .select([
+      'id',
+      'state',
+      'attempt',
+      'failures',
+      'last_error_code',
+      'created_at',
+      'claimed_at',
+      'finished_at',
+      'not_before',
+    ])
     .where('kind', '=', INBOUND_PROCESS_KIND)
     .where('ref_type', '=', 'inbox_entry')
     .where('ref_id', '=', row.id)
     .orderBy('created_at')
     .limit(20)
     .execute();
-  const timeline: LeadLogDetail['timeline'] = [
-    { at: new Date(row.received_at), step: 'received', code: null },
-  ];
+  // the real rows only: the entry, each processing item and what its last try did (a try's history is not kept, its count is)
+  const timeline: LeadLogStepRow[] = [{ at: new Date(row.received_at), step: 'received', code: null }];
   for (const w of items) {
-    timeline.push({ at: new Date(w.created_at), step: 'queued', code: null });
+    timeline.push({ at: new Date(w.created_at), step: 'queued', code: null, jobId: w.id, tries: null });
     if (w.finished_at !== null)
       timeline.push({
         at: new Date(w.finished_at),
         step: w.state === 'done' ? 'processed' : w.state === 'dropped' ? 'dropped' : 'failed',
         code: w.last_error_code,
+        jobId: w.id,
+        tries: w.attempt,
+      });
+    else if (w.state === 'claimed')
+      timeline.push({
+        at: new Date(w.claimed_at ?? w.created_at),
+        step: 'running',
+        code: null,
+        jobId: w.id,
+        tries: w.attempt,
       });
     else if (w.last_error_code !== null)
-      timeline.push({ at: new Date(w.not_before), step: 'tried', code: w.last_error_code });
+      timeline.push({
+        at: new Date(w.claimed_at ?? w.created_at),
+        step: 'tried',
+        code: w.last_error_code,
+        jobId: w.id,
+        tries: w.attempt,
+      });
   }
   if (row.processed && row.processed_at !== null)
     timeline.push({ at: new Date(row.processed_at), step: 'done', code: row.lead_outcome });
@@ -595,11 +1043,13 @@ export async function readLeadLogEntry(
   let hidden = 0;
   let valuesShown = false;
   let attribution = NO_ATTRIBUTION;
+  let payload: LeadLogPayload = { state: 'none', data: null, masked: 0 };
   const placed = readPlacement(row.placement);
   if (placed) {
     fields = placed.fields.map(fieldOfPlaced);
     hidden = placed.hidden;
-  } else if (row.body_kept && row.system === 'hosted_form' && row.hosted_form_id !== null) {
+  }
+  if (row.body_kept && row.system === 'hosted_form' && row.hosted_form_id !== null) {
     const hs = await tx.db
       .selectFrom('inbound.hosted_submission')
       .select('answers')
@@ -610,16 +1060,44 @@ export async function readLeadLogEntry(
       const map = await loadFormMap(tx, { hostedFormId: row.hosted_form_id }, HOSTED_FORM_ID, null);
       const writable = await writableInquiryFieldKeys(tx);
       const p = placementOf(map, read.answers, read.checkboxes, []);
-      const byName = new Map(read.answers.map((a) => [a.key, a.values]));
-      fields = p.fields.map((f) => {
+      const byName = new Map(read.answers.map((a) => [a.key, a.values.map((x) => String(x))]));
+      const shownOf = new Map<string, string | null>();
+      const built = p.fields.map((f) => {
         const base = fieldOfPlaced(f);
         const values = byName.get(f.name);
-        const show = values !== undefined && !restricted(base.placedAs, f.name, writable);
-        return { ...base, value: show ? values.map((x) => String(x)).join(', ') : null };
+        const value =
+          values !== undefined && !restricted(base.placedAs, f.name, writable) ? shownValue(values) : null;
+        shownOf.set(f.name, value);
+        return { ...base, value };
       });
-      hidden = p.hidden;
-      valuesShown = true;
+      if (!placed) {
+        fields = built;
+        hidden = p.hidden;
+        valuesShown = true;
+      }
       attribution = attributionOfVisit(read.visit);
+      const m = { masked: p.hidden };
+      const shownFields: Record<string, unknown> = {};
+      for (const a of read.answers) {
+        if (!shownOf.has(a.key)) continue; // a name that looks personal: left out, counted
+        const v = shownOf.get(a.key);
+        if (v === null || v === undefined) {
+          m.masked += 1;
+          shownFields[a.key] = HIDDEN_VALUE;
+        } else shownFields[a.key] = shown(a.values.map((x) => String(x)));
+      }
+      const visit = read.visit !== undefined ? shownVisit(read.visit, m) : undefined;
+      payload = {
+        state: 'shown',
+        masked: m.masked,
+        data: {
+          submission_id: read.submissionId,
+          submitted_at: read.submittedAt.toISOString(),
+          fields: shownFields,
+          consents: Object.fromEntries(read.checkboxes.map((c) => [c.key, c.checked])),
+          ...(visit !== undefined ? { visit } : {}),
+        },
+      };
     }
   } else if (row.body_kept && row.system === 'lead_webhook') {
     const held = await readStuckLeadFields(
@@ -628,35 +1106,90 @@ export async function readLeadLogEntry(
       { withValues: true },
     );
     const writable = await writableInquiryFieldKeys(tx);
-    fields = held.fields.map((f) => {
+    const built = held.fields.map((f) => {
       const placedAs = f.mapping
         ? placedAsOf(f.mapping)
         : f.automatic === 'contact'
           ? 'contact'
           : f.automatic;
-      const show = f.values !== null && !restricted(placedAs, f.path, writable);
+      const value =
+        f.values !== null && !restricted(placedAs, f.path, writable) ? shownValue(f.values) : null;
       return {
         name: f.path,
         placedAs,
         reason: placedAs === null ? 'no_mapping' : null,
-        value: show && f.values ? f.values.join(', ') : null,
+        value,
+        values: f.values,
       };
     });
-    hidden = held.hidden;
-    valuesShown = held.valuesShown;
+    if (!placed) {
+      fields = built.map(({ values: _, ...f }) => f);
+      hidden = held.hidden;
+      valuesShown = held.valuesShown;
+    }
+    const tracking = await webhookTracking(tx, [{ id: row.id, lead_source_id: row.lead_source_id }]);
+    attribution = tracking.get(row.id)?.tracking ?? NO_ATTRIBUTION;
+    if (held.body === 'kept') {
+      let masked = held.hidden;
+      const data: Record<string, unknown> = {};
+      for (const f of built) {
+        if (f.value === null) {
+          masked += 1;
+          data[f.name] = HIDDEN_VALUE;
+        } else data[f.name] = shown(f.values ?? []);
+      }
+      payload = { state: 'shown', masked, data };
+    } else if (held.body === 'unreadable') payload = { state: 'none', data: null, masked: 0 };
+  } else if (row.system === 'site_visit') {
+    attribution = attributionOfVisit(row.visit);
+    const m = { masked: 0 };
+    const visit = shownVisit(row.visit, m);
+    payload = visit !== undefined ? { state: 'shown', data: { visit }, masked: m.masked } : payload;
+  } else if (row.system === 'meta_leadgen') {
+    const r = await tx.db
+      .selectFrom('inbound.inbox')
+      .select('payload')
+      .where('id', '=', row.id)
+      .executeTakeFirst();
+    const notice = metaNotice(r?.payload);
+    payload = notice ? { state: 'shown', data: notice, masked: 0 } : payload;
+  } else if (row.system === 'whatsapp' || row.system === 'gallabox') {
+    const r = await tx.db
+      .selectFrom('inbound.inbox')
+      .select('payload')
+      .where('id', '=', row.id)
+      .executeTakeFirst();
+    if (isErasedPayload(r?.payload)) payload = { state: 'erased', data: null, masked: 0 };
+    else if (!opts.messageBodies) payload = { state: 'hidden', data: null, masked: 0 };
+    else {
+      const m = { masked: 0 };
+      payload = { state: 'shown', data: sanitizedMessage(r?.payload ?? null, 0, m), masked: m.masked };
+    }
   }
+  if (payload.state === 'none' && (row.system === 'hosted_form' || row.system === 'lead_webhook'))
+    payload = {
+      state: row.lead_outcome === 'erased' ? 'erased' : row.body_stored_at === null ? 'gone' : 'none',
+      data: null,
+      masked: 0,
+    };
   return {
     entry,
     timeline,
     nextTryAt: entry.result === 'waiting' && row.not_before !== null ? new Date(row.not_before) : null,
     bodyKeptUntil:
       row.body_kept && row.body_stored_at !== null
-        ? new Date(new Date(row.body_stored_at).getTime() + HOSTED_ANSWERS_TTL_DAYS * DAY_MS)
-        : null,
+        ? new Date(
+            new Date(row.body_stored_at).getTime() +
+              (row.system === 'site_visit' ? WHATSAPP_TAP_TTL_MS : HOSTED_ANSWERS_TTL_DAYS * DAY_MS),
+          )
+        : (row.system === 'whatsapp' || row.system === 'gallabox') && payload.state !== 'erased'
+          ? new Date(new Date(row.received_at).getTime() + RAW_MESSAGE_TTL_DAYS * DAY_MS)
+          : null,
     fields,
     hiddenFields: hidden,
     valuesShown,
     attribution,
+    payload,
   };
 }
 
