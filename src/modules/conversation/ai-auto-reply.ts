@@ -320,7 +320,10 @@ export function aiAutoReplyKind(deps: AiAutoReplyDeps): WorkKind {
       const first = await ctx.inTenant(async (tx) => {
         const r = await readRun(tx, conversationId, now, perMinute);
         if ('stop' in r && r.stop !== 'missing') {
-          await writeAiLog(tx, { job: 'auto_reply', conversationId, outcome: r.stop, at: now });
+          // below schema 116 ai.reply_log does not exist: finish quietly, with no log row
+          if (r.stop !== 'skip_schema') {
+            await writeAiLog(tx, { job: 'auto_reply', conversationId, outcome: r.stop, at: now });
+          }
           await ctx.completeIn(tx);
         }
         return r;
