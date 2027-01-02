@@ -30,13 +30,20 @@ const notExported = (ctx: Pick<LoadCtx, 'move'>, ids: string[]): RawBuilder<bool
     ctx.move ? sql`md5(platform.current_tenant_id()::text || ':' || e.id::text)::uuid` : sql`e.id`
   })`;
 
-/** Which of these things changed since; `action`: only by this one. */
+/**
+ * The audit action a restore itself writes about a Membership (a role assignment given back, roleAssignmentSink). It says
+ * nothing about a change the business made, so `changedSince` can be told to pass over it.
+ */
+export const ROLE_RESTORED_ACTION = 'access.role_restored';
+
+/** Which of these things changed since; `action`: only by this one; `except`: never by these (what the restore writes itself). */
 export async function changedSince(
   tx: TenantTx,
   ctx: LoadCtx,
   entityType: string,
   ids: readonly string[],
   action?: string,
+  except: readonly string[] = [],
 ): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   const known = exportedIds(
@@ -47,9 +54,8 @@ export async function changedSince(
   const r = await sql<{ id: string }>`
     select distinct l.entity_id::text as id from platform.audit_log l
      where l.entity_type = ${entityType} and l.entity_id = any(${[...new Set(ids)]}::uuid[])
-       and (${action ?? null}::text is null or l.action = ${action ?? null}) and ${notExported(ctx, known)}`.execute(
-    tx.db,
-  );
+       and (${action ?? null}::text is null or l.action = ${action ?? null})
+       and l.action <> all(${[...except]}::text[]) and ${notExported(ctx, known)}`.execute(tx.db);
   return new Set(r.rows.map((x) => x.id));
 }
 

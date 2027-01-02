@@ -14,6 +14,7 @@ import { PROGRAM_ROLE_NAMES } from '../policy/index.ts';
 import { erasedRootsAmong } from '../retention/index.ts';
 import { noteWasOnUnite } from '../tenancy/unite-locations.ts';
 import { bookingDetailSinks, listingLostTypes, listingWithoutSlot } from './booking-sinks.ts';
+import { ROLE_RESTORED_ACTION } from './changed-since.ts';
 import {
   type LoadCtx,
   type NotRestoredReason,
@@ -194,7 +195,7 @@ function roleAssignmentSink(): RestoreSink {
         await audit(tx, {
           actorType: 'system',
           actorId: null,
-          action: 'access.role_restored',
+          action: ROLE_RESTORED_ACTION,
           entityType: 'membership',
           entityId: g.membership_id,
           correlationId: ctx.correlationId,
