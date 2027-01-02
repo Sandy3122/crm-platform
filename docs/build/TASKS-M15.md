@@ -1548,7 +1548,8 @@ Review fixes (2027-01-02, isolation-auditor and migration-reviewer findings, bac
 - Deploy note (migration review L-3): during the rollout an erasure run by an old (schema-114) worker does not clear the new
   note texts, mentions, uploads or media links (it does not know them). Run the erasure again after every worker is on the
   new release, or hold erasures during the deploy window.
-- Follow-up (L7): notes, mentions and quick replies join the export when `SUPPORTED_SCHEMA.min` reaches 115.
+- Follow-up (L7): notes, mentions and quick replies join the export when `SUPPORTED_SCHEMA.min` reaches 115. Built on
+  2027-01-02 (M15-FU-EXPORT below): min is 116 and the export (format 19) carries them.
 
 Tests after the fixes: `test/inbox-notes.test.ts` (9), `test/inbox-media-send.test.ts` (9), `test/inbox-upload-types.test.ts`
 (18, new, no database); `test/inbox-quick-replies.test.ts`, `test/inbox-api.test.ts`, `test/inbox-assign.test.ts`,
@@ -1850,8 +1851,7 @@ every committed migration the live database does not have yet, up to 000116).
 
 Open follow-ups:
 - Owner (needs `tools/checks/`): add `ai.reply_log` to `NO_UPDATE` in `tools/checks/db-catalog.ts`.
-- The export does not carry the AI set-up or the "Sent by AI" marks yet (declared in `not-exported.ts` as `ai_assistant`).
-  So a restore loses the "Sent by AI" marks on messages.
+- ~~The export does not carry the AI set-up or the "Sent by AI" marks yet.~~ Built on 2027-01-02 (M15-FU-EXPORT below).
 - The template dialog: the shape of `buttonValues` is not confirmed; the Media and Advanced tabs are not built.
 - UI review points L4 and L9 are not done.
 - Scratch databases `crm_rvc_*` and `crm_test_template_m15cfix` can be dropped.
@@ -1963,4 +1963,58 @@ Follow-ups:
   It is fixed: they need a business-wide `contacts.view`, with a test. Its three lows are fixed too: camelCase secret names
   (`appKey`, `authKey`, `pinCode`), the same value check for the UTM values in the list and "Where it came from", and every
   filter checked before the search looks for a person.
+
+## M15-FU-EXPORT: the export and restore carry the inbox notes, quick replies and the AI set-up (2027-01-02)
+
+Status: built on branch `m15-fu-export` (from `main` @ `a3f19b7d`), not pushed, not merged · Migration: no · API: no change ·
+Changes `infra/`, `tools/checks/`, `.github/`: no.
+
+Why: the export did not carry what migrations 000115 and 000116 added, so a restore lost staff notes, mentions, quick replies,
+the AI settings and the "Sent by AI" mark on messages. They were on the not-exported list (`inbox_notes_and_quick_replies`,
+`ai_assistant`) only because the build still had to run on schema 108.
+
+What changed, in plain words:
+- `SUPPORTED_SCHEMA.min` moves from 108 to 116 (`latest` stays 116). The export now names the new tables, which schema 115 and
+  below do not have. 116 is the schema live and in `main`; an older build (min 108) also runs on 116, so a rolling deploy is safe.
+- Export format 19 (`EXPORT_FORMAT_VERSION`). New files: `conversation_notes`, `conversation_note_mentions`, `quick_replies`
+  (Conversation module), `ai_settings`, `ai_job_configs`, `ai_provider_keys` (new `src/platform/ai/export-sources.ts`). The
+  `messages` file gets `sent_by_ai`. Both groups moved from `NOT_EXPORTED` to `EXPORTED_SINCE` with `since: 19`.
+- Never a key: of an AI key only "a key was saved" goes out (provider, when, who accepted the disclosure, who changed it). The
+  secret reference, the last 4 characters and the vendor's answer about the key are in `NOT_CLINIC_COLUMNS`. The keys are never
+  restored (`ai_provider_keys: 'reconnect'`): the business enters them again.
+- The AI log (`ai.reply_log`) stays out: it is a purgeable record of ids, codes and counts (already in `NOT_CLINIC_RECORDS`).
+  Staff uploads not sent yet and media links stay out too (they live a day and an hour).
+- Restore in the same business: rows keep their ids, only into the restoring business (the tenant comes from the transaction;
+  row security checks every row), insert-only, so what is live wins. A note deleted since the export stays deleted; a mention
+  comes back only onto a live note and for an active member; notes and mentions never come back onto a chat an erasure emptied
+  (and a thread of a person erased since the export is left out by the owner check). A quick reply deleted since the export
+  stays deleted (by its audit row); one with the same shortcut now wins. An older export loads its messages as not sent by AI.
+- A move: quick replies come across without their maker. Notes, mentions, the AI settings and the jobs name the person who wrote
+  or changed them (never empty), so they stay behind like saved views, and the move report names them (`invite_again`,
+  `reconnect`). No business event, no send, no queued work.
+
+Tests: no file under `test/` was changed in this step (the builder may not edit `test/`). A verification test run outside the
+repository (the same test database setup, 5 tests) passed: export holds the six files and the mark, only this business, no key
+material; an in-place restore puts everything back equal, the other business untouched, no event, a second run changes nothing;
+deleted quick reply, deleted note and its mention stay gone; a move brings quick replies without their maker and names the rest;
+notes stay off a chat an erasure emptied. Existing files run alone: `test/export.test.ts`, `test/move-export.test.ts`,
+`test/restore.test.ts`, `test/restore-messages.test.ts`, `test/http-health.test.ts`, `test/inbox-notes.test.ts`,
+`test/ai-settings-api.test.ts`, `test/moved-out.test.ts`, `test/offboarding-outside.test.ts`, `test/proofs/a1-m15-inbox-b.test.ts`,
+`test/proofs/a1-m15-ai.test.ts`, `test/chat-click-restore.test.ts`, `test/campaign-costs-restore.test.ts`,
+`test/lead-source-life-cycle.test.ts`, `test/ad-connection-offboarding.test.ts`: green.
+
+Red until the test-writer updates their fixed lists (they pin the old export, as they should):
+- `test/offboarding.test.ts`: the `joined` codes get `inbox_notes_and_quick_replies` and `ai_assistant`; `perFormat` gets `19: 7`.
+- `test/restore-stopped.test.ts`: the asked list loses those two codes; `everyEntity` in `test/support/restore-world.ts` must
+  fill `conversation.note`, `conversation.note_mention`, `conversation.quick_reply`, `ai.provider_key`, `ai.job_config`, `ai.settings`.
+- `test/restore-full.test.ts`: `MOVE_SKIPS` gets `conversation_notes`, `conversation_note_mentions` (`invite_again`),
+  `ai_settings`, `ai_job_configs`, `ai_provider_keys` (`reconnect`); the in-place list gets `ai_provider_keys: 'reconnect'`.
+- A new test file for the round trip, the isolation check and "no key material" (the verification test above is the draft).
+
+Follow-ups:
+- `inbox_setup` (group A: teams, pins, chat tags, automatic sharing) is still not exported. Nothing blocks it now (min is 116).
+- `whatsapp_tracking`, `deleted_setting_names` and `message_media` are still on the not-exported list although the minimum
+  they waited for (108, 110, 111) is reached.
+- On a move, notes and the AI set-up stay behind (their people are invited again). If the owner wants them across, a later step
+  could write them with the person who runs the move.
 
