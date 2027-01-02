@@ -37,6 +37,8 @@ const NO_KEY = new Set([
   '/v1/search/held',
   // M15-IX-5: the inbox search, a read that only uses POST so the words travel in the body
   '/v1/conversations/search',
+  // M15-L6: the lead log search, a read that only uses POST so a phone or a name travels in the body
+  '/v1/lead-log/search',
   // M15-IX group C: an AI answer is never stored, and the idempotency store must never keep a fingerprint of a saved AI key
   '/v1/conversations/{id}/ai/summary',
   '/v1/conversations/{id}/ai/reply-draft',

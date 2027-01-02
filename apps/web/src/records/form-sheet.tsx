@@ -68,6 +68,7 @@ export function FormSheet({
   description,
   fields = 1,
   escapeDisabled = false,
+  wide = false,
   children,
 }: {
   open: boolean;
@@ -78,6 +79,8 @@ export function FormSheet({
   fields?: number;
   /** Escape does not close it: something is on screen that cannot be shown again (a signing secret) */
   escapeDisabled?: boolean;
+  /** a sheet for reading more than a form (a log entry): full screen on a phone, 44rem wider up */
+  wide?: boolean;
   /** the lazy form: only mounted while the sheet is open */
   children: ReactNode;
 }) {
@@ -89,6 +92,7 @@ export function FormSheet({
       }}
       isDismissable={false}
       isKeyboardDismissDisabled={escapeDisabled}
+      wide={wide}
       className="w-full"
     >
       <SheetHeader>

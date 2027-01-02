@@ -20,9 +20,12 @@ function SheetContent({
   isKeyboardDismissDisabled,
   isOpen,
   onOpenChange,
+  wide = false,
   ...props
 }: Omit<ComponentProps<typeof Modal>, 'children' | 'className'> & {
   side?: Side;
+  /** a start or end sheet for reading (a log entry, a payload): the whole screen on a phone, 44rem from a tablet up */
+  wide?: boolean;
   className?: string;
   children: ComponentProps<typeof Dialog>['children'];
 }) {
@@ -41,6 +44,7 @@ function SheetContent({
         className={cn(
           'fixed border-s border-[var(--color-line)] bg-[var(--color-surface)] text-[var(--color-ink)] shadow-[var(--shadow-elevated)] transition-transform duration-[var(--duration-normal)]',
           sideClasses[side],
+          wide && (side === 'start' || side === 'end') ? 'w-full md:w-[min(44rem,100%)]' : null,
         )}
       >
         <Dialog className={cn('flex h-full max-h-full flex-col overflow-auto outline-none', className)}>
