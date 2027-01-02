@@ -5714,3 +5714,66 @@ batching large files through a verified temporary file if a measured file outgro
 ### Classification
 Build for launch: points 1 to 6. Design the seam now: the link route is provider-neutral. Not needed until measured: media
 templates and the temporary-file path.
+
+## 62. PADR-112 — Staff send an approved template with a photo, video or PDF header, and fill a link button's ending, also outside the 24-hour window (AMENDMENT (PROPOSED) of PADR-111 point 4; M15-TPL-SEND follow-up)
+
+Status: **AMENDMENT, PROPOSED, owner decision** (drafted 2027-01-02 for branch `m15-fu-templates`; not accepted). On the owner-decision list (`docs/status/STAGE17.md`, item 168). Refines PADR-111 (points 2, 3, 6) and PADR-081 item 1; PADR-035 and PADR-048 unchanged.
+
+### Exact text that changes
+- PADR-111 point 4: "...category `reply`, **inside the 24-hour window only**; outside it only a template may be sent (PADR-035, PADR-048), and media templates are not in this record." becomes "...category `reply`, **inside the 24-hour window only**; outside it only a template may be sent (PADR-035, PADR-048). An approved template whose header is a photo, video or PDF is sent with the same link, inside or outside the window (PADR-112)."
+- PADR-111 Future Migration Path: "Media templates outside the window;" is removed.
+- PADR-111 Classification: "Not needed until measured: media templates and the temporary-file path." becomes "Not needed until measured: the temporary-file path (media templates: PADR-112)."
+
+### Decision
+1. **A template with a file header.** When an approved template's header is a photo, video or document, staff pick the file on the Media tab. It is uploaded through the inbox's own upload route (the same type and size checks, `src/platform/files`, encrypted, key `conversation-media/<uuid>`, a neutral file name). The reply carries `attachment_id` with the template. The file must be one this business uploaded for this chat; any other id answers like an unknown one.
+2. **The same link as a staff photo.** The send item, queued in the business transaction as `messaging.send`, makes the link at delivery time with `mintMediaLink` (PADR-111 point 3: hashed 256-bit token, `media_link_minutes` default 60, `media_link_fetches` default 5, the same 404). It passes the link to Gallabox as `headerValues.mediaUrl` with a neutral `mediaName`.
+3. **Inside or outside the window.** It is a template, so the 24-hour rule does not apply (PADR-035, PADR-048). Everything else is as for any template: the template's category (a staff one-off send is transactional, as today), consent, STOP and opt-out, and the business-suspension check, all at delivery time; the attempt is written before the call; the `outcome_unknown` rule (PADR-081 item 6) applies.
+4. **Link buttons with a variable ending.** Staff type the ending on the Link buttons tab; the screen percent-encodes it, as Meta asks (`button_values: [{ index, text }]`). The route builds the full address and refuses it (`button_values.<index>`/`invalid`, never repeating the text) when its origin differs from the origin of the template's own approved address, or when the text holds whitespace, control characters or a backslash. This is a security rule (a link in the business's name must not point somewhere else), not a product limit. Quick-reply payloads stay ours and are never typed by staff; they are mapped to the template's real quick-reply button positions, never by list order.
+5. **Refuse only what cannot work, warn otherwise.** A missing file or link text, or a file whose kind does not match the header, is refused with a field error, because the provider would fail the send. A document that is not a PDF gets a warning on the screen, not a refusal: the route checks only that the file is of the kind the header names (Meta's pages do not say template document headers must be PDF; unverified either way).
+6. **Watch the first live send** of a template with a file header and of one with a link ending (PADR-111 point 6). Raise the two ops-console settings if the fetch comes late; no code change is needed.
+
+### Five layers
+Core platform capability: the files helper, the one send path, `mintMediaLink`, and the two ops-console settings (already there). Reusable platform capability: template header files and link endings in `MessagingChannel`, for any provider. Domain logic: the window rule, the origin rule for link endings, and the consent checks. Tenant configuration: none new (the business's own approved templates, synced). Vertical module: none.
+
+### Problem/Context
+Outside the 24-hour window a business can only send templates, and many approved templates have a photo, video or PDF header (an offer, an invoice, a map) or a link button with a variable ending (an order or booking page). PADR-111 left these out, and the dialog marked such templates "not supported". This record closes the gap.
+
+### Alternatives
+1. Keep media templates out. Strongest case: nothing new to review. Rejected: businesses cannot use templates they already have approved, against the owner's "full feature" rule.
+2. A fixed header file per template, stored in the CRM. Strongest case: staff pick nothing. Not chosen: businesses change the file per customer (an invoice). It can come later as a default.
+3. Upload the file to Gallabox or Meta first and send a media id. Strongest case: Meta recommends ids, and fetch timing stops mattering. Not chosen: no Gallabox upload endpoint is known (PADR-111 alternative 3). It is the path for `meta_cloud`.
+4. A longer-lived link for templates only. Strongest case: safer against a late fetch. Not chosen: longer exposure by default; the setting can be raised live if a late fetch is measured.
+5. Chosen: points 1 to 6.
+
+### Reason
+It reuses the reviewed link, the send path and the consent checks unchanged. The only new surfaces are one field on an existing route and the link-ending rule, written so that a link ending cannot move the link to another site.
+
+### Trade-offs
+A file sent outside the window is exposed through the same one-time link, with no extra protection. One upload per send (no file library). The origin check rejects a few valid-looking endings, such as one that switches to another subdomain.
+
+### Risks
+- **Late fetch.** Meta or Gallabox may fetch a template header file later than a session message file (queued template sends, retries). The link may have expired, and the send fails as a failed delivery shown to staff. Mitigation: the ops-console settings `media_link_minutes` (5-1,440) and `media_link_fetches` (1-100), applied live. When Meta fetches is unverified.
+- **Unconfirmed body shape.** The `buttonValues` list (`index` from 0, `sub_type`, `parameters`) and `headerValues` (`mediaUrl`, `mediaName`) were confirmed only from Gallabox's public Postman collection (https://documenter.getpostman.com/view/17087523/Tzz7QJTJ), not from a live send. A wrong shape fails the send visibly.
+- A leaked link opens the file until it expires or is used up (PADR-111 risks, unchanged).
+- A link ending that holds personal data goes to the customer (and anyone they forward it to). It is kept as message text, never logged.
+- A non-PDF document header may be refused by Meta; the send then fails visibly, not silently.
+
+### Operational Impact
+No migration and no new setting. Watch link-fetch failures and failed template sends with a header file. An additive API change (`attachment_id` with a template, `button_values`, `url_buttons`, new 400 codes) needs the owner's oasdiff approval on the pull request.
+
+### Security/Scalability Impact
+Tenant isolation unchanged: the file is read inside the token's business transaction, and another business's attachment answers like an unknown one. No token, file name, link ending or message text goes to logs, metrics, traces, the change feed, webhooks or audit data. The origin rule blocks redirects in the business's name. Load: one extra file fetch per template send with a header, the same cost as a staff photo.
+
+### Future Migration Path
+Media ids through the `meta_cloud` adapter's upload (no link); a default header file per template; header variables, location headers and other button kinds (copy code, form, catalogue) in later records.
+
+### Sources (read 2027-01-02)
+- Decisions: PADR-111 (`05f` §61), PADR-081, PADR-035, PADR-048; `docs/knowledge/claude/05_CRM_DECISIONS_INDEX.md`.
+- `src/platform/messaging/media-link.ts`; `src/platform/settings/index.ts`.
+- Gallabox Postman collection, "Send WhatsApp Template" (Image, PDF, Button Message with Url): https://documenter.getpostman.com/view/17087523/Tzz7QJTJ
+- Meta, template media: https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-media/
+- Meta, media types and sizes: https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/media
+- Unverified: when Meta fetches a header link; whether template document headers must be PDF.
+
+### Classification
+Build for launch: points 1 to 6. Design the seam now: header file and link ending in the provider-neutral `MessagingChannel`. Not needed until measured: longer links for templates, a file library, media ids for Gallabox.

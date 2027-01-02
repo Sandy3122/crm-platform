@@ -944,7 +944,7 @@
   - 1363: UI0-10 UI release gates in CI
   - 1371: UI0-11 Close UI0
 
-## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (571 KB, 5717 lines)
+## `docs/decisions/05f_CRM_DECISIONS_STAGE17-.md` (579 KB, 5780 lines)
 - 1: CRM Architecture Decisions — Stage 17 onward (PADR-069 onward)
   - 7: 1. Stage 17 context check (2026-10-16)
   - 20: 2. PADR-069 — Stack choices inside PADR-068, and the work-queue implementation
@@ -1716,6 +1716,20 @@
     - 5704: Future Migration Path
     - 5708: Sources (read 2027-01-01)
     - 5714: Classification
+  - 5718: 62. PADR-112 — Staff send an approved template with a photo, video or PDF header, and fill a link button's ending, also outside the 24-hour 
+    - 5722: Exact text that changes
+    - 5727: Decision
+    - 5735: Five layers
+    - 5738: Problem/Context
+    - 5741: Alternatives
+    - 5748: Reason
+    - 5751: Trade-offs
+    - 5754: Risks
+    - 5761: Operational Impact
+    - 5764: Security/Scalability Impact
+    - 5767: Future Migration Path
+    - 5770: Sources (read 2027-01-02)
+    - 5778: Classification
 
 ## `docs/decisions/R-004-followup_deal_party_models.md` (10 KB, 113 lines)
 - 1: R-004 follow-up — Deal Party models in mainstream CRMs, verified against official docs (M1-14 step 1)
