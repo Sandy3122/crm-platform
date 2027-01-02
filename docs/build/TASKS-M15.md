@@ -1474,9 +1474,11 @@ Tests the test-writer owes (these are red or missing until then):
 
 ## M15-IX group B: internal notes, quick replies, sending photos and files (backend and API)
 
-Status: built on branch `m15-ix-b` (backend-builder, 2027-01-01/02), not merged. One migration in `migrations/current.sql`,
-schema 115 (`SUPPORTED_SCHEMA` 108..115; every new route answers 503 `schema_out_of_range` below 115). Not committed with
-`graphile-migrate commit` (the owner's step, after migration-reviewer). No new Problem code.
+Status (2027-01-02): built on branch `m15-ix-b`, reviewed (isolation audit and migration review, fixes in), carried into
+`m15-ix-c-web`. The migration is committed as `migrations/committed/000115-m15-ix-group-b-...sql` (commit `9147edc9`), schema
+115 (`SUPPORTED_SCHEMA` 108..116 on `m15-ix-c-web`; every new route answers 503 `schema_out_of_range` below 115). Not yet in
+`m15-delete`, not deployed, not in `main`. No new Problem code. See "Migrations 000115 and 000116 committed" at the end of
+this file for the review, what comes next and the open follow-ups.
 
 What was built:
 - IX-8 internal notes. Tables `conversation.note` (text 1-4000, author Membership, edited and deleted marks; a deleted note
@@ -1608,7 +1610,8 @@ Not done:
 
 ## M15-IX group B: the staff screens (notes, quick replies, photos and files)
 
-Status: built on branch `m15-ix-b-web` (after merging `m15-delete`), not merged; `ui-reviewer` not run yet.
+Status (2027-01-02): built on branch `m15-ix-b-web` (after merging `m15-delete`); `ui-reviewer` run and its fixes are in
+(the "UI review fixes" point below); carried into `m15-ix-c-web`. Not yet in `m15-delete`, not deployed, not in `main`.
 
 - Notes: a Reply | Note toggle above the message box; notes sit in the thread by time as dashed, tinted "Internal note" bubbles;
   edit and delete on your own notes only (delete asks inline); "@" in a note lists the people of `GET .../assignable`; opening a
@@ -1738,10 +1741,11 @@ only from `src/platform/ai/`. Until then `test/secrets-boundary.test.ts` keeps t
 
 ## M15-IX group C: AI in the inbox (backend and API; PADR-110, PADR-054)
 
-Status: built on branch `m15-ix-c` (backend-builder, 2027-01-02), from `m15-ix-b`; not merged. One migration block in
-`migrations/current.sql` (`-- ==== M15-IX group C (schema 116) ====`), `SUPPORTED_SCHEMA` 108..116; every new route answers 503
-`schema_out_of_range` below 116 (`aiReady`). Not committed with `graphile-migrate commit` (the owner's step, after
-migration-reviewer; 000115 of group B goes first). No new Problem code. The staff screens are the frontend task.
+Status (2027-01-02): built on branch `m15-ix-c` (backend-builder), from `m15-ix-b`; isolation audit and migration review
+done, fixes in; carried into `m15-ix-c-web`. The migration is committed as
+`migrations/committed/000116-m15-ix-group-c-...sql` (commit `b7fbae48`, after 000115), `SUPPORTED_SCHEMA` 108..116; every new
+route answers 503 `schema_out_of_range` below 116 (`aiReady`). Not yet in `m15-delete`, not deployed, not in `main`. No new
+Problem code. The staff screens are the frontend task (below).
 
 What was built:
 - Tables `ai.provider_key` (the secret store's reference, the last 4 characters, the check; never the key), `ai.job_config`,
@@ -1768,9 +1772,8 @@ What was built:
 Tests: `test/ai-settings-api.test.ts`, `test/ai-inbox-actions.test.ts`, `test/ai-auto-reply.test.ts` (fake provider, never a
 live vendor); updated role-template, backfill, stage-06, secret census and proof A1 tests.
 
-Waits for the owner: the oasdiff line
-`GET /v1/conversations/{id}/messages added the optional property `data/items/sent_by_ai` to the response with the `200` status`
-in `api/oasdiff-ignore.txt`; `db:commit` of 000115 then 000116.
+Settled 2027-01-02: the oasdiff line for the optional `sent_by_ai` on messages is in `api/oasdiff-ignore.txt` (commit
+`5adad49f`; the owner approved all oasdiff lines on 2027-01-01); 000115 then 000116 are committed (`9147edc9`, `b7fbae48`).
 
 ### Review fixes (isolation audit of 1695f84b, 2027-01-02)
 - PADR-110 point 11 note (main session's decision, under the owner's "complete without approvals" goal, the safe side):
@@ -1808,7 +1811,7 @@ in `api/oasdiff-ignore.txt`; `db:commit` of 000115 then 000116.
 
 ## M15-IX group C: the AI screens (staff web and operator console)
 
-Status: built on branch `m15-ix-c-web` (from `m15-ix-b-web`, with `origin/m15-delete` @ 179a6889 and `m15-ix-c` @ 1695f84b merged in); not pushed, not merged; `ui-reviewer` not run yet.
+Status (2027-01-02): built on branch `m15-ix-c-web` (from `m15-ix-b-web`, with `origin/m15-delete` @ 179a6889 and `m15-ix-c` merged in); `ui-reviewer` run and its fixes are in (the "ui-reviewer fixes" point below); not pushed, not in `m15-delete`, not deployed, not in `main`.
 
 - Settings > AI assistant (`/settings/ai/assistant`, `ai.assistant.manage`, one lazy page inside `settings/small-pages.ts`): the business's master switch; a card per provider (allowed or switched off by the platform; a password field, a tick box that must be ticked, Save; the field is emptied when Save is pressed and the key is never in state afterwards; only the last 4 characters and the check show; Remove key through the confirm dialog); a provider, model (from `GET /v1/ai/keys/{provider}/models`) and switch per job, with the answer's warnings; the automatic reply with every field of `GET /v1/ai/settings` in plain words. A warning never blocks a save.
 - Inbox: an AI menu under the message box (Try AI reply; rewrite, make shorter, make friendlier, translate). The text goes into the box to change, an Undo line gives the typed text back, nothing is sent. Summarise in the thread header shows the summary in a panel that can be closed. Words for 503 ("not available yet"), a missing key or switch ("an admin can set this up in Settings > AI assistant") and every gateway code. A message with `sent_by_ai` carries "Sent by AI".
@@ -1818,4 +1821,37 @@ Status: built on branch `m15-ix-c-web` (from `m15-ix-b-web`, with `origin/m15-de
 - Bundle: all JavaScript 769.6 kB with the first AI screens, 752.5 kB after fourteen more small settings pages joined `small-pages.ts` (limit 760, unchanged). The price: the first of those pages opened downloads the whole group (about 65 kB gzip instead of 14 kB).
 - ui-reviewer fixes (2027-01-02): one Automatic reply section (provider and model with its rules, one state, a question before it is turned on, a leave guard); "Saves at once" on the business switch; a key needs 20 characters and is sent from a button, not a form; a calm hint and quiet controls after the first setup refusal; an AI answer never overwrites text typed meanwhile; summary panel capped and announced, not focused; the template dialog shows "Utility · English" and "Variable 1".
 - Tests: `ai-words.test.ts` (refusal words), a client test that a key carries no Idempotency-Key, `tests/inbox-ai.spec.ts` (3 browser specs, written, not run: milestone close). The nav test now reads permission keys with two dots.
-- Not done: screenshots (light, dark, right-to-left) and the browser run; `ui-reviewer`.
+- Not done: screenshots (light, dark, right-to-left) and the browser run (milestone close); two low ui-review points, L4 and L9.
+
+## M15-IX groups B and C: migrations 000115 and 000116 committed (2027-01-02)
+
+Status: on branch `m15-ix-c-web`, not pushed, not in `m15-delete`, not deployed, not in `main`. `migrations/current.sql` is
+empty again; the newest committed migration is 000116, so the latest schema is 116.
+
+- 000115 (group B: notes, mentions, quick replies, attachments, media links), commit `9147edc9`.
+- 000116 (group C: AI keys, AI jobs, AI settings, the AI reply log and "Sent by AI" on messages), commit `b7fbae48`.
+
+The `migration-reviewer` said "commit after fixes" for both. The fixes, before the commits:
+- `d9211897`: the group C block sets `lock_timeout` 5 s, like the other migrations; the VALIDATE of the "Sent by AI" check is
+  removed (in the same transaction as ADD COLUMN it would hold the table lock while it reads the whole table). The check stays
+  NOT VALID on purpose: every new row is checked, and every old row passes (the column is new and false by default).
+- `154566c8`: below schema 116 the automatic reply (`skip_schema`) finishes quietly and writes no AI log row (the table does
+  not exist there).
+- `57ebb82e`: the AI log purge (`conversation.ai_log_purge`) may run in a business that moved out (the fifth kind allowed,
+  a purge that removes old data); `src/platform/ai/http.ts` may call out, only to the four fixed vendor hosts
+  (api.anthropic.com, api.openai.com, generativelanguage.googleapis.com, openrouter.ai).
+- `c953a4c1`: new proof `test/proofs/a1-m15-inbox-b.test.ts` (13 tests) for the five group B tables; the restore test's list of
+  what an export leaves out now has `inbox_notes_and_quick_replies` and `ai_assistant`.
+
+The isolation audits and UI reviews of groups B and C were done and fixed earlier on this branch (see the sections above).
+
+Next, in this order: merge `m15-ix-c-web` into `m15-delete`; the GitHub run on PR #368; deploy with the migrate task (it runs
+every committed migration the live database does not have yet, up to 000116).
+
+Open follow-ups:
+- Owner (needs `tools/checks/`): add `ai.reply_log` to `NO_UPDATE` in `tools/checks/db-catalog.ts`.
+- The export does not carry the AI set-up or the "Sent by AI" marks yet (declared in `not-exported.ts` as `ai_assistant`).
+  So a restore loses the "Sent by AI" marks on messages.
+- The template dialog: the shape of `buttonValues` is not confirmed; the Media and Advanced tabs are not built.
+- UI review points L4 and L9 are not done.
+- Scratch databases `crm_rvc_*` and `crm_test_template_m15cfix` can be dropped.
