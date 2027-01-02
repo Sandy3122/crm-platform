@@ -1011,9 +1011,11 @@ export async function readLeadLogEntry(
   const timeline: LeadLogStepRow[] = [{ at: new Date(row.received_at), step: 'received', code: null }];
   for (const w of items) {
     timeline.push({ at: new Date(w.created_at), step: 'queued', code: null, jobId: w.id, tries: null });
-    if (w.finished_at !== null)
+    // a dead item may have no finish time: it stopped trying at its last claim
+    const stopped = w.state === 'dead' || w.state === 'outcome_unknown';
+    if (w.finished_at !== null || stopped)
       timeline.push({
-        at: new Date(w.finished_at),
+        at: new Date(w.finished_at ?? w.claimed_at ?? w.created_at),
         step: w.state === 'done' ? 'processed' : w.state === 'dropped' ? 'dropped' : 'failed',
         code: w.last_error_code,
         jobId: w.id,

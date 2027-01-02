@@ -5,6 +5,9 @@
 //   * a website form that made a lead shows `lead_made` with its `lead_id`, and a field NAME that looks personal is not stored;
 //   * send again pressed twice at once queues one work item; on a made lead it answers `already_made`.
 // Every case also shows the other business (or the person with the right) getting its data, so none passes by seeing nothing.
+// M15-L6 adds: the search route (POST, the text in the body) keeps another business's entries out and answers 403 without the
+// right; the search text is never in the address or the API's log; a WhatsApp message's text shows only to a viewer who may read
+// message bodies, and a secret in it never shows.
 // Real PostgreSQL 18, synthetic data only. Not covered here: dismiss, the filters and the cursor, the count rows, the detail's
 // timeline and attribution.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -15,6 +18,7 @@ import { type Json, type Rig, type Side, startRig } from './support/ad-result-ro
 import { goodBody, ORIGIN_A, ORIGIN_B, phoneAE } from './support/hosted-form-rig.ts';
 
 const LOG = '/v1/lead-log';
+const SEARCH = '/v1/lead-log/search';
 const NEVER = '0194c1de-0000-7000-8000-000000000000';
 const PERSONAL_NAME = '971500001777'; // a field NAME that looks like a phone number (a form key cannot be one: see below)
 
@@ -200,5 +204,87 @@ describe('send again', () => {
     expect(made.status, made.text).toBe(200);
     expect(made.json.result).toBe('already_made');
     expect(await liveItems(A, id)).toBe(0);
+  });
+});
+
+describe('search (M15-L6)', () => {
+  it("finds A's entry by its form id; B's form id finds nothing for A; B finds its own; 403 without integrations.view", async () => {
+    const entryA = await failedEntry(A, formA, ORIGIN_A);
+    const entryB = await failedEntry(B, formB, ORIGIN_B);
+    const found = await r.call(A.admin, 'POST', SEARCH, { body: { q: formA.id } });
+    expect(found.status, found.text).toBe(200);
+    expect((found.json.data as Json[]).map((x) => x.id)).toContain(entryA);
+    const other = await r.call(A.admin, 'POST', SEARCH, { body: { q: formB.id } });
+    expect(other.status, other.text).toBe(200);
+    expect((other.json.data as Json[]).map((x) => x.id)).not.toContain(entryB);
+    expect(other.json.data).toEqual([]);
+    const own = await r.call(B.admin, 'POST', SEARCH, { body: { q: formB.id } });
+    expect((own.json.data as Json[]).map((x) => x.id)).toContain(entryB);
+
+    const denied = await r.call(noView, 'POST', SEARCH, { body: { q: formA.id } });
+    expect(denied.status, denied.text).toBe(403);
+    expect((await r.call(viewer, 'POST', SEARCH, { body: { q: formA.id } })).status).toBe(200);
+  });
+
+  it('the search text is never in the address or in the log, and the answer is not kept by a cache', async () => {
+    const marker = `zq${Math.random().toString(36).slice(2, 10)}campaign`;
+    const before = r.logs.length;
+    const res = await r.call(A.admin, 'POST', SEARCH, { body: { q: marker } });
+    expect(res.status, res.text).toBe(200);
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    // the text is in the body (the route is a POST, fixed address), and nothing the API wrote holds it
+    expect(r.logs.slice(before).join('\n')).not.toContain(marker);
+    expect(r.logs.join('\n')).not.toContain(marker);
+    // and the list never reads a search text from its address: one put there changes nothing
+    const plain = ((await r.call(A.admin, 'GET', LOG)).json.data as Json[]).map((x) => x.id);
+    const viaQuery = await r.call(A.admin, 'GET', LOG, { query: `?q=${NEVER}` });
+    expect(viaQuery.status).toBe(200);
+    expect(plain.length).toBeGreaterThan(0);
+    expect((viaQuery.json.data as Json[]).map((x) => x.id)).toEqual(plain);
+  });
+});
+
+describe('a WhatsApp message (M15-L6)', () => {
+  it('its text shows only to a viewer who may read message bodies; a token in it never shows', async () => {
+    const route = (
+      await r.root.query(
+        `insert into inbound.route (tenant_id, system, external_id, status) values ($1, 'gallabox', $2, 'active') returning id`,
+        [A.tn.tenantId, `syn-leadlog-${Date.now()}`],
+      )
+    ).rows[0].id as string;
+    const text = 'Synthetic question about opening hours';
+    const id = (
+      await r.root.query(
+        `insert into inbound.inbox (tenant_id, system, event_type, route_id, vendor_event_id, payload, processed, processed_at, received_at)
+         values ($1, 'gallabox', 'message', $2, $3, $4, true, $5, $5) returning id`,
+        [
+          A.tn.tenantId,
+          route,
+          `syn-msg-${Date.now()}`,
+          JSON.stringify({
+            whatsapp: { type: 'text', text: { body: text } },
+            api_token: 'tok-synthetic-secret',
+          }),
+          new Date(r.clock.now().getTime() - 60_000),
+        ],
+      )
+    ).rows[0].id as string;
+
+    const listed = ((await r.call(viewer, 'GET', LOG)).json.data as Json[]).find((x) => x.id === id);
+    expect(listed, 'every incoming item is listed, a WhatsApp message too').toBeDefined();
+    expect(listed.result).toBe('no_lead');
+
+    const hidden = await r.call(viewer, 'GET', `${LOG}/${id}`);
+    expect(hidden.status, hidden.text).toBe(200);
+    expect(hidden.json.payload.state).toBe('hidden');
+    expect(hidden.text).not.toContain(text);
+    expect(hidden.text).not.toContain('tok-synthetic-secret');
+
+    const reader = (await A.as(['integrations.view', 'health_data.view'])).cookie;
+    const shown = await r.call(reader, 'GET', `${LOG}/${id}`);
+    expect(shown.status, shown.text).toBe(200);
+    expect(shown.json.payload.state).toBe('shown');
+    expect(shown.text).toContain(text);
+    expect(shown.text).not.toContain('tok-synthetic-secret');
   });
 });
