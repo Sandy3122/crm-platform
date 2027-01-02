@@ -71,3 +71,48 @@ export function matchesSearch(name: string, query: string): boolean {
     .replace(/[_\s-]+/g, ' ')
     .includes(q);
 }
+
+// --- the header file and the link buttons (M15-TPL-SEND follow-up, 2027-01-02) ---------------------------------------------
+
+/** The kinds of header that take a file at send time. */
+export type HeaderKind = 'image' | 'video' | 'document';
+
+/** The header kind of a template that needs a file, or null (no header, a text header, or one this screen cannot fill). */
+export const headerKindOf = (template: { header?: string; unsupported?: string }): HeaderKind | null =>
+  template.unsupported === undefined &&
+  (template.header === 'image' || template.header === 'video' || template.header === 'document')
+    ? template.header
+    : null;
+
+/**
+ * What WhatsApp takes in each kind of header (the API answers `header_type` for anything else): a photo as JPEG or PNG, a video
+ * as MP4 or 3GPP, a document as PDF only.
+ */
+export const HEADER_TYPES: Readonly<Record<HeaderKind, readonly string[]>> = {
+  image: ['image/jpeg', 'image/png'],
+  video: ['video/mp4', 'video/3gpp'],
+  document: ['application/pdf'],
+};
+
+/** Why a file cannot be the header file, as a code, or null when it may be tried (the type is checked again by the server). */
+export function headerFileProblem(
+  kind: HeaderKind,
+  file: { type: string; size: number },
+): 'wrong_type' | 'too_big' | 'empty' | null {
+  if (file.size === 0) return 'empty';
+  if (!HEADER_TYPES[kind].includes(file.type)) return 'wrong_type';
+  // the same limits as the inbox's own uploads: 5 MB for a photo, 16 MB for anything else
+  return file.size > (kind === 'image' ? 5 : 16) * 1024 * 1024 ? 'too_big' : null;
+}
+
+/** A link button's address with its variable replaced by the typed text; it stays `{{1}}` while nothing is typed. */
+export const fillLink = (url: string, text: string): string =>
+  text.trim() === '' ? url : url.replace(VARIABLE, () => text.trim());
+
+/** The link buttons (by index) that still have no text. */
+export function missingLinks(
+  buttons: readonly { index: number }[],
+  values: Readonly<Record<number, string>>,
+): number[] {
+  return buttons.filter((b) => (values[b.index] ?? '').trim() === '').map((b) => b.index);
+}

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { fillBody, missingValues, prefill } from './template-fill';
+import {
+  fillBody,
+  fillLink,
+  headerFileProblem,
+  headerKindOf,
+  missingLinks,
+  missingValues,
+  prefill,
+} from './template-fill';
 
 // the owner's template of 2027-01-01 (UTILITY, EN), with a synthetic name
 const BODY =
@@ -25,5 +33,27 @@ describe('filling a template from the inbox', () => {
     ).toEqual({ CustomerName: 'Asha Rao', first_name: 'Asha' });
     expect(prefill(['variable_1'], 'Your visit is on {{variable_1}}.', { name: 'Asha Rao' })).toEqual({});
     expect(prefill(['variable_1'], BODY, { name: '' })).toEqual({});
+  });
+});
+
+describe('the header file and the link buttons of a template', () => {
+  it('asks for a file only for an image, video or document header, and takes only what WhatsApp takes there', () => {
+    expect(headerKindOf({ header: 'image' })).toBe('image');
+    expect(headerKindOf({ header: 'text' })).toBeNull();
+    expect(headerKindOf({ header: 'image', unsupported: 'media_header' })).toBeNull();
+    const mb = 1024 * 1024;
+    expect(headerFileProblem('image', { type: 'image/png', size: mb })).toBeNull();
+    expect(headerFileProblem('image', { type: 'application/pdf', size: mb })).toBe('wrong_type');
+    expect(headerFileProblem('image', { type: 'image/png', size: 6 * mb })).toBe('too_big');
+    expect(headerFileProblem('video', { type: 'video/mp4', size: 15 * mb })).toBeNull();
+    expect(headerFileProblem('document', { type: 'text/plain', size: mb })).toBe('wrong_type');
+    expect(headerFileProblem('document', { type: 'application/pdf', size: 0 })).toBe('empty');
+  });
+
+  it('shows the link as it will be, and names the buttons still without text', () => {
+    const url = 'https://example.invalid/visit/{{1}}';
+    expect(fillLink(url, ' abc ')).toBe('https://example.invalid/visit/abc');
+    expect(fillLink(url, '  ')).toBe(url);
+    expect(missingLinks([{ index: 1 }, { index: 3 }], { 1: 'x', 3: ' ' })).toEqual([3]);
   });
 });
