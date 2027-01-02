@@ -494,4 +494,6 @@ export const platformNotRestored: Readonly<Record<string, NotRestoredReason>> = 
   // M12-06a: an old grant or approval must never open anything again
   emergency_access_grants: 'history_only',
   operator_access_requests: 'history_only',
+  // M15-IX group C: only that a key was saved goes out, never the key: the business enters its AI keys again
+  ai_provider_keys: 'reconnect',
 };

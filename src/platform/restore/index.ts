@@ -7,6 +7,8 @@
 
 export { callListLines } from './call-list.ts';
 export { type CancelMoveInput, type CancelMoveResult, cancelMove } from './cancel-move.ts';
+// M15-IX: a module's sink that keeps out what the business deleted since the export (quick replies)
+export { changedSince } from './changed-since.ts';
 export { checkLines, screenOnlyLines } from './check-list.ts';
 export * from './core.ts';
 export { keepingOut } from './keep-out.ts';
