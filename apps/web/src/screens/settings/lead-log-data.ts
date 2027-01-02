@@ -3,27 +3,55 @@
 // with the rest of the client state, api/clear.ts) under a key that holds codes and one id only: never a name or a value.
 // The open entry is read with gcTime 0, so its fields leave memory when the sheet closes. Every write goes through useWrite:
 // one Idempotency-Key per submit, and the list is read again after it.
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { api, unwrap } from '@/api/client';
 import type { components } from '@/api/schema.gen';
 import { useCursorList } from '@/records/hooks';
 import { useWrite, type WriteHeaders } from '@/records/write';
-import { type LeadLogFilter, type LeadLogRow, queryOf } from './lead-log-rules';
+import { type LeadLogFilter, type LeadLogRow, queryOf, searchBodyOf } from './lead-log-rules';
 
 type S = components['schemas'];
 
 export const ROOT = 'lead-log';
-const PAGE = 50;
+export const PAGE = 25;
 
-/** The log, newest first, 50 at a time. The key holds the filter codes and nothing else. */
-export function useLeadLog(filter: LeadLogFilter) {
+/** The log, newest first, 25 at a time. The key holds the filter codes and nothing else. */
+export function useLeadLog(filter: LeadLogFilter, enabled = true) {
   return useCursorList<LeadLogRow>({
+    enabled,
     key: [ROOT, 'list', filter.sourceKind, filter.sourceId, filter.result, filter.days],
     fetcher: (cursor) =>
       api().GET('/v1/lead-log', {
         params: { query: { ...queryOf(filter, Date.now()), limit: PAGE, ...(cursor ? { cursor } : {}) } },
       }),
   });
+}
+
+/**
+ * A search of the log (M15-L6). The text goes in the POST body only; the query key holds the filter codes and a run number,
+ * never the text, and the answer leaves memory as soon as the search is closed (gcTime 0).
+ */
+export function useLeadLogSearch(filter: LeadLogFilter, q: string | null, run: number) {
+  const query = useInfiniteQuery({
+    queryKey: [ROOT, 'search', filter.sourceKind, filter.sourceId, filter.result, filter.days, run],
+    enabled: q !== null,
+    gcTime: 0,
+    retry: false,
+    initialPageParam: null as string | null,
+    queryFn: async ({ pageParam, signal }) =>
+      unwrap(
+        await api().POST('/v1/lead-log/search', {
+          body: {
+            ...searchBodyOf(filter, q ?? '', Date.now()),
+            limit: PAGE,
+            ...(pageParam ? { cursor: pageParam } : {}),
+          },
+          signal,
+        }),
+      ),
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  });
+  return { ...query, rows: query.data?.pages.flatMap((p) => p.data) ?? [] };
 }
 
 /** One entry. Kept in memory only while the sheet is open. */
