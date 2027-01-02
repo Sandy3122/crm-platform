@@ -313,14 +313,18 @@ const LINK_VARIABLE = /\{\{\s*[^{}]+?\s*\}\}/;
 
 /**
  * Whether a link button's ending is safe: no whitespace, control character or backslash, and the whole address (the template's
- * own address with `{{1}}` replaced) has the same origin as the address with a plain letter there, so an ending can never turn
+ * own address with `{{1}}` replaced) has the same origin as the part of the address before `{{1}}`, so an ending can never turn
  * the link to another site (`@host`, `.other.example`, `//host`).
  */
 export function linkEndingOk(address: string, text: string): boolean {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is refused
   if (/[\s\u0000-\u001f\u007f\\]/.test(text)) return false;
   try {
-    const known = new URL(address.replace(LINK_VARIABLE, 'x')).origin;
+    // the origin the template itself fixes: the part of the address before the variable (a variable that is part of the host
+    // or before it leaves no origin, and every ending is then refused)
+    const at = LINK_VARIABLE.exec(address)?.index;
+    if (at === undefined) return false;
+    const known = new URL(address.slice(0, at)).origin;
     return known !== 'null' && new URL(address.replace(LINK_VARIABLE, () => text)).origin === known;
   } catch {
     return false;
