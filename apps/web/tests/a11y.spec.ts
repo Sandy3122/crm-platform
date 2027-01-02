@@ -8,6 +8,7 @@ const ROUTES = [
   { path: '/_mock/inbox', name: 'mock inbox' },
   { path: '/_mock/patient', name: 'mock patient' },
   { path: '/reports', name: 'reports' },
+  { path: '/settings/data/lead-log', name: 'lead log' },
 ];
 
 for (const route of ROUTES) {

@@ -74,7 +74,10 @@ async function submitWithVisit(s: Side, form: { id: string; key: string }, origi
   const res = await fetch(`${r.base}/v1/public/forms/${encodeURIComponent(form.key)}/submissions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin },
-    body: JSON.stringify({ ...goodBody({ fields: { full_name: 'Synthetic Visit Person', phone: phoneAE() } }), visit }),
+    body: JSON.stringify({
+      ...goodBody({ fields: { full_name: 'Synthetic Visit Person', phone: phoneAE() } }),
+      visit,
+    }),
   });
   expect(res.status, await res.text()).toBe(202);
   const row = (
@@ -415,5 +418,45 @@ describe('search by a person (M15-L6)', () => {
     const blind = await r.call(viewer, 'POST', SEARCH, { body: { q } });
     expect(blind.status, blind.text).toBe(200);
     expect((blind.json.data as Json[]).map((x) => x.id)).not.toContain(id);
+  });
+
+  it('a held person is never found by their phone number, not even by an admin', async () => {
+    const phone = phoneAE();
+    const res = await fetch(`${r.base}/v1/public/forms/${encodeURIComponent(formA.key)}/submissions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN_A },
+      body: JSON.stringify(goodBody({ fields: { full_name: 'Synthetic Held Person', phone } }, phone)),
+    });
+    expect(res.status, await res.text()).toBe(202);
+    await drain();
+    const made = (
+      await r.root.query(
+        `select i.id, q.contact_id from inbound.inbox i join inquiry.inquiry q
+           on q.tenant_id = i.tenant_id and q.id = i.inquiry_id
+          where i.tenant_id = $1 and i.hosted_form_id = $2 order by i.received_at desc, i.id desc limit 1`,
+        [A.tn.tenantId, formA.id],
+      )
+    ).rows[0] as { id: string; contact_id: string };
+    await r.root.query('update inbound.inbox set received_at = $2 where id = $1', [
+      made.id,
+      new Date(r.clock.now().getTime() - 60_000),
+    ]);
+    const q = phone.replace(/\D/g, '').slice(-9);
+    const before = await r.call(A.admin, 'POST', SEARCH, { body: { q } });
+    expect((before.json.data as Json[]).map((x) => x.id)).toContain(made.id);
+    // the hold, as the tenant's own hold machinery leaves it: the hold row and the search rows that follow it
+    await r.root.query(
+      `insert into platform.retention_hold (tenant_id, entity_type, record_id, reason, review_on, placed_at)
+       values ($1, 'contact', $2, 'legal_request', '2031-01-01', $3)`,
+      [A.tn.tenantId, made.contact_id, r.clock.now()],
+    );
+    await r.root.query(
+      `update platform.search_entry set held = true
+        where tenant_id = $1 and (record_id = $2 or record_id in (select id from inquiry.inquiry where contact_id = $2))`,
+      [A.tn.tenantId, made.contact_id],
+    );
+    const after = await r.call(A.admin, 'POST', SEARCH, { body: { q } });
+    expect(after.status, after.text).toBe(200);
+    expect((after.json.data as Json[]).map((x) => x.id)).not.toContain(made.id);
   });
 });
