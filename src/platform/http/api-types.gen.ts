@@ -7020,7 +7020,7 @@ export interface paths {
         put?: never;
         /**
          * Search the lead log
-         * @description Needs `integrations.view`. The same page as `GET /v1/lead-log`, for a search text: the text is sent in the body, so a phone number or a name is never in an address or a log. A phone number (6 digits or more) or a name finds the leads of people the caller may find in the lead search (`inquiries.view` at the lead and `contacts.view` at the person; never a person under a hold); a campaign, ad set or ad (name or id) or a URL value finds made leads the caller may see, and kept entries whose visit holds it; a source or Page name, a Meta lead, form or ad id finds its entries. Hourly count rows are not searched. `total` counts the entries the search holds (first page only).
+         * @description Needs `integrations.view`. The same page as `GET /v1/lead-log`, for a search text: the text is sent in the body, so a phone number or a name is never in an address or a log. A phone number (6 digits or more) or a name finds the leads of people the caller may find in the lead search (`inquiries.view` at the lead and `contacts.view` at the person; never a person under a hold); a campaign, ad set or ad (name or id) or a UTM value finds made leads the caller may see, and kept entries whose visit holds it in a UTM value or a page (never another web address value); a source or Page name, a Meta lead, form or ad id finds its entries. Hourly count rows are not searched. `from` and `to` are checked before anything is looked up. Spends from the search limits (429 when they are used up). `total` counts the rows the search holds (first page only).
          */
         post: operations["searchLeadLog"];
         delete?: never;
@@ -13195,7 +13195,7 @@ export interface components {
             next_cursor: string | null;
             /** Format: date-time */
             as_of: string;
-            /** @description How many entries the filter holds (a count row adds its count); on the first page only, null on later pages. */
+            /** @description How many rows the filter holds (an attempt is one row, an hourly count row is one row and says its own count); on the first page only, null on later pages. Counting stops past 10,000: a total of 10001 means more than 10,000. */
             total?: number | null;
         };
         LeadLogDetail: {
