@@ -2044,3 +2044,14 @@ After the reviews (2027-01-02):
   console (applied live, no code change).
 - oasdiff against `main` (colima): one ERR line, `response-optional-property-added` for `GET /v1/conversations/{id}/templates`,
   `data/items/url_buttons`. No ignore line was added; the owner decides.
+- **GitHub run on PR #370, fixed (2027-01-02).** (1) The origin rule compared the address with a letter put in place of `{{1}}`, which
+  changed the host name itself when the variable sits right after it (`https://example.invalid{{1}}`), so a good ending such as
+  `/orders/1234` was refused. The rule now takes the origin from the part of the address before the variable; an ending with no
+  slash that would extend the host name is still refused. (2) The three new tests of `test/inbox-media-send.test.ts` had two set-up
+  faults: the simulated provider had not been told the new templates (so the send failed and nothing was recorded as sent), and
+  business B was made before an earlier test moved the clock a day on, so its session had ended (401). (3) `test/gallabox-client.test.ts`
+  now states the new truth for the template list (link buttons and quick-reply positions kept, a photo header no longer
+  unsupported) and keeps the cases that stay unsupported (two variables in one link, a location header, a copy-code button).
+  (4) `docs/api/CHANGELOG.md` names the new fields and `api/published-surface.json` is renewed. All of them ran locally against
+  the test database: 10 files, 274 tests passed.
+
