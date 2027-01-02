@@ -587,8 +587,12 @@ describe('M15-TPL-SEND follow-up: a template with an image header and a link but
     affectedBookings: async () => [],
     tasks: { deadlineTasks: async () => undefined },
   } as unknown as Parameters<typeof applyTemplates>[0];
-  const register = (w: World) =>
-    t.db.withTenant(w.tenantId, (tx) => applyTemplates(noTasks, tx, w.connId, [card, bare]));
+  // the provider knows them (the simulator refuses a template it has not been told of) and the registry holds them
+  const register = async (w: World) => {
+    w.sim.controls.setTemplate(card);
+    w.sim.controls.setTemplate(bare);
+    await t.db.withTenant(w.tenantId, (tx) => applyTemplates(noTasks, tx, w.connId, [card, bare]));
+  };
   const asha = 'Synthetic-Asha-Tpl';
   const ending = 'Synthetic-Ending-Quince';
   const tpl = (over: Record<string, unknown> = {}) => ({
@@ -663,19 +667,21 @@ describe('M15-TPL-SEND follow-up: a template with an image header and a link but
 
   it("another person's, another chat's and another business's upload answer 404 with nothing sent; a viewer is refused 403", async () => {
     const w = await world('Media template callers');
+    // a second business made now (the first ones' sessions ended when an earlier test moved the clock a day on)
+    const B2 = await world('Media template other business');
     await register(w);
-    await register(B); // business B has the same template, so the only thing that can refuse is the upload itself
+    await register(B2); // business B has the same template, so the only thing that can refuse is the upload itself
     const th = await thread(w);
     const other = await thread(w);
-    const bTh = await thread(B);
+    const bTh = await thread(B2);
     const theirs = await upload(w.agent2, th.id, PNG, 'image/png'); // a colleague's upload, on this chat
     const elsewhere = await upload(w.agent, other.id, PNG, 'image/png'); // my own, but on another chat
     const mine = await upload(w.agent, th.id, PNG, 'image/png');
-    const sentBefore = [sentCount(w), sentCount(B)];
+    const sentBefore = [sentCount(w), sentCount(B2)];
     for (const [caller, chat, id] of [
       [w.agent, th.id, theirs.json.id],
       [w.agent, th.id, elsewhere.json.id],
-      [B.agent, bTh.id, mine.json.id], // business B's agent, on B's own chat, with A's upload id
+      [B2.agent, bTh.id, mine.json.id], // business B's agent, on B's own chat, with A's upload id
     ] as const) {
       const r = await reply(caller, chat, tpl({ attachment_id: id }));
       expect(r.status).toBe(404);
@@ -683,7 +689,7 @@ describe('M15-TPL-SEND follow-up: a template with an image header and a link but
     const viewer = await reply(w.viewer, th.id, tpl({ attachment_id: mine.json.id }));
     expect(viewer.status).toBe(403);
     await drain(sendPool);
-    expect([sentCount(w), sentCount(B)]).toEqual(sentBefore);
+    expect([sentCount(w), sentCount(B2)]).toEqual(sentBefore);
     // the upload was never taken: its owner can still send it
     expect((await reply(w.agent, th.id, tpl({ attachment_id: mine.json.id }))).status).toBe(202);
   });
@@ -699,6 +705,7 @@ describe('M15-TPL-SEND follow-up: a template with an image header and a link but
       'back\\slash',
       'ctl\u0001',
       '.evil.example',
+      'orders', // no slash: it would extend the host name itself,
       '@evil.example',
       ':81/x',
     ];
@@ -713,7 +720,7 @@ describe('M15-TPL-SEND follow-up: a template with an image header and a link but
     // a plain ending on the same site goes out, and an encoded one is kept as it is
     for (const text of ['/orders/1234', '/a%20b']) {
       const r = await reply(w.agent, th.id, { ...base, button_values: [{ index: 0, text }] });
-      expect(r.status, text).toBe(202);
+      expect(r.status, `${text} ${r.text}`).toBe(202);
     }
   });
 });
