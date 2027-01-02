@@ -6998,11 +6998,31 @@ export interface paths {
         };
         /**
          * The lead log
-         * @description Needs `integrations.view`. Every attempt to bring in a lead from a website form, a server form, an incoming webhook, a Meta lead ad or a WhatsApp chat (only chats that made or joined a lead), and hourly counts of attempts that were refused or dropped before they were stored (`kind` `count`). Newest first, by page (`next_cursor`). `from` and `to` are at most 90 days apart; without them the last 7 days. Ids, codes, counts and times only: never a name, a phone, an e-mail or an answer. `lead_id` only when the viewer may see that lead (its Location, and a person under a hold only with `retention_hold.view`), otherwise null; the row is shown either way. History is kept 90 days.
+         * @description Needs `integrations.view`. Everything that came in: website forms, server forms, incoming webhooks, Meta lead ads, every WhatsApp entry (messages and delivery statuses; `no_lead` when it needed no lead) and, from M15-L6, a website's tracking visits still waiting for their chat, with hourly counts of attempts that were refused or dropped before they were stored (`kind` `count`). `result` narrows it. Newest first, by page (`next_cursor`). `from` and `to` are at most 90 days apart; without them the last 7 days. Ids, codes, counts, times, field names and URL values only: never a name, a phone, an e-mail or an answer. `lead_id` only when the viewer may see that lead (its Location, and a person under a hold only with `retention_hold.view`), otherwise null; the row is shown either way. History is kept 90 days.
          */
         get: operations["listLeadLog"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/lead-log/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search the lead log
+         * @description Needs `integrations.view`. The same page as `GET /v1/lead-log`, for a search text: the text is sent in the body, so a phone number or a name is never in an address or a log. A phone number (6 digits or more) or a name finds the leads of people the caller may find in the lead search (`inquiries.view` at the lead and `contacts.view` at the person; never a person under a hold); a campaign, ad set or ad (name or id) or a URL value finds made leads the caller may see, and kept entries whose visit holds it; a source or Page name, a Meta lead, form or ad id finds its entries. Hourly count rows are not searched. `total` counts the entries the search holds (first page only).
+         */
+        post: operations["searchLeadLog"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13103,10 +13123,16 @@ export interface components {
             /** @enum {string} */
             result: "queued" | "already_queued" | "already_done" | "dismissed";
         };
-        /** @enum {string} */
-        LeadLogSourceKind: "website_form" | "server_form" | "incoming_webhook" | "meta_lead_ad" | "whatsapp";
-        /** @enum {string} */
-        LeadLogResult: "lead_made" | "lead_linked" | "processing" | "waiting" | "failed" | "refused" | "spam" | "erased" | "dismissed";
+        /**
+         * @description `website_tracking` (M15-L6): a website's tracking visit still waiting for its WhatsApp chat (kept at most 7 days).
+         * @enum {string}
+         */
+        LeadLogSourceKind: "website_form" | "server_form" | "incoming_webhook" | "meta_lead_ad" | "whatsapp" | "website_tracking";
+        /**
+         * @description `no_lead` (M15-L6): taken in, and it did not need a lead (a WhatsApp message of a known chat, a delivery status, a website's tracking visit).
+         * @enum {string}
+         */
+        LeadLogResult: "lead_made" | "lead_linked" | "processing" | "waiting" | "failed" | "refused" | "spam" | "erased" | "dismissed" | "no_lead";
         LeadLogRow: {
             /** @description The inbox id of an attempt; an opaque id for a count row. */
             id: string;
@@ -13130,20 +13156,60 @@ export interface components {
             customer_new: boolean | null;
             can_send_again: boolean;
             can_dismiss: boolean;
+            /** @description Where it came from, in short: the URL values of a body still kept (a lead not made yet), or of the made lead when the caller may see it; null when none came. `ad_campaign` is the ad campaign's name, else its id. */
+            tracking?: {
+                utm_source: string | null;
+                utm_medium: string | null;
+                utm_campaign: string | null;
+                ad_campaign: string | null;
+            } | null;
+            /** @description What the one-line summary says, without a personal value: a website form's landing page (kept without its query), a Meta lead's Page name, form id and lead id, the processing item's id (`job_id`), a WhatsApp entry's kind (`message`, `status`, `other`) and a delivery status word, the names of the fields that arrived (never a value; a name that looks like a phone number or an e-mail address is left out), and the HTTP status we answered the sender with (fixed per door: what it answers an entry it kept, or the refusal it counted). */
+            summary?: {
+                landing_page: string | null;
+                page_name: string | null;
+                form_id: string | null;
+                lead_ref: string | null;
+                job_id: string | null;
+                event: string | null;
+                notice_status: string | null;
+                field_names: string[] | null;
+                http_status: number | null;
+            };
+        };
+        LeadLogSearch: {
+            /** @description A phone number, a name, a campaign, a form or lead id. */
+            q: string;
+            source_kind?: components["schemas"]["LeadLogSourceKind"];
+            source_id?: string;
+            result?: components["schemas"]["LeadLogResult"];
+            /** Format: date-time */
+            from?: string;
+            /** Format: date-time */
+            to?: string;
+            cursor?: string;
+            /** @default 50 */
+            limit: number;
         };
         LeadLogPage: {
             data: components["schemas"]["LeadLogRow"][];
             next_cursor: string | null;
             /** Format: date-time */
             as_of: string;
+            /** @description How many entries the filter holds (a count row adds its count); on the first page only, null on later pages. */
+            total?: number | null;
         };
         LeadLogDetail: {
             row: components["schemas"]["LeadLogRow"];
             timeline: {
                 /** Format: date-time */
                 at: string;
+                /** @description received, queued, running, tried, processed, failed, dropped or done. */
                 step: string;
                 code: string | null;
+                /** @description The processing item this step belongs to. */
+                job_id?: string | null;
+                /** @description How many tries the processing item had by then. */
+                tries?: number | null;
             }[];
             /** Format: date-time */
             next_try_at: string | null;
@@ -13174,6 +13240,18 @@ export interface components {
                 ad_set_id: string | null;
                 /** @description The ad id a made lead keeps. */
                 ad_id: string | null;
+                /** @description The page the visit landed on, kept without its query. */
+                landing_page?: string | null;
+                /** @description The site the visit came from, kept without its query. */
+                referrer?: string | null;
+            };
+            /** @description What arrived, as far as it is still kept, for reading: a website form's answers and visit, an incoming webhook's fields by path, a Meta lead's notice (ids only), or a WhatsApp message (only for a caller who may read message bodies at every Location). Value by value under the same rules as `fields`: a value that is not shown is `[hidden]` (a restricted field, a click id, a visitor id, a key that names a secret, an address in a message), a name that looks like a phone number or an e-mail address is left out; `masked` counts both. `state`: `shown`; `hidden` (kept, not for this caller); `gone` (moved onto the lead when it was made, or deleted at day 30); `erased`; `none`. */
+            payload?: {
+                /** @enum {string} */
+                state: "shown" | "hidden" | "gone" | "erased" | "none";
+                /** @description The kept body as JSON, or null. */
+                data: unknown;
+                masked: number;
             };
         };
         LeadLogSendAgain: {
@@ -28202,6 +28280,39 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description One page of the log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadLogPage"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            410: components["responses"]["Problem"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["Problem"];
+        };
+    };
+    searchLeadLog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required when the request is authenticated by the session cookie (not with a bearer token): the `csrf_token` from sign-in, tenant switch or `GET /v1/auth/session`. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeadLogSearch"];
+            };
+        };
         responses: {
             /** @description One page of the log. */
             200: {
