@@ -723,12 +723,19 @@ async function withWebhookTracking(tx: TenantTx, rows: readonly AttemptRow[]): P
   });
 }
 
-/** One page of the log, newest first: the attempts and the counts merged by time. `now` is the platform clock's. */
-export async function readLeadLog(
-  tx: TenantTx,
-  q: LeadLogQuery,
-  now: Date,
-): Promise<{ entries: LeadLogEntry[]; nextCursor: string | null; total: number | null }> {
+/**
+ * The filter codes of a read checked (400 `bad_request` naming the field): the type, the result, the source id, the page size
+ * and the cursor. A search runs this before it looks for any person (M15-L6), so a bad filter spends no search.
+ */
+export function checkLeadLogQuery(
+  q: Pick<LeadLogQuery, 'sourceKind' | 'result' | 'sourceId' | 'limit' | 'cursor'>,
+): {
+  kind: LeadLogSourceKind | undefined;
+  result: LeadLogResult | undefined;
+  sourceId: string | undefined;
+  limit: number;
+  cursor: Cursor | undefined;
+} {
   const kind = q.sourceKind as LeadLogSourceKind | undefined;
   if (kind !== undefined && !LEAD_LOG_SOURCE_KINDS.includes(kind)) bad('source_kind');
   const result = q.result as LeadLogResult | undefined;
@@ -738,6 +745,16 @@ export async function readLeadLog(
   const limit = q.limit ?? LEAD_LOG_DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1 || limit > LEAD_LOG_MAX_LIMIT) bad('limit');
   const cursor = q.cursor !== undefined ? decodeCursor(q.cursor) : undefined;
+  return { kind, result, sourceId, limit, cursor };
+}
+
+/** One page of the log, newest first: the attempts and the counts merged by time. `now` is the platform clock's. */
+export async function readLeadLog(
+  tx: TenantTx,
+  q: LeadLogQuery,
+  now: Date,
+): Promise<{ entries: LeadLogEntry[]; nextCursor: string | null; total: number | null }> {
+  const { kind, result, sourceId, limit, cursor } = checkLeadLogQuery(q);
   let from: Date;
   let to: Date;
   if (cursor) {
@@ -909,7 +926,7 @@ const fieldOfPlaced = (p: PlacedField): LeadLogField =>
  */
 const restricted = (placedAs: string | null, name: string, writable: ReadonlySet<string>): boolean =>
   CLICK_ID_NAMES.has(name.toLowerCase()) ||
-  SECRET_NAME.test(name) ||
+  secretName(name) ||
   (placedAs !== null &&
     placedAs.startsWith('inquiry_field:') &&
     !writable.has(placedAs.slice('inquiry_field:'.length)));
@@ -919,7 +936,11 @@ function attributionOfVisit(raw: unknown): LeadLogAttribution {
   if (!v) return NO_ATTRIBUTION;
   // the first touch names the campaign that brought the person (as the lead keeps it, leadAttributionOf); the latest fills a gap
   const values = { ...(v.latest?.values ?? {}), ...(v.first?.values ?? {}) };
-  const pick = (k: string) => (typeof values[k] === 'string' ? values[k] : null);
+  // the same rule as the detail's visit (shownVisit): a value that may carry a click id or looks like a secret is never shown
+  const pick = (k: string) => {
+    const x = values[k];
+    return typeof x === 'string' && keepableUnmapped(x) && !SECRET_VALUE.test(x) ? x : null;
+  };
   return {
     ...NO_ATTRIBUTION,
     landing_page: pageOnly(v.first?.page) ?? pageOnly(v.latest?.page),
@@ -936,6 +957,13 @@ function attributionOfVisit(raw: unknown): LeadLogAttribution {
 /** A key that names a secret: its value is never shown (a tool may send its own token with a lead). */
 const SECRET_NAME =
   /secret|token|signature|passw|passcode|credential|authori[sz]ation|api[-_]?key|access[-_]?key|private[-_]?key|hmac|cookie|session|(^|[^a-z])(sig|key|auth|pass|pwd|bearer|jwt|otp|pin|nonce)([^a-z]|$)/i;
+/**
+ * A key that names a secret, also when the words are joined in camelCase (`appKey`, `authKey`, `pinCode`, `APIKey`): the
+ * name is tested as it came and with its camelCase words split by `_`.
+ */
+const secretName = (name: string): boolean =>
+  SECRET_NAME.test(name) ||
+  SECRET_NAME.test(name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2').replace(/([a-z0-9])([A-Z])/g, '$1_$2'));
 /** A value shaped like a secret, whatever its key is called: a JSON web token, a secret key, a bearer header. */
 const SECRET_VALUE = /^\s*(?:eyJ[A-Za-z0-9_-]{8,}|sk_[A-Za-z0-9_]{8,}|bearer\s+\S)/i;
 /** A link: `https://…`, any `scheme://…`, or a protocol-relative `//host/…` (a signed media link, a reset link). */
