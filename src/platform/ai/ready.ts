@@ -1,5 +1,5 @@
 // The schema gate of AI in the inbox (M15-IX group C, schema 116): the keys, the model per job, the business's AI settings, the AI
-// log and the "Sent by AI" marker. A rolling deploy runs this build on an older schema too (SUPPORTED_SCHEMA.min 108), so nothing
+// log and the "Sent by AI" marker. SUPPORTED_SCHEMA.min is 116 since the export carries them (M15-FU-EXPORT); the gate stays, so nothing
 // reads or writes them before this answers yes; the AI routes answer 503 schema_out_of_range below it and no auto-reply is queued.
 import { sql, type TenantTx } from '../db/index.ts';
 import { ProblemError } from '../http/problems.ts';

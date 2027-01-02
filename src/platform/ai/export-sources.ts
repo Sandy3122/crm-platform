@@ -7,7 +7,9 @@
 // The restore: the settings and the jobs name the person who last changed them (a Membership, never empty), so they load in an
 // in-place restore only, like saved views: on a move the business sets its AI up again with its own keys. A row that is live
 // wins; nothing is sent, queued or switched on that the business had not switched on, and no business event is written. The
-// keys themselves are never restored (`platformNotRestored`: entered again).
+// keys themselves are never restored (`platformNotRestored`: entered again); a job left on without its key is named
+// (`ai_key_missing`).
+import { sql } from '../db/index.ts';
 import { type ExportSource, tableSource } from '../export/core.ts';
 import { type RestoreSink, sourceOf, tableSink } from '../restore/core.ts';
 
@@ -69,13 +71,40 @@ export const aiExportSources: readonly ExportSource[] = [
 
 const src = (entity: string) => sourceOf(aiExportSources, entity);
 
-export const aiRestoreSinks: readonly RestoreSink[] = [
-  tableSink(src('ai_job_configs'), {
+/**
+ * The jobs. Isolation review L5: a restore can leave a job switched on (the automatic reply too) whose provider has no key
+ * here. Nothing is sent then (the gateway answers no_key), but the business would not know: such jobs are named for a person
+ * to check (`ai_key_missing`, job codes only).
+ */
+function jobConfigSink(): RestoreSink {
+  const base = tableSink(src('ai_job_configs'), {
     stage: 1,
     inPlaceOnly: true,
     moveReason: 'reconnect',
     requires: [{ column: 'changed_by', table: MEMBERSHIP }],
-  }),
+  });
+  return {
+    ...base,
+    async load(tx, rows, ctx) {
+      const loaded = await base.load(tx, rows, ctx);
+      if (rows.length === 0) return loaded;
+      const r = await sql<{ job: string }>`
+        select j.job from ai.job_config j
+         where j.job = any(${rows.map((x) => String(x.job))}::text[]) and j.enabled
+           and not exists (select 1 from ai.provider_key k where k.provider = j.provider)
+         order by 1`.execute(tx.db);
+      if (r.rows.length === 0) return loaded;
+      const jobs = r.rows.map((x) => x.job);
+      return {
+        ...loaded,
+        attention: { ...loaded.attention, ai_key_missing: { count: jobs.length, ids: jobs } },
+      };
+    },
+  };
+}
+
+export const aiRestoreSinks: readonly RestoreSink[] = [
+  jobConfigSink(),
   tableSink(src('ai_settings'), {
     stage: 1,
     inPlaceOnly: true,

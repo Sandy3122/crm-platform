@@ -93,6 +93,9 @@ const WHAT: Readonly<Record<string, string>> = {
     'corrections of the referral report that were not loaded, because a month closed here holds the same correction already. The one here was kept: compare the two amounts (ids of the corrections in the export)',
   invoice_without_visit:
     'invoices that are here without their visit, because the visit is not here. They count in no report by visit (ids of the invoices)',
+  // M15-FU-EXPORT, isolation review L5
+  ai_key_missing:
+    'AI jobs that are switched ON (the automatic reply among them) whose AI provider has no key here. Nothing is sent or asked until the key is entered again, or the job is switched off: tell the business (job codes)',
   operator_locations_removed_back:
     'places the operator may ask from that were taken off after the export and are back: without them the list would be empty, and the operator could ask from any place. Enter the places of today first, then take these off (ids of the entries)',
 };
