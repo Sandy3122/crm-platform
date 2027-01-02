@@ -10859,7 +10859,7 @@ export interface components {
                     index: number;
                     /** @description The button's address as the template holds it. */
                     url: string;
-                    /** @description The button's own label */
+                    /** @description The button's own label (the business's own text). Omitted when the template's record has none. */
                     text?: string;
                 }[];
                 /** @description A sample template the provider made, not the business. Given with `body`. */
