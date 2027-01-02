@@ -21,6 +21,8 @@ export interface TemplateUrlButton {
   readonly index: number;
   /** the button's address as the template holds it, the business's own text */
   readonly url: string;
+  /** the button's own label ("Track order"), the business's own text; absent when the template's record had none */
+  readonly text?: string;
 }
 
 export interface TemplateShape {
@@ -34,6 +36,12 @@ export interface TemplateShape {
   readonly unsupported: TemplateUnsupported | null;
   /** the link buttons that need a value with every send; none when the template has none */
   readonly urlButtons: readonly TemplateUrlButton[];
+  /**
+   * The 0-based positions of the template's quick-reply buttons among ALL its buttons, in order. The codes of a booking reply are
+   * put on these positions, never on list order (a link button may come first). Absent for a shape stored before this was
+   * kept: the positions are then unknown and no code is sent.
+   */
+  readonly quickReplies?: readonly number[];
 }
 
 const BODY_MAX = 4096;
@@ -41,6 +49,7 @@ const NAME_MAX = 64;
 const VARIABLES_MAX = 50; // the reply route takes at most 50 body values
 const BUTTONS_MAX = 10; // WhatsApp allows at most 10 buttons on a template
 const URL_MAX = 2000;
+const LABEL_MAX = 100;
 const VARIABLE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 const HEADERS: readonly TemplateHeader[] = ['none', 'text', 'image', 'video', 'document', 'other'];
 const UNSUPPORTED: readonly TemplateUnsupported[] = ['media_header', 'header_variable', 'buttons', 'layout'];
@@ -80,7 +89,12 @@ export function shapeToParams(s: TemplateShape): Record<string, unknown> {
     header: s.header,
     sample: s.sample,
     unsupported: s.unsupported,
-    urlButtons: s.urlButtons.map((b) => ({ index: b.index, url: b.url })),
+    urlButtons: s.urlButtons.map((b) => ({
+      index: b.index,
+      url: b.url,
+      ...(b.text !== undefined ? { text: b.text } : {}),
+    })),
+    ...(s.quickReplies !== undefined ? { quickReplies: [...s.quickReplies] } : {}),
   };
 }
 
@@ -115,8 +129,23 @@ export function shapeFromParams(p: unknown): TemplateShape | undefined {
         x.url.length > URL_MAX
       )
         return undefined;
-      urlButtons.push({ index: x.index as number, url: x.url });
+      urlButtons.push({
+        index: x.index as number,
+        url: x.url,
+        ...(typeof x.text === 'string' && x.text.length <= LABEL_MAX ? { text: x.text } : {}),
+      });
     }
+  }
+  let quickReplies: number[] | undefined;
+  if (o.v === 2 && o.quickReplies !== undefined) {
+    const q = o.quickReplies;
+    if (
+      !Array.isArray(q) ||
+      q.length > BUTTONS_MAX ||
+      !q.every((i) => Number.isInteger(i) && i >= 0 && i < BUTTONS_MAX)
+    )
+      return undefined;
+    quickReplies = q as number[];
   }
   return {
     body: o.body,
@@ -125,6 +154,7 @@ export function shapeFromParams(p: unknown): TemplateShape | undefined {
     sample: o.sample === true,
     unsupported,
     urlButtons,
+    ...(quickReplies !== undefined ? { quickReplies } : {}),
   };
 }
 
@@ -135,6 +165,7 @@ export function makeShape(parts: {
   sample: boolean;
   unsupported: TemplateUnsupported | null;
   urlButtons?: readonly TemplateUrlButton[];
+  quickReplies?: readonly number[];
 }): TemplateShape | undefined {
   if (parts.body === undefined || parts.body.length > BODY_MAX) return undefined;
   const variables = variablesIn(parts.body);
@@ -146,5 +177,6 @@ export function makeShape(parts: {
     sample: parts.sample,
     unsupported: parts.unsupported,
     urlButtons: parts.urlButtons ?? [],
+    ...(parts.quickReplies !== undefined ? { quickReplies: parts.quickReplies } : {}),
   };
 }

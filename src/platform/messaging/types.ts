@@ -42,6 +42,12 @@ export type OutboundContent =
        */
       readonly buttonPayloads?: readonly string[];
       /**
+       * Where each payload goes: the 0-based position, among all the template's buttons, of its quick-reply button (the n-th payload
+       * goes to the n-th position). Set by the send path only, from the template's own record; absent when that record does not
+       * say where its quick replies are, and the adapter then sends no code (the buttons still work as the template made them).
+       */
+      readonly quickReplyIndexes?: readonly number[];
+      /**
        * M15-TPL-SEND follow-up (2027-01-02): what replaces `{{1}}` in each link button of the template that has one, keyed by
        * the button's 0-based position among all the template's buttons. A staff member's text: never logged, never recorded on
        * the thread.
