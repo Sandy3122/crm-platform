@@ -1899,25 +1899,49 @@ Choices made (the owner could not be reached; each is the safe default):
   the log; non-personal filters stay in the address. A phone number or a name is found through the one search layer
   (`findCandidates`, `inquirySearchEntity`) and then only the leads the viewer may see; campaign and source text through
   `leadIdsByTracking`. The answer is `no-store`.
-- Pages: 25 rows a page over the cursor, "Showing 1 to 25 of N", Previous / Page n / Next. The total is on the first page.
+- Pages: 25 rows a page over the cursor, "Showing 1 to 25 of N", Previous / Page n / Next. The total is on the first page. It
+  counts rows (an hourly count row is one row and says its own count inside the row) and stops past 10,000: the server answers
+  10001 and the screen says "All logs (10,000+)" and "of more than 10,000".
 - `SheetContent` and `FormSheet` take an optional `wide` (full width on a phone, `min(44rem, 100%)` from `md` up). A wide
   `FormSheet` has a close button (X) at the top end, as the owner asked ("There should be a cancel button at the top right
-  corner"); focus goes back to the View button. Close at the bottom and Escape still work.
+  corner"); focus goes back to the View button. Close at the bottom, Escape and a click outside close a wide sheet (a form
+  sheet still never closes by a click outside). A wide sheet is 100dvh high at the inline end; its header (title and X) stays at
+  the top and only its body scrolls, so "What you can do", Send again, Dismiss and Close are always reachable (the owner's bug at
+  about 1280 px, 2027-01-02: the bottom was cut off; checked at 1280x720, 1440x900, 768x1024 and 375x667, scrolled to the end).
 
 Files: `src/platform/inbound/lead-log.ts`, `src/modules/inquiry/lead-log-read.ts`, `src/modules/inquiry/index.ts`,
 `src/modules/integration/lead-log-routes.ts`, `api/openapi.yaml`, the two generated type files,
 `apps/web/src/screens/settings/lead-log*.ts(x)`, `apps/web/src/components/ui/sheet.tsx`, `apps/web/src/records/form-sheet.tsx`,
 `apps/web/src/api/client.ts`, `apps/web/build/message-codes.json`.
 
+Review fixes (2027-01-02, after `isolation-auditor` "merge after fixes" and `ui-reviewer` "ship after fixes"):
+- Isolation: a website visit shows only its `utm_*` values and pages without their query (other values and the click-id names
+  are `[hidden]` and counted), and search reads only those kept UTM values; the 90-day period is checked and clamped before the
+  person search; the search spends the search limits (`runSearch`, 429); a WhatsApp message shows an allow-list of keys, the
+  phone numbers and names only with `contacts.view`, and hides `eyJ...`, `sk_...` and `Bearer ...` values and `//` links;
+  expired site visits are left out and `whatsapp_ref` is hidden; a body is shown only while the entry is not placed.
+- Screen: a try that will be repeated is "Will retry" (warning), queued and running are "In progress", only failed and dropped
+  are "Failed"; a refused or failed list shows only that state under the title; larger tap targets on touch screens; field names
+  and UTM values read left to right in a right-to-left page; a search of one sign says "Type at least 2 characters." under the
+  box; separators come from messages (`Intl.ListFormat` for the field names); no 2px focus line on the sheet's start edge; one
+  line of response message from `@3xl`; one panel radius in the sheet.
+
 Tests (synthetic data, real PostgreSQL 18), in `test/lead-log-api.test.ts`: the search keeps another business's entries out and
 answers 403 without `integrations.view`; the search text is never in the log and the list reads no search text from its address;
-a WhatsApp message's text shows only with a body permission and a token in it never shows. `test/stage-06-contract.test.ts`: the
+a WhatsApp message's text shows only with a body permission and a token in it never shows; another business's website visit and
+WhatsApp entry answer 404; a web address's click ids, e-mail and tokens never show in the list, the detail or a search, and its
+UTM value is found; a phone number finds an entry only for a viewer who may see the person, and a held person is never found,
+not even by an admin. Browser spec (written, run at the milestone close): `apps/web/tests/lead-log.spec.ts` (4 tests: axe on the
+list and the open sheet, Enter and Escape with focus back on View, no search text in the address); the screen is in the
+`a11y.spec.ts` route list. `test/stage-06-contract.test.ts`: the
 search route is a read without an idempotency key, like `/v1/conversations/search`. Command:
-`npx vitest run test/lead-log-api.test.ts test/lead-log-gaps.test.ts test/stage-06-contract.test.ts` (run: 3 files passed), and
-the web `npx vitest run src/screens/settings src/records/words.test.ts` (248 passed).
-Checks: biome, typecheck, boundaries, `check:repo`, gitleaks on the changed files: green. Web build: all chunks 756.95 of 760 kB
-(not raised), first load 93.8 of 170 kB.
-Screenshots (local, git-ignored): `apps/web/screenshots/leadlog-v2/after-*.png` at 375, 768 and 1440 px and one right-to-left.
+`npx vitest run test/lead-log-api.test.ts test/lead-log-gaps.test.ts` (18 passed), the contract files
+`test/stage-06-contract.test.ts test/api-samples.test.ts test/api-docs-routes.test.ts test/proofs/a1-m12-contract.test.ts`
+(223 passed), and the web `npx vitest run src/screens/settings src/records src/components/ui` (339 passed).
+Checks: biome, typecheck, boundaries, `check:repo`, web tsc: green. Web build: all chunks 757.31 of 760 kB (not raised), first
+load 93.77 of 170 kB.
+Screenshots (local, git-ignored): `apps/web/screenshots/leadlog-v2/after-*.png`, `fix-*.png` (375, 768, 1440, right-to-left,
+dark, the refused state) and `sheet-bottom-*.png` (the sheet scrolled to its end at four sizes).
 
 Owner:
 - Approve the oasdiff lines. The check finds 4 errors, all `response-property-enum-value-added` (`no_lead` and
@@ -1930,7 +1954,7 @@ Follow-ups:
 - WhatsApp taps are not in the log (no id column).
 - An index on all inbox rows `(tenant_id, received_at desc, id desc)`: the partial `inbox_lead_log` index no longer covers the
   WhatsApp rows. A migration, only if measured.
-- The total counts attempts, not the refused count rows.
 - A history per try is not kept: the timeline shows the work items and their last try only.
-- Reviewers due: `isolation-auditor` (the search route and the union with site visits), `ui-reviewer` (with the screenshots).
+- Reviewers: `isolation-auditor` and `ui-reviewer` ran; their high and medium findings are fixed (above). A second look by both
+  after the fixes is due before the merge.
 
