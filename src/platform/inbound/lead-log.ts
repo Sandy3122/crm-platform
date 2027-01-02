@@ -31,7 +31,6 @@ import { enqueueInboxProcessing, INBOUND_PROCESS_KIND } from './process.ts';
 import { isErasedPayload } from './raw-messages.ts';
 import { RAW_MESSAGE_TTL_DAYS } from './raw-purge.ts';
 import { readVisitEnvelope } from './visit-envelope.ts';
-import { WHATSAPP_TAP_TTL_MS } from './whatsapp-taps.ts';
 
 const DAY_MS = 86_400_000;
 /** History is kept and shown for this long (owner, 2026-12-31); the counts are purged after it. */
@@ -322,6 +321,21 @@ function sourceFilter(kind: LeadLogSourceKind | undefined) {
   }
 }
 
+/** The five UTM names: the only web address values a search reads and the detail shows (H1 of the M15-L6 isolation audit). */
+const UTM_NAMES = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as const;
+
+/**
+ * A search over a kept visit (`visit` is the visit's jsonb): only the UTM values of its first and latest touch, and its pages
+ * without their query or fragment. Never the other values of a web address (a click id, an `email=`, a reset code).
+ */
+function visitSearch(visit: ReturnType<typeof sql>, pat: string) {
+  const parts = ['first', 'latest'].flatMap((touch) => [
+    ...UTM_NAMES.map((n) => sql`(${visit} #>> ${`{${touch},values,${n}}`}) ilike ${pat}`),
+    sql`split_part(split_part(${visit} #>> ${`{${touch},page}`}, '?', 1), '#', 1) ilike ${pat}`,
+  ]);
+  return sql.join(parts, sql` or `);
+}
+
 /** `%`, `_` and `\\` typed by a person match themselves. */
 const likeOf = (text: string): string => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
@@ -334,6 +348,8 @@ type AttemptFilter = {
   before?: AttemptPos | null;
   id?: string;
   search?: { text: string; leadIds: readonly string[] };
+  /** a tracking visit is read only while it is kept (`expires_at`), even before the clean-up removes it */
+  now?: Date;
 };
 
 /** What a search matches of an attempt (M15-L6): never a value of what arrived, only ids, names of sources and kept URL values. */
@@ -349,10 +365,7 @@ function searchFilter(search: AttemptFilter['search'], full: boolean) {
         or coalesce(i.hosted_form_id, i.lead_source_id, i.route_id)::text = ${exact}
         or (i.system = 'meta_leadgen' and (i.vendor_event_id ilike ${pat} or i.payload ->> 'form_id' ilike ${pat}
             or i.payload ->> 'ad_id' ilike ${pat} or i.payload ->> 'adgroup_id' ilike ${pat}))
-        or (hs.answers #> '{visit,first,values}')::text ilike ${pat}
-        or (hs.answers #> '{visit,latest,values}')::text ilike ${pat}
-        or hs.answers #>> '{visit,first,page}' ilike ${pat}
-        or hs.answers #>> '{visit,latest,page}' ilike ${pat})`;
+        or ${visitSearch(sql`(hs.answers -> 'visit')`, pat)})`;
 }
 
 async function attemptsInner(tx: TenantTx, f: AttemptFilter) {
@@ -431,11 +444,11 @@ function siteVisits(f: AttemptFilter) {
        where true
          ${f.id !== undefined ? sql`and v.id = ${f.id}` : sql`and v.created_at >= ${f.from} and v.created_at < ${f.to}`}
          ${f.sourceId !== undefined ? sql`and v.website_id = ${f.sourceId}` : sql``}
+         ${f.now !== undefined ? sql`and v.expires_at > ${f.now}` : sql``}
          ${
            pat !== null
              ? sql`and (ws.name ilike ${pat} or v.website_id::text = ${f.search?.text.toLowerCase() ?? ''}
-                   or (v.visit #> '{first,values}')::text ilike ${pat} or (v.visit #> '{latest,values}')::text ilike ${pat}
-                   or v.visit #>> '{first,page}' ilike ${pat} or v.visit #>> '{latest,page}' ilike ${pat})`
+                   or ${visitSearch(sql`v.visit`, pat)})`
              : sql``
          }
          ${f.before ? sql`and (v.created_at, v.id) < (${new Date(f.before[0])}, ${f.before[1]}::uuid)` : sql``}`;
@@ -450,11 +463,19 @@ async function readAttempts(tx: TenantTx, f: AttemptFilter, limit: number): Prom
   return r.rows;
 }
 
-/** How many attempts the filter holds (M15-L6, the first page only): one count over the same read. */
+/**
+ * The total stops counting here (L5 of the M15-L6 isolation audit): a busy business does not pay for a full count on every open.
+ * A total above it means "more than 10,000".
+ */
+export const LEAD_LOG_TOTAL_CAP = 10_000;
+
+/** How many attempts the filter holds (M15-L6, the first page only): one count over the same read, at most the cap plus one. */
 async function countAttempts(tx: TenantTx, f: AttemptFilter): Promise<number> {
   const r = await sql<{ n: string }>`
-    select count(*)::text as n from (${await attemptsInner(tx, f)}) x
-     where true ${f.result !== undefined ? sql`and x.result = ${f.result}` : sql``}`.execute(tx.db);
+    select count(*)::text as n from (
+      select 1 from (${await attemptsInner(tx, f)}) x
+       where true ${f.result !== undefined ? sql`and x.result = ${f.result}` : sql``}
+       limit ${LEAD_LOG_TOTAL_CAP + 1}) c`.execute(tx.db);
   return Number(r.rows[0]?.n ?? 0);
 }
 
@@ -519,12 +540,13 @@ async function readCounts(tx: TenantTx, f: CountFilter, limit: number): Promise<
   return r.rows;
 }
 
-/** The refused and dropped attempts the count rows of the filter add up to (M15-L6). */
-async function sumCounts(tx: TenantTx, f: CountFilter): Promise<number> {
+/** How many count rows the filter holds (M15-L6): each is one entry of the list; its own count says how many it stands for. */
+async function countRows(tx: TenantTx, f: CountFilter): Promise<number> {
   const where = await countsWhere(tx, f);
   if (where === undefined) return 0;
   const r = await sql<{ n: string }>`
-    select coalesce(sum(c.count), 0)::text as n from inbound.intake_count c where ${where}`.execute(tx.db);
+    select count(*)::text as n from (
+      select 1 from inbound.intake_count c where ${where} limit ${LEAD_LOG_TOTAL_CAP + 1}) c`.execute(tx.db);
   return Number(r.rows[0]?.n ?? 0);
 }
 
@@ -600,7 +622,19 @@ const textOrNull = (v: unknown): string | null =>
 /** The landing page of a kept visit: the first touch's, else the latest's. */
 function pageOfVisit(raw: unknown): string | null {
   const v = readVisitEnvelope(raw).visit;
-  return v?.first?.page ?? v?.latest?.page ?? null;
+  return pageOnly(v?.first?.page) ?? pageOnly(v?.latest?.page);
+}
+
+/** A web address as the log shows it: its origin and path only, never its query or fragment (they may carry an e-mail, a click id or a code). */
+function pageOnly(u: string | null | undefined): string | null {
+  if (typeof u !== 'string' || u === '') return null;
+  try {
+    const x = new URL(u);
+    if (x.protocol !== 'http:' && x.protocol !== 'https:') return null;
+    return `${x.origin}${x.pathname}`;
+  } catch {
+    return null;
+  }
 }
 
 function countEntry(r: CountRow): LeadLogEntry {
@@ -720,6 +754,7 @@ export async function readLeadLog(
   const f = {
     from,
     to,
+    now,
     ...(kind !== undefined ? { kind } : {}),
     ...(sourceId !== undefined ? { sourceId } : {}),
     ...(result !== undefined ? { result } : {}),
@@ -733,11 +768,14 @@ export async function readLeadLog(
     ? []
     : await readAttempts(tx, { ...af, before: cursor?.a ?? null }, limit + 1);
   const counts = cursor?.cd ? [] : await readCounts(tx, { ...cf, before: cursor?.c ?? null }, limit + 1);
-  // the first page says how many the filter holds (an attempt is one, a count row its count); later pages do not count again
+  // the first page says how many rows (entries) the filter holds, a count row being one; capped; later pages do not count again
   const total =
     cursor !== undefined
       ? null
-      : (skipAttempts ? 0 : await countAttempts(tx, af)) + (await sumCounts(tx, cf));
+      : Math.min(
+          LEAD_LOG_TOTAL_CAP + 1,
+          (skipAttempts ? 0 : await countAttempts(tx, af)) + (await countRows(tx, cf)),
+        );
   // merged newest first; on the same time an attempt comes before a count
   const page: LeadLogEntry[] = [];
   const taken: AttemptRow[] = [];
@@ -884,8 +922,8 @@ function attributionOfVisit(raw: unknown): LeadLogAttribution {
   const pick = (k: string) => (typeof values[k] === 'string' ? values[k] : null);
   return {
     ...NO_ATTRIBUTION,
-    landing_page: v.first?.page ?? v.latest?.page ?? null,
-    referrer: v.first?.referrer ?? v.latest?.referrer ?? null,
+    landing_page: pageOnly(v.first?.page) ?? pageOnly(v.latest?.page),
+    referrer: pageOnly(v.first?.referrer) ?? pageOnly(v.latest?.referrer),
     utm_source: pick('utm_source'),
     utm_medium: pick('utm_medium'),
     utm_campaign: pick('utm_campaign'),
@@ -897,38 +935,88 @@ function attributionOfVisit(raw: unknown): LeadLogAttribution {
 
 /** A key that names a secret: its value is never shown (a tool may send its own token with a lead). */
 const SECRET_NAME =
-  /secret|token|signature|passw|authori[sz]ation|api[-_]?key|access[-_]?key|private[-_]?key|hmac|cookie|session|(^|[._[])sig($|[._\]])/i;
-/** the values of a value list joined, or null when any of them may carry a click id */
+  /secret|token|signature|passw|passcode|credential|authori[sz]ation|api[-_]?key|access[-_]?key|private[-_]?key|hmac|cookie|session|(^|[^a-z])(sig|key|auth|pass|pwd|bearer|jwt|otp|pin|nonce)([^a-z]|$)/i;
+/** A value shaped like a secret, whatever its key is called: a JSON web token, a secret key, a bearer header. */
+const SECRET_VALUE = /^\s*(?:eyJ[A-Za-z0-9_-]{8,}|sk_[A-Za-z0-9_]{8,}|bearer\s+\S)/i;
+/** A link: `https://…`, any `scheme://…`, or a protocol-relative `//host/…` (a signed media link, a reset link). */
+const LINK = /^\s*(?:[a-z][a-z0-9+.-]*:)?\/\//i;
+/** the values of a value list joined, or null when any of them may carry a click id or looks like a secret */
 const shownValue = (values: readonly string[]): string | null =>
-  values.every(keepableUnmapped) ? values.join(', ') : null;
+  values.every((v) => keepableUnmapped(v) && !SECRET_VALUE.test(v)) ? values.join(', ') : null;
 
 const PAYLOAD_DEPTH = 8;
 const PAYLOAD_ITEMS = 50;
 const PAYLOAD_TEXT = 2_000;
 
+/** What a WhatsApp message or notice shows (M3 of the M15-L6 isolation audit): an allow-list, never a deny-list. */
+const MESSAGE_SHOWN = new Set([
+  'type',
+  'timestamp',
+  'body',
+  'caption',
+  'mime_type',
+  'mimetype',
+  'status',
+  'code',
+  'error_code',
+  'title',
+  'message',
+  'details',
+  'category',
+  'event',
+  'event_type',
+  'direction',
+]);
+/** The person's own phone numbers and name: shown only to a viewer who may see contacts. */
+const MESSAGE_PERSON = new Set([
+  'from',
+  'to',
+  'wa_id',
+  'recipient_id',
+  'phone',
+  'phone_number',
+  'name',
+  'profile_name',
+]);
+
 /**
- * A WhatsApp message as it came (only for a viewer who may read message bodies): a key that names a secret and every address
- * (a signed media link) are hidden, long text and lists are cut.
+ * A WhatsApp message as it came (only for a viewer who may read message bodies): only the names worth showing (type, time, text,
+ * caption, file type, status, error codes), the person's numbers and name only with `contacts`; every other value, a link, a value
+ * shaped like a secret, and whatever is cut (too deep, too many items) is hidden and counted. Objects and lists are walked.
  */
-function sanitizedMessage(v: unknown, depth: number, m: { masked: number }): unknown {
-  if (depth > PAYLOAD_DEPTH) return HIDDEN_VALUE;
+function sanitizedMessage(
+  v: unknown,
+  depth: number,
+  m: { masked: number },
+  contacts: boolean,
+  key = '',
+): unknown {
+  if (v !== null && typeof v === 'object') {
+    if (depth > PAYLOAD_DEPTH) {
+      m.masked += 1;
+      return HIDDEN_VALUE;
+    }
+    const all = Array.isArray(v) ? v : Object.entries(v);
+    if (all.length > PAYLOAD_ITEMS) m.masked += all.length - PAYLOAD_ITEMS;
+    if (Array.isArray(v))
+      return v.slice(0, PAYLOAD_ITEMS).map((x) => sanitizedMessage(x, depth + 1, m, contacts, key));
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v).slice(0, PAYLOAD_ITEMS))
+      out[k] = sanitizedMessage(x, depth + 1, m, contacts, k.toLowerCase());
+    return out;
+  }
+  if (v === null || v === undefined) return v;
+  const shownKey = MESSAGE_SHOWN.has(key) || (contacts && MESSAGE_PERSON.has(key));
   if (typeof v === 'string') {
-    if (/^https?:\/\//i.test(v.trim())) {
+    if (!shownKey || LINK.test(v) || SECRET_VALUE.test(v)) {
       m.masked += 1;
       return HIDDEN_VALUE;
     }
     return v.length > PAYLOAD_TEXT ? `${v.slice(0, PAYLOAD_TEXT)}…` : v;
   }
-  if (Array.isArray(v)) return v.slice(0, PAYLOAD_ITEMS).map((x) => sanitizedMessage(x, depth + 1, m));
-  if (v !== null && typeof v === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v).slice(0, PAYLOAD_ITEMS)) {
-      if (SECRET_NAME.test(k)) {
-        m.masked += 1;
-        out[k] = HIDDEN_VALUE;
-      } else out[k] = sanitizedMessage(x, depth + 1, m);
-    }
-    return out;
+  if (!shownKey) {
+    m.masked += 1;
+    return HIDDEN_VALUE;
   }
   return v;
 }
@@ -949,7 +1037,11 @@ function metaNotice(v: unknown): Record<string, unknown> | undefined {
 /** A value list as it shows in `data`: one value alone, several as a list. */
 const shown = (values: readonly string[]): unknown => (values.length === 1 ? values[0] : [...values]);
 
-/** The visit kept beside a form, with its ids and click ids hidden. */
+/**
+ * The visit kept beside a form or a tracking visit, as the detail shows it (H1 of the M15-L6 isolation audit): of each touch its
+ * time, its pages without query or fragment and its UTM values; every other web address value, the visitor ids, the WhatsApp
+ * reference and every click id are hidden and counted.
+ */
 function shownVisit(raw: unknown, m: { masked: number }): unknown {
   const v = readVisitEnvelope(raw).visit;
   if (!v) return undefined;
@@ -958,12 +1050,42 @@ function shownVisit(raw: unknown, m: { masked: number }): unknown {
     m.masked += 1;
     return HIDDEN_VALUE;
   };
+  const page = (u: string | undefined) => {
+    if (u === undefined) return undefined;
+    const clean = pageOnly(u);
+    if (clean !== u) m.masked += 1;
+    return clean ?? HIDDEN_VALUE;
+  };
+  const touch = (t: typeof v.first) => {
+    if (!t) return undefined;
+    const values: Record<string, string> = {};
+    for (const [name, value] of Object.entries(t.values ?? {})) {
+      const n = name.toLowerCase();
+      if (
+        (UTM_NAMES as readonly string[]).includes(n) &&
+        !CLICK_ID_NAMES.has(n) &&
+        typeof value === 'string' &&
+        keepableUnmapped(value) &&
+        !SECRET_VALUE.test(value)
+      )
+        values[name] = value;
+      else values[name] = hide(value) as string;
+    }
+    return {
+      ...(t.at !== undefined ? { at: t.at } : {}),
+      ...(t.page !== undefined ? { page: page(t.page) } : {}),
+      ...(t.referrer !== undefined ? { referrer: page(t.referrer) } : {}),
+      ...(Object.keys(values).length > 0 ? { values } : {}),
+    };
+  };
+  const first = touch(v.first);
+  const latest = touch(v.latest);
   return {
     ...(v.visitor_id ? { visitor_id: hide(v.visitor_id) } : {}),
     ...(v.site_visitor_id ? { site_visitor_id: hide(v.site_visitor_id) } : {}),
-    ...(v.whatsapp_ref ? { whatsapp_ref: v.whatsapp_ref } : {}),
-    ...(v.first ? { first: v.first } : {}),
-    ...(v.latest ? { latest: v.latest } : {}),
+    ...(v.whatsapp_ref ? { whatsapp_ref: hide(v.whatsapp_ref) } : {}),
+    ...(first ? { first } : {}),
+    ...(latest ? { latest } : {}),
     ...(v.click_ids
       ? { click_ids: Object.fromEntries(Object.keys(v.click_ids).map((k) => [k, hide(k)])) }
       : {}),
@@ -974,6 +1096,8 @@ function shownVisit(raw: unknown, m: { masked: number }): unknown {
 export interface LeadLogEntryOptions {
   /** the viewer may read message bodies at every Location (MESSAGE_BODY_PERMISSIONS): only then a WhatsApp message shows */
   readonly messageBodies: boolean;
+  /** the viewer may see contacts: only then a WhatsApp message shows the person's numbers and name */
+  readonly contacts?: boolean;
 }
 
 /** One attempt with what happened and what arrived. Undefined for a count row, an unknown id or another tenant's (RLS). */
@@ -985,7 +1109,7 @@ export async function readLeadLogEntry(
 ): Promise<LeadLogDetail | undefined> {
   if (!isUuid(id)) return undefined;
   const far = new Date(now.getTime() + DAY_MS);
-  const [row] = await readAttempts(tx, { from: new Date(0), to: far, id }, 1);
+  const [row] = await readAttempts(tx, { from: new Date(0), to: far, id, now }, 1);
   if (!row) return undefined;
   const entry = attemptEntry(row);
   const items = await tx.db
@@ -1046,12 +1170,14 @@ export async function readLeadLogEntry(
   let valuesShown = false;
   let attribution = NO_ATTRIBUTION;
   let payload: LeadLogPayload = { state: 'none', data: null, masked: 0 };
+  let visitKeptUntil: Date | null = null;
   const placed = readPlacement(row.placement);
   if (placed) {
     fields = placed.fields.map(fieldOfPlaced);
     hidden = placed.hidden;
   }
-  if (row.body_kept && row.system === 'hosted_form' && row.hosted_form_id !== null) {
+  // a made lead's body is shown by the lead (to a viewer who may see it), never here (L3 of the M15-L6 isolation audit)
+  if (row.body_kept && !placed && row.system === 'hosted_form' && row.hosted_form_id !== null) {
     const hs = await tx.db
       .selectFrom('inbound.hosted_submission')
       .select('answers')
@@ -1101,7 +1227,7 @@ export async function readLeadLogEntry(
         },
       };
     }
-  } else if (row.body_kept && row.system === 'lead_webhook') {
+  } else if (row.body_kept && !placed && row.system === 'lead_webhook') {
     const held = await readStuckLeadFields(
       tx,
       { inboxId: row.id, leadSourceId: row.lead_source_id },
@@ -1144,6 +1270,12 @@ export async function readLeadLogEntry(
     } else if (held.body === 'unreadable') payload = { state: 'none', data: null, masked: 0 };
   } else if (row.system === 'site_visit') {
     attribution = attributionOfVisit(row.visit);
+    const kept = await tx.db
+      .selectFrom('inbound.whatsapp_site_visit')
+      .select('expires_at')
+      .where('id', '=', row.id)
+      .executeTakeFirst();
+    visitKeptUntil = kept ? new Date(kept.expires_at) : null;
     const m = { masked: 0 };
     const visit = shownVisit(row.visit, m);
     payload = visit !== undefined ? { state: 'shown', data: { visit }, masked: m.masked } : payload;
@@ -1165,7 +1297,11 @@ export async function readLeadLogEntry(
     else if (!opts.messageBodies) payload = { state: 'hidden', data: null, masked: 0 };
     else {
       const m = { masked: 0 };
-      payload = { state: 'shown', data: sanitizedMessage(r?.payload ?? null, 0, m), masked: m.masked };
+      payload = {
+        state: 'shown',
+        data: sanitizedMessage(r?.payload ?? null, 0, m, opts.contacts ?? false),
+        masked: m.masked,
+      };
     }
   }
   if (payload.state === 'none' && (row.system === 'hosted_form' || row.system === 'lead_webhook'))
@@ -1179,14 +1315,13 @@ export async function readLeadLogEntry(
     timeline,
     nextTryAt: entry.result === 'waiting' && row.not_before !== null ? new Date(row.not_before) : null,
     bodyKeptUntil:
-      row.body_kept && row.body_stored_at !== null
-        ? new Date(
-            new Date(row.body_stored_at).getTime() +
-              (row.system === 'site_visit' ? WHATSAPP_TAP_TTL_MS : HOSTED_ANSWERS_TTL_DAYS * DAY_MS),
-          )
-        : (row.system === 'whatsapp' || row.system === 'gallabox') && payload.state !== 'erased'
-          ? new Date(new Date(row.received_at).getTime() + RAW_MESSAGE_TTL_DAYS * DAY_MS)
-          : null,
+      row.system === 'site_visit'
+        ? visitKeptUntil
+        : row.body_kept && row.body_stored_at !== null
+          ? new Date(new Date(row.body_stored_at).getTime() + HOSTED_ANSWERS_TTL_DAYS * DAY_MS)
+          : (row.system === 'whatsapp' || row.system === 'gallabox') && payload.state !== 'erased'
+            ? new Date(new Date(row.received_at).getTime() + RAW_MESSAGE_TTL_DAYS * DAY_MS)
+            : null,
     fields,
     hiddenFields: hidden,
     valuesShown,
