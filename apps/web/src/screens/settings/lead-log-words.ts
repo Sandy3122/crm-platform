@@ -276,8 +276,13 @@ export function agoWords(iso: string, now: number = Date.now()): string {
   return rtf.format(Math.round(seconds / 86_400), 'day');
 }
 
+/** Past this the server stops counting (it answers the cap plus one). */
+export const TOTAL_CAP = 10_000;
+
 export const totalWords = (count: number): string =>
-  t('leadLog.total', 'All logs ({count, number})', { count });
+  count > TOTAL_CAP
+    ? t('leadLog.totalMany', 'All logs ({count, number}+)', { count: TOTAL_CAP })
+    : t('leadLog.total', 'All logs ({count, number})', { count });
 
 /** The real keeping times (PADR-106 and the WhatsApp clearing): the list 90 days, what arrived less. */
 export const keptWords = (): string =>
@@ -288,13 +293,19 @@ export const keptWords = (): string =>
   );
 
 export const showingWords = (first: number, last: number, total: number | null): string =>
-  total === null
-    ? t('leadLog.showing', 'Showing {first, number} to {last, number}', { first, last })
-    : t('leadLog.showingOf', 'Showing {first, number} to {last, number} of {total, number}', {
+  total !== null && total > TOTAL_CAP
+    ? t('leadLog.showingOfMany', 'Showing {first, number} to {last, number} of more than {total, number}', {
         first,
         last,
-        total,
-      });
+        total: TOTAL_CAP,
+      })
+    : total === null
+      ? t('leadLog.showing', 'Showing {first, number} to {last, number}', { first, last })
+      : t('leadLog.showingOf', 'Showing {first, number} to {last, number} of {total, number}', {
+          first,
+          last,
+          total,
+        });
 
 export const pageWords = (page: number): string => t('leadLog.page', 'Page {page, number}', { page });
 
@@ -347,9 +358,26 @@ export function payloadStart(r: LeadLogRow): string | null {
   if (s.page_name) parts.push(t('leadLog.start.page', 'Page {name}', { name: s.page_name }));
   if (s.form_id) parts.push(t('leadLog.start.form', 'form {id}', { id: s.form_id }));
   if (s.lead_ref) parts.push(t('leadLog.start.ref', 'Meta id {id}', { id: s.lead_ref }));
-  if (s.field_names && s.field_names.length > 0) parts.push(`{ ${s.field_names.join(', ')} }`);
-  return parts.length > 0 ? parts.join(' · ') : null;
+  if (s.field_names && s.field_names.length > 0) parts.push(listWords(s.field_names));
+  return parts.length > 0 ? parts.reduce((a, b) => partsWords(a, b)) : null;
 }
+
+/** Names as a list in the reader's language ("a, b and c"). */
+export const listWords = (names: readonly string[]): string =>
+  new Intl.ListFormat(i18n.locale || undefined, { style: 'short', type: 'unit' }).format(names);
+
+/** Two parts of one line, with the separator the message gives. */
+export const partsWords = (a: string, b: string): string => t('leadLog.parts', '{a} · {b}', { a, b });
+
+/** A status and the HTTP code we answered ("Failed · 202"). */
+export const withHttpWords = (http: number): string =>
+  t('leadLog.withHttp', '· {http}', { http: String(http) });
+
+/** Where a field went and why ("Kept but not placed · No field of the map takes it"). */
+export const placedReasonWords = (placed: string, reason: string): string =>
+  t('leadLog.placedReason', '{placed} · {reason}', { placed, reason });
+
+export const searchShortWords = (): string => t('leadLog.search.short', 'Type at least 2 characters.');
 
 export function timelineStepName(step: string): string {
   switch (step) {
@@ -374,20 +402,26 @@ export function timelineStepName(step: string): string {
   }
 }
 
-/** Whether a step went well (the pill of a step card). */
-export const stepTone = (step: string): 'good' | 'bad' | 'neutral' =>
-  step === 'failed' || step === 'dropped' || step === 'tried'
-    ? 'bad'
-    : step === 'processed' || step === 'done' || step === 'received' || step === 'queued'
-      ? 'good'
-      : 'neutral';
+export type StepTone = 'good' | 'bad' | 'retry' | 'neutral';
 
-export const stepToneWords = (tone: 'good' | 'bad' | 'neutral'): string =>
+/** How a step went (the pill of a step card): a try that will be repeated is not a failure yet. */
+export const stepTone = (step: string): StepTone =>
+  step === 'failed' || step === 'dropped'
+    ? 'bad'
+    : step === 'tried'
+      ? 'retry'
+      : step === 'processed' || step === 'done' || step === 'received'
+        ? 'good'
+        : 'neutral';
+
+export const stepToneWords = (tone: StepTone): string =>
   tone === 'good'
     ? t('leadLog.tone.good', 'Success')
     : tone === 'bad'
       ? t('leadLog.tone.bad', 'Failed')
-      : t('leadLog.tone.neutral', 'In progress');
+      : tone === 'retry'
+        ? t('leadLog.tone.retry', 'Will retry')
+        : t('leadLog.tone.neutral', 'In progress');
 
 export const updatesWords = (count: number): string =>
   t('leadLog.updates', '{count, plural, one {# update} other {# updates}}', { count });

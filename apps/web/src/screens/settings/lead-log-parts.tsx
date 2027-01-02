@@ -19,7 +19,7 @@ import type { ComponentType } from 'react';
 import { Badge, type BadgeProps } from '@/components/ui/badge';
 import { Icon } from '@/components/ui/icon';
 import type { LogResult } from './lead-log-rules';
-import { isolate, resultName, resultShort, sourceKindName } from './lead-log-words';
+import { isolate, resultName, resultShort, sourceKindName, withHttpWords } from './lead-log-words';
 
 type Variant = NonNullable<BadgeProps['variant']>;
 type Glyph = ComponentType<{ className?: string }>;
@@ -74,7 +74,7 @@ export function ResultBadge({
       ) : (
         resultName(result)
       )}
-      {http ? <span className="tabular-nums text-[var(--color-muted)]">· {http}</span> : null}
+      {http ? <span className="tabular-nums text-[var(--color-muted)]">{withHttpWords(http)}</span> : null}
     </Badge>
   );
 }
